@@ -22,17 +22,25 @@ def update_config(db, identity, data):
     if data.pop('version') != row.version:
         raise knowledge.ConflictError('设置已变更，请刷新后重试')
     changed_target = any(data[k] != getattr(row, k) for k in ('conversation_id', 'robot_code'))
+    cancelled_tests = []
     if changed_target:
         from app.knowledge.models import KnowledgeDocument
         from app.announcement.models import Delivery, AnnouncementMeta
         published = db.query(KnowledgeDocument.id, AnnouncementMeta.push_dingtalk).join(
             AnnouncementMeta, AnnouncementMeta.revision_id == KnowledgeDocument.published_revision_id).filter(
-            KnowledgeDocument.library_id == row.library_id).all()
-        active = any(push or service.group_exposed(db, document_id) for document_id, push in published)
-        outstanding = db.query(Delivery.id).filter(Delivery.status.notin_(['sent', 'cancelled'])).first()
-        if active or outstanding:
+            KnowledgeDocument.library_id == row.library_id).with_for_update().all()
+        active = any(push or service.group_exposed(db, document_id, lock=True) for document_id, push in published)
+        # Current locking reads serialize with claim/recovery; never cancel a
+        # preparation, submission, uncertain result or business delivery here.
+        outstanding = db.query(Delivery).populate_existing().filter(
+            Delivery.status.notin_(['sent', 'cancelled'])).with_for_update().all()
+        cancelled_tests = [task for task in outstanding
+            if task.source_key.startswith('test:') and task.publication_id is None and task.weekly_id is None
+            and task.status in {'queued', 'retry', 'failed'} and not task.receipt and task.sent_at is None]
+        if active or len(cancelled_tests) != len(outstanding):
             raise knowledge.ConflictError('请先撤回原群的已发布公告并处理完投递记录，再更换目标群')
         row.channel_verified = False
+        data['delivery_enabled'] = data['weekly_enabled'] = False
     if data['delivery_enabled'] and (not row.channel_verified or not data['conversation_id'] or not data['robot_code']):
         raise knowledge.ValidationError('请先保存目标群并完成图文测试，再启用自动推送')
     if data['weekly_enabled']:
@@ -46,8 +54,13 @@ def update_config(db, identity, data):
     from app.knowledge.ai_job_service import identity_for_user
     executor = identity_for_user(db, row.executor_id)
     service.config_for(db, executor)
+    for task in cancelled_tests:
+        task.status = 'cancelled'
+        task.lease_token = task.lease_until = None
+        task.error = task.error or '目标群已更正，取消旧通道测试'
     row.version += 1
-    knowledge._audit(db, identity, row.library_id, 'announcement_config', 'library', row.library_id, detail={'version': row.version})
+    knowledge._audit(db, identity, row.library_id, 'announcement_config', 'library', row.library_id,
+                     detail={'version': row.version, 'cancelled_test_delivery_ids': [task.id for task in cancelled_tests]})
     db.commit()
     return get_config(db, identity)
 

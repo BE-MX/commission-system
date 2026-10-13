@@ -197,14 +197,20 @@ def _cancel_pending(db, document_id):
         task.status, task.error = 'cancelled', '公告已更新或撤回'
 
 
-def group_exposed(db, document_id):
+def group_exposed(db, document_id, *, lock=False):
     """Sent or ambiguous messages, including retained weekly generations, need corrections."""
     states = ['sent', 'sending', 'uncertain']
-    if db.query(Delivery.id).join(Publication, Publication.id == Delivery.publication_id).filter(
-        Publication.document_id == document_id, Delivery.status.in_(states)).first():
+    direct = db.query(Delivery.id).join(Publication, Publication.id == Delivery.publication_id).filter(
+        Publication.document_id == document_id, Delivery.status.in_(states))
+    if lock:
+        direct = direct.with_for_update()
+    if direct.first():
         return True
-    for task, report in db.query(Delivery, WeeklyReport).join(
-        WeeklyReport, WeeklyReport.id == Delivery.weekly_id).filter(Delivery.status.in_(states)):
+    reports = db.query(Delivery, WeeklyReport).join(
+        WeeklyReport, WeeklyReport.id == Delivery.weekly_id).filter(Delivery.status.in_(states))
+    if lock:
+        reports = reports.populate_existing().with_for_update()
+    for task, report in reports:
         generation = task.payload.get('generation')
         snapshot = report if generation == report.generation else next(
             (old for old in (report.history or []) if old['generation'] == generation), None)
