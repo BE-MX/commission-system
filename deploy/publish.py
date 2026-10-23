@@ -404,6 +404,7 @@ if __name__ == "__main__":
     sys.modules["publish"] = sys.modules[__name__]
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--customer-portal-site', choices=['https', 'verify'], help='Configure or verify the approved Beijing customer-site HTTPS boundary; no business gates')
+    parser.add_argument('--customer-portal-application-revision', help='Pin the existing live application for config-only changes; --revision still pins this clean controller')
     parser.add_argument('--customer-portal-db-backup', action='store_true', help='Protected full revision-182 snapshot on office; no migration or service activation')
     parser.add_argument('--customer-portal-config', choices=['prepare', 'enable-access', 'enable-orders', 'stop-orders', 'close'], help='Merge protected Beijing customer config; enable-orders opens only order/PI gates, mail/outbound stay unchanged')
     parser.add_argument('--static-retention-only', action='store_true', help='Prune expired main-frontend assets and backups without restarting applications')
@@ -466,11 +467,13 @@ if __name__ == "__main__":
                 execute(Path(__file__).resolve().parent.parent, args.revision, args.sales_agent_stage, STATE,
                         args.sales_agent_model_config, args.sales_agent_runtime_revision, reuse_model=args.sales_agent_reuse_model)
             sys.exit(0)
+        if args.customer_portal_application_revision and not args.customer_portal_config:
+            raise RuntimeError('Customer application revision only applies to customer config')
         if args.customer_portal_config:
-            if any(value for key, value in vars(args).items() if key not in {'customer_portal_config', 'revision'}):
+            if any(value for key, value in vars(args).items() if key not in {'customer_portal_config', 'revision', 'customer_portal_application_revision'}):
                 raise RuntimeError('Customer configuration only accepts its phase and pinned revision')
             from customer_portal_site import execute
-            execute(args.customer_portal_config, args.revision, config=True)
+            execute(args.customer_portal_config, args.revision, config=True, application_revision=args.customer_portal_application_revision)
             sys.exit(0)
         if args.customer_portal_db_backup:
             if any(value for key, value in vars(args).items() if key not in {'customer_portal_db_backup', 'revision', 'live_root', 'no_pull'}):

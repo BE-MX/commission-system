@@ -180,3 +180,48 @@ def test_backup_partial_revoke_cannot_be_hidden_by_global_grant():
     with pytest.raises(RuntimeError, match='partial revokes'):
         backup_privileges(['GRANT ALL PRIVILEGES ON *.* TO hidden',
             'REVOKE SELECT ON `commission_db`.* FROM hidden'], 'commission_db')
+
+
+def test_runtime_probe_embedded_script_compiles(monkeypatch):
+    import customer_portal_config_remote as remote
+    from types import SimpleNamespace
+    def run(command, **kwargs):
+        compile(command[2], '<portal-runtime-probe>', 'exec')
+        return SimpleNamespace(returncode=0, stdout='{}')
+    monkeypatch.setattr(remote.subprocess, 'run', run)
+    remote.runtime_probe({'SAFE_TEST': 'value'})
+
+
+@pytest.mark.parametrize('live', [None, 'b' * 40])
+def test_config_controller_and_live_application_are_pinned_separately(tmp_path, monkeypatch, live):
+    import customer_portal_site as controller
+    import contextlib
+    from types import SimpleNamespace
+    here = tmp_path / 'deploy'; (here / 'nginx').mkdir(parents=True)
+    (here / 'nginx/customer-orders.conf.template').write_text('__PORTAL_DOMAIN__')
+    (here / 'customer_portal_site_remote.py').write_text('safe')
+    (here / 'customer_portal_config_remote.py').write_text('safe')
+    monkeypatch.setattr(controller, 'HERE', here)
+    monkeypatch.setattr(controller.subprocess, 'check_output', lambda args, **kw: '' if args[1] == 'status' else REVISION)
+    writes, requests = [], []
+    monkeypatch.setitem(sys.modules, 'publish', SimpleNamespace(deployment_lock=contextlib.nullcontext,
+        STATE=tmp_path, atomic_json=lambda path, value: writes.append(value)))
+    def remote(host, script, request, **kwargs):
+        requests.append(request)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({'application_revision': live or REVISION, 'status': 'validated'}))
+    monkeypatch.setattr(controller, 'remote_python', remote)
+    controller.execute('enable-orders', REVISION, config=True, application_revision=live)
+    assert requests == [{'phase': 'enable-orders', 'revision': live or REVISION}]
+    assert writes[0]['revision'] == REVISION
+    assert writes[0]['application_revision'] == (live or REVISION)
+
+
+@pytest.mark.parametrize('config,live', [(True, 'short'), (False, 'b' * 40)])
+def test_config_invalid_live_pin_rejected_before_remote(monkeypatch, config, live):
+    import customer_portal_site as controller
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, 'publish', SimpleNamespace())
+    monkeypatch.setattr(controller.subprocess, 'check_output', lambda args, **kw: '' if args[1] == 'status' else REVISION)
+    monkeypatch.setattr(controller, 'remote_python', lambda *a, **kw: pytest.fail('must not call remote'))
+    with pytest.raises(RuntimeError, match='Application revision'):
+        controller.execute('enable-orders', REVISION, config=config, application_revision=live)
