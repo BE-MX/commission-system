@@ -240,7 +240,7 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 
 发票新建与业务编辑保存（含截图导入、关联保存和本地订单）统一校验：`internal_payment_method` 包含「便捷发货」当且仅当 `express_channel` 包含 `9610`。任意一侧不匹配时返回 HTTP 400 与具体修改提示，拒绝保存。空付款方式不能搭配 9610；非 9610 与非便捷发货的组合沿用既有保存规则。仅调整明细分组的独立接口不改业务字段。
 
-订单编辑器渠道选项为 `DHL普货`、`FEDEX普货`、`DHL9610`、`FEDEX9610`、`顺丰`、`其他快递`，选项文本即存值。存量 `DHL` / `FEDEX` 打开编辑时分别回显为普货，下次业务保存使用新值，不批量改写历史数据；旧订单若使用便捷发货，业务保存前须选择 9610。Excel 整单粘贴识别普货与 9610。本地订单命令新增可选 `internal_payment_method`（最大 64 字符），保存并返回此值；未提供付款方式的旧请求保持原幂等摘要。
+订单编辑器渠道选项为 `DHL普货`、`FEDEX普货`、`顺丰`、`自提`、`货代/海运`、`DHL9610`、`FEDEX9610`、`DHL报关`、`FEDEX报关`、`其他快递`，选项文本即存值。付款方式与渠道按规则表配对（2026-11-24，唯一来源 `app/invoice/shipping_policy.py` 的 `PAYMENT_CHANNEL_GROUPS`，前端 `invoiceSettlement.js` 镜像并由测试锁定一致）：PayPal/TT/现金/支付宝/微信 → 普货、顺丰、自提、货代/海运；信保便捷发货 → 9610；信保报关与对公转账 → 报关；`其他快递` 不限付款方式。已登记付款方式按整表校验；付款方式为空或未登记（门户、外部集成）只校验 9610/报关渠道须配对应付款方式。新建、编辑、本地草稿、订单变更、关联同步保存均在写库前校验，旧订单不合规须改正后才能保存。存量 `DHL` / `FEDEX` 打开编辑时分别回显为普货，不批量改写历史数据。Excel 整单粘贴识别普货、9610 与报关。本地订单命令新增可选 `internal_payment_method`（最大 64 字符），保存并返回此值；未提供付款方式的旧请求保持原幂等摘要。
 
 ## 订单发票产品明细分组（2026-10-27）
 
@@ -3286,7 +3286,7 @@ stock条目含external_id、mode、warehouse_id、local_sku_id、quality、整�
 | GET | `/stats/team` | 同时间参数；需 `domestic_followup:read_all`，返回团队去重指标、人员对比、信号、异常及协调入口计数。 |
 | GET | `/stats/rhythm` | `scope=personal/team` 和时间参数，可选 `user_id`；team 同样验证 read_all。 |
 | GET | `/stats/missing-today` | 北京时间今日提交情况；业务员仅自己，周日/配置非工作日不提示。 |
-| GET | `/stats/drilldown` | `kind=records/overdue/signal/plans`；支持 user_id、日期、followup_date、result_code、obstacle、state_change、quality，page/page_size（最多 100）；复用当前身份及统计名单范围。 |
+| GET | `/stats/drilldown` | `kind=records/overdue/signal/plans`；支持 user_id、日期、followup_date、result_code、obstacle、state_change、quality，page/page_size（最多 100）；overdue 支持可选 customer_level=S级/A级/B级/C级，在总数和分页前筛选，按 S/A/B/C 等级优先、同级按原超期天数及店名排序；复用当前身份及统计名单范围。 |
 | GET | `/stats/churn-map` | 客户流失态势（当前快照，不随时间范围变化）：每个有归属客户的释放日与先到期的钟（`public_sea.compute_clocks`，新规则生效前跟进钟按预演口径）、频率绑带、按 7 大区 + 未填地区聚合、近 30 天落海明细。`domestic_followup:read` 只返回本人归属或负责跟进的客户、不返回姓名，带他人 `user_id` 403；查看某人（业务员本人，或 `read_all` 传 `user_id`）时近 30 天落海只算、只列原归属是这个人的，同事的落海客户只计入各区公海总数。`read_all` 返回归属人选项。 |
 | GET | `/insights` | 可选 user_id；返回 personal/company 完成快照和 refresh 状态/配额。证据及责任范围实时复核，公司普通业务员只读脱敏聚合。 |
 | POST | `/insights/refresh` | JSON `{user_id?}`；每人北京时间每日两次。返回 snapshot_ids、status、started；相同目标复用活跃任务。个人与公司任务独立完成，失败保留旧快照。 |
