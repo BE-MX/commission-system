@@ -667,6 +667,12 @@ poster-config增加 `send_weekdays/push_start_date/poster_kinds`，奖项周一�
 | `GET /search-jobs`、`GET /search-jobs/{id}/context` | 获取可领取搜索任务和冻结目标画像 |
 | `POST /search-jobs/{id}/claim|heartbeat|candidates|complete|fail` | 租约执行、幂等提交候选及终结任务 |
 
+### 客户查重（`/api/customer-dedup`，迁移 284，2026-11-27）
+
+| 方法与路径 | 用途 |
+|---|---|
+| `POST /check` | body `{account, platform?}`：按社媒账号（instagram/facebook/whatsapp/wechat/linkedin/pinterest/tiktok/x/yelp/youtube）或邮箱查重，返回 `status=private|public|not_found|inconclusive`（inconclusive=范围过大或客户资料未同步，不得当作未收录）、可展示的 `message`、命中客户名称与负责人姓名（不返回联系人资料）。鉴权接受个人 token（`ark_mcp_tokens`）或登录 JWT（两条路径都实时回查账号状态与当前权限），需 `customer_dedup:read`；每人 30 次/分钟、600 次/北京自然日，超限 429；查询前按用户行锁占额度并先写 `ark_customer_dedup_checks` 审计（并发请求不能绕过限频），审计失败 503 不返回结果。接入与比对规则见 [customer-dedup-api.md](customer-dedup-api.md) |
+
 ### 客户 MCP 只读工具
 
 Agent 消费侧只从方舟调用：`resolve_customer`、`search_customers`、`get_customer_profile`、`get_customer_facts`、`get_customer_orders`、`search_customer_messages`、`get_customer_actions`、`get_customer_evidence`、`get_customer_source_chunks`。工具均声明只读，按当前用户的数据范围、分类和可见范围裁剪；返回内容不得作为越权写入凭证。
@@ -3278,6 +3284,20 @@ stock条目含external_id、mode、warehouse_id、local_sku_id、quality、整�
 
 新增权限为commerce_transition:read/write/admin、commerce_shadow:read/write/admin。菜单/按钮能力不代替提交时后端授权。独立进程及旧路线原始映射契约见[说明](../backend/app/commerce_shadow/README.md)；完整交接/settlement接口见前文“完整订单承接与放行”。
 
+
+### AI 订阅管理、统一单价与预设功能目录（2026-11-27）
+
+全部沿用 `backend/app/ai/router.py` 路由级 `ai:admin` 权限与统一 `ok()` 信封：
+
+- `GET /api/ai/subscriptions`：订阅源卡片/表格列表与全平台汇总（含本月/上线后累计调用估算、在用固定订阅月折算、独立维度续费提醒与余额预警计数；支持 `status_filter`、`service_kind`、`api_type`、`hide_disabled`、`q`、`sort`）。
+- `PUT /api/ai/providers/{id}/billing`：新增/更新提供商订阅与账务元数据（校验 `https://` 外链、日期先后与非负金额）。
+- `POST /api/ai/providers/{id}/renew-confirm`：人工确认续费，按计费周期顺延 `renew_at` 一期并写 `renew_confirmed_at`。
+- `GET / POST /api/ai/providers/{id}/balance-checkpoints`：查询与登记余额核对/充值流水（默认 `beijing_now()` 截点，保存登记前系统估算值快照与漂移差额）。
+- `GET / PUT /api/ai/providers/{id}/model-prices`：查询与批量替换该提供商模型单价（`token / per_call / image_rate_card`）。
+- `PUT / GET /api/ai/providers/{id}/logo`：上传与读取提供商 LOGO（magic bytes 校验仅允许 PNG/JPEG/WEBP ≤ 512KB，禁 SVG，走 `app/core/storage/`）。
+- `GET /api/ai/feature-catalog`：返回预设所属功能目录与调用模块中文映射。
+- `GET / POST / PUT /api/ai/presets`：新建必填 `feature_key`；列表支持 `feature_key`、`provider_ids`、`model` 多选筛选并返回 `unassigned_count`。
+- `GET /api/ai/logs`：新增 `provider_id`、`cost_status` 筛选并返回费用估算字段，摘要切换 SQL 聚合。
 
 ### AI 提供商运行参数（2026-11-09）
 

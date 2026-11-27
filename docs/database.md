@@ -1,5 +1,17 @@
 # 莱莎方舟 数据库表参考
 
+## AI 订阅管理与统一计费（285_ai_subscription_billing）
+
+迁移接 `282_client_desk_unlinked`（避开其他分支已占用的 283/284），位于提成系统库，所有业务时间使用北京时间，审计人列为 MySQL `INT UNSIGNED`。
+
+| 表 / 改造 | 数据与约束 |
+|---|---|
+| `ark_ai_provider_billings` | 1:1 关联 `ark_ai_providers`，保存接入渠道（`service_kind: official/relay`，不改原 `provider_type`）、计费周期、是否按调用扣减余额、续费日与人工确认时间、https 外链、LOGO 对象存储键、最新余额流水指针及低余额预警线 |
+| `ark_ai_balance_checkpoints` | 余额核对与充值流水（`reconcile/topup`），精确到秒的北京截点 `recorded_at` 与登记瞬间系统估算值快照 `estimated_before_amount`，支持漂移复盘 |
+| `ark_ai_model_prices` | 全平台统一模型单价表，`(provider_id, model)` 唯一；支持 `token`（6 位小数）、`per_call`、`image_rate_card` 三种计价模式，收编 `chat.pricing` |
+| `ark_ai_presets`（加列） | 新增 `feature_key VARCHAR(64) NULL` 与索引；迁移内按静态快照回填存量预设 |
+| `ark_ai_call_logs`（加列） | 新增 `provider_id`、`finished_at`、`cost_status`（`priced/unpriced/no_usage/failed/not_billed/legacy/test`）、`cost_amount`、`cost_currency`、`price_snapshot` 及三组统计索引；存量日志统一回填 `cost_status='legacy'` |
+
 ## 方舟开发动态（278_devlog_tables）
 
 迁移接在 `277_cross_border_review` 之后。以下五张表位于提成系统库，业务时间使用北京时间。
@@ -500,6 +512,8 @@ ark_order_portal_accounts.password_hash为nullable VARCHAR(255)，保存员工�
   - `ark_expo_results` — 效果图（session_id FK CASCADE, wig_id 可空，scene 模式为 NULL；hair_color_json 发色快照、scene_json 场景快照、reaction、short_code、gen_ms、quality）。139 新增 `prompt_version_id`（版本 FK RESTRICT + index）与 `prompt_snapshot`（版本 id/名称/修订号、最终 text、image_paths、size），与任务创建及扣额同事务写入；后台只读该快照。历史 `prompt_variant` 原值保留，不再写入；历史无快照保持 NULL，不凭现有配置伪造历史。
 
   - `ark_expo_feedback` — 销售反馈（intent_level A/B/C/D 直通客户机会台口径, next_action）
+- **客户查重（1 张表，284 迁移）**：
+  - `ark_customer_dedup_checks` — 查重调用审计（user_id ark_users.id 无 FK, auth_channel personal_token/session, platform, normalized_value 统一格式后的账号或邮箱, result_status private/public/not_found/inconclusive/pending（查询前先写 pending 占额度）, matched_count, created_at 北京时间）；`(user_id, created_at)` 索引供按人限频。查询只读 `lsordertest.customer_contact_socials/customer_contacts/customer_info/user_basic`
 - **MCP 网关（1 张表，051 迁移）**：
   - `ark_mcp_tokens`（053 更名，原 mcp_tokens）— 业务员个人 access token（token_hash sha256 UNIQUE 只存哈希, user_id FK ark_users.id CASCADE 归属, label 用途备注, is_active 停用即撤销, last_used_at, created_by）；`(user_id)` 索引。供入口无关的 MCP 工具鉴权→复用登录 claims 产出 current_user dict
 
