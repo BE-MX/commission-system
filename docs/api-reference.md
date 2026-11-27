@@ -71,7 +71,7 @@ JWT 管理入口 POST `/api/alibaba-feed/sources`、PATCH `/api/alibaba-feed/sou
 
 阿里来源管理 `POST /api/alibaba-feed/pilot/activation` 接收可选的 `unlinked_ai_allowed`。已启用的试点以当前 `expected_version` 更新，授权时还需 `consent_confirmed: true`。撤权或停用试点立即阻止 B 轨读取和运行。现有 A 轨来源授权独立。
 
-`/api/client-desk/unlinked` 读取使用 GET `/threads?view=active|prospect` 和 `/weekly-reviews`。写入使用 POST `/threads/{id}/handled`、`ignore`、`restore`、`prospect`、`bind`、`analyze` 及 `/weekly-reviews/generate`。仅试点本人，实时校验业务员和来源。写入要求当前读写权限，跟进需日期和说明，绑定复用 TM 关联及私海校验。生成周报返回 `id`、`week_start_date`、`status`，报告正文从列表读取。
+`/api/client-desk/unlinked` 读取使用 GET `/threads?view=active|prospect` 和 `/weekly-reviews`。写入使用 POST `/threads/{id}/handled`、`ignore`、`restore`、`prospect`、`bind`、`analyze` 及 `/weekly-reviews/generate`。一个列表同时返回 TM（`channel: "tm"`，仅试点本人）和 WhatsApp（`channel: "whatsapp"`，仅号码持有人本人、账号已开 `unlinked_ai_allowed`，`company_hint` 为脱敏号码）的线索，实时校验业务员和来源。WhatsApp 的「不是客户」「绑定」写入同一条私海会话关联（与未关联会话页互通），「恢复」撤销该忽略关联。写入要求当前读写权限，跟进需日期和说明，绑定复用 TM 关联及私海校验。生成周报返回 `id`、`week_start_date`、`status`，报告正文从列表读取。
 
 ## 私海助理（2026-11-04，本地实现，默认关闭）
 
@@ -186,7 +186,7 @@ GET `/reports/handoff` 仅公开无敏感内容壳。POST `/reports/redeem` 需�
 既有 `/api/whatsapp/accounts`、`sync/pull`、`conversations`、`messages` 路径及分页信封保留；`sync/pull` 仍同步返回本批 `pulled`，messages 的 `next_cursor` 保持 null，不代表全部历史完成。账号结果增加 provider、connection_state、sync_state、history_state、consent_state、consent_version、can_read_body、crm_shared、ai_egress_allowed、revoke_state。管理员元数据范围不授予正文；员工状态与角色权限实时查库。
 
 - `POST /api/whatsapp/bind-sessions`：`{account_uid?,company_account:true,crm_shared:false}`；仅持有人可确认。传原 account_uid 保留客户绑定、会话与消息，新增接入代次。二维码临时返回，不写业务库。
-- `PUT /api/whatsapp/accounts/{uid}/consent`：`{enabled,company_account,crm_shared,ai_egress_allowed,reader_user_ids}`；独立设置原文、客户共享和已有 AI 外发。授权版本变化使旧 Worker/任务失效；读者仍需相应功能权限。
+- `PUT /api/whatsapp/accounts/{uid}/consent`：`{enabled,company_account,crm_shared,ai_egress_allowed,unlinked_ai_allowed,reader_user_ids}`；独立设置原文、客户共享和已有 AI 外发。`unlinked_ai_allowed` 只在采集、客户共享和 AI 外发都开启时生效，账号结果同名字段返回。授权版本变化使旧 Worker/任务失效；读者仍需相应功能权限。
 - `GET /api/whatsapp/accounts/{uid}/reader-candidates?q=`：持有人按姓名搜索具备阅读权限的员工。
 - `POST /api/whatsapp/accounts/{uid}/revoke`：先停止采集/访问，再尝试设备注销；请求完成不是远端确认。revoke_pending/remote_unconfirmed 提示手机核对。
 - `POST /api/whatsapp/accounts/{uid}/revoke-confirmation`：`{phone_device_removed:true}`；仅持有人可在待核对阶段确认，审计 owner_confirmed 与协议 ACK 分开。
@@ -2567,7 +2567,7 @@ current_invoice按员工白名单读取当前发票商业抬头/商品/金额/�
 
 - GET `/api/portal/admin/v1/onboarding/customers`：当前有效主负责人范围的开通候选；keyword/page/page_size，返回 ready、blocked_reasons、当前身份和 binding_fingerprint。
 - GET `/api/portal/admin/v1/onboarding/customers/{canonical_customer_id}`：重新查询单客户开通条件及可读 existing_access，用于未知创建结果恢复；不代表原命令回执。
-- GET `/api/portal/admin/v1/onboarding/catalog`：当前站点已发布规格选项；keyword/page/page_size，只返回安全规格投影。
+- GET `/api/portal/admin/v1/onboarding/catalog`：当前站点已发布规格选项（开通客户与商品授权共用）；筛选参数 color（模糊）/length、weight（精确，克重 20 与 20g 等同）/grade/color_type 与 page/page_size，只返回安全规格投影，每项带 `grade`、`color_type`，`facets` 给出全部已发布商品中出现的等级与颜色类型。
 - 三个 GET 要求当前 portal_access:admin，员工数据范围仍独立核对。POST `/customers` 新增必填 binding_fingerprint（64位十六进制），屏障内比较当前身份/归属；旧选择409，越权404。创建 draft，无启用、邀请或发信副作用；后续由已有访问与账号管理完成。
 
 
@@ -2930,7 +2930,7 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 ### 2026-10-28 客户门户资料与价格维护
 
-员工接口 `/api/portal/admin/v1/customers/{id}/delivery` 与 `/prices` 支持 GET/PUT。GET需 portal_access:read，PUT需 portal_access:admin及当前客户范围；PUT使用 If-Match。地址body为 `{delivery: {...}}`，版本来自客户资料 delivery_version；价格body为 `{items:[{item_id,unit_price}]}`，USD四位小数、null恢复规则，版本来自customer access。批价原子保存并使有效报价过期。网络未知结果先GET核对，不自动重发。
+员工接口 `/api/portal/admin/v1/customers/{id}/delivery` 与 `/prices` 支持 GET/PUT。GET需 portal_access:read，PUT需 portal_access:admin及当前客户范围；PUT使用 If-Match。地址body为 `{delivery: {...}}`，版本来自客户资料 delivery_version；价格 GET 每项另带 `grade`（取自内部型号开头的 B1/B3/50%幅度，配件为 null）与 `color_type`（单色/P色/T色/TP色，以价格矩阵登记的颜色类型为准、未登记按色号推断，都不成立为其他），并返回 `facets`，供页面按等级、颜色类型筛选；价格body为 `{items:[{item_id,unit_price}]}`，USD四位小数、null恢复规则，版本来自customer access。批价原子保存并使有效报价过期。网络未知结果先GET核对，不自动重发。
 
 客户 `/api/portal/v1/delivery-profile` 现在读取/更新同客户共享地址；checkout delivery可省略，已填字段仍校验。订单GET增加英文 processing_status、dispatch_recorded 和客户安全 shipments详情。验货单绑定物流接口使用当前权限/范围及edit_version + shipment_version；物流关联仅递增shipment_version，不改变验货版本。详见 shipping_inspection/router.py。
 

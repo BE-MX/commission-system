@@ -2,15 +2,23 @@
 import { computed, ref, onBeforeUnmount, watch } from 'vue'
 import { portalAdminApi } from '@/api/portal'
 import { useAuthStore } from '@/stores/auth'
+import PortalProductFilters from './PortalProductFilters.vue'
 const props = defineProps({ access: Object, section: String })
 const emit = defineEmits(['close', 'changed'])
-const auth = useAuthStore(), data = ref(null), delivery = ref({}), rows = ref([]), selected = ref([]), batch = ref(''), search = ref(''), busy = ref(false), uncertain = ref(false), error = ref('')
+const auth = useAuthStore(), data = ref(null), delivery = ref({}), rows = ref([]), selected = ref([]), batch = ref(''), busy = ref(false), uncertain = ref(false), error = ref('')
+const emptyFilters = () => ({ color: '', length: '', weight: '', grade: '', color_type: '' })
+const filters = ref(emptyFilters())
+const filtering = computed(() => Object.values(filters.value).some(value => String(value ?? '').trim()))
+// 克重输入 20 与 20g 视为同一规格
+const normWeight = value => String(value ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(/g$/, '')
 const visibleRows = computed(() => {
-  const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  return rows.value.filter(row => {
-    const text = [row.model_name, row.color_name, row.length, row.weight, row.sale_unit].join(' ').toLowerCase()
-    return terms.every(term => text.includes(term))
-  })
+  const { color, length, weight, grade, color_type: colorType } = filters.value
+  const colorTerm = color.trim().toLowerCase(), lengthTerm = length.trim(), weightTerm = normWeight(weight)
+  return rows.value.filter(row => (!colorTerm || String(row.color_name ?? '').toLowerCase().includes(colorTerm))
+    && (!lengthTerm || String(row.length ?? '').trim() === lengthTerm)
+    && (!weightTerm || normWeight(row.weight) === weightTerm)
+    && (!grade || row.grade === grade)
+    && (!colorType || row.color_type === colorType))
 })
 const visibleSelectedCount = computed(() => visibleRows.value.filter(row => selected.value.includes(row.id)).length)
 function selectVisible(checked) {
@@ -25,7 +33,7 @@ onBeforeUnmount(() => { live = false; controller.abort() })
 async function load() {
   const current = ++generation, id = props.access.id, section = props.section
   controller.abort(); controller = new AbortController()
-  busy.value = true; error.value = ''; data.value = null; delivery.value = {}; rows.value = []; selected.value = []; batch.value = ''; search.value = ''
+  busy.value = true; error.value = ''; data.value = null; delivery.value = {}; rows.value = []; selected.value = []; batch.value = ''; filters.value = emptyFilters()
   try {
     const result = await portalAdminApi.customerSettings(id, section, controller.signal)
     if (!live || current !== generation) return
@@ -64,10 +72,10 @@ watch(() => [props.access.id, props.section], () => { uncertain.value = false; l
       <template v-if="data && section === 'prices'">
         <div class="batch-price"><el-input v-model="batch" aria-label="批量单价" placeholder="USD 单价" :disabled="busy || uncertain" /><GlassButton :disabled="!selected.length || busy || uncertain" @click="applyBatch">应用到所选 {{ selected.length }} 项</GlassButton></div>
         <p>未设置专属价时显示标准价供填写；清空单价可恢复现有客户定价规则。</p>
-        <el-input v-model="search" class="price-search" aria-label="搜索商品" placeholder="搜索型号、颜色或规格" clearable />
-        <p v-if="selected.length && search.trim()">已选 {{ selected.length }} 项，其中当前结果可见 {{ visibleSelectedCount }} 项。</p>
+        <PortalProductFilters class="price-filters" :filters="filters" :facets="data.facets" />
+        <p v-if="selected.length && filtering">已选 {{ selected.length }} 项，其中当前结果可见 {{ visibleSelectedCount }} 项。</p>
         <el-table :data="visibleRows" border class="list-table" v-sticky-scrollbar max-height="440">
-          <el-table-column min-width="55"><template #header><el-checkbox class="price-select" :model-value="visibleRows.length > 0 && visibleSelectedCount === visibleRows.length" :indeterminate="visibleSelectedCount > 0 && visibleSelectedCount < visibleRows.length" :disabled="busy || uncertain || !visibleRows.length" aria-label="选择当前搜索结果" @change="selectVisible" /></template><template #default="{ row }"><el-checkbox v-model="selected" class="price-select" :value="row.id" :disabled="busy || uncertain" :aria-label="`选择 ${row.model_name} ${row.color_name} ${row.length} ${row.weight ?? ''} ${row.sale_unit ?? ''}`"><span aria-hidden="true"></span></el-checkbox></template></el-table-column>
+          <el-table-column min-width="55"><template #header><el-checkbox class="price-select" :model-value="visibleRows.length > 0 && visibleSelectedCount === visibleRows.length" :indeterminate="visibleSelectedCount > 0 && visibleSelectedCount < visibleRows.length" :disabled="busy || uncertain || !visibleRows.length" aria-label="选择当前筛选结果" @change="selectVisible" /></template><template #default="{ row }"><el-checkbox v-model="selected" class="price-select" :value="row.id" :disabled="busy || uncertain" :aria-label="`选择 ${row.model_name} ${row.color_name} ${row.length} ${row.weight ?? ''} ${row.sale_unit ?? ''}`"><span aria-hidden="true"></span></el-checkbox></template></el-table-column>
           <el-table-column label="商品" min-width="260"><template #default="{ row }"><div class="product-name">{{ row.model_name }}</div><div class="product-spec">{{ row.color_name }} · 长度 {{ row.length ?? '—' }}<template v-if="row.weight"> · {{ row.weight }}</template><template v-if="row.sale_unit"> · {{ row.sale_unit }}</template></div></template></el-table-column>
           <el-table-column prop="standard_price" label="标准价 USD" min-width="135" />
           <el-table-column label="客户单价 USD" min-width="170"><template #default="{ row }"><el-input v-model="row.price" :aria-label="`${row.model_name} ${row.color_name} ${row.length} ${row.weight ?? ''} ${row.sale_unit ?? ''} 客户单价`" :disabled="busy || uncertain" @input="row.changed = true" /></template></el-table-column>
@@ -80,7 +88,7 @@ watch(() => [props.access.id, props.section], () => { uncertain.value = false; l
 <style scoped>
 .batch-price { display: flex; gap: 12px; margin: 16px 0; }
 .batch-price .el-input { max-width: 180px; }
-.price-search { margin-bottom: 12px; }
+.price-filters { margin-bottom: 12px; }
 .product-name, .product-spec { white-space: normal; overflow-wrap: anywhere; }
 .product-spec { color: var(--text-secondary); }
 .price-select { margin-right: 0; }

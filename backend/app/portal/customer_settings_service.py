@@ -8,6 +8,7 @@ from app.portal.domain import require_version
 from app.portal.errors import reject
 from app.portal.models import CatalogGrant, Quote
 from app.portal.catalog_access_service import granted_items
+from app.portal.product_traits import ColorTypes, facets, traits
 
 
 def delivery_view(db, access, account=None):
@@ -59,7 +60,7 @@ def price_view(db, access):
     rows = granted_items(db, access)
     browse = BrowsePrices(db, access, rows)
     grants = {g.catalog_item_id: g for g in db.scalars(select(CatalogGrant).where(CatalogGrant.access_id == access.id))}
-    items = []
+    items, colors = [], ColorTypes(db)
     for row in rows:
         if row.product_kind == "hair":
             standard = browse.resolve(row.standard_json).get("standard_price")
@@ -70,9 +71,11 @@ def price_view(db, access):
         price = grants[row.id].unit_price
         items.append({"id": row.public_id, "model_name": row.display_name, "color_name": row.color_name,
             "length": row.standard_json.get("length"), "weight": row.standard_json.get("weight"), "sale_unit": row.sale_unit,
+            **traits(row, colors),
             "standard_price": format(standard, ".4f") if standard is not None else None,
             "unit_price": format(price, ".4f") if price is not None else None})
-    return {"row_version": access.row_version, "items": items, "currency": "USD"}
+    return {"row_version": access.row_version, "items": items, "currency": "USD",
+            "facets": facets([{"grade": item["grade"], "color_type": item["color_type"]} for item in items])}
 
 
 def get_prices(db, actor_id, public_id):
