@@ -17,6 +17,13 @@ export function ensureDatabase() {
 async function initialize() {
   const db = getD1();
   await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS customer_credentials (
+      phone TEXT NOT NULL, channel TEXT NOT NULL, password_hash TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(phone,channel)
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS password_attempts (
+      key TEXT PRIMARY KEY, bucket INTEGER NOT NULL, attempts INTEGER NOT NULL
+    )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS wholesale_levels (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       code TEXT NOT NULL UNIQUE,
@@ -210,6 +217,12 @@ async function initialize() {
       created_at TEXT NOT NULL
     )`),
     db.prepare("CREATE INDEX IF NOT EXISTS idx_referrals_code_time ON referrals(code, created_at)"),
+  ]);
+
+  await db.batch([
+    db.prepare("DELETE FROM retail_sessions WHERE NOT EXISTS(SELECT 1 FROM app_metadata WHERE key='password-login-v1')"),
+    db.prepare("DELETE FROM wholesale_sessions WHERE NOT EXISTS(SELECT 1 FROM app_metadata WHERE key='password-login-v1')"),
+    db.prepare("INSERT OR IGNORE INTO app_metadata(key,value) VALUES('password-login-v1','ready')"),
   ]);
 
   const productColumns = await db.prepare("PRAGMA table_info(products)").all<{ name: string }>();

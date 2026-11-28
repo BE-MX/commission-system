@@ -207,3 +207,11 @@ export const referrals = sqliteTable("referrals", {
   status: text("status").notNull().default("已绑定"),
   createdAt: text("created_at").notNull(),
 }, (table) => [index("idx_referrals_code_time").on(table.code, table.createdAt)]);
+
+export const customerCredentials = sqliteTable("customer_credentials", {
+  phone: text("phone").notNull(), channel: text("channel").notNull(),
+  passwordHash: text("password_hash").notNull(), updatedAt: text("updated_at").notNull(),
+}, (table) => [uniqueIndex("customer_credentials_phone_channel").on(table.phone, table.channel)]);
+export const passwordAttempts = sqliteTable("password_attempts", {
+  key: text("key").primaryKey(), bucket: integer("bucket").notNull(), attempts: integer("attempts").notNull(),
+});

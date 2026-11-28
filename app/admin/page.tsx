@@ -1,4 +1,6 @@
 "use client";
+import { PasswordField } from "../components/password-field";
+import { AdminPasswordReset } from "../components/admin-password-reset";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { minimumPrice } from "../lib/product-options";
@@ -31,7 +33,7 @@ export default function AdminPage() {
   const [sales, setSales] = useState<SalesPerson[]>([]);
   const [referrals, setReferrals] = useState<Array<{ id: number; code: string; ownerName: string; visitorPhone: string; orderNo: string; amount: number; commission: number; status: string; createdAt: string }>>([]);
   const [dashboard, setDashboard] = useState<{ summary?: Record<string, Record<string, number>>; daily?: Array<{ day: string; orders: number; revenue: number }> }>({});
-  const [accountForm, setAccountForm] = useState({ companyName: "", phone: "", level: "a", salesPerson: "", note: "" });
+  const [accountForm, setAccountForm] = useState({ companyName: "", phone: "", level: "a", salesPerson: "", note: "", password: "" });
   const [salesForm, setSalesForm] = useState({ name: "", phone: "", role: "销售顾问", customerService: "小莱客服" });
   const [editing, setEditing] = useState<Product | null>(null);
   const [form, setForm] = useState<Omit<Product, "id" | "createdAt">>(emptyProduct);
@@ -132,8 +134,8 @@ export default function AdminPage() {
     const response = await fetch("/api/wholesale-accounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(accountForm) });
     const data = await response.json();
     if (!response.ok) return setNotice(data.error ?? "添加失败");
-    setAccountForm({ companyName: "", phone: "", level: "a", salesPerson: "", note: "" });
-    setNotice("批发商手机号账户已添加，可以进行验证登录"); await load();
+    setAccountForm({ companyName: "", phone: "", level: "a", salesPerson: "", note: "", password: "" });
+    setNotice("批发商账户已添加，可以用初始密码登录"); await load();
   };
 
   const updateCustomer = async (customer: CustomerProfile, patch: Partial<CustomerProfile>) => {
@@ -233,8 +235,8 @@ export default function AdminPage() {
         </>}
 
         {tab === "customers" && <>
-          <div className="admin-title"><div><p>客户管理</p><h1>批发商手机号账户</h1><span>只有后台已添加的手机号，验证后才可进入批发商城</span></div></div>
-          <form className="admin-panel account-create" onSubmit={addWholesaleAccount}><div className="panel-head"><div><strong>添加批发商账户</strong><span>建立账户时指定批发等级和来源销售员</span></div><button className="admin-primary">＋ 添加账户</button></div><div className="account-create-grid"><label>批发商/门店名称<input required value={accountForm.companyName} onChange={(e) => setAccountForm({ ...accountForm, companyName: e.target.value })} placeholder="例如：青岛尚美发制品" /></label><label>登录手机号<input required value={accountForm.phone} onChange={(e) => setAccountForm({ ...accountForm, phone: e.target.value.replace(/\D/g, "").slice(0, 11) })} placeholder="11位手机号" /></label><label>账户等级<select value={accountForm.level} onChange={(e) => setAccountForm({ ...accountForm, level: e.target.value })}><option value="a">批发A</option><option value="b">批发B</option></select></label><label>来源销售员<input value={accountForm.salesPerson} onChange={(e) => setAccountForm({ ...accountForm, salesPerson: e.target.value })} placeholder="业务员姓名" /></label><label>备注<input value={accountForm.note} onChange={(e) => setAccountForm({ ...accountForm, note: e.target.value })} placeholder="客户备注" /></label></div></form>
+          <div className="admin-title"><div><p>客户管理</p><h1>批发商手机号账户</h1><span>后台开通账户并设置初始密码后，客户可用手机号和密码登录</span></div></div>
+          <form className="admin-panel account-create" onSubmit={addWholesaleAccount}><div className="panel-head"><div><strong>添加批发商账户</strong><span>建立账户时指定批发等级和来源销售员</span></div><button className="admin-primary">＋ 添加账户</button></div><div className="account-create-grid"><label>批发商/门店名称<input required value={accountForm.companyName} onChange={(e) => setAccountForm({ ...accountForm, companyName: e.target.value })} placeholder="例如：青岛尚美发制品" /></label><label>登录手机号<input required value={accountForm.phone} onChange={(e) => setAccountForm({ ...accountForm, phone: e.target.value.replace(/\D/g, "").slice(0, 11) })} placeholder="11位手机号" /></label><PasswordField label="初始密码（8至64位）" value={accountForm.password} onChange={(password) => setAccountForm({ ...accountForm, password })} autoComplete="new-password" /><label>账户等级<select value={accountForm.level} onChange={(e) => setAccountForm({ ...accountForm, level: e.target.value })}><option value="a">批发A</option><option value="b">批发B</option></select></label><label>来源销售员<input value={accountForm.salesPerson} onChange={(e) => setAccountForm({ ...accountForm, salesPerson: e.target.value })} placeholder="业务员姓名" /></label><label>备注<input value={accountForm.note} onChange={(e) => setAccountForm({ ...accountForm, note: e.target.value })} placeholder="客户备注" /></label></div></form>
           <section className="admin-panel account-list-panel"><div className="panel-head"><div><strong>已开通批发商账户</strong><span>共 {wholesaleAccounts.length} 个手机号账户</span></div></div>
             <div className="product-table-wrap"><table className="product-table customer-table"><thead><tr><th>批发商</th><th>登录手机号</th><th>当前等级</th><th>来源销售员</th><th>备注</th></tr></thead><tbody>
               {wholesaleAccounts.map((account) => <tr key={account.id}><td><strong>{account.companyName}</strong></td><td>{account.phone}</td><td><span className={`access-pill ${account.level}`}>批发{account.level.toUpperCase()}</span></td><td>{account.salesPerson}</td><td>{account.note || "—"}</td></tr>)}
@@ -244,6 +246,8 @@ export default function AdminPage() {
             <div className="customer-card-grid">{customers.map((customer) => <article key={customer.id}><header><div><small>{customer.channel === "wholesale" ? "批发账户" : "零售账户"}</small><strong>{customer.storeName || customer.displayName}</strong><span>{customer.phone}</span></div><select value={customer.level} onChange={(e) => updateCustomer(customer, { level: e.target.value as LevelCode })}><option value="retail">零售</option><option value="a">批发A</option><option value="b">批发B</option></select></header><div className="customer-fields"><label>店面名称<input defaultValue={customer.storeName} onBlur={(e) => e.target.value !== customer.storeName && updateCustomer(customer, { storeName: e.target.value })} /></label><label>来源销售员<input defaultValue={customer.salesPerson} onBlur={(e) => e.target.value !== customer.salesPerson && updateCustomer(customer, { salesPerson: e.target.value })} /></label><label>专属客服<input defaultValue={customer.customerService} onBlur={(e) => e.target.value !== customer.customerService && updateCustomer(customer, { customerService: e.target.value })} /></label><label>后台备注<input defaultValue={customer.note} onBlur={(e) => e.target.value !== customer.note && updateCustomer(customer, { note: e.target.value })} /></label></div><footer><span>推广码 {customer.referralCode}</span><div><button onClick={() => updateCustomer(customer, { status: customer.status === "active" ? "disabled" : "active" })}>{customer.status === "active" ? "停用账户" : "启用账户"}</button></div></footer></article>)}</div>
           </section>
         </>}
+
+        {tab === "customers" && <AdminPasswordReset />}
 
         {tab === "orders" && <>
           <div className="admin-title"><div><p>订单履约</p><h1>订单、发货与物流</h1><span>客户提交订单后，仓库可录入物流公司和单号</span></div><button className="admin-primary" onClick={load}>刷新订单</button></div>
@@ -271,16 +275,16 @@ export default function AdminPage() {
         </>}
 
         {tab === "access" && <>
-          <div className="admin-title"><div><p>安全记录</p><h1>商城登录与进入记录</h1><span>分别记录零售登录和批发商账户验证结果</span></div><button className="admin-primary" onClick={load}>刷新记录</button></div>
+          <div className="admin-title"><div><p>安全记录</p><h1>商城登录与进入记录</h1><span>分别记录零售登录和批发商密码验证结果</span></div><button className="admin-primary" onClick={load}>刷新记录</button></div>
           <section className="stat-grid access-stats">
             <article><span>全部验证</span><strong>{accessLogs.length}</strong><small>最近100条记录</small></article>
-            <article><span>零售登录</span><strong>{accessLogs.filter((item) => item.channel === "retail" && item.result === "success").length}</strong><small>手机号验证通过</small></article>
+            <article><span>零售登录</span><strong>{accessLogs.filter((item) => item.channel === "retail" && item.result === "success").length}</strong><small>密码验证通过</small></article>
             <article><span>批发进入</span><strong>{accessLogs.filter((item) => item.channel === "wholesale" && item.result === "success").length}</strong><small>后台登记账户</small></article>
-            <article><span>验证码失败</span><strong>{accessLogs.filter((item) => item.result === "failed").length}</strong><small>验证码不正确</small></article>
+            <article><span>密码验证失败</span><strong>{accessLogs.filter((item) => item.result === "failed").length}</strong><small>密码不正确</small></article>
           </section>
-          <section className="admin-panel"><div className="panel-head"><div><strong>手机号验证记录</strong><span>新记录按时间倒序显示</span></div></div>
+          <section className="admin-panel"><div className="panel-head"><div><strong>手机号密码登录记录</strong><span>新记录按时间倒序显示</span></div></div>
             <div className="product-table-wrap"><table className="product-table access-table"><thead><tr><th>进入时间</th><th>商城类型</th><th>手机号码</th><th>客户/批发商</th><th>账户等级</th><th>来源销售员</th><th>验证结果</th></tr></thead><tbody>
-              {accessLogs.length ? accessLogs.map((log) => <tr key={`${log.channel}-${log.id}`}><td>{new Date(log.accessAt).toLocaleString("zh-CN", { hour12: false })}</td><td><span className={`channel-pill ${log.channel}`}>{log.channel === "retail" ? "零售商城" : "批发商城"}</span></td><td>{log.phone}</td><td>{log.channel === "retail" ? "零售客户" : log.companyName ?? "未登记账户"}</td><td>{log.level ? <span className={`access-pill ${log.level}`}>批发{log.level.toUpperCase()}</span> : "—"}</td><td>{log.salesPerson ?? "—"}</td><td><span className={`verify-result ${log.result}`}>{log.result === "success" ? "验证成功" : log.result === "failed" ? "验证码错误" : "未登记号码"}</span></td></tr>) : <tr><td colSpan={7} className="empty-records">暂无登录记录</td></tr>}
+              {accessLogs.length ? accessLogs.map((log) => <tr key={`${log.channel}-${log.id}`}><td>{new Date(log.accessAt).toLocaleString("zh-CN", { hour12: false })}</td><td><span className={`channel-pill ${log.channel}`}>{log.channel === "retail" ? "零售商城" : "批发商城"}</span></td><td>{log.phone}</td><td>{log.channel === "retail" ? "零售客户" : log.companyName ?? "未登记账户"}</td><td>{log.level ? <span className={`access-pill ${log.level}`}>批发{log.level.toUpperCase()}</span> : "—"}</td><td>{log.salesPerson ?? "—"}</td><td><span className={`verify-result ${log.result}`}>{log.result === "success" ? "验证成功" : log.result === "failed" ? "密码错误" : "未登记号码"}</span></td></tr>) : <tr><td colSpan={7} className="empty-records">暂无登录记录</td></tr>}
             </tbody></table></div>
           </section>
         </>}

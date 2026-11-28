@@ -16,6 +16,7 @@ export async function getWholesaleAccount(cookieHeader: string | null): Promise<
   const row = await getD1().prepare(`SELECT a.id, a.company_name AS companyName, a.phone, a.level,
     a.sales_person AS salesPerson, a.note FROM wholesale_sessions s
     JOIN wholesale_accounts a ON a.id = s.account_id
+    JOIN customer_credentials c ON c.phone=a.phone AND c.channel='wholesale'
     WHERE s.token = ? AND s.expires_at > ? AND a.status = 'active' LIMIT 1`)
     .bind(token, new Date().toISOString()).first<WholesaleAccount>();
   return row ?? null;

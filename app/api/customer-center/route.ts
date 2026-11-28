@@ -42,6 +42,6 @@ export async function GET(request: Request) {
     orders: await withOrderItems(orders.results),
     promotions: promotions.results,
     salesperson,
-    distributor: { eligible: Boolean(paidPurchase), referralCode, commissionRate: 3 },
+    distributor: { eligible: Boolean(paidPurchase), referralCode: (profile as { referralCode?: string } | null)?.referralCode ?? referralCode, commissionRate: 3 },
   });
 }

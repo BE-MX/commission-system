@@ -12,7 +12,7 @@ export async function getRetailPhone(cookieHeader: string | null) {
   const token = readRetailToken(cookieHeader);
   if (!token) return null;
   await ensureDatabase();
-  const row = await getD1().prepare("SELECT phone FROM retail_sessions WHERE token = ? AND expires_at > ? LIMIT 1")
+  const row = await getD1().prepare("SELECT s.phone FROM retail_sessions s JOIN customer_credentials c ON c.phone=s.phone AND c.channel='retail' WHERE s.token = ? AND s.expires_at > ? AND NOT EXISTS(SELECT 1 FROM customer_profiles p WHERE p.phone=s.phone AND p.status='disabled') LIMIT 1")
     .bind(token, new Date().toISOString()).first<{ phone: string }>();
   return row?.phone ?? null;
 }
