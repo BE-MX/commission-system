@@ -10,6 +10,7 @@ from .canonical import digest
 from .errors import FeedError
 from .models import AlibabaFeedSource, AlibabaFeedItem, AlibabaFeedLink
 from .pilot_service import active_pilot
+from .record_list import REVIEW_BUYER, record_page
 
 logger = logging.getLogger(__name__)
 
@@ -127,13 +128,13 @@ def _record(db, source, item, link, visibility="visible", *, detail=False):
     if visibility != "visible":
         return {"id": item.id, "source_account_uid": source.source_account_uid, "source_name": source.name,
                 "record_type": item.record_type, "inquiry_id": item.inquiry_id, "schema_version": item.schema_version,
-                "buyer": {"name": "资料待重新确认"}, "assignee_name": None, "reply_status": None,
+                "buyer": {"name": REVIEW_BUYER}, "assignee_name": None, "reply_status": None,
                 "observed_at": item.observed_at, "is_current": item.is_current, "window_result": None,
                 "issues": [], "mapping_version": source.mapping_version, "link": None, "ai_eligible": False,
                 "visibility_state": visibility, "rule_gates": {}}
     from .eligibility import rule_eligibility
     row = {"visibility_state": "visible", "schema_version": item.schema_version,
-           "rule_gates": rule_eligibility(db, item, source, user_id=link.user_id if link else None),
+           "rule_gates": rule_eligibility(db, item, source, user_id=link.user_id if link else None, lock=detail),
            "id": item.id, "source_account_uid": source.source_account_uid, "source_name": source.name,
            "record_type": item.record_type, "inquiry_id": item.inquiry_id, "buyer": item.snapshot.get("buyer") or {},
            "assignee_name": item.snapshot.get("assignee_name"), "reply_status": item.snapshot.get("reply_status"),
@@ -150,28 +151,14 @@ def _record(db, source, item, link, visibility="visible", *, detail=False):
 
 
 def list_records(db, user, *, page=1, page_size=20, linked="all", keyword="", company_id=None):
-    uid, source_id = require_actor(db, user)
+    uid, source_id = require_actor(db, user, lock=False)
     if company_id is not None:
         private_scope.assert_company_access(db, user, company_id)
-    source_uid = db.query(AlibabaFeedSource.source_account_uid).filter_by(id=source_id).scalar_subquery()
-    candidates = (db.query(AlibabaFeedItem.id).filter_by(is_current=True)
-                  .filter(AlibabaFeedItem.source_account_uid == source_uid)
-                  .order_by(AlibabaFeedItem.observed_at.desc(), AlibabaFeedItem.id.desc()).all())
-    rows = []
-    for (item_id,) in candidates:
-        try:
-            source, item, link, visibility = _access(db, user, uid, source_id, item_id, company_id=company_id, allow_redacted=True)
-        except (HTTPException, FeedError) as exc:
-            if exc.status_code == 404:
-                continue
-            raise
-        if (linked == "linked" and link is None) or (linked == "unlinked" and link is not None):
-            continue
-        row = _record(db, source, item, link, visibility)
-        if keyword and keyword.casefold() not in " ".join(str(row.get(k) or "") for k in ("buyer", "inquiry_id", "assignee_name", "source_name")).casefold():
-            continue
-        rows.append(row)
-    return {"items": rows[(page-1)*page_size:page*page_size], "total": len(rows), "page": page, "page_size": page_size}
+    source = authority_query(db, AlibabaFeedSource, lock=False).filter_by(id=source_id).first()
+    total, page_rows = record_page(db, user, uid, source, linked=linked, company_id=company_id,
+                                   page=page, page_size=page_size, keyword=keyword)
+    return {"items": [_record(db, source, *row) for row in page_rows],
+            "total": total, "page": page, "page_size": page_size}
 
 
 def get_record(db, user, item_id):

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import vm from 'node:vm'
 import * as vue from 'vue'
+import { cancelRecordList, firstRecordPage, installRecordListCleanup, startRecordList, takeRecordList } from '../src/views/alibaba_feed/recordListEntry.js'
 import { useListPage } from '../src/composables/useListPage.js'
 import { analysisSelection, createReadScope, createRequestTask, minuteTime, directionText, canReadRecord, visibilityLabel } from '../src/views/alibaba_feed/feedState.js'
 
@@ -92,6 +93,81 @@ async function harness(overrides = {}) {
   await settle()
   return { state, auth, calls, feedback, stop: () => scope.stop() }
 }
+test('a route starts one read for its current reader and only its matching first page can use it', async () => {
+  const meta = {}, auth = { user: { id: 1 }, permissions: ['client_desk:read'], roles: [] }
+  auth.hasPermission = key => auth.permissions.includes(key)
+  const requests = []
+  const read = (params, signal) => { requests.push({ params, signal }); return Promise.resolve('page') }
+  const view = new AbortController()
+  startRecordList(meta, auth, 1, read)
+  assert.equal(requests.length, 1)
+  assert.equal(await takeRecordList(meta, auth, 1, firstRecordPage, view.signal), 'page')
+  assert.equal(takeRecordList(meta, auth, 1, firstRecordPage, view.signal), undefined)
+  for (const [epoch, params] of [[2, firstRecordPage], [1, { ...firstRecordPage, page: 2 }]]) {
+    startRecordList(meta, auth, 1, read)
+    assert.equal(takeRecordList(meta, auth, epoch, params, view.signal), undefined)
+    assert.equal(requests.at(-1).signal.aborted, true)
+  }
+  startRecordList(meta, auth, 1, read)
+  cancelRecordList(meta)
+  assert.equal(requests.at(-1).signal.aborted, true)
+  auth.permissions.push('alibaba_feed:admin')
+  const count = requests.length
+  startRecordList(meta, auth, 1, read)
+  assert.equal(requests.length, count)
+})
+
+test('interrupted navigation cancels the read even when the page component never mounts', async () => {
+  const { createMemoryHistory, createRouter } = await import('vue-router')
+  const auth = { user: { id: 1 }, hasPermission: key => key === 'client_desk:read' }
+  const interrupted = deferred()
+  let signal
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/tm', component: () => interrupted.promise },
+    { path: '/other', component: {} },
+  ] })
+  installRecordListCleanup(router)
+  const started = deferred()
+  router.beforeEach(to => {
+    if (to.path === '/tm') {
+      startRecordList(to.meta, auth, 1, (_, value) => { signal = value; return Promise.resolve({}) })
+      started.resolve()
+    }
+  })
+  const pending = router.push('/tm')
+  await started.promise
+  await router.push('/other')
+  interrupted.resolve({})
+  await pending
+  assert.equal(signal.aborted, true)
+})
+
+test('pagers retain their total while page two is loading and discard it on access loss', async () => {
+  const nextRecords = deferred(), nextCustomers = deferred()
+  const first = { items: [row(1)], total: 28 }
+  const h = await harness({
+    records: ({ page }) => page === 2 ? nextRecords.promise : Promise.resolve(first),
+    customers: ({ page }) => page === 2 ? nextCustomers.promise : Promise.resolve(first),
+  })
+  const { listPage } = h.state
+  const loading = listPage.handlePageChange(2)
+  assert.equal(listPage.total.value, 28)
+  assert.equal(listPage.list.value.length, 0)
+  nextRecords.resolve({ items: [row(21)], total: 28 })
+  await loading
+  assert.equal(listPage.dataPage.value, 2)
+  await h.state.searchCustomers(1)
+  const searching = h.state.searchCustomers(2)
+  assert.equal(h.state.customerTotal.value, 28)
+  assert.equal(h.state.customers.value.length, 0)
+  nextCustomers.resolve({ items: [row(21)], total: 28 })
+  await searching
+  assert.equal(h.state.customerPage.value, 2)
+  h.auth.permissions = []
+  assert.equal(listPage.total.value, 0)
+  assert.equal(h.state.customerTotal.value, 0)
+  h.stop()
+})
 test('permission loss clears list, body and customer candidates and rejects late private reads', async () => {
   const detail = deferred(), customers = deferred()
   const h = await harness({ record: () => detail.promise, customers: () => customers.promise })
