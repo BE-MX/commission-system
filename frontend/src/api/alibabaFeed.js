@@ -11,5 +11,6 @@ export const alibabaFeedApi = {
   unlink: (id, expectedVersion) => unwrap(alibabaFeedClient.delete(`/business/links/${path(id)}`, { ...options, params: { expected_version: expectedVersion } })),
   pilot: signal => unwrap(alibabaFeedClient.get('/pilot', { ...options, signal })),
   savePilot: data => unwrap(alibabaFeedClient.put('/pilot', data, options)),
+  saveOwnerAliases: data => unwrap(alibabaFeedClient.put('/pilot/owner-aliases', data, options)),
   activatePilot: data => unwrap(alibabaFeedClient.post('/pilot/activation', data, options)),
 }
