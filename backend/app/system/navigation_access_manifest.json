@@ -1,5 +1,5 @@
 {
-  "source_sha256": "068509c06f20659f6b61ce324be9683bf49c6f20c601c3efd63c60eabaac3319",
+  "source_sha256": "cccd2a4b0d95bdda5dcc166e9e508c59517a28758547a5bb43b15cae2fd648fd",
   "favorite_access": {
     "CrossBorderReview": [
       {
@@ -664,6 +664,31 @@
         "anyPermission": [
           "client_desk:read",
           "alibaba_feed:admin"
+        ]
+      },
+      {
+        "anyPermission": [
+          "customer:read",
+          "client_desk:read",
+          "alibaba_feed:admin",
+          "sales_automation:read",
+          "customer_opportunity:read",
+          "customer_radar:read",
+          "mail_outreach:read",
+          "mail_outreach:write",
+          "mail_outreach:admin"
+        ]
+      }
+    ],
+    "PublicReactivation": [
+      {
+        "anyPermission": [
+          "public_reactivation:read"
+        ]
+      },
+      {
+        "anyPermission": [
+          "public_reactivation:read"
         ]
       },
       {

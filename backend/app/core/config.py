@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # Private-sea assistant remains opt-in until the offline pilot is accepted.
     CLIENT_DESK_ENABLED: bool = False
     CLIENT_DESK_SALESPERSON_ACCESS_ENABLED: bool = False
+    # 公海激活工作台：默认关闭，试点通过后再由配置打开延误扫描。
+    PUBLIC_REACTIVATION_ENABLED: bool = False
     CLIENT_DESK_PILOT_USER_IDS: list[int] = Field(default_factory=list)
     CLIENT_DESK_NONWORKDAY_USER_IDS: list[int] = Field(default_factory=list)
     CLIENT_DESK_PRESET_NAME: str = "client_desk_daily"

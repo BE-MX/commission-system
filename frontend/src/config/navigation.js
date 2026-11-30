@@ -393,6 +393,14 @@ export const NAV_ENTRIES = [
     menu: { group: 'customerOperations', title: 'TM 资料', icon: ChatDotRound, order: -5, anyPermission: ['client_desk:read', 'alibaba_feed:admin'] },
   },
   {
+    path: '/public-reactivation',
+    name: 'PublicReactivation',
+    title: '公海激活',
+    component: () => import('@/views/public_reactivation/PublicReactivation.vue'),
+    anyPermission: ['public_reactivation:read'],
+    menu: { group: 'customerOperations', title: '公海激活', icon: Tickets, order: 1, anyPermission: ['public_reactivation:read'] },
+  },
+  {
     path: '/customer-hub/customers',
     name: 'CustomerHubProfiles',
     component: () => import('@/views/customer_hub/CustomerProfiles.vue'),
