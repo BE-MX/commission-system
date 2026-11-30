@@ -1,0 +1,124 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.product_sales import cockpit_service, inventory_snapshot, metrics, radar_service
+from app.product_sales.radar_service import ShareScope
+
+TODAY = date(2026, 11, 18)
+ME = ShareScope("self", "u1", None, False, "我")
+VERSION = (0, 0, None)
+
+
+def make_line(
+    day, kg, qty=10, model="B1天才发帘", color="#1B", size="18",
+    user="u1", team="A", country="美国", channel="alibaba_tm", product_id="p1", company="c1",
+):
+    return {
+        "order_id": f"o-{day}-{color}-{company}",
+        "company_id": company,
+        "product_id": product_id,
+        "account_date": day,
+        "kg": Decimal(str(kg)),
+        "quantity": Decimal(str(qty)),
+        "color": color,
+        "size": size,
+        "model": model,
+        "user_id": user,
+        "user_name": user,
+        "team": team,
+        "confidence": "exact",
+        "country": country,
+        "region": metrics.country_region(country),
+        "channel": channel,
+        "source_category": "alibaba_inquiry" if channel == "alibaba_tm" else "social_owned",
+        "unit_grams": Decimal(20),
+        "product_name": f"{model}/{size}/{color}/20g",
+    }
+
+
+def make_inv(
+    product_id, model="B1天才发帘", color="#1B", size="18",
+    enable=20, in_transit=0, safety=10, lead=30,
+):
+    grade, spec = radar_service.split_grade(model)
+    return {
+        "product_id": product_id,
+        "product_name": f"{model}/{size}/{color}/20g",
+        "model": model,
+        "grade": grade,
+        "spec": spec,
+        "color": color,
+        "size": size,
+        "sku_key": f"{spec} · {color} · {size}",
+        "unit_grams": 20.0,
+        "enable_count": float(enable),
+        "real_count": float(enable),
+        "in_transit_qty": float(in_transit),
+        "safety_stock": safety,
+        "lead_time_days": lead,
+        "has_urgent": False,
+    }
+
+
+@pytest.fixture()
+def env(monkeypatch):
+    lines = []
+    inv = []
+    radar_service._lines_cache.clear()
+    monkeypatch.setattr(metrics, "load_lines", lambda *_: [dict(r) for r in lines])
+    monkeypatch.setattr(inventory_snapshot, "cached_inventory_snapshot", lambda *_: [dict(r) for r in inv])
+    return lines, inv
+
+
+def test_cockpit_bcg_regional_lift_channel_and_stock_permission(env):
+    lines, inv = env
+    # 美国偏爱 #1B，欧洲偏爱 #613；自主开发走 #613，阿里/TM 走 #1B；#613 本人没卖过 → 机会款
+    for idx in range(3):
+        lines.append(make_line(date(2026, 10, 5), 10, qty=50, color="#1B", country="美国", channel="alibaba_tm", user="u1", company=f"us{idx}", product_id="p1"))
+        lines.append(make_line(date(2026, 10, 6), 8, qty=40, color="#613", country="英国", channel="self_dev", user="u2", company=f"uk{idx}", product_id="p2"))
+        lines.append(make_line(date(2026, 7, 5), 10, qty=50, color="#1B", country="美国", channel="alibaba_tm", user="u1", company=f"us{idx}", product_id="p1"))
+    # 降温款：上期大卖，本期暴跌
+    lines.append(make_line(date(2026, 7, 10), 12, qty=60, color="#4", country="美国", channel="alibaba_tm", user="u1", company="us0", product_id="p3"))
+    lines.append(make_line(date(2026, 10, 10), 2, qty=10, color="#4", country="美国", channel="alibaba_tm", user="u1", company="us0", product_id="p3"))
+
+    inv.extend([
+        make_inv("p1", color="#1B", enable=20, in_transit=0, lead=30),   # 90天卖150件 → 日均1.67件 → DOS=12天 < 30 → 急备
+        make_inv("p2", color="#613", enable=0, in_transit=0, lead=30),   # 售罄高周转
+        make_inv("p4", color="#99", enable=80, in_transit=0, lead=30),   # 近90天零动销 → 滞销停备
+    ])
+
+    # 业务员（无 stock:read）：不暴露库存详情，但选品有轻量 stock_light
+    sales_view = cockpit_service.get_cockpit(None, ME, False, "ALL", "sku", 90, False, VERSION, TODAY)
+    assert sales_view["inventory"] == {"authorized": False}
+    assert sales_view["selection"]["stars"][0]["stock_light"] == "shortage"
+    assert any(r["values"]["color"] == "#613" for r in sales_view["selection"]["opportunities"])
+    assert any(r["values"]["color"] == "#4" for r in sales_view["selection"]["cooling"])
+    assert any(r["region"] == "欧洲" and any(l["name"] == "#613" for l in r["lifts"]) for r in sales_view["regional"]["regions"])
+    ch_map = {g["code"]: g for g in sales_view["channels"]["groups"]}
+    assert ch_map["alibaba_tm"]["kg"] > 0 and ch_map["self_dev"]["kg"] > 0
+
+    # 仅看我的开关：过滤掉 u2 的 #613
+    mine_view = cockpit_service.get_cockpit(None, ME, False, "ALL", "sku", 90, True, VERSION, TODAY)
+    assert mine_view["only_mine"] is True
+    assert not any(r["values"]["color"] == "#613" for r in mine_view["selection"]["rows"])
+    assert mine_view["selection"]["opportunities"] == []
+
+    # 主管（有 stock:read）：完整 ABC-XYZ + 急备 / 高周转 / 滞销
+    sup_view = cockpit_service.get_cockpit(None, ME, True, "ALL", "sku", 90, False, VERSION, TODAY)
+    inv_data = sup_view["inventory"]
+    assert inv_data["authorized"] is True
+    assert any(r["color"] == "#1B" for r in inv_data["urgent_restock"])
+    assert any(r["color"] == "#613" and r["sold_out"] for r in inv_data["high_turnover"])
+    assert any(r["color"] == "#99" and "零动销" in r["reason"] for r in inv_data["slow_stop"])
+    assert len(inv_data["abc_xyz"]) == 9
+
+
+def test_item_detail_supports_all_grades(env):
+    lines, _ = env
+    lines.append(make_line(date(2026, 10, 5), 5, model="B1天才发帘", color="#1B"))
+    lines.append(make_line(date(2026, 10, 6), 4, model="B3平型接发", color="#1B"))
+    detail = radar_service.get_item_detail(None, ME, "ALL", {"color": "#1B"}, 90, VERSION, TODAY)
+    assert detail["grade"] == "ALL" and detail["grade_label"] == "全部三大类"
+    assert detail["summary"]["kg"] == 9.0

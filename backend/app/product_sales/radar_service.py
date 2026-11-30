@@ -400,8 +400,10 @@ def _safe_countries(countries: dict[str, Decimal], customers: dict[str, set]) ->
 
 def get_item_detail(db: Session, share: ShareScope, grade: str, values: dict[str, str], window_days: int,
                     version: tuple, today: date | None = None) -> dict:
-    """单个组合（如 B1 · 颜色 #1B，或某个 SKU）的 12 个月走势与其余维度、国家分布。"""
-    grade = validate_grade(grade)
+    """单个组合（如 B1 · 颜色 #1B，或全部大类下的某个颜色/SKU）的 12 个月走势与其余维度、国家分布。"""
+    all_grades = grade == "ALL"
+    if not all_grades:
+        grade = validate_grade(grade)
     picked = {dim: str(value).strip() for dim, value in values.items() if value is not None and str(value).strip()}
     dims = normalize_dims(list(picked)) if picked else None
     if not dims:
@@ -411,10 +413,11 @@ def get_item_detail(db: Session, share: ShareScope, grade: str, values: dict[str
     end = current[1]
     starts = _month_starts(end, TREND_MONTHS)
     lines = cached_lines(db, min(starts[0], previous[0]), end, version)
-    scoped = [line for line in lines if line.get("grade") == grade]
+    scoped = [line for line in lines if (bool(line.get("grade")) if all_grades else line.get("grade") == grade)]
 
     def match(line: dict) -> bool:
-        return line.get("grade") == grade and group_values(line, dims) == target
+        grade_ok = bool(line.get("grade")) if all_grades else line.get("grade") == grade
+        return grade_ok and group_values(line, dims) == target
 
     breakdown: dict[str, dict[str, Decimal]] = {dim: defaultdict(Decimal) for dim in DIMENSION_ORDER if dim not in dims}
     countries: dict[str, Decimal] = defaultdict(Decimal)
@@ -444,7 +447,7 @@ def get_item_detail(db: Session, share: ShareScope, grade: str, values: dict[str
     summary = next((row for row in rows if tuple(row["values"][dim] for dim in dims) == target), None)
     return {
         "grade": grade,
-        "grade_label": GRADE_LABELS[grade],
+        "grade_label": "全部三大类" if all_grades else GRADE_LABELS[grade],
         "values": dict(zip(dims, target)),
         "dim_labels": {dim: DIMENSIONS[dim] for dim in dims},
         "key": " · ".join(target),
