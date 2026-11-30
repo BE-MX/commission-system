@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { deliveryFields as fields, emptyDelivery } from '../state/delivery.mjs'
 const props = defineProps({ api: { type: Object, required: true } })
+const emit = defineEmits(['delivery'])
 const draft = reactive(emptyDelivery()), version = ref(null), busy = ref(false), loading = ref(true)
 const error = ref(''), notice = ref(''), uncertain = ref(false)
 const controller = new AbortController()
@@ -11,6 +12,7 @@ async function load() {
   try {
     const data = await props.api.deliveryProfile(controller.signal)
     if (disposed) return
+    emit('delivery', data.delivery)
     version.value = data.row_version
     if (uncertain.value) {
       const matches = data.delivery && fields.every(([key]) => data.delivery[key] === sent[key])
@@ -27,6 +29,7 @@ async function save() {
   try {
     const data = await props.api.saveDeliveryProfile(version.value, sent)
     if (disposed) return
+    emit('delivery', data.delivery)
     version.value = data.row_version; Object.assign(draft, data.delivery)
     notice.value = 'Your delivery details are saved.'; sent = null
   } catch (problem) {

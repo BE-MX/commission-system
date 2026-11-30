@@ -23,8 +23,11 @@ test('reorder uses only selected history keys, adopts fresh rules/names/address 
   assert.equal(checkout.state.lines[0].min_order_qty, 3)
   assert.equal(checkout.state.customer_po, ''); assert.equal(checkout.state.delivery.contact_name, 'Previous buyer')
   assert.equal(checkout.state.acknowledged, false)
+  assert.equal(checkout.defaultDelivery({ address_line1: 'New saved default' }, checkout.state.delivery), false)
+  assert.equal(checkout.state.delivery.address_line1, 'Previous address')
   assert.throws(() => checkout.quantity(id, 5), { code: 'INVALID_QUANTITY' })
   checkout.quantity(id, 6); assert.equal(checkout.state.quote, null)
+  assert.equal(checkout.defaultDelivery({ address_line1: 'New saved default' }, checkout.state.delivery), false)
 })
 test('existing selection needs explicit replacement; declined replacement makes no API call', async () => {
   const { checkout, calls } = setup(); checkout.add(product, 1)

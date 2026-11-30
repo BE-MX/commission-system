@@ -170,3 +170,82 @@ test('blank and partial delivery details do not block quote review', async () =>
   checkout.delivery('country_code', 'USA')
   await assert.rejects(checkout.quote(), { code: 'INVALID_DELIVERY' })
 })
+
+test('returning to checkout refreshes saved defaults and requires a new quote and consent', async () => {
+  const { checkout, calls } = setup()
+  checkout.add(item, 4)
+  const saved = { contact_name: 'Saved buyer', address_line1: 'Old default' }
+  checkout.defaultDelivery(saved, checkout.state.delivery)
+  await checkout.quote(); checkout.acknowledge(true)
+  const quoted = checkout.state.quote
+  assert.equal(checkout.defaultDelivery({ ...saved }, checkout.state.delivery), false)
+  assert.equal(checkout.state.quote, quoted); assert.equal(checkout.state.acknowledged, true)
+  assert.equal(checkout.defaultDelivery({ ...saved, address_line1: 'Updated default' }, checkout.state.delivery), true)
+  assert.equal(checkout.state.delivery.address_line1, 'Updated default')
+  assert.equal(checkout.state.quote, null); assert.equal(checkout.state.acknowledged, false)
+  assert.throws(() => checkout.submit(), { code: 'QUOTE_EXPIRED' })
+  await checkout.quote()
+  assert.equal(calls.at(-1).delivery.address_line1, 'Updated default')
+  assert.throws(() => checkout.submit(), { code: 'CONFIRMATION_REQUIRED' })
+})
+
+test('default refresh preserves hand-entered fields even when later cleared', () => {
+  const { checkout } = setup()
+  checkout.defaultDelivery({ address_line1: 'Saved' }, checkout.state.delivery)
+  checkout.delivery('city', 'Typed'); checkout.delivery('city', '')
+  const current = checkout.state.delivery
+  assert.equal(checkout.defaultDelivery({ address_line1: 'New saved' }, current), false)
+  assert.equal(checkout.state.delivery, current)
+})
+
+test('changed defaults invalidate an in-flight quote and discard its late old-address response', async () => {
+  const waiting = deferred(), { checkout } = setup({ quote: () => waiting.promise })
+  checkout.add(item, 4)
+  checkout.defaultDelivery({ address_line1: 'Old' }, checkout.state.delivery)
+  const operation = checkout.quote()
+  assert.equal(checkout.defaultDelivery({ address_line1: 'New' }, checkout.state.delivery), true)
+  waiting.resolve({ quote_id: key }); await operation
+  assert.equal(checkout.state.delivery.address_line1, 'New')
+  assert.equal(checkout.state.quote, null); assert.equal(checkout.state.quoting, false)
+})
+
+test('default refresh cannot alter a submitted request while its result is pending', async () => {
+  const waiting = deferred(), { checkout } = setup({ submit: () => waiting.promise })
+  checkout.add(item, 4); checkout.defaultDelivery({ address_line1: 'Original' }, checkout.state.delivery)
+  await checkout.quote(); checkout.acknowledge(true)
+  const operation = checkout.submit(), current = checkout.state.delivery
+  assert.equal(checkout.defaultDelivery({ address_line1: 'New' }, current), false)
+  assert.equal(checkout.state.delivery, current)
+  waiting.resolve(receipt); await operation
+  assert.equal(checkout.defaultDelivery({ address_line1: 'Next request' }, checkout.state.delivery), true)
+})
+
+test('identity changes reject late saved defaults and clear manual address ownership', () => {
+  const { checkout, api, clear } = setup()
+  checkout.delivery('address_line1', 'Private')
+  const old = checkout.state.delivery
+  clear()
+  assert.equal(checkout.defaultDelivery({ address_line1: 'Private default' }, old), false)
+  api.session = { capabilities: { place_order: true } }
+  assert.equal(checkout.defaultDelivery({ address_line1: 'Other customer' }, checkout.state.delivery), true)
+  assert.equal(checkout.state.delivery.address_line1, 'Other customer')
+})
+
+test('checking and uncertain submission recovery preserve the original delivery', async () => {
+  const waiting = deferred()
+  const { checkout } = setup({
+    submit: async () => { throw new PortalError('NETWORK', 'Unknown', { uncertain: true }) },
+    orderByKey: () => waiting.promise,
+  })
+  checkout.add(item, 4); checkout.defaultDelivery({ address_line1: 'Original' }, checkout.state.delivery)
+  await checkout.quote(); checkout.acknowledge(true)
+  const operation = checkout.submit(), current = checkout.state.delivery
+  await Promise.resolve()
+  assert.equal(checkout.state.submission.status, 'checking')
+  assert.equal(checkout.defaultDelivery({ address_line1: 'Changed' }, current), false)
+  waiting.resolve(Promise.reject(new PortalError('NOT_FOUND', 'Not found', { status: 404 })))
+  await operation
+  assert.equal(checkout.state.submission.status, 'uncertain')
+  assert.equal(checkout.defaultDelivery({ address_line1: 'Changed' }, current), false)
+  assert.equal(checkout.state.delivery, current)
+})

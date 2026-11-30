@@ -9,6 +9,7 @@ import { selectionWeight } from '../state/family.mjs'
 const props = defineProps({ api: { type: Object, default: null }, checkout: { type: Object, required: true }, state: { type: Object, required: true }, submission: { type: Object, required: true }, orderingEnabled: { type: Boolean, required: true } })
 const emit = defineEmits(['collection', 'order', 'profile'])
 const profileError = ref(''), profileController = new AbortController()
+const profileLoading = ref(!!props.api?.deliveryProfile)
 onMounted(async () => {
   const expected = props.state.delivery
   try {
@@ -17,6 +18,7 @@ onMounted(async () => {
       if (!profileController.signal.aborted) props.checkout.defaultDelivery(data.delivery, expected)
     }
   } catch (problem) { if (!profileController.signal.aborted && !['STALE_SCOPE', 'REQUEST_ABORTED'].includes(problem.code)) profileError.value = 'Saved delivery details could not be loaded. Enter them below or open Delivery details.' }
+  finally { profileLoading.value = false }
 })
 onBeforeUnmount(() => profileController.abort())
 const error = ref(null), clock = ref(Date.now()), review = ref(null), errorSummary = ref(null)
@@ -53,6 +55,7 @@ function quantity(line, event) {
   event.target.value = props.state.lines.find(item => item.item_id === line.item_id)?.quantity ?? line.quantity
 }
 async function getQuote(event) {
+  if (profileLoading.value) return
   // Browser autofill can change visible values without emitting Vue input events.
   const form = new FormData(event.currentTarget)
   await act(() => {
@@ -96,7 +99,7 @@ async function getQuote(event) {
             <label class="wide-field"><span>Request notes (optional)</span><textarea :value="state.remark" maxlength="1000" rows="3" @input="act(() => checkout.details('remark', $event.target.value))"></textarea></label>
             <fieldset v-if="terms?.payment_terms?.length > 1" class="wide-field payment-methods"><legend>Payment method</legend><label v-for="term in terms.payment_terms" :key="term.code" :class="['payment-option', { selected: chosenTerm === term.code }]"><input type="radio" name="payment-method" :value="term.code" :checked="chosenTerm === term.code" @change="act(() => checkout.paymentTerm(term.code))" /><span><strong>{{ term.label }}</strong><small>{{ surchargeLabel(term) }} · {{ term.display_text }}</small></span></label></fieldset>
           </div>
-          <button class="button primary full" :disabled="state.quoting" type="submit">{{ state.quoting ? 'Reviewing availability and pricing…' : state.quote ? 'Refresh review' : 'Review request' }}</button>
+          <button class="button primary full" :disabled="profileLoading || state.quoting" type="submit">{{ profileLoading ? 'Loading saved delivery details…' : state.quoting ? 'Reviewing availability and pricing…' : state.quote ? 'Refresh review' : 'Review request' }}</button>
         </form>
       </div>
       <aside ref="review" class="checkout-review checkout-card" tabindex="0" aria-label="Server review"><p class="eyebrow gold">03 / REVIEW & REQUEST</p><h2>Review your request.</h2>
@@ -108,7 +111,7 @@ async function getQuote(event) {
           <p class="small muted">Review valid until {{ beijingTime(state.quote.expires_at) }}. Availability will be checked again on submission.</p>
           <p v-if="expired" class="alert error" role="status">This review has expired. Refresh it to continue.</p>
           <label class="quote-confirmation"><input type="checkbox" :checked="state.acknowledged" @change="act(() => checkout.acknowledge($event.target.checked))" /><span v-if="fees.confirmed">I confirm these products, delivery details, payment method and the total above. I understand this request does not reserve stock and that a formal PI follows my representative’s review.</span><span v-else>I confirm these products and delivery details. I understand this request does not reserve stock and that final charges require my confirmation.</span></label>
-          <button class="button primary full" :disabled="expired || !state.acknowledged" @click="act(() => checkout.submit())">{{ fees.confirmed ? 'Notify my representative to place the order' : 'Submit order request' }}</button>
+          <button class="button primary full" :disabled="profileLoading || expired || !state.acknowledged" @click="!profileLoading && act(() => checkout.submit())">{{ fees.confirmed ? 'Notify my representative to place the order' : 'Submit order request' }}</button>
         </template>
         <template v-else><p class="muted">Review current pricing and availability. Delivery details can be added later.</p><div class="review-placeholder"><span aria-hidden="true">◇</span><p>Prepared for you.<br />Confirmed by your representative.</p></div><p class="small muted">{{ terms?.auto_fees?.enabled ? 'Shipping is calculated by total weight. Your representative reviews the confirmed request before issuing a formal PI.' : 'Shipping, packaging and additional charges will be confirmed in a proposal. A formal PI follows your confirmation and your representative’s approval.' }}</p></template>
       </aside>
