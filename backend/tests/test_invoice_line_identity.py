@@ -161,7 +161,7 @@ def test_switching_custom_and_stock_clears_old_product_mapping(db, saved_order, 
 ])
 @pytest.mark.parametrize('source', ['invoice', 'payload'])
 def test_prepare_exposes_concrete_mapping_issue_without_sending(db, saved_order, monkeypatch, issue, source):
-    monkeypatch.setattr(order_sync_execution.edit_authority, 'prepare_recovery', lambda *a: (saved_order, {'id': 1}))
+    monkeypatch.setattr(order_sync_execution.edit_authority, 'prepare_recovery', lambda *a, allow_portal_delegate: (saved_order, {'id': 1}))
     monkeypatch.setattr(order_sync_execution, 'ensure_mutable', lambda *a: None)
     monkeypatch.setattr(order_sync_execution.facts, 'unresolved', lambda *a: [])
     monkeypatch.setattr(service, 'validate_invoice', lambda *a: [issue] if source == 'invoice' else [])

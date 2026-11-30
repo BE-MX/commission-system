@@ -143,11 +143,11 @@ def prepare_replace(db, invoice, body):
     return explicit_group
 
 
-def update_local(db, identity, body, user):
+def update_local(db, identity, body, user, *, return_current=False):
     from app.invoice import edit_authority
     from app.invoice.linked_sync_service import edit_version, ensure_idle
 
-    invoice, current = edit_authority.prepare_local(db, identity, user, "invoice:write")
+    invoice, current = edit_authority.prepare_local(db, identity, user, "invoice:write", allow_portal_delegate=True)
     if invoice.transaction_mode == "local":
         from app.invoice.native_authority import require_write
         from app.invoice.transition_gate import require_invoice
@@ -171,6 +171,7 @@ def update_local(db, identity, body, user):
         raise HTTPException(409, "明细分组已被他人修改，请刷新后再调整")
 
     validate_alibaba_order(invoice.internal_payment_method, invoice.alibaba_order_no)
+    authorized_user = current
     current = {
         item.id: item for item in invoice.items
         if item.product_kind != "accessory" and not item.presale_archived
@@ -192,4 +193,4 @@ def update_local(db, identity, body, user):
             item.group = None
     _remove_groups(invoice, removed)
     db.flush()
-    return invoice
+    return (invoice, authorized_user) if return_current else invoice

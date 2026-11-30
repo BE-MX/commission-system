@@ -117,7 +117,7 @@ def replay(db, invoice, body, actor):
     return existing, digest
 
 
-def create(db, invoice, body, actor, *, receipt_rows=None):
+def create(db, invoice, body, actor, *, receipt_rows=None, order_only_delegate=False):
     existing, digest = replay(db, invoice, body, actor)
     if existing is not None:
         return existing
@@ -140,7 +140,8 @@ def create(db, invoice, body, actor, *, receipt_rows=None):
     before_receipt = invoice_link.describe(db, invoice)
     # Identity and receipt evidence remain frozen; only the amount floor and fee
     # basis restrictions are replaced by a preserved-payment reconciliation.
-    service.update_invoice(db, invoice, body.invoice, actor, linked_change=True, receipt_rows=receipt_rows)
+    service.update_invoice(db, invoice, body.invoice, actor, linked_change=True, receipt_rows=receipt_rows,
+                           order_only_delegate=order_only_delegate)
     # MySQL/SQLite Numeric columns can reload with a different Decimal scale
     # (19.6 -> 19.60). Persist the version from the stored representation so a
     # later recheck does not mistake that formatting change for a new edit.

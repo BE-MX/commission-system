@@ -14,12 +14,23 @@ from app.receipt import remote
 logger = logging.getLogger(__name__)
 
 
-def _visible(db, invoice, user):
+def portal_delegate_only(invoice, user):
+    """The additional order-only scope; broad and original scopes stay intact."""
+    actor = int(user.get("id") or user.get("sub") or 0)
+    return (delegation_service.is_portal_followup_invoice(invoice)
+        and "super_admin" not in user.get("roles", [])
+        and "invoice:read_all" not in user.get("permissions", [])
+        and actor not in {invoice.sales_user_id, invoice.created_by})
+
+
+def _visible(db, invoice, user, *, allow_portal_delegate=False):
     if invoice is None:
         raise HTTPException(404, "发票不存在")
     if "super_admin" in user.get("roles", []) or "invoice:read_all" in user.get("permissions", []):
         return
     actor = user.get("id") or user.get("sub")
+    if actor and allow_portal_delegate and delegation_service.can_edit_portal_invoice(db, int(actor), invoice):
+        return
     if not actor or not delegation_service.can_access_invoice(db, int(actor), invoice):
         raise HTTPException(404, "发票不存在")
 
@@ -46,7 +57,7 @@ def lock_document(db, invoice_id, *, force=False):
     return service.get_invoice(db, invoice_id, for_update=True)
 
 
-def prepare_local(db, invoice_id, user, *permissions, any_permission=False):
+def prepare_local(db, invoice_id, user, *permissions, any_permission=False, allow_portal_delegate=False):
     """First DB work for local-only mutations, without external evidence reads."""
     if db.in_transaction() or db.new or db.dirty or db.deleted:
         raise HTTPException(409, "发票授权必须从新事务开始，请重新读取")
@@ -59,7 +70,7 @@ def prepare_local(db, invoice_id, user, *permissions, any_permission=False):
         if not set(permissions).intersection(user.get("permissions", [])):
             raise HTTPException(403, "当前账号无权执行此发票操作")
     invoice = lock_document(db, invoice_id)
-    _visible(db, invoice, user)
+    _visible(db, invoice, user, allow_portal_delegate=allow_portal_delegate and installed)
     return invoice, user
 
 
@@ -86,7 +97,7 @@ def _has_replay(db, invoice, user, body):
     return existing is not None
 
 
-def prepare(db, invoice_id, user, *permissions, linked_body=None):
+def prepare(db, invoice_id, user, *permissions, linked_body=None, allow_portal_delegate=False):
     """First endpoint DB work; returns a locked PI, current user and receipt rows.
 
     A verified pre-portal schema keeps the prior transaction/remote behavior.
@@ -102,7 +113,7 @@ def prepare(db, invoice_id, user, *permissions, linked_body=None):
     installed = current is not user
     user = current
     invoice = lock_document(db, invoice_id)
-    _visible(db, invoice, user)
+    _visible(db, invoice, user, allow_portal_delegate=allow_portal_delegate and installed)
     if not installed:
         return invoice, user, None
     if _has_replay(db, invoice, user, linked_body):
@@ -125,7 +136,7 @@ def prepare(db, invoice_id, user, *permissions, linked_body=None):
         db.expire_all()  # Also refresh when the external fast path opened no transaction.
     user = begin_employee_document_write(db, user, *permissions)
     invoice = lock_document(db, invoice_id)
-    _visible(db, invoice, user)
+    _visible(db, invoice, user, allow_portal_delegate=allow_portal_delegate)
     if _has_replay(db, invoice, user, linked_body):
         return invoice, user, []  # A concurrent identical command may have committed.
     if _binding(db, invoice) != expected:
@@ -134,7 +145,7 @@ def prepare(db, invoice_id, user, *permissions, linked_body=None):
 
 
 
-def prepare_recovery(db, invoice_id, user, *permissions):
+def prepare_recovery(db, invoice_id, user, *permissions, allow_portal_delegate=False):
     """Fresh short recovery phase, retaining enabled authority after flag changes."""
     from app.portal.access_policy import employee_principal
     from app.portal.errors import PortalError
@@ -149,5 +160,5 @@ def prepare_recovery(db, invoice_id, user, *permissions):
     except PortalError as error:
         raise HTTPException(error.status, "当前账号无权核对此发票") from None
     invoice = lock_document(db, invoice_id, force=True)
-    _visible(db, invoice, current)
+    _visible(db, invoice, current, allow_portal_delegate=allow_portal_delegate)
     return invoice, current

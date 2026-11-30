@@ -156,3 +156,17 @@ test('edits made during sync survive authoritative status refresh', async () => 
   assert.equal(f.form.remark, 'unsaved edit')
   assert.equal(f.form.sync_status, 'sync_uncertain')
 })
+
+test('portal follow-up edits an existing synchronized order through linked save and run without financial confirmation', async () => {
+  const f = fixture({ dirty: true })
+  Object.assign(f.form, { delegate_portal_followup: true, sync_status: 'synced', receipt_draft: { amount: 0 } })
+  await f.run()
+  assert.deepEqual(f.calls, [['save', true], 'linked', 'complete'])
+})
+
+test('portal follow-up first sync does not ask for a hidden first-payment amount', async () => {
+  const f = fixture()
+  Object.assign(f.form, { delegate_portal_followup: true, receipt_draft: { amount: 0 } })
+  await f.run()
+  assert.deepEqual(f.calls, [['sync', 1916], 'list', 'read', 'complete'])
+})

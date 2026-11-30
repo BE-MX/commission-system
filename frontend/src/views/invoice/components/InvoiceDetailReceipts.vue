@@ -19,7 +19,7 @@
     <section v-if="selected" class="detail-document" aria-live="polite">
       <div class="detail-filter"><h3>{{ selected.receipt_no }}</h3><el-button link @click="closeReceipt"><el-icon><Close /></el-icon>收起资料</el-button></div>
       <p v-if="detailLoading">正在加载回款资料…</p><p v-else-if="detailError" role="alert">{{ detailError }}</p>
-      <template v-else-if="detail"><p>净额 {{ amount(Number(detail.amount) - Number(detail.bank_charge)) }} · 手续费 {{ amount(detail.bank_charge) }}</p><h4>备注</h4><DocumentRemarkEditor :key="detail.id" :document="detail" kind="receipt" @updated="row => { detail = row }" /><p v-if="detail.last_error" class="detail-warning">{{ detail.last_error }}</p><ReceiptProofs :model-value="(detail.attachments || []).map(a => a.id)" readonly /></template>
+      <template v-else-if="detail"><p>净额 {{ amount(Number(detail.amount) - Number(detail.bank_charge)) }} · 手续费 {{ amount(detail.bank_charge) }}</p><h4>备注</h4><p v-if="delegateReadOnly">{{ detail.remark || '暂无备注' }}</p><DocumentRemarkEditor v-else :key="detail.id" :document="detail" kind="receipt" @updated="row => { detail = row }" /><p v-if="detail.last_error" class="detail-warning">{{ detail.last_error }}</p><ReceiptProofs :model-value="(detail.attachments || []).map(a => a.id)" readonly /></template>
     </section>
   </section>
 </template>
@@ -31,7 +31,7 @@ import DocumentRemarkEditor from '@/components/DocumentRemarkEditor.vue'
 import ReceiptProofs from '@/views/receipt/ReceiptProofs.vue'
 import { formatMoney } from '@/utils/money'
 import { purposeLabel, detailStatus } from './invoiceDetailLabels'
-const props = defineProps({ panel: {type:Object,required:true}, currency: String, presale:Boolean })
+const props = defineProps({ panel: {type:Object,required:true}, currency: String, presale:Boolean, delegateReadOnly:Boolean })
 const purpose = ref(''), keyword = ref(''), selected = ref(null), detail = ref(null), detailLoading = ref(false), detailError = ref('')
 let generation = 0
 const amount = value => formatMoney(value, {missing:'—'})

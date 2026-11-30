@@ -24,7 +24,7 @@
       @dirty="value => form.receipt_proof_dirty = value" />
     <p v-if="form.receipt_draft?.last_error" class="receipt-error" role="alert">{{ form.receipt_draft.last_error }}</p>
     </template>
-    <InvoiceReceiptActions v-if="form.id" :form="form" :total="total" :locked="locked" @sync="$emit('sync')" />
+    <InvoiceReceiptActions v-if="form.id && !form.delegate_read_only && !form.delegate_portal_followup" :form="form" :total="total" :locked="locked" @sync="$emit('sync')" />
   </section>
 </template>
 <script setup>
@@ -46,7 +46,7 @@ const intentHint = computed(() => noAutoReceipt.value ? '本单已跳过首次�
   converted: '本次回款已生成，金额显示原回款的当前记录；订单重新同步不会重复建款。',
 })[props.form.receipt_draft?.status] || '回款金额默认 0，可留空；为 0 时不生成回款单，后续可补登记回款。有实际回款时请填写金额、日期并上传到账截图。')
 const auth = useAuthStore()
-const canEditProofs = computed(() => props.form.receipt_draft?.status === 'converted' &&
+const canEditProofs = computed(() => !props.form.delegate_read_only && !props.form.delegate_portal_followup && props.form.receipt_draft?.status === 'converted' &&
   props.form.receipt_draft?.receipt_status === 'active' && props.form.receipt_draft?.receipt_id && auth.hasPermission('receipt:write'))
 watch(() => props.form.receipt_draft, value => {
   if (!value) props.form.receipt_draft = { amount: 0,

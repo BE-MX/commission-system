@@ -97,7 +97,9 @@ def original_chain(db, event):
 
 def capture(db, invoice_id, user, linked_id, linked_token, body):
     permissions = ('invoice:write', 'invoice:sync') if body is not None else ('invoice:sync',)
-    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, *permissions)
+    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, *permissions, allow_portal_delegate=True)
+    if edit_authority.portal_delegate_only(invoice, actor):
+        return None  # Order follow-up never authorizes outbound retirement/regeneration.
     if body is not None:
         if linked.replay(db, invoice, body, int(actor['id']))[0] is not None:
             return None

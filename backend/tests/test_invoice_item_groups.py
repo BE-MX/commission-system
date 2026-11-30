@@ -144,7 +144,7 @@ def test_local_group_update_does_not_reset_business_or_sync_state(db, product_bo
     created_at = invoice.items[0].created_at
     business_version = edit_version(invoice)
     groups_version = item_group_service.version(invoice)
-    monkeypatch.setattr(edit_authority, "prepare_local", lambda *args: (invoice, {}))
+    monkeypatch.setattr(edit_authority, "prepare_local", lambda *args, **kwargs: (invoice, {}))
 
     item_group_service.update_local(db, invoice.id, InvoiceItemGroupsUpdate(
         item_groups=[
@@ -174,7 +174,7 @@ def test_local_group_update_rejects_stale_versions_and_invalid_assignments(db, p
         [{"key": "group-a", "name": "首批", "sort_order": 1}], [hair("group-a")],
     )))
     db.flush()
-    monkeypatch.setattr(edit_authority, "prepare_local", lambda *args: (invoice, {}))
+    monkeypatch.setattr(edit_authority, "prepare_local", lambda *args, **kwargs: (invoice, {}))
     valid = {
         "item_groups": [{"key": "group-a", "name": "首批", "sort_order": 1}],
         "items": [{"id": invoice.items[0].id, "group_key": "group-a"}],

@@ -20,10 +20,10 @@ router = APIRouter()
 def update_item_groups(invoice_id: int, body: InvoiceItemGroupsUpdate, db: Session = Depends(get_db),
                        user=Depends(require_permission("invoice:write"))):
     try:
-        invoice = item_group_service.update_local(db, invoice_id, body, user)
+        invoice, user = item_group_service.update_local(db, invoice_id, body, user, return_current=True)
         db.commit()
         invoice = service.get_invoice(db, invoice.id)
-        return ok(service.serialize_detail(invoice, db))
+        return ok(service.serialize_editor_detail(invoice, db, user))
     except HTTPException:
         db.rollback()
         raise
