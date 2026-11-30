@@ -173,6 +173,8 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(customer_hub_router, prefix="/api/customer-hub", tags=["客户经营"])
     app.include_router(sales_automation_router, prefix="/api/sales-automation", tags=["智能获客"])
     app.include_router(sales_automation_agent_router, prefix="/api/sales-automation", tags=["智能获客-Agent"])
+    from app.public_reactivation.router import router as public_reactivation_router
+    app.include_router(public_reactivation_router, prefix="/api/public-reactivation", tags=["公海激活"])
     app.include_router(customer_dedup_router, prefix="/api/customer-dedup", tags=["客户查重"])
     app.include_router(knowledge_router, prefix="/api/knowledge", tags=["知识库"])
     app.include_router(announcement_router, prefix="/api/announcements", tags=["公告管理"])

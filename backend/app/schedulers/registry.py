@@ -462,6 +462,11 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     from app.schedulers.alibaba_feed import worker_job as feed_worker_job
     scheduler.add_job(feed_worker_job, trigger="interval", seconds=15,
         id="alibaba_feed_worker", replace_existing=True, max_instances=1, coalesce=True)
+    if settings.PUBLIC_REACTIVATION_ENABLED:
+        from app.schedulers.public_reactivation import overdue_job as public_reactivation_overdue_job
+        scheduler.add_job(public_reactivation_overdue_job, trigger="cron", hour=6, minute=50,
+            timezone="Asia/Shanghai", id="public_reactivation_overdue", replace_existing=True,
+            max_instances=1, coalesce=True)
     if settings.CLIENT_DESK_ENABLED:
         from app.schedulers.client_desk import candidates_job, worker_job, report_job
         scheduler.add_job(candidates_job, trigger="cron", hour=6, minute=30,
