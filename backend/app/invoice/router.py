@@ -76,7 +76,7 @@ def _user_id(current_user) -> int | None:
 
 
 def _can_read_all(current_user) -> bool:
-    """invoice:read_all / super_admin → 全量数据范围，其余只看自己创建的发票"""
+    """invoice:read_all / super_admin → 全量数据范围，其余按业务归属和代办授权过滤"""
     if not isinstance(current_user, dict):
         return False
     return (
@@ -85,20 +85,19 @@ def _can_read_all(current_user) -> bool:
     )
 
 
-def _ensure_invoice_visible(db: Session, invoice, current_user, *, read_permissions=("invoice:read", "invoice:write")) -> None:
-    """数据范围守卫：不可见的发票按不存在处理（防拿 ID 探测，tracking 同口径）。
-
-    created_by 为 NULL 的历史发票只有 read_all/super_admin 可见。
-    """
+def _ensure_invoice_visible(db: Session, invoice, current_user, *, include_all_delegated=True,
+                            read_permissions=("invoice:read", "invoice:write")) -> None:
     if _can_read_all(current_user):
         return
-    user_id = _user_id(current_user)
-    if user_id is None or not delegation_service.can_access_invoice(db, user_id, invoice):
+    viewer = _user_id(current_user)
+    if viewer is None:
         raise HTTPException(404, "发票不存在")
-    from app.invoice.native_visibility import local_invoice_scope
-    if not db.query(Invoice.id).filter(Invoice.id == invoice.id,
-            local_invoice_scope(db, current_user, read_permissions=read_permissions)).first():
-        raise HTTPException(404, '发票不存在')
+    query = service._visible_invoice_query(
+        db, viewer_user_id=viewer, user=current_user, include_all_delegated=include_all_delegated,
+        read_permissions=read_permissions,
+    )
+    if not query.filter(Invoice.id == invoice.id).with_entities(Invoice.id).first():
+        raise HTTPException(404, "发票不存在")
 
 
 # ── customers / products ─────────────────────────────────────
@@ -979,6 +978,9 @@ def get_invoice(
     if not invoice:
         raise HTTPException(404, "发票不存在")
     _ensure_invoice_visible(db, invoice, current_user)
+    viewer = None if _can_read_all(current_user) else _user_id(current_user)
+    if service.delegate_read_only(invoice, viewer):
+        return ok(service.serialize_read_only_detail(invoice, delegate_read_only=True))
     return ok(service.serialize_detail(invoice, db, current_user))
 
 
@@ -1266,7 +1268,7 @@ def get_linked(invoice_id: int, db: Session = Depends(get_db),
     invoice = service.get_invoice(db, invoice_id)
     if invoice is None:
         raise HTTPException(404, "发票不存在")
-    _ensure_invoice_visible(db, invoice, user, read_permissions=("invoice:read", "invoice:write", "invoice:sync"))
+    _ensure_invoice_visible(db, invoice, user, include_all_delegated=False, read_permissions=("invoice:read", "invoice:write", "invoice:sync"))
     try:
         row = linked.current(db, invoice)
     except ValueError as error:
@@ -1321,7 +1323,7 @@ def close_linked(invoice_id: int, identity: str, db: Session = Depends(get_db),
     # Installed authority returns the current employee id, while customer
     # visibility consumes a JWT-shaped subject. Keep the current scope check.
     scope_user = {**user, 'sub': str(user.get('id') or user.get('sub'))}
-    _ensure_invoice_visible(db, invoice, scope_user)
+    _ensure_invoice_visible(db, invoice, scope_user, include_all_delegated=False)
     row = db.get(linked.InvoiceLinkedSync, identity)
     if row is None or row.invoice_id != invoice.id:
         raise HTTPException(404, "关联同步记录不存在")
@@ -1347,7 +1349,7 @@ def resolve_linked(invoice_id: int, identity: str, body: LinkedResolutionPayload
     invoice = edit_authority.lock_document(db, invoice_id)
     if invoice is None:
         raise HTTPException(404, "发票不存在")
-    _ensure_invoice_visible(db, invoice, user)
+    _ensure_invoice_visible(db, invoice, user, include_all_delegated=False)
     row = db.get(linked.InvoiceLinkedSync, identity)
     if row is None or row.invoice_id != invoice.id:
         raise HTTPException(404, "关联同步记录不存在")

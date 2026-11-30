@@ -74,9 +74,9 @@ def test_summary_uses_all_visible_synced_invoices_not_current_page(db):
         assert result.status_code == 200
         summary = result.json()["data"]
         assert summary == {
-            "gmv": 390.0, "new_sign_count": 2, "unknown_new_sign_count": 1,
-            "order_count": 5, "average_order_amount": 97.5, "non_usd_count": 1,
-            "first_return_count": 0, "receivable_amount": 390.0, "received_amount": None,
+            "gmv": 1390.0, "new_sign_count": 3, "unknown_new_sign_count": 1,
+            "order_count": 6, "average_order_amount": 278.0, "non_usd_count": 1,
+            "first_return_count": 0, "receivable_amount": 1390.0, "received_amount": None,
             "received_amount_partial": False,
         }
         page = client.get("/api/invoice/invoices", params={"page_size": 1})

@@ -468,7 +468,7 @@ def seed_role_permissions(db: Session):
         ("invoice:write",         "invoice", "write",         "创建/编辑订单发票"),
         ("invoice:delete",        "invoice", "delete",        "删除订单发票及关联单据"),
         ("invoice:sync",          "invoice", "sync",          "同步订单发票到小满"),
-        # 数据范围码（2026-07-13）：默认只看自己创建的发票，持有此码放开为全部
+        # 数据范围码（2026-07-13）：默认可看本人及有效代办授权业务员名下的发票，持有此码放开为全部
         ("invoice:read_all",      "invoice", "read_all",      "查看全部发票（数据范围）"),
         ("invoice:admin",         "invoice", "admin",         "价格配置 / OKKI 同步配置 / 自定义产品管理(操作)"),
         ("invoice_price:read",    "invoice", "read",          "查看价格与产品配置页"),

@@ -60,7 +60,7 @@ def list_invoices(
     sort_order: str = "",
     user=None,
 ) -> tuple[list[dict], int]:
-    query = _visible_invoice_query(db, created_by=created_by, viewer_user_id=viewer_user_id, user=user).filter(
+    query = _visible_invoice_query(db, created_by=created_by, viewer_user_id=viewer_user_id, user=user, include_all_delegated=True).filter(
         Invoice.status != "cancelled",
     )
     if keyword:
@@ -102,8 +102,14 @@ def list_invoices(
     for invoice, count, quantity in rows:
         received, payable = paid.get(invoice.id, (None, None))
         items.append(dict(_invoice_list_row(invoice, count, creator_names.get(invoice.created_by)),
+                          delegate_read_only=delegate_read_only(invoice, viewer_user_id),
                           total_quantity=int(quantity), received_amount=received, receipt_payable_amount=payable))
     return items, total
+
+
+def delegate_read_only(invoice, viewer_user_id):
+    """For an already visible invoice, distinguish owner-wide reads from existing operator access."""
+    return viewer_user_id is not None and viewer_user_id not in (invoice.sales_user_id, invoice.created_by)
 
 
 def _visible_invoice_query(
@@ -112,11 +118,13 @@ def _visible_invoice_query(
     created_by: int | None = None,
     viewer_user_id: int | None = None,
     user=None,
+    include_all_delegated: bool = False,
+    read_permissions=("invoice:read", "invoice:write"),
 ):
     query = db.query(Invoice).filter(Invoice.status != 'deleted')
     if user is not None:
         from app.invoice.native_visibility import local_invoice_scope
-        query = query.filter(local_invoice_scope(db, user))
+        query = query.filter(local_invoice_scope(db, user, read_permissions=read_permissions))
     if viewer_user_id is not None:
         active_grant = exists().where(
             InvoiceDelegateGrant.delegate_user_id == viewer_user_id,
@@ -125,13 +133,10 @@ def _visible_invoice_query(
             ArkUser.deleted_at.is_(None),
             ArkUser.is_active.is_(True),
         )
-        query = query.filter(or_(
-            Invoice.sales_user_id == viewer_user_id,
-            and_(Invoice.created_by == viewer_user_id, active_grant),
-        ))
+        if not include_all_delegated:
+            active_grant = and_(Invoice.created_by == viewer_user_id, active_grant)
+        query = query.filter(or_(Invoice.sales_user_id == viewer_user_id, active_grant))
     elif created_by is not None:
-        # 数据范围口径（invoice:read_all 缺失时只看自己创建的），
-        # created_by 为 NULL 的历史发票只对全量范围可见
         query = query.filter(Invoice.created_by == created_by)
     return query
 
@@ -153,7 +158,7 @@ def summarize_invoices(
     user=None,
 ) -> dict:
     """Aggregate synced visible invoices by order date, independent of pagination."""
-    query = _overview_scope(_visible_invoice_query(db, created_by=created_by, viewer_user_id=viewer_user_id, user=user)).filter(
+    query = _overview_scope(_visible_invoice_query(db, created_by=created_by, viewer_user_id=viewer_user_id, user=user, include_all_delegated=True)).filter(
         Invoice.invoice_date.between(date_from, date_to),
     )
     is_usd = func.upper(Invoice.currency) == "USD"
@@ -845,6 +850,14 @@ def serialize_detail(invoice: Invoice, db: Session | None = None, user=None) -> 
         "items": [_serialize_item(item, material_state) for item in invoice.items if not item.presale_archived],
         **(_presale_editor_fields(invoice,material_state) if invoice.order_type == "presale" and invoice.transaction_mode != 'local' else {}),
     }
+
+
+def serialize_read_only_detail(invoice, *, delegate_read_only):
+    data = serialize_detail(invoice)
+    for key in ("receipt_draft", "internal_received", "internal_balance"):
+        data.pop(key, None)
+    data["delegate_read_only"] = delegate_read_only
+    return data
 
 
 def _presale_editor_fields(invoice,material_state=None):

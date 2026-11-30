@@ -679,6 +679,10 @@ export function useInvoiceEditor({ onSaved } = {}) {
     const ticket = ++entrySequence
     const data = await getInvoice(id)
     if (ticket !== entrySequence) return
+    if (data.delegate_read_only) {
+      msgWarning('该订单仅可查看，请从订单列表点击发票号查看详情')
+      return
+    }
     resetForm(data)
     if (!invoiceIsLocal(data)) await linked.load(id)
     if (ticket !== entrySequence) return

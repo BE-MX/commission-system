@@ -86,13 +86,13 @@ def test_summary_preserves_main_statistics_and_current_delegation(receipt_app,wi
         token=login(client,c,c.owner_name);before=snapshot(c)
         summary=client.get('/api/invoice/invoices/summary',headers=token,params=params)
         assert summary.status_code==200
-        assert summary.json()['data']=={'gmv':390.0,'new_sign_count':2,'unknown_new_sign_count':1,'order_count':5,'average_order_amount':97.5,'non_usd_count':1,
-            'first_return_count':1,'receivable_amount':390.0,'received_amount':None,'received_amount_partial':False}
+        assert summary.json()['data']=={'gmv':1390.0,'new_sign_count':3,'unknown_new_sign_count':1,'order_count':6,'average_order_amount':278.0,'non_usd_count':1,
+            'first_return_count':2,'receivable_amount':1390.0,'received_amount':None,'received_amount_partial':False}
         page=client.get('/api/invoice/invoices',headers=token,params={'page_size':1,'keyword':prefix})
         assert page.status_code==200 and len(page.json()['data']['items'])==1
         first_return=client.get('/api/invoice/invoices',headers=token,params={**params,'overview_metric':'first_return'})
         assert first_return.status_code==200
-        assert [row['id'] for row in first_return.json()['data']['items']]==[ids['B']]
+        assert {row['id'] for row in first_return.json()['data']['items']}=={ids['B'],ids['OTHER']}
         assert snapshot(c)==before and c.calls==[]
         change_user(client,c,root,{'role_ids':[c.sales_role,c.roles['both'],roles['global']]})
         all_rows=client.get('/api/invoice/invoices/summary',headers=token,params=params)
