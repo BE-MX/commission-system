@@ -978,10 +978,7 @@ def get_invoice(
     if not invoice:
         raise HTTPException(404, "发票不存在")
     _ensure_invoice_visible(db, invoice, current_user)
-    viewer = None if _can_read_all(current_user) else _user_id(current_user)
-    if service.delegate_read_only(invoice, viewer):
-        return ok(service.serialize_read_only_detail(invoice, delegate_read_only=True))
-    return ok(service.serialize_detail(invoice, db, current_user))
+    return ok(service.serialize_editor_detail(invoice, db, current_user))
 
 
 @router.put("/invoices/{invoice_id}", summary="Update invoice")
@@ -992,12 +989,13 @@ def update_invoice(
     current_user=Depends(require_permission("invoice:write")),
 ):
     from app.invoice import edit_authority
-    invoice, current_user, receipt_rows = edit_authority.prepare(db, invoice_id, current_user, "invoice:write")
+    invoice, current_user, receipt_rows = edit_authority.prepare(db, invoice_id, current_user, "invoice:write", allow_portal_delegate=True)
     invoice = _write_invoice_or_400(
-        db, lambda: service.update_invoice(db, invoice, body, user_id=_user_id(current_user), receipt_rows=receipt_rows),
+        db, lambda: service.update_invoice(db, invoice, body, user_id=_user_id(current_user), receipt_rows=receipt_rows,
+            order_only_delegate=edit_authority.portal_delegate_only(invoice, current_user)),
     )
     invoice = service.get_invoice(db, invoice.id)
-    return ok(service.serialize_detail(invoice, db, current_user))
+    return ok(service.serialize_editor_detail(invoice, db, current_user))
 
 
 @router.delete("/invoices/{invoice_id}", summary="Delete invoice")
@@ -1025,7 +1023,7 @@ def validate_invoice(
     current_user=Depends(require_any_permission("invoice:write", "invoice:sync")),
 ):
     from app.invoice import edit_authority
-    invoice, current_user = edit_authority.prepare_local(db, invoice_id, current_user, "invoice:write", "invoice:sync", any_permission=True)
+    invoice, current_user = edit_authority.prepare_local(db, invoice_id, current_user, "invoice:write", "invoice:sync", any_permission=True, allow_portal_delegate=True)
     try:
         issues = service.mark_ready_if_valid(invoice)
     except ValueError as exc:
@@ -1224,9 +1222,10 @@ class LinkedSavePayload(BaseModel):
     expected_version: str = Field(min_length=64, max_length=64)
 
 
-def _linked_scope(db, invoice_id, user, *permissions, any_permission=False):
+def _linked_scope(db, invoice_id, user, *permissions, any_permission=False, allow_portal_delegate=False):
     from app.invoice import linked_execution
-    return linked_execution.entry(db, invoice_id, user, *permissions, any_permission=any_permission)
+    return linked_execution.entry(db, invoice_id, user, *permissions, any_permission=any_permission,
+                                  allow_portal_delegate=allow_portal_delegate)
 
 
 def _linked_result(row, invoice, user):
@@ -1240,6 +1239,11 @@ def _linked_result(row, invoice, user):
     if result and not (action and (access.all_access(user) or invoice.sales_user_id == access.user_id(user))):
         result["steps"] = {**result["steps"], "receipt": {"status": result["steps"]["receipt"]["status"],
             "message": "回款已按实际记录核对，详细金额需回款数据权限"}}
+    if result and service.delegate_flags(invoice, None if _can_read_all(user) else _user_id(user), user)["delegate_portal_followup"]:
+        # The order editor may report progress; outbound document details retain their own scope.
+        outbound = result["steps"]["outbound"]
+        result["steps"] = {**result["steps"], "outbound": {"status": outbound["status"],
+            "message": "出库详情请在出库单中按权限查看"}}
     return result
 
 
@@ -1250,14 +1254,15 @@ def save_linked(invoice_id: int, body: LinkedSavePayload, db: Session = Depends(
     from app.invoice import linked_sync_service as linked
     from app.invoice import edit_authority, deleted_outbound_recovery
     deleted_outbound_recovery.before_sync(db, invoice_id, user, body=body)
-    invoice, user, receipt_rows = edit_authority.prepare(db, invoice_id, user, "invoice:write", "invoice:sync", linked_body=body)
+    invoice, user, receipt_rows = edit_authority.prepare(db, invoice_id, user, "invoice:write", "invoice:sync", linked_body=body, allow_portal_delegate=True)
     try:
-        row = linked.create(db, invoice, body, _user_id(user), receipt_rows=receipt_rows)
+        row = linked.create(db, invoice, body, _user_id(user), receipt_rows=receipt_rows,
+                            order_only_delegate=edit_authority.portal_delegate_only(invoice, user))
         db.commit()
     except (ValueError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(409, str(exc) if isinstance(exc, ValueError) else "提交标识已被使用，请刷新") from exc
-    return ok({"operation": _linked_result(row, invoice, user), "invoice": service.serialize_detail(invoice, db, user)})
+    return ok({"operation": _linked_result(row, invoice, user), "invoice": service.serialize_editor_detail(invoice, db, user)})
 
 
 @router.get("/invoices/{invoice_id}/linked-sync", summary="Read latest linked synchronization result")
@@ -1268,7 +1273,10 @@ def get_linked(invoice_id: int, db: Session = Depends(get_db),
     invoice = service.get_invoice(db, invoice_id)
     if invoice is None:
         raise HTTPException(404, "发票不存在")
-    _ensure_invoice_visible(db, invoice, user, include_all_delegated=False, read_permissions=("invoice:read", "invoice:write", "invoice:sync"))
+    from app.invoice.detail_access import viewer_id
+    followup = service.delegate_flags(invoice, viewer_id(user), user)["delegate_portal_followup"]
+    _ensure_invoice_visible(db, invoice, user, include_all_delegated=followup,
+                            read_permissions=("invoice:read", "invoice:write", "invoice:sync"))
     try:
         row = linked.current(db, invoice)
     except ValueError as error:
@@ -1284,7 +1292,7 @@ def get_linked(invoice_id: int, db: Session = Depends(get_db),
 def run_linked(invoice_id: int, identity: str, recheck: bool = False, db: Session = Depends(get_db),
                user=Depends(get_current_user)):
     from app.invoice import linked_sync_service as linked
-    invoice, user, installed = _linked_scope(db, invoice_id, user, "invoice:sync")
+    invoice, user, installed = _linked_scope(db, invoice_id, user, "invoice:sync", allow_portal_delegate=True)
     row = db.get(linked.InvoiceLinkedSync, identity)
     if row is None or row.invoice_id != invoice.id:
         raise HTTPException(404, "关联同步记录不存在")

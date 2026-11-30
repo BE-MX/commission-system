@@ -27,7 +27,7 @@ from app.receipt import balance, remote
 logger=logging.getLogger(__name__)
 
 
-def entry(db,invoice_id,user,*permissions,any_permission=False):
+def entry(db,invoice_id,user,*permissions,any_permission=False,allow_portal_delegate=False):
     if db.in_transaction() or db.new or db.dirty or db.deleted:
         raise HTTPException(409,"关联同步授权必须从新事务开始",headers={'Cache-Control':'private, no-store'})
     db.expire_all()
@@ -42,14 +42,14 @@ def entry(db,invoice_id,user,*permissions,any_permission=False):
             raise HTTPException(403,"当前账号无权查看关联同步",headers={'Cache-Control':'private, no-store'})
     legacy_sending.authorize(db, invoice_id)
     invoice=edit_authority.lock_document(db,invoice_id,force=installed)
-    edit_authority._visible(db,invoice,current)
+    edit_authority._visible(db,invoice,current,allow_portal_delegate=allow_portal_delegate and installed)
     return invoice,current,installed
 
 
 def _phase(db,invoice_id,identity,user,token=None,*,active=True):
     if db.in_transaction() or db.new or db.dirty or db.deleted:
         raise HTTPException(409,"关联同步阶段存在未提交事务")
-    try:invoice,current=edit_authority.prepare_recovery(db,invoice_id,user,'invoice:sync')
+    try:invoice,current=edit_authority.prepare_recovery(db,invoice_id,user,'invoice:sync',allow_portal_delegate=True)
     except SQLAlchemyError:_unavailable()
     legacy_sending.authorize(db, invoice_id)
     row=db.get(linked.InvoiceLinkedSync,identity)
@@ -117,6 +117,9 @@ def _unavailable():
 
 def _followup(db,invoice_id,identity,user):
     invoice,row,current=_phase(db,invoice_id,identity,user,token='completed',active=False)
+    if edit_authority.portal_delegate_only(invoice, current):
+        db.commit()
+        return
     if row.steps['order']['status']!='done' or row.steps['outbound']['status']=='done':
         db.commit();return
     before=orders.state(row)
@@ -134,6 +137,8 @@ def _followup(db,invoice_id,identity,user):
 
 def _defer_inventory(db, invoice_id, identity, user, recheck):
     invoice, row, current = _phase(db, invoice_id, identity, user)
+    if recheck and edit_authority.portal_delegate_only(invoice, current):
+        raise HTTPException(403, "代办门户订单不能重新处理回款或出库，请由原权限人员核对")
     if row.status == 'running' or row.status == 'uncertain' or row.status in {'done', 'manual'} and not recheck:
         return row, invoice, current
     if row.status in {'done', 'manual'}:
@@ -222,6 +227,8 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
     before_send_history = None
     try:
         invoice,row,current=_phase(db,invoice_id,identity,user)
+        if edit_authority.portal_delegate_only(invoice, current) and recheck:
+            raise HTTPException(403, "代办门户订单不能重新处理回款或出库，请由原权限人员核对")
         if row.status in {'done','manual'} and recheck:
             linked.ensure_idle(invoice)
             if row.steps['order']['status']!='done' or linked.snapshot(invoice)!=row.after or linked.latest(db,invoice.id).id!=identity:

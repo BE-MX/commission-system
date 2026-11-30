@@ -66,3 +66,66 @@ test('direct editor entry rejects freshly read delegate-only invoices before loa
   assert.equal(effects.length, 1)
   assert.match(effects[0], /仅可查看/)
 })
+
+for (const [action, pattern, row, allowed] of [
+  ['edit', /^openEdit\(row.id\)$/, {}, true],
+  ['sync', /^validateAndSync/, {}, true],
+  ['uncertain recovery', /resolveUncertain/, { sync_status: 'sync_uncertain' }, false],
+  ['shipment creation', /shipmentInvoice = row/, { order_type: 'presale' }, false],
+  ['cancellation', /openLifecycle/, {}, false],
+  ['deletion', /removeInvoice/, { status: 'draft' }, false],
+  ['local fulfillment', /router.push.*invoice\/native/, { local: true }, false],
+]) {
+  test(`portal follow-up ${allowed ? 'allows' : 'hides'} ${action}`, () => {
+    const targets = list.found.filter(control => pattern.test(control.events))
+    assert.ok(targets.length)
+    const followup = { ...row, delegate_read_only: false, delegate_portal_followup: true }
+    assert.equal(targets.some(control => visible(control, followup)), allowed)
+  })
+}
+
+test('portal follow-up details cannot create returns', () => {
+  const target = controls('components/InvoiceDetailDialog.vue').found.find(control => control.events === 'createReturn')
+  assert.equal(Function('order', `return (${target.conditions.at(-1)})`)({ xiaoman_order_id: '1', delegate_portal_followup: true }), false)
+})
+
+test('portal follow-up hides receipt and settlement write fields', () => {
+  assert.match(list.text, /<InvoiceReceiptFields v-if="!invoiceIsLocal\(form\) && !form.delegate_portal_followup"/)
+  for (const file of ['components/InvoiceSettlementFields.vue', 'components/legacy/InvoiceLegacySettlementFields.vue']) {
+    const root = parse(parseSfc(controls(file).text).descriptor.template.content)
+    const fields = []
+    function visit(node, hidden = false) {
+      hidden ||= Boolean(node.props?.some(p => p.type === 7 && p.name === 'if' && p.exp?.content.includes('!form.delegate_portal_followup')))
+      if (node.props?.some(p => p.type === 7 && p.name === 'model' && ['form.internal_received', 'form.internal_balance'].includes(p.exp?.content))) fields.push(hidden)
+      for (const child of node.children || []) visit(child, hidden)
+    }
+    visit(root)
+    assert.ok(fields.length)
+    assert.ok(fields.every(Boolean))
+  }
+})
+
+test('portal follow-up cannot manually close or resolve linked synchronization', () => {
+  const { found } = controls('components/LinkedSyncResult.vue')
+  for (const event of ['close', 'resolve', 'recheck']) {
+    const target = found.find(control => control.events === `$emit('${event}')`)
+    assert.ok(target.conditions.some(condition => condition.includes('!followupOnly')))
+  }
+})
+
+test('portal follow-up payload omits financial fields and resets scope for the next invoice', async () => {
+  const { emptyInvoiceForm, buildInvoicePayload } = await import('../src/views/invoice/composables/invoiceEditorState.js')
+  const form = { ...emptyInvoiceForm(), items: [], delegate_portal_followup: true, receipt_draft: { amount: 10 }, internal_received: 10, internal_balance: 20 }
+  const payload = buildInvoicePayload(form)
+  for (const key of ['receipt_draft', 'internal_received', 'internal_balance', 'local_deposit_amount', 'local_deposit_charge']) assert.equal(Object.hasOwn(payload, key), false)
+  const ordinary = buildInvoicePayload({ ...form, delegate_portal_followup: false })
+  assert.equal(ordinary.internal_received, 10)
+  assert.equal(ordinary.receipt_draft.amount, '10')
+  Object.assign(form, emptyInvoiceForm())
+  assert.equal(form.delegate_portal_followup, false)
+})
+
+test('delegate detail receipt remarks stay read-only for both delegated scopes', () => {
+  assert.match(controls('components/InvoiceDetailDialog.vue').text, /:delegate-read-only="order.delegate_read_only \|\| order.delegate_portal_followup"/)
+  assert.match(controls('components/InvoiceDetailReceipts.vue').text, /<p v-if="delegateReadOnly">.*?<\/p><DocumentRemarkEditor v-else/)
+})

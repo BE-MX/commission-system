@@ -12,9 +12,9 @@
     <div class="linked-actions">
       <el-button :disabled="busy" @click="$emit('refresh')">刷新结果</el-button>
       <el-button v-if="operation.status === 'failed'" v-permission="'invoice:sync'" :loading="busy" type="primary" @click="$emit('retry')">继续未完成的同步</el-button>
-      <el-button v-if="['done', 'manual'].includes(operation.status) && operation.steps.order.status === 'done'" v-permission="'invoice:sync'" :loading="busy" @click="$emit('recheck')">重新核对关联单据</el-button>
-      <el-button v-if="operation.status === 'failed'" v-permission="'invoice:sync'" :disabled="busy" @click="$emit('close')">保留结果并结束本次同步</el-button>
-      <el-button v-if="operation.status === 'uncertain'" v-permission="'invoice:admin'" :disabled="busy" @click="$emit('resolve')">人工核对后结束</el-button>
+      <el-button v-if="!followupOnly && ['done', 'manual'].includes(operation.status) && operation.steps.order.status === 'done'" v-permission="'invoice:sync'" :loading="busy" @click="$emit('recheck')">重新核对关联单据</el-button>
+      <el-button v-if="!followupOnly && operation.status === 'failed'" v-permission="'invoice:sync'" :disabled="busy" @click="$emit('close')">保留结果并结束本次同步</el-button>
+      <el-button v-if="!followupOnly && operation.status === 'uncertain'" v-permission="'invoice:admin'" :disabled="busy" @click="$emit('resolve')">人工核对后结束</el-button>
     </div>
     <p v-if="operation.status === 'uncertain'">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
   </section>
@@ -25,7 +25,7 @@ import { formatMoney } from '../../../utils/money.js'
 import { createLinkedSyncPolling } from '../composables/linkedSyncPolling.js'
 
 const props = defineProps({ operation: { type: Object, default: null }, busy: Boolean,
-  refreshing: Boolean, active: Boolean })
+  refreshing: Boolean, active: Boolean, followupOnly: Boolean })
 const emit = defineEmits(['refresh', 'retry', 'recheck', 'close', 'resolve'])
 const polling = createLinkedSyncPolling(() => props, () => emit('refresh'))
 watch(() => [props.active, props.operation?.id, props.operation?.status, props.busy, props.refreshing],

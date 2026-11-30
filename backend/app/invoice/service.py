@@ -102,14 +102,18 @@ def list_invoices(
     for invoice, count, quantity in rows:
         received, payable = paid.get(invoice.id, (None, None))
         items.append(dict(_invoice_list_row(invoice, count, creator_names.get(invoice.created_by)),
-                          delegate_read_only=delegate_read_only(invoice, viewer_user_id),
+                          **delegate_flags(invoice, viewer_user_id, user),
                           total_quantity=int(quantity), received_amount=received, receipt_payable_amount=payable))
     return items, total
 
 
-def delegate_read_only(invoice, viewer_user_id):
-    """For an already visible invoice, distinguish owner-wide reads from existing operator access."""
-    return viewer_user_id is not None and viewer_user_id not in (invoice.sales_user_id, invoice.created_by)
+def delegate_flags(invoice, viewer_user_id, user):
+    """Classify an already authorized row without additional per-invoice queries."""
+    delegated = viewer_user_id is not None and viewer_user_id not in (invoice.sales_user_id, invoice.created_by)
+    followup = delegated and delegation_service.is_portal_followup_invoice(invoice) and bool(
+        {"invoice:write", "invoice:sync"}.intersection((user or {}).get("permissions", ()))
+    )
+    return {"delegate_read_only": delegated and not followup, "delegate_portal_followup": followup}
 
 
 def _visible_invoice_query(
@@ -611,7 +615,13 @@ def create_invoice(
     return invoice
 
 
-def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: int | None = None, *, linked_change=False, receipt_rows=None) -> Invoice:
+def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: int | None = None, *, linked_change=False, receipt_rows=None, order_only_delegate=False) -> Invoice:
+    if order_only_delegate:
+        protected = {"receipt_draft", "internal_received", "internal_balance", "local_deposit_amount", "local_deposit_charge"}
+        if protected.intersection(body.model_fields_set):
+            raise HTTPException(403, "代办门户订单不能修改回款或资金字段")
+        if invoice.order_type == "presale" and (invoice.internal_received is not None or invoice.internal_balance is not None):
+            raise ValueError("预售订单存在历史预付款数据，请由原权限人员核对后编辑")
     validate_payment_channel(body.internal_payment_method, body.express_channel)
     validate_alibaba_order(body.internal_payment_method, body.alibaba_order_no)
     if invoice.transaction_mode == 'local':
@@ -670,6 +680,8 @@ def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: 
     elif body.customer_id != invoice.customer_id:
         invoice.customer_grade = get_customer_grade(db, body.customer_id)
     for field in _HEADER_FIELDS:
+        if order_only_delegate and field in {"internal_received", "internal_balance"}:
+            continue
         setattr(invoice, field, getattr(body, field))
     if "merchandiser_id" in body.model_fields_set:
         _apply_merchandiser(db, invoice, body.merchandiser_id)
@@ -699,7 +711,13 @@ def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: 
         invoice_link.guard_fee_basis(db, invoice, receipt_fee_basis)
     if not linked_change and invoice.order_type != "presale" and invoice.total_amount < receipt_floor:
         raise ValueError("订单金额不能低于已登记回款及待处理金额")
-    invoice_link.save_draft(db, invoice, body.receipt_draft, user_id)
+    if order_only_delegate:
+        intent = invoice_link.get_intent(db, invoice.id)
+        if (invoice.order_type == "stock" and intent is not None and intent.status == "draft"
+                and intent.amount is not None and intent.amount > invoice.total_amount):
+            raise ValueError("订单总额不能低于已有回款草稿，请由原权限人员核对后编辑")
+    else:
+        invoice_link.save_draft(db, invoice, body.receipt_draft, user_id)
     if grade_changed:
         save_customer_grade(db, invoice.customer_id, invoice.customer_grade, user_id)
     db.flush()
@@ -763,7 +781,7 @@ def mark_ready_if_valid(invoice: Invoice) -> list[dict]:
     return issues
 
 
-def serialize_detail(invoice: Invoice, db: Session | None = None, user=None) -> dict:
+def serialize_detail(invoice: Invoice, db: Session | None = None, user=None, *, include_receipt=True) -> dict:
     from app.invoice.linked_sync_service import edit_version
     if db is not None:
         item_group_service.load_groups(db, invoice)
@@ -800,7 +818,7 @@ def serialize_detail(invoice: Invoice, db: Session | None = None, user=None) -> 
     return {
         **_invoice_list_row(invoice, len(invoice.items)),
         **describe_transition(db, invoice, user),
-        "receipt_draft": describe_receipt(db, invoice) if db is not None and invoice.transaction_mode != 'local' else None,
+        "receipt_draft": describe_receipt(db, invoice) if include_receipt and db is not None and invoice.transaction_mode != 'local' else None,
         "presale_edit_blocked_reason": presale_edit_blocked_reason(db, invoice) if db is not None and invoice.transaction_mode != 'local' else None,
         "customer_grade": invoice.customer_grade,
         "contact_name": invoice.contact_name,
@@ -852,12 +870,21 @@ def serialize_detail(invoice: Invoice, db: Session | None = None, user=None) -> 
     }
 
 
-def serialize_read_only_detail(invoice, *, delegate_read_only):
-    data = serialize_detail(invoice)
+def serialize_order_detail(invoice, flags, db=None, user=None):
+    data = serialize_detail(invoice, db, user, include_receipt=False)
     for key in ("receipt_draft", "internal_received", "internal_balance"):
         data.pop(key, None)
-    data["delegate_read_only"] = delegate_read_only
-    return data
+    return {**data, **flags}
+
+
+def serialize_editor_detail(invoice, db, user):
+    from app.invoice.detail_access import viewer_id
+    flags = delegate_flags(invoice, viewer_id(user), user)
+    if flags["delegate_read_only"]:
+        return serialize_order_detail(invoice, flags)
+    if flags["delegate_portal_followup"]:
+        return serialize_order_detail(invoice, flags, db, user)
+    return serialize_detail(invoice, db, user)
 
 
 def _presale_editor_fields(invoice,material_state=None):

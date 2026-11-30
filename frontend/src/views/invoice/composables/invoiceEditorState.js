@@ -62,7 +62,7 @@ export function emptyInvoiceForm() {
     internal_payment_method: '', internal_discount: 0, packaging_quantity: 0,
     internal_accessory: 0, internal_received: null, internal_balance: null,
     internal_shipping_type: '', okki_new_deal: 1, okki_free_shipping: 1,
-    okki_first_return: 0, inspection_requirement: null, remark: '', source_type: 'manual', source_order_id: null,
+    okki_first_return: 0, inspection_requirement: null, remark: '', delegate_read_only: false, delegate_portal_followup: false, source_type: 'manual', source_order_id: null,
     source_order_no: null, source_order_name: null, source_image_sha256: null,
     source_preview_token: null, items: [], item_groups: [], item_groups_version: null,
   }
@@ -142,7 +142,7 @@ export function invoiceQuantityIssue(items, groups = []) {
 
 export function buildInvoicePayload(form, hairDiscount = 0) {
   const draft = form.receipt_draft
-  return {
+  const payload = {
     receipt_draft: draft ? { amount: draft.amount == null ? null : String(draft.amount),
       purpose: draft.purpose || (form.order_type === 'presale' ? 'presale_deposit' : 'ordinary'),
       bank_charge: draft.bank_charge == null ? null : String(draft.bank_charge),
@@ -200,4 +200,12 @@ export function buildInvoicePayload(form, hairDiscount = 0) {
         : [],
     })),
   }
+  if (form.delegate_portal_followup) {
+    delete payload.receipt_draft
+    delete payload.internal_received
+    delete payload.internal_balance
+    delete payload.local_deposit_amount
+    delete payload.local_deposit_charge
+  }
+  return payload
 }

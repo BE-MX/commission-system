@@ -7,7 +7,7 @@ from app.invoice.lifecycle_guard import ensure_mutable
 
 
 def update(db, identity, body, user):
-    invoice, current = edit_authority.prepare_local(db, identity, user, "invoice:write")
+    invoice, current = edit_authority.prepare_local(db, identity, user, "invoice:write", allow_portal_delegate=True)
     ensure_idle(invoice)
     ensure_mutable(db, invoice)
     if edit_version(invoice) != body.expected_version:

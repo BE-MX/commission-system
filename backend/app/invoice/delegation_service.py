@@ -79,6 +79,20 @@ def can_access_invoice(db: Session, viewer_user_id: int, invoice: Invoice) -> bo
     )
 
 
+def is_portal_followup_invoice(invoice: Invoice) -> bool:
+    return invoice.source_type == "portal" and invoice.transaction_mode == "legacy"
+
+
+def can_edit_portal_invoice(db: Session, viewer_user_id: int, invoice: Invoice) -> bool:
+    """A current grant permits order follow-up, independently of its creator."""
+    return (
+        is_portal_followup_invoice(invoice)
+        and invoice.sales_user_id is not None
+        and get_active_user(db, viewer_user_id) is not None
+        and can_act_for(db, viewer_user_id, invoice.sales_user_id)
+    )
+
+
 def _okki_bound_user_ids(db: Session, user_ids: set[int]) -> set[int]:
     if not user_ids:
         return set()
