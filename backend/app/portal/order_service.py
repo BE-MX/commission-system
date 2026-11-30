@@ -113,6 +113,7 @@ def submit(db, token, csrf, key, body):
     db.add(OutboxEvent(event_key="order.submitted:"+public_id, event_type="order_submitted",
         aggregate_public_id=public_id, payload_json={"request_id": public_id}, next_attempt_at=now))
     dingtalk_notice.enqueue(db, "order_submitted", public_id, now)
+    dingtalk_notice.enqueue_sales(db, public_id, now)
     db.flush()
     return receipt(db, order, principal, replayed=False)
 
