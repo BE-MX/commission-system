@@ -1,5 +1,6 @@
 """Actual JWT/admin invoice object reads; no export/provider substitutions."""
 import pytest
+from mysql_current_fixture import current_queue_schema  # noqa: F401
 from sqlalchemy import Column,MetaData,Table,select
 from sqlalchemy.orm import Session
 from app.invoice import service,xiaoman_service,export_service
@@ -95,10 +96,22 @@ def test_object_read_accepts_current_new_grant_without_token_reissue(object_app,
 
 @pytest.mark.parametrize('kind',KINDS)
 @pytest.mark.parametrize('withdrawal',['grant','owner_disabled'])
-def test_object_read_requires_current_delegation_and_active_owner(object_app,kind,withdrawal):
+@pytest.mark.parametrize('creator',['other','portal'])
+def test_object_read_requires_current_delegation_and_active_owner(object_app,kind,withdrawal,creator):
     c=object_app;roles=read_roles(c)
     with Session(c.ctx.engine) as db:
-        foreign=db.get(Invoice,c.foreign_invoice_id);foreign.created_by=c.ctx.actor
+        foreign=db.get(Invoice,c.foreign_invoice_id)
+        if creator=='portal':
+            # Source identity is immutable after insertion; seed a portal-source
+            # object directly rather than relabeling the manual fixture invoice.
+            fields={column.name:getattr(foreign,column.name) for column in Invoice.__table__.columns
+                if column.name not in {'id','invoice_no','created_at','updated_at'}}
+            fields.update(invoice_no=foreign.invoice_no+'-PORTAL',source_type='portal',created_by=c.other_id)
+            foreign=Invoice(**fields);db.add(foreign);db.flush()
+            c.foreign_invoice_id=foreign.id
+            db.add(InvoiceSyncLog(invoice_id=foreign.id,action='create',success=1,operator_id=c.other_id))
+        else:
+            foreign.created_by=c.ctx.admin
         db.add(InvoiceDelegateGrant(delegate_user_id=c.ctx.actor,sales_user_id=c.other_id,created_by=c.ctx.admin))
         db.commit()
     with c.app.client() as client:
