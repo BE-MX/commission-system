@@ -678,21 +678,23 @@ def seed_role_permissions(db: Session):
             for k, v in meta.items():
                 setattr(perm, k, v)
         else:
-            db.add(ArkPermission(code=code, **meta))
+            perm = ArkPermission(code=code, **meta)
+            existing_map[code] = perm
+            db.add(perm)
     db.flush()
 
     # Existing invoice sync roles can inspect automatically generated receipts,
     # within the same invoice ownership boundary. Manual writes remain explicit.
     if receipt_read_created:
-        receipt_perm = db.query(ArkPermission).filter(ArkPermission.code == "receipt:read").one()
-        sync_perm = db.query(ArkPermission).filter(ArkPermission.code == "invoice:sync").one()
+        receipt_perm = existing_map["receipt:read"]
+        sync_perm = existing_map["invoice:sync"]
         for (role_id,) in db.query(ArkRolePermission.role_id).filter(ArkRolePermission.permission_id == sync_perm.id).all():
             db.add(ArkRolePermission(role_id=role_id, permission_id=receipt_perm.id))
         db.flush()
 
     # invoice:admin 原本包含价格维护能力；拆出写权限后为既有价格管理员补授。
-    invoice_admin_perm = db.query(ArkPermission).filter(ArkPermission.code == "invoice:admin").first()
-    invoice_price_write_perm = db.query(ArkPermission).filter(ArkPermission.code == "invoice_price:write").first()
+    invoice_admin_perm = existing_map.get("invoice:admin")
+    invoice_price_write_perm = existing_map.get("invoice_price:write")
     if invoice_price_write_created and invoice_admin_perm and invoice_price_write_perm:
         role_ids = [row[0] for row in db.query(ArkRolePermission.role_id).filter(
             ArkRolePermission.permission_id == invoice_admin_perm.id,
@@ -749,19 +751,15 @@ def seed_role_permissions(db: Session):
         "domestic_followup:read_all", "domestic_followup:admin", "domestic_followup:coordinate",
     }
     # 给 admin 角色补齐一般非 legacy 权限（跳过已下架和显式授权项）。
-    admin_role = db.query(ArkRole).filter(ArkRole.name == "admin").first()
-    if admin_role:
-        for code, _, _, _ in seeds:
-            if code in manual_grant_codes:
-                continue
-            perm = db.query(ArkPermission).filter(ArkPermission.code == code).first()
-            if perm:
-                link = db.query(ArkRolePermission).filter(
-                    ArkRolePermission.role_id == admin_role.id,
-                    ArkRolePermission.permission_id == perm.id,
-                ).first()
-                if not link:
-                    db.add(ArkRolePermission(role_id=admin_role.id, permission_id=perm.id))
+    admin_role_id = db.query(ArkRole.id).filter(ArkRole.name == "admin").scalar()
+    if admin_role_id is not None:
+        # Order review shares this transaction's authority lock. Read the role's
+        # grants once so startup lock duration does not grow by two trips per code.
+        granted_ids = {row[0] for row in db.query(ArkRolePermission.permission_id)
+                       .filter(ArkRolePermission.role_id == admin_role_id)}
+        default_ids = {existing_map[code].id for code, _, _, _ in seeds if code not in manual_grant_codes}
+        db.add_all(ArkRolePermission(role_id=admin_role_id, permission_id=permission_id)
+                   for permission_id in sorted(default_ids - granted_ids))
     db.commit()
 
 

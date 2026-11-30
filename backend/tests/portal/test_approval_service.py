@@ -2,6 +2,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import Column, Integer, Table, UniqueConstraint, func, select
 from test_invoice_adapter import accepted, proposing, submitted, submission, quoting, priced_catalog, catalog, managed, portal_metadata, auth_context
+from app.commerce_transition.models import AuthorityEvent, InvoiceAuthority, PlatformPolicy
 from app.invoice.models import Invoice, InvoiceItem
 from app.receipt.models import ReceiptIntent
 from app.portal import approval_service as service, invoice_adapter, admin_service
@@ -24,12 +25,17 @@ def portal_metadata(portal_metadata):
                     primary_key=column.primary_key, nullable=column.nullable))
         if model is Invoice:
             table.append_constraint(UniqueConstraint("invoice_no"))
+    PlatformPolicy.__table__.to_metadata(portal_metadata)
+    InvoiceAuthority.__table__.to_metadata(portal_metadata)
+    AuthorityEvent.__table__.to_metadata(portal_metadata).c.id.type = Integer()
     return portal_metadata
 
 
 @pytest.fixture
 def approving(accepted, monkeypatch):
     ctx, order, revision, records = accepted
+    ctx.db.add(PlatformPolicy(id=1, phase="legacy_only", version=1))
+    ctx.db.commit()
     ctx.settings.PORTAL_INVOICE_ENABLED = True
     invoices = invoice_adapter.invoices
     monkeypatch.setattr(invoices, "resolve_okki_flags", lambda *args: {"okki_new_deal":1, "okki_free_shipping":0, "okki_first_return":0})
@@ -260,9 +266,9 @@ def test_customer_delivery_defaults_share_profile_without_changing_existing_invo
         DeliveryProfileInput(delivery=dict(contact_name="Updated buyer", phone="12345",
             address_line1="New street", city="London", country_code="GB")))
     ctx.db.commit()
-    monkeypatch.setattr(invoices, "customer_has_xiaoman_orders", lambda *args: True)
-    monkeypatch.setattr(invoices, "customer_first_return_default", lambda *args: 0)
-    monkeypatch.setattr(invoices, "customer_last_order_date", lambda *args: None)
+    monkeypatch.setattr(invoices, "customer_has_xiaoman_orders", lambda db, customer_id, *, exclude_order_id: True)
+    monkeypatch.setattr(invoices, "customer_first_return_default", lambda db, customer_id, *, exclude_order_id: 0)
+    monkeypatch.setattr(invoices, "customer_last_order_date", lambda db, customer_id, *, exclude_order_id: None)
     defaults = invoices.get_customer_contact_defaults(ctx.db, ctx.access.okki_company_id)
     assert defaults["contact_name"] == "Updated buyer"
     assert defaults["delivery_address"] == "New street\nLondon\nGB"
