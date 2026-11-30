@@ -111,6 +111,8 @@ class PublicPoolBatchCreate(BaseModel):
 class PublicPoolIndustryGateSubmit(AgentLease):
     industry_relevance: Literal["core", "adjacent", "uncertain", "irrelevant"]
     reason: str = Field(..., min_length=1, max_length=2000)
+    # 初步背调判定的业务类型（D8）；规则设置了类型过滤时必填，否则视为无法确认
+    business_type: Literal["hair_stylist", "salon", "wholesaler", "retailer", "other", "unknown"] | None = None
 
 
 class ResearchFactInput(BaseModel):

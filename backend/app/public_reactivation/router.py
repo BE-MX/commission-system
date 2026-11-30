@@ -101,6 +101,28 @@ def list_items(
     return ok(page_result([_item_out(row) for row in rows], total, page, page_size))
 
 
+def list_batches(
+    db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*READ_PERMISSIONS)),
+):
+    return ok({"items": _call(service.list_completed_batches, db)})
+
+
+def list_batch_members(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*READ_PERMISSIONS)),
+):
+    return ok({"items": _call(service.batch_members, db, batch_id=batch_id, actor_id=_user_id(user))})
+
+
+def get_overview(
+    db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*READ_PERMISSIONS)),
+):
+    return ok(_call(service.overview, db, actor_id=_user_id(user)))
+
+
 def get_item(
     item_id: int,
     db: Session = Depends(get_db),
@@ -163,7 +185,34 @@ def upgrade_item(
     return ok(_item_out(row))
 
 
+class QualifyIn(BaseModel):
+    decision_request_key: str = Field(..., min_length=8, max_length=64)
+    reason_text: str | None = Field(None, max_length=service.NOTE_MAX_CHARS * 2)
+
+
+QUALIFY_PERMISSION = "sales_automation:admin"
+
+
+def record_qualification(
+    item_id: int,
+    payload: QualifyIn,
+    db: Session = Depends(get_db),
+    user=Depends(require_permission(QUALIFY_PERMISSION)),
+):
+    _call(
+        service.record_manual_qualification, db, item_id=item_id, actor_id=_user_id(user),
+        decision_request_key=payload.decision_request_key, reason_text=payload.reason_text,
+    )
+    db.commit()
+    # 复核人不一定是条目负责人，因此不返回条目详情，只返回结论。
+    return ok({"item_id": item_id, "qualification": "approved"})
+
+
+router.add_api_route("/overview", get_overview, methods=["GET"])
+router.add_api_route("/batches", list_batches, methods=["GET"])
+router.add_api_route("/batches/{batch_id}/members", list_batch_members, methods=["GET"])
 router.add_api_route("/items", list_items, methods=["GET"])
+router.add_api_route("/items/{item_id}/qualify", record_qualification, methods=["POST"])
 router.add_api_route("/items/{item_id}", get_item, methods=["GET"])
 router.add_api_route("/items", enroll_item, methods=["POST"])
 router.add_api_route("/items/{item_id}/sequence", start_sequence, methods=["POST"])

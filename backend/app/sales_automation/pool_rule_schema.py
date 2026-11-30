@@ -26,9 +26,18 @@ class PoolRules(StrictRule):
     prefer_instagram: bool = True
     product_terms: list[str] = Field(default_factory=lambda: ["genius weft", "天才", "flat tip", "flatip", "平型", "tape in", "贴发"], min_length=1, max_length=50)
     product_exclusions: list[str] = Field(default_factory=lambda: ["glue", "remover", "胶", "卸"], max_length=50)
+    # 业务类型过滤：空列表表示不过滤；非空时只保留初步背调判定为所选类型的客户（D8）
+    business_types: list[Literal["hair_stylist", "salon", "wholesaler", "retailer", "other"]] = Field(
+        default_factory=list, max_length=5,
+    )
     no_order_days: int = Field(180, ge=1, le=3650)
     no_followup_days: int = Field(30, ge=1, le=3650)
     missing_followup: Literal["exclude", "include"] = "exclude"
+
+    @field_validator("business_types")
+    @classmethod
+    def unique_business_types(cls, values):
+        return list(dict.fromkeys(values))
 
     @field_validator("countries")
     @classmethod
