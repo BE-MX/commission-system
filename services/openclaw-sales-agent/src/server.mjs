@@ -54,6 +54,8 @@ const researchIndustryGate = z.object({
   research_task_id: z.number().int().min(1),
   industry_relevance: z.enum(["core", "adjacent", "uncertain", "irrelevant"]),
   reason: z.string().min(1).max(2000),
+  business_type: z.enum(["hair_stylist", "salon", "wholesaler", "retailer", "other", "unknown"]).optional()
+    .describe("Public-pool tasks: business type from public evidence; use unknown when it is not established. Omit for other task types."),
 });
 const researchFact = z.object({
   fact_key: z.string().min(1).max(128).describe("Use only a key listed for this source in the current task context fact_contract; do not invent keys"),
@@ -356,13 +358,14 @@ export function createServer(
   )));
 
   server.registerTool("ark_submit_research_industry_gate", {
-    description: "Submit the task's industry relevance gate before deeper research.",
+    description: "Submit the task's industry relevance gate and business type before deeper research. If the response has task_status awaiting_user, the task is paused for a person to trigger detailed research: stop and do not claim it again.",
     inputSchema: researchIndustryGate,
     annotations: { readOnlyHint: false, idempotentHint: true },
   }, safeTracked(async ({ research_task_id: taskId, ...gate }) => {
     const run = requireResearchRun(taskId);
     const data = await client.submitResearchIndustryGate(taskId, researchLeases.require(taskId).token, gate);
-    if (data.gate_status === "stopped") {
+    // stopped 为终止；awaiting_user 表示通过后暂停，两者都释放本地租约与运行，不再继续该任务
+    if (data.gate_status === "stopped" || data.task_status === "awaiting_user") {
       researchLeases.forget(taskId);
       researchRuns.delete(taskId);
     } else {
