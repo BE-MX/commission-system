@@ -38,7 +38,8 @@ class AdminRoute(APIRoute):
                         "VERSION_REQUIRED": "请刷新页面后再操作。", "VERSION_CONFLICT": "记录已变化，请刷新确认。",
                         "IDENTITY_REVIEW_REQUIRED": "客户身份需要重新复核。", "ASSIGNMENT_CHANGED": "客户负责人已变化，请复核归属。",
                         "SERVICE_UNAVAILABLE": "客户门户暂未开放。",
-                        "TRANSACTION_BUSY": "交易服务繁忙，请先核对原操作结果后再重试。"}.get(code, message)
+                        "TRANSACTION_BUSY": ("读取超时，请刷新后重试。" if request.method == "GET"
+                                             else "交易服务繁忙，请先核对原操作结果后再重试。")}.get(code, message)
                 elif isinstance(error, HTTPException):
                     status, code, message = error.status_code, "AUTH_REQUIRED", "请重新登录方舟后操作。"
                 else:

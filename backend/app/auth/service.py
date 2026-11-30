@@ -468,7 +468,7 @@ def seed_role_permissions(db: Session):
         ("invoice:write",         "invoice", "write",         "创建/编辑订单发票"),
         ("invoice:delete",        "invoice", "delete",        "删除订单发票及关联单据"),
         ("invoice:sync",          "invoice", "sync",          "同步订单发票到小满"),
-        # 数据范围码（2026-07-13）：默认只看自己创建的发票，持有此码放开为全部
+        # 数据范围码（2026-07-13）：默认可看本人及有效代办授权业务员名下的发票，持有此码放开为全部
         ("invoice:read_all",      "invoice", "read_all",      "查看全部发票（数据范围）"),
         ("invoice:admin",         "invoice", "admin",         "价格配置 / OKKI 同步配置 / 自定义产品管理(操作)"),
         ("invoice_price:read",    "invoice", "read",          "查看价格与产品配置页"),
@@ -598,6 +598,9 @@ def seed_role_permissions(db: Session):
         ("sales_monid_spend:read", "sales_monid_spend", "read", "查看私海背调 Monid 花费"),
         ("sales_automation:admin", "sales_automation", "admin", "管理获客模型与Agent接入"),
         ("sales_automation:invoke", "sales_automation", "invoke", "Agent领取任务并提交搜索与研究结果"),
+        # 公海激活工作台：池内客户七轮人工序列、打卡与升舱
+        ("public_reactivation:read",  "public_reactivation", "read",  "查看公海激活工作台"),
+        ("public_reactivation:write", "public_reactivation", "write", "审批序列草稿、打卡、升舱"),
         # 客户查重：同事自建获客工具用个人令牌查询账号/邮箱是否已在私海或公海
         ("customer_dedup:read", "customer_dedup", "read", "按社媒账号或邮箱查重客户，查看归属同事姓名"),
         # 客户邮件触达：审核后定时发送开发信；worker 使用独立机器凭证，不具备审批能力
@@ -675,21 +678,23 @@ def seed_role_permissions(db: Session):
             for k, v in meta.items():
                 setattr(perm, k, v)
         else:
-            db.add(ArkPermission(code=code, **meta))
+            perm = ArkPermission(code=code, **meta)
+            existing_map[code] = perm
+            db.add(perm)
     db.flush()
 
     # Existing invoice sync roles can inspect automatically generated receipts,
     # within the same invoice ownership boundary. Manual writes remain explicit.
     if receipt_read_created:
-        receipt_perm = db.query(ArkPermission).filter(ArkPermission.code == "receipt:read").one()
-        sync_perm = db.query(ArkPermission).filter(ArkPermission.code == "invoice:sync").one()
+        receipt_perm = existing_map["receipt:read"]
+        sync_perm = existing_map["invoice:sync"]
         for (role_id,) in db.query(ArkRolePermission.role_id).filter(ArkRolePermission.permission_id == sync_perm.id).all():
             db.add(ArkRolePermission(role_id=role_id, permission_id=receipt_perm.id))
         db.flush()
 
     # invoice:admin 原本包含价格维护能力；拆出写权限后为既有价格管理员补授。
-    invoice_admin_perm = db.query(ArkPermission).filter(ArkPermission.code == "invoice:admin").first()
-    invoice_price_write_perm = db.query(ArkPermission).filter(ArkPermission.code == "invoice_price:write").first()
+    invoice_admin_perm = existing_map.get("invoice:admin")
+    invoice_price_write_perm = existing_map.get("invoice_price:write")
     if invoice_price_write_created and invoice_admin_perm and invoice_price_write_perm:
         role_ids = [row[0] for row in db.query(ArkRolePermission.role_id).filter(
             ArkRolePermission.permission_id == invoice_admin_perm.id,
@@ -746,19 +751,15 @@ def seed_role_permissions(db: Session):
         "domestic_followup:read_all", "domestic_followup:admin", "domestic_followup:coordinate",
     }
     # 给 admin 角色补齐一般非 legacy 权限（跳过已下架和显式授权项）。
-    admin_role = db.query(ArkRole).filter(ArkRole.name == "admin").first()
-    if admin_role:
-        for code, _, _, _ in seeds:
-            if code in manual_grant_codes:
-                continue
-            perm = db.query(ArkPermission).filter(ArkPermission.code == code).first()
-            if perm:
-                link = db.query(ArkRolePermission).filter(
-                    ArkRolePermission.role_id == admin_role.id,
-                    ArkRolePermission.permission_id == perm.id,
-                ).first()
-                if not link:
-                    db.add(ArkRolePermission(role_id=admin_role.id, permission_id=perm.id))
+    admin_role_id = db.query(ArkRole.id).filter(ArkRole.name == "admin").scalar()
+    if admin_role_id is not None:
+        # Order review shares this transaction's authority lock. Read the role's
+        # grants once so startup lock duration does not grow by two trips per code.
+        granted_ids = {row[0] for row in db.query(ArkRolePermission.permission_id)
+                       .filter(ArkRolePermission.role_id == admin_role_id)}
+        default_ids = {existing_map[code].id for code, _, _, _ in seeds if code not in manual_grant_codes}
+        db.add_all(ArkRolePermission(role_id=admin_role_id, permission_id=permission_id)
+                   for permission_id in sorted(default_ids - granted_ids))
     db.commit()
 
 

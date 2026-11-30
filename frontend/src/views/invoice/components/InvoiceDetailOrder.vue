@@ -24,7 +24,7 @@
         <el-table-column label="已发商品款" min-width="150" max-width="180"><template #default="{row}">{{ formatMoney(row.amount) }}</template></el-table-column>
       </el-table>
     </template>
-    <h3>备注</h3><DocumentRemarkEditor :document="order" kind="invoice" :disabled="disabled" @updated="$emit('updated', $event)" />
+    <h3>备注</h3><p v-if="order.delegate_read_only" class="document-remark__text">{{ order.remark || '暂无备注' }}</p><DocumentRemarkEditor v-else :document="order" kind="invoice" :disabled="disabled" @updated="$emit('updated', $event)" />
   </section>
 </template>
 <script setup>

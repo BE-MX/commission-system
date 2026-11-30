@@ -143,14 +143,14 @@
         <el-table-column class-name="table-action-column" label="操作" min-width="220" max-width="260" fixed="right">
           <template #default="{ row }">
             <div class="table-actions">
-              <el-button v-permission="'invoice:write'" link type="primary" :disabled="isInvoiceDeleting(row.id) || ['cancel_pending','cancelled'].includes(row.status) || (invoiceIsLocal(row) && row.commerce_status !== 'draft')" @click="openEdit(row.id)">
+              <el-button v-if="!row.delegate_read_only" v-permission="'invoice:write'" link type="primary" :disabled="isInvoiceDeleting(row.id) || ['cancel_pending','cancelled'].includes(row.status) || (invoiceIsLocal(row) && row.commerce_status !== 'draft')" @click="openEdit(row.id)">
                 <el-icon><Edit /></el-icon>
                 编辑
               </el-button>
-              <GlassButton v-if="invoiceIsLocal(row)" v-permission="'invoice:read'" variant="link" left-icon="Box" @click="router.push({ path: '/invoice/native', query: { invoice: String(row.id) } })">履约</GlassButton>
+              <GlassButton v-if="!row.delegate_read_only && invoiceIsLocal(row)" v-permission="'invoice:read'" variant="link" left-icon="Box" @click="router.push({ path: '/invoice/native', query: { invoice: String(row.id) } })">履约</GlassButton>
               <el-button
                 v-permission="'invoice:sync'"
-                v-if="!invoiceIsLocal(row)"
+                v-if="!row.delegate_read_only && !invoiceIsLocal(row)"
                 link
                 type="warning"
                 :loading="isInvoiceSyncing(row.id)"
@@ -161,7 +161,7 @@
                 {{ isInvoiceSyncing(row.id) ? '同步中' : '同步' }}
               </el-button>
               <el-dropdown
-                v-if="!invoiceIsLocal(row) && row.sync_status === 'sync_uncertain'"
+                v-if="!row.delegate_read_only && !invoiceIsLocal(row) && row.sync_status === 'sync_uncertain'"
                 v-permission="'invoice:admin'"
                 trigger="click"
                 @command="command => resolveUncertain(row, command)"
@@ -175,22 +175,22 @@
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
-              <el-button v-if="row.order_type === 'presale' && !invoiceIsLocal(row)" v-permission="'shipment:write'" link type="primary" :disabled="!shipmentCapabilities.enabled || row.sync_status !== 'synced' || ['cancel_pending','cancelled'].includes(row.status)" @click="shipmentInvoice = row"><el-icon><Box /></el-icon>生成出库单</el-button>
+              <el-button v-if="!row.delegate_read_only && row.order_type === 'presale' && !invoiceIsLocal(row)" v-permission="'shipment:write'" link type="primary" :disabled="!shipmentCapabilities.enabled || row.sync_status !== 'synced' || ['cancel_pending','cancelled'].includes(row.status)" @click="shipmentInvoice = row"><el-icon><Box /></el-icon>生成出库单</el-button>
               <el-dropdown trigger="click" placement="bottom-end">
                 <el-button link>更多<el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item v-if="invoiceIsLocal(row)" @click="router.push({ path: '/invoice/native', query: { invoice: String(row.id) } })">订单履约与资金</el-dropdown-item>
+                    <el-dropdown-item v-if="!row.delegate_read_only && invoiceIsLocal(row)" @click="router.push({ path: '/invoice/native', query: { invoice: String(row.id) } })">订单履约与资金</el-dropdown-item>
                     <el-dropdown-item :icon="Download" @click="handleExport('excel', row)">导出 Excel</el-dropdown-item>
                     <el-dropdown-item :icon="Download" @click="handleExport('pdf', row)">导出 PDF</el-dropdown-item>
                     <el-dropdown-item :icon="Download" @click="handleExport('print', row)">打印 / 预览</el-dropdown-item>
                     <div v-permission="'invoice:read'" role="none">
                       <el-dropdown-item :icon="Document" @click="openSyncLogs(row)">日志</el-dropdown-item>
                     </div>
-                    <div v-if="!invoiceIsLocal(row)" v-permission="'invoice:admin'" role="none">
+                    <div v-if="!row.delegate_read_only && !invoiceIsLocal(row)" v-permission="'invoice:admin'" role="none">
                       <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="openLifecycle(row)">取消 / 恢复</el-dropdown-item>
                     </div>
-                    <div v-if="!invoiceIsLocal(row)" v-permission="'invoice:delete'" role="none">
+                    <div v-if="!row.delegate_read_only && !invoiceIsLocal(row)" v-permission="'invoice:delete'" role="none">
                       <el-dropdown-item v-if="usesRelatedInvoiceDeletion(row) && row.status !== 'cancelled'" divided class="invoice-danger-action" :aria-busy="isInvoiceDeleting(row.id)" :disabled="isInvoiceDeleting(row.id) || isInvoiceSyncing(row.id)" @click="removeInvoice(row)">
                         <el-icon><Delete /></el-icon>
                         {{ isInvoiceDeleting(row.id) ? '处理中' : row.status === 'cancel_pending' ? '继续删除' : '删除' }}

@@ -299,6 +299,60 @@ def test_upstream_user_write_row_timeout_uses_shared_safe_handler(trade, monkeyp
         assert db.scalar(select(AuthorityBarrier.version).where(AuthorityBarrier.code=='authority'))==original_version
 
 
+def test_employee_review_get_timeout_is_read_only_and_recovers_same_order(trade):
+    from app.auth.dependencies import get_current_user
+    from app.invoice.models import Invoice, InvoiceItem
+    from app.portal import admin_router, order_service
+    from app.portal.models import CommandReceipt, Conversion, Publication
+
+    ctx = trade
+    authority.get_settings().PORTAL_LOCK_WAIT_SECONDS = 1
+    with Session(ctx.engine) as db:
+        submitted = order_service.submit(db, ctx.token, ctx.csrf, ctx.key, ctx.body)
+        db.commit()
+    request_id = submitted['request_id']
+    app = FastAPI()
+    app.include_router(admin_router.router, prefix='/api/portal/admin')
+    # Identity decoding is substituted; the service reloads employee permissions
+    # and customer assignment from the isolated database.
+    app.dependency_overrides[get_current_user] = lambda: {'sub': str(ctx.actor)}
+    started = queue.Queue()
+    def database():
+        with Session(ctx.engine) as db:
+            started.put(db.scalar(text('SELECT CONNECTION_ID()')))
+            yield db
+    app.dependency_overrides[get_db] = database
+    def snapshot():
+        with Session(ctx.engine) as db:
+            return tuple(tuple(db.execute(select(*model.__table__.columns).order_by(model.id)).all())
+                for model in (OrderRequest, Revision, RequestLine, Quote, CommandReceipt,
+                    Conversion, Publication, Invoice, InvoiceItem, AuditEvent, OutboxEvent))
+    async def read():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                base_url='https://ark.example.test') as client:
+            return await client.get('/api/portal/admin/orders/'+request_id+'/review')
+    baseline = snapshot()
+    with Session(ctx.engine) as first, ThreadPoolExecutor(max_workers=1) as executor:
+        authority.lock_authority(first)
+        future = executor.submit(asyncio.run, read())
+        try:
+            wait_for_lock(ctx.engine, started.get(timeout=3))
+            response = future.result(timeout=4)
+            assert response.status_code == 503
+            assert response.json()['message'] == '读取超时，请刷新后重试。'
+            assert response.json()['data']['error_code'] == 'TRANSACTION_BUSY'
+            assert response.json()['data']['retryable'] is True
+            assert 'no-store' in response.headers['cache-control']
+            assert all(secret not in response.text for secret in ('1205', 'SELECT', 'ark_order_portal'))
+        finally:
+            first.rollback()
+    assert snapshot() == baseline
+    recovered = asyncio.run(read())
+    assert recovered.status_code == 200
+    assert recovered.json()['data']['order']['request_id'] == request_id
+    assert snapshot() == baseline  # Neither GET writes a proposal or creates PI.
+
+
 def test_timed_out_external_savepoint_cannot_commit_outer_writes(trade):
     ctx=trade; authority.get_settings().PORTAL_LOCK_WAIT_SECONDS=1; started=queue.Queue()
     with Session(ctx.engine) as db: original_name=db.get(Account,ctx.account_id).contact_name

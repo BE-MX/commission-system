@@ -1,4 +1,5 @@
 import { navigationRouteTitle } from '@/composables/useNavigationConfig'
+import { installRecordListCleanup, startRecordList } from '@/views/alibaba_feed/recordListEntry'
 import { msgError } from '@/utils/feedback'
 import { createRouter, createWebHistory } from 'vue-router'
 import { NAV_ENTRIES } from '@/config/navigation'
@@ -114,6 +115,7 @@ const router = createRouter({
 })
 
 // ── 路由守卫 ──────────────────────────────────────────
+installRecordListCleanup(router)
 router.beforeEach(async (to, from, next) => {
   // 展会设备标签页与方舟后台硬隔离：先于所有公开页/移动端分流执行，
   // 因此浏览器后退、内部误跳、401 后重新登录都不能落进 MainLayout。
@@ -136,7 +138,7 @@ router.beforeEach(async (to, from, next) => {
   if (to.meta.public) return next()
 
   // 动态引入 store(避免在 router 初始化时 pinia 未就绪)
-  const { useAuthStore } = await import('@/stores/auth')
+  const { useAuthStore, getAuthEpoch } = await import('@/stores/auth')
   const auth = useAuthStore()
 
   // 等待 App.vue 初始化(刷新时 refresh_token 换取 access_token)完成
@@ -164,6 +166,12 @@ router.beforeEach(async (to, from, next) => {
     return next(from.fullPath || '/dashboard')
   }
 
+  if (to.name === 'AlibabaFeed' && from.name !== to.name) {
+    startRecordList(to.meta, auth, getAuthEpoch(), async (params, signal) => {
+      const { alibabaFeedApi } = await import('@/api/alibabaFeed')
+      return alibabaFeedApi.records(params, signal)
+    })
+  }
   next()
 })
 

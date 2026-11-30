@@ -7,7 +7,7 @@ import { errorMessage } from '@/utils/errors'
 import { confirmAction, isFeedbackCancelled, msgSuccessText } from '@/utils/feedback'
 import { analysisSelection, createReadScope, createRequestTask, canReadRecord, visibilityLabel } from './feedState'
 
-export function useAlibabaFeed(showRecords) {
+export function useAlibabaFeed(showRecords, takeInitialRead) {
   const auth = useAuthStore()
   const detail = ref(null), detailVisible = ref(false), detailLoading = ref(false), detailError = ref('')
   const selected = ref([]), saving = ref(false), actionError = ref(''), uncertain = ref(false)
@@ -24,10 +24,11 @@ export function useAlibabaFeed(showRecords) {
   }
   const listPage = useListPage(async (params, { signal, isCurrent }) => {
     selected.value = []
-    // A failed read must never leave another authority's private rows visible.
-    listPage.list.value = []; listPage.total.value = 0
-    try { return await api.records(params, signal) }
+    // Keep the pager's total while loading so it does not clamp page 2 back to 1.
+    listPage.list.value = []
+    try { return await (takeInitialRead?.(params, signal) ?? api.records(params, signal)) }
     catch (error) {
+      if (isCurrent()) listPage.total.value = 0
       if (isCurrent() && [401, 403, 404, 503].includes(error.response?.status)) {
         clearDetail(); clearCustomers(); linkVisible.value = false
       }
@@ -45,7 +46,7 @@ export function useAlibabaFeed(showRecords) {
   watch(() => JSON.stringify([auth.user?.id, auth.permissions, auth.roles, showRecords.value]), () => {
     authority += 1
     clearDetail(); clearCustomers(); selected.value = []; linkVisible.value = false
-    listPage.cancel(); listPage.list.value = []; listPage.total.value = 0
+    listPage.cancel(); listPage.page.value = 1; listPage.list.value = []; listPage.total.value = 0
     actionError.value = ''; uncertain.value = false; saving.value = false; task.complete()
     if (showRecords.value) listPage.fetchList()
   }, { immediate: true, flush: 'sync' })
@@ -62,13 +63,15 @@ export function useAlibabaFeed(showRecords) {
     } finally { if (scope.isCurrent()) detailLoading.value = false }
   }
   async function searchCustomers(page = 1) {
-    companyId.value = ''; customers.value = []; customerTotal.value = 0; customerError.value = ''
+    companyId.value = ''; customers.value = []; customerError.value = ''
     customerPage.value = page; customerLoading.value = true
     const scope = customerScope.begin()
     try {
       const data = await api.customers({ keyword: customerKeyword.value, page, page_size: customerPageSize.value }, scope.signal)
       if (scope.isCurrent()) { customers.value = data.items; customerTotal.value = data.total }
-    } catch (error) { if (scope.isCurrent()) customerError.value = errorMessage(error) }
+    } catch (error) {
+      if (scope.isCurrent()) { customerTotal.value = 0; customerError.value = errorMessage(error) }
+    }
     finally { if (scope.isCurrent()) customerLoading.value = false }
   }
   function openLink(row) {

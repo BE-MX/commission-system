@@ -36,6 +36,7 @@ def fees(quoting):
     ctx.site.policy_json = policy().model_dump(mode="json")
     ctx.db.commit()
     ctx.settings.PORTAL_DINGTALK_WEBHOOK_URL = ""
+    ctx.settings.DINGTALK_APP_KEY = ctx.settings.DINGTALK_APP_SECRET = ctx.settings.DINGTALK_AGENT_ID = ""
     return ctx
 
 

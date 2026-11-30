@@ -2,6 +2,8 @@
 
 import logging
 
+import httpx
+
 from app.dingtalk.client import get_dingtalk_client, DingTalkError
 
 logger = logging.getLogger("commission.dingtalk")
@@ -10,14 +12,24 @@ logger = logging.getLogger("commission.dingtalk")
 class WorkNotifier:
     """企业内部应用工作通知（发给指定用户）"""
 
-    async def send_with_receipt(self, user_id: str, title: str, markdown_text: str) -> tuple[str, str | None]:
+    async def send_with_receipt(self, user_id: str, title: str, markdown_text: str,
+                                *, retry_definite_failures: bool = False) -> tuple[str, str | None]:
         """One attempt; distinguish explicit rejection from uncertain delivery."""
         from app.dingtalk.config import get_dingtalk_settings
         agent_id = get_dingtalk_settings().DINGTALK_AGENT_ID
         if not agent_id or not user_id:
             return "unconfigured", None
+        client = get_dingtalk_client()
+        if retry_definite_failures:
+            try:
+                # No message request has started. Any token failure is safe to retry.
+                await client.get_access_token()
+            except Exception as exc:
+                logger.warning("work notification token unavailable: %s", type(exc).__name__)
+                print(f"[DINGTALK] work notification token unavailable: {type(exc).__name__}", flush=True)
+                return "rejected", None
         try:
-            receipt = await get_dingtalk_client().post("topapi/message/corpconversation/asyncsend_v2", json_data={
+            receipt = await client.post("topapi/message/corpconversation/asyncsend_v2", json_data={
                 "agent_id": agent_id, "userid_list": user_id,
                 "msg": {"msgtype": "markdown", "markdown": {"title": title, "text": markdown_text}},
             })
@@ -28,6 +40,14 @@ class WorkNotifier:
             logger.warning("work notification rejected code=%s", exc.code)
             print(f"[DINGTALK] work notification rejected code={exc.code}", flush=True)
             return "rejected", None
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            if retry_definite_failures:
+                logger.warning("work notification connection failed: %s", type(exc).__name__)
+                print(f"[DINGTALK] work notification connection failed: {type(exc).__name__}", flush=True)
+                return "rejected", None
+            logger.warning("work notification outcome unknown: %s", type(exc).__name__)
+            print(f"[DINGTALK] work notification outcome unknown: {type(exc).__name__}", flush=True)
+            return "unknown", None
         except Exception as exc:
             logger.warning("work notification outcome unknown: %s", type(exc).__name__)
             print(f"[DINGTALK] work notification outcome unknown: {type(exc).__name__}", flush=True)

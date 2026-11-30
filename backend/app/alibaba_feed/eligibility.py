@@ -4,24 +4,25 @@ from datetime import timedelta
 from app.auth.models import ArkUserExternalBinding
 from app.core.config import get_settings
 from app.core.time import beijing_now
+from .authority_query import authority_query
 from .models import AlibabaFeedItem, AlibabaFeedMessage, AlibabaFeedSource
 from .validation import timestamp
 
 
-def bound_employee(db, external_id):
+def bound_employee(db, external_id, *, lock=True):
     if not external_id:
         return None
     # Compare identifiers exactly after SQL retrieval; legacy binding columns may
     # use a case-insensitive collation. Duplicate bindings never authorize access.
-    rows = db.query(ArkUserExternalBinding).filter_by(
+    rows = authority_query(db, ArkUserExternalBinding, lock=lock, shared=True).filter_by(
         provider="alibaba_icbu", binding_status="active", deleted_at=None,
         external_account_id=external_id,
-    ).populate_existing().with_for_update(read=True).all()
+    ).all()
     matches = [row for row in rows if row.provider == "alibaba_icbu" and row.external_account_id == external_id]
     return matches[0].ark_user_id if len(matches) == 1 else None
 
 
-def rule_eligibility(db, item, source=None, *, user_id=None, now=None):
+def rule_eligibility(db, item, source=None, *, user_id=None, now=None, lock=True):
     """Return factual prerequisites separately from the disabled execution gate."""
     source = source or db.query(AlibabaFeedSource).filter_by(source_account_uid=item.source_account_uid).first()
     settings = get_settings()
@@ -47,14 +48,14 @@ def rule_eligibility(db, item, source=None, *, user_id=None, now=None):
             reasons.append(name.upper() + "_REQUIRED")
     rows = []
     if checks["schema"] and item.conversation_id:
-        rows = db.query(AlibabaFeedMessage).filter_by(source_account_uid=item.source_account_uid,
-            collection_generation=item.collection_generation, conversation_id=item.conversation_id).populate_existing().with_for_update(read=True).all()
+        rows = authority_query(db, AlibabaFeedMessage, lock=lock, shared=True).filter_by(source_account_uid=item.source_account_uid,
+            collection_generation=item.collection_generation, conversation_id=item.conversation_id).all()
     active = [row for row in rows if row.tombstone_revision is None and row.deleted_at is None]
     coherent = bool(rows) and not any(row.version_conflict or row.order_conflict for row in rows)
     orders = [row.source_order for row in rows]
     ordered = bool(orders) and all(order is not None for order in orders) and len(set(orders)) == len(orders)
-    conversation_rows = db.query(AlibabaFeedItem).filter_by(source_account_uid=item.source_account_uid,
-        collection_generation=item.collection_generation, conversation_id=item.conversation_id).populate_existing().with_for_update(read=True).all() if checks["schema"] and item.conversation_id else []
+    conversation_rows = authority_query(db, AlibabaFeedItem, lock=lock, shared=True).filter_by(source_account_uid=item.source_account_uid,
+        collection_generation=item.collection_generation, conversation_id=item.conversation_id).all() if checks["schema"] and item.conversation_id else []
     from .normalization import qualified
     candidates = [row for row in conversation_rows if qualified(row)]
     # A known newer incomplete conversation forbids falling back to an older
@@ -81,7 +82,7 @@ def rule_eligibility(db, item, source=None, *, user_id=None, now=None):
                             and all(row.actor_type in {"human", "bot", "system"} for row in active))
     activity = stable and activity_bounds and coverage.get("selection") == "activity_window" and coverage.get("activity_scan_complete") is True and bool(capabilities.get("activity_scan"))
     human_outbound = any(row.actor_type == "human" and (row.content or {}).get("dir") == "seller"
-                         and bound_employee(db, row.sender_external_user_id) == user_id for row in active) if user_id is not None else False
+                         and bound_employee(db, row.sender_external_user_id, lock=lock) == user_id for row in active) if user_id is not None else False
     qualified = {
         "reply_rules": bool(ordered_latest and roles_verifiable),
         "automatic_followup_completion": bool(ordered_latest and capabilities.get("human_identity") and human_outbound),
@@ -93,7 +94,7 @@ def rule_eligibility(db, item, source=None, *, user_id=None, now=None):
         if not passed:
             reasons.append(label)
     from .pilot_service import active_pilot
-    pilot = active_pilot(db) if settings.ALIBABA_FEED_AUTOMATION_ENABLED and settings.CLIENT_DESK_ENABLED else None
+    pilot = active_pilot(db, lock=lock) if settings.ALIBABA_FEED_AUTOMATION_ENABLED and settings.CLIENT_DESK_ENABLED else None
     enabled = bool(pilot and source and pilot.source_id == source.id and pilot.user_id == user_id
                    and user_id in settings.CLIENT_DESK_PILOT_USER_IDS)
     if not enabled:

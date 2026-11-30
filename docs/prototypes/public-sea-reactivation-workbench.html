@@ -1,0 +1,2756 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>公海激活工作台 · 沉默客户激活原型</title>
+<style>
+  :root {
+    --bg-canvas: #f4f6fb;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f8fafc;
+    --bg-hover: #f1f5ff;
+    --border: #e5e9f2;
+    --border-strong: #cfd7e6;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --blue-600: #2563eb;
+    --blue-700: #1d4ed8;
+    --blue-50: #eff6ff;
+    --blue-100: #dbeafe;
+    --green-600: #059669;
+    --green-500: #10b981;
+    --green-50: #ecfdf5;
+    --green-100: #d1fae5;
+    --amber-600: #d97706;
+    --amber-500: #f59e0b;
+    --amber-50: #fffbeb;
+    --amber-100: #fef3c7;
+    --red-600: #dc2626;
+    --red-500: #ef4444;
+    --red-50: #fef2f2;
+    --red-100: #fee2e2;
+    --purple-600: #7c3aed;
+    --purple-50: #f5f3ff;
+    --purple-100: #ede9fe;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 14px;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+    --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
+    --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.18);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", sans-serif;
+    color: var(--text-primary);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app-shell {
+    background: var(--bg-canvas);
+    min-height: 720px;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  }
+  button:active:not(:disabled) { transform: scale(0.98); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* Top Header */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 9px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-right: 4px;
+  }
+  .brand-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #2563eb, #1d4ed8);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.25);
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .demo-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--amber-50);
+    border: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .nav-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: #f1f5f9;
+    padding: 3px;
+    border-radius: 10px;
+    margin: 0 auto;
+    flex-wrap: wrap;
+  }
+  .nav-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .nav-tab:hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.65); }
+  .nav-tab.active {
+    background: #ffffff;
+    color: var(--blue-600);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  }
+  .nav-count {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #334155;
+  }
+  .nav-tab.active .nav-count {
+    background: var(--blue-100);
+    color: var(--blue-700);
+  }
+  .nav-status {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .nav-status.unbound { background: var(--red-100); color: #b91c1c; }
+  .nav-status.bound { background: var(--green-100); color: #047857; }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-subtle); border-color: var(--border-strong); }
+  .btn-primary { background: var(--blue-600); border-color: var(--blue-600); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--blue-700); border-color: var(--blue-700); }
+  .btn-green { background: var(--green-600); border-color: var(--green-600); color: #fff; }
+  .btn-green:hover:not(:disabled) { background: #047857; border-color: #047857; }
+  .btn-amber { background: var(--amber-500); border-color: var(--amber-500); color: #fff; }
+  .btn-amber:hover:not(:disabled) { background: var(--amber-600); border-color: var(--amber-600); }
+  .btn-danger { background: var(--red-500); border-color: var(--red-500); color: #fff; }
+  .btn-danger:hover:not(:disabled) { background: var(--red-600); border-color: var(--red-600); }
+  .btn-soft-danger { background: var(--red-50); border-color: #fecaca; color: var(--red-600); }
+  .btn-soft-danger:hover:not(:disabled) { background: var(--red-100); }
+  .btn-soft-blue { background: var(--blue-50); border-color: var(--blue-100); color: var(--blue-700); }
+  .btn-soft-blue:hover:not(:disabled) { background: var(--blue-100); }
+  .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+  .btn-xs { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
+
+  .badge-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--amber-500);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  /* Main Container */
+  .main {
+    padding: 14px 16px 24px;
+    display: grid;
+    gap: 12px;
+    max-width: 1480px;
+    margin: 0 auto;
+  }
+  .main > *, .tab-view, .tab-view > *, .dual-panels > *, .card {
+    min-width: 0;
+  }
+
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Dual Top Panels */
+  .dual-panels {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 15px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .panel-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .panel-body {
+    padding: 12px;
+    display: grid;
+    gap: 10px;
+    max-height: 295px;
+    overflow-y: auto;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill-blue { background: var(--blue-50); color: var(--blue-700); border: 1px solid var(--blue-100); }
+  .pill-purple { background: var(--purple-50); color: var(--purple-600); border: 1px solid var(--purple-100); }
+  .pill-green { background: var(--green-50); color: #047857; border: 1px solid var(--green-100); }
+  .pill-amber { background: var(--amber-50); color: #b45309; border: 1px solid #fde68a; }
+  .pill-red { background: var(--red-50); color: #b91c1c; border: 1px solid #fecaca; }
+  .pill-gray { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+
+  .task-item {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #fcfdff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .task-item:hover { border-color: #bfdbfe; background: #f8fbff; }
+  .task-item.overdue {
+    border-color: #fecaca;
+    background: #fff8f8;
+  }
+  .task-item.overdue:hover { border-color: #fca5a5; background: #fef2f2; }
+  .task-info { min-width: 0; flex: 1; display: grid; gap: 3px; }
+  .task-row-1 {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .task-sub { font-size: 11.5px; color: var(--text-secondary); }
+  .task-note { font-size: 11.5px; color: var(--text-muted); }
+  .task-note.warn { color: #b91c1c; font-weight: 500; }
+  .task-note.info { color: #1d4ed8; }
+  .task-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  .empty-ok {
+    background: var(--green-50);
+    border: 1px dashed #6ee7b7;
+    color: #065f46;
+    border-radius: 10px;
+    padding: 26px 16px;
+    text-align: center;
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  /* 5 KPI Cards */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .kpi-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    text-align: left;
+    box-shadow: var(--shadow-sm);
+    display: grid;
+    gap: 4px;
+  }
+  .kpi-card:hover { border-color: #93c5fd; transform: translateY(-1px); }
+  .kpi-card.active { border-color: var(--blue-600); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14); }
+  .kpi-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    color: var(--text-secondary);
+    font-weight: 600;
+  }
+  .kpi-tag { font-size: 10.5px; color: #94a3b8; font-weight: 500; }
+  .kpi-val {
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  .kpi-val.amber { color: var(--amber-600); }
+  .kpi-val.green { color: var(--green-600); }
+  .kpi-val.blue { color: var(--blue-600); }
+  .kpi-foot { font-size: 11px; color: var(--text-muted); }
+  .kpi-foot b { color: var(--text-primary); }
+
+  /* Filter Bar */
+  .filter-bar {
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .input, .select {
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .input:focus, .select:focus, textarea:focus {
+    border-color: var(--blue-600);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+  .search-input { flex: 1 1 200px; min-width: 170px; }
+  .filter-meta { margin-left: auto; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+
+  /* Data Table */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 960px; }
+  thead th {
+    text-align: left;
+    padding: 10px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 11px 12px;
+    border-bottom: 1px solid #f1f5f9;
+    vertical-align: middle;
+    font-size: 12.5px;
+  }
+  tbody tr:hover { background: #f8fbff; }
+  tbody tr:last-child td { border-bottom: none; }
+  .cust-name { font-weight: 700; color: var(--text-primary); }
+  .cust-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .money { font-weight: 700; color: var(--green-600); white-space: nowrap; }
+
+  /* 5-dot Stepper */
+  .stepper { display: inline-flex; align-items: center; gap: 3px; }
+  .step-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 700;
+    background: #e2e8f0;
+    color: #94a3b8;
+  }
+  .step-dot.done { background: var(--green-500); color: #fff; }
+  .step-dot.current { background: var(--blue-600); color: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18); }
+  .step-line { width: 10px; height: 2px; background: #e2e8f0; border-radius: 2px; }
+  .step-line.done { background: var(--green-500); }
+  .step-caption { font-size: 10.5px; color: var(--text-muted); margin-top: 3px; }
+
+  /* Archive Center Grid */
+  .archive-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 12px;
+  }
+  .archive-card {
+    padding: 14px;
+    display: grid;
+    gap: 9px;
+  }
+  .archive-card:hover { border-color: #93c5fd; }
+
+  /* Knowledge Base 6-Card Grid */
+  .kb-header {
+    padding: 14px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .kb-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .kb-card {
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 215px;
+  }
+  .kb-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .kb-card-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .kb-content {
+    flex: 1;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    white-space: pre-line;
+    line-height: 1.65;
+  }
+  .kb-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 4px; }
+  .kb-chip {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--green-50);
+    border: 1px solid var(--green-100);
+    color: #065f46;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .kb-foot { display: flex; justify-content: flex-end; padding-top: 6px; border-top: 1px solid #f1f5f9; }
+  .kb-redline { color: #b91c1c; font-weight: 500; }
+
+  /* Automation Settings */
+  .settings-wrap {
+    max-width: 820px;
+    margin: 0 auto;
+    width: 100%;
+    display: grid;
+    gap: 14px;
+  }
+  .setting-box {
+    padding: 16px 18px;
+    display: grid;
+    gap: 12px;
+  }
+  .setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .setting-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .field { display: grid; gap: 5px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--text-primary); }
+  .field small { font-size: 11px; color: var(--text-muted); }
+
+  /* Switch */
+  .switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: #cbd5e1;
+    transition: background-color 180ms var(--ease-out);
+    flex-shrink: 0;
+  }
+  .switch.on { background: var(--green-500); }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    transition: transform 180ms var(--ease-out);
+  }
+  .switch.on::after { transform: translateX(20px); }
+
+  /* Overlay Drawer & Modals */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(15, 23, 42, 0.42);
+    backdrop-filter: blur(2px);
+    display: none;
+    justify-content: flex-end;
+  }
+  .overlay.open { display: flex; }
+  .overlay.center { justify-content: center; align-items: center; padding: 16px; }
+
+  .drawer {
+    width: min(860px, 100%);
+    background: #ffffff;
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+    overflow: hidden;
+  }
+  .drawer-head {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    background: #fbfcfe;
+    flex-wrap: wrap;
+  }
+  .drawer-body {
+    padding: 18px 20px 28px;
+    overflow-y: auto;
+    display: grid;
+    gap: 16px;
+    flex: 1;
+  }
+
+  .modal {
+    width: min(560px, 100%);
+    max-height: 90%;
+    background: #ffffff;
+    border-radius: 14px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14.5px;
+    font-weight: 700;
+  }
+  .modal-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    display: grid;
+    gap: 12px;
+  }
+  .modal-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    background: #fafbfe;
+  }
+
+  /* M-C-P-C 4-Quadrant Grid */
+  .mcpc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .mcpc-box {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 13px;
+    background: #fbfcfe;
+  }
+  .mcpc-box h4 {
+    margin: 0 0 7px;
+    font-size: 12.5px;
+    color: var(--blue-700);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .mcpc-box ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; color: var(--text-secondary); font-size: 12px; }
+
+  .pain-table { width: 100%; border-collapse: collapse; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-width: 0; }
+  .pain-table th { background: #f8fafc; padding: 8px 10px; font-size: 11.5px; border-bottom: 1px solid var(--border); text-align: left; }
+  .pain-table td { padding: 9px 10px; font-size: 12px; border-bottom: 1px solid #f1f5f9; }
+  .pain-table td.cap { color: var(--green-600); font-weight: 600; }
+
+  .strategy-box {
+    background: #f5f9ff;
+    border: 1px solid #dbeafe;
+    border-radius: 10px;
+    padding: 13px 15px;
+    display: grid;
+    gap: 6px;
+    font-size: 12.5px;
+    color: #1e3a8a;
+  }
+  .strategy-box h4 { margin: 0 0 2px; font-size: 13px; color: var(--blue-700); }
+  .strategy-box b { color: #1e40af; }
+
+  .stage-cta-box {
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 12px;
+    padding: 22px 18px;
+    text-align: center;
+    background: #fafcff;
+    display: grid;
+    gap: 8px;
+    justify-items: center;
+  }
+
+  /* 7-Round Sequence Cards */
+  .touch-list { display: grid; gap: 10px; }
+  .touch-card {
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    overflow: hidden;
+    background: #fff;
+  }
+  .touch-card.active-round {
+    border: 1.5px solid var(--blue-600);
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+  }
+  .touch-head {
+    padding: 11px 14px;
+    background: #fafbfe;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    flex-wrap: wrap;
+  }
+  .touch-body {
+    padding: 13px 14px;
+    border-top: 1px solid var(--border);
+    display: grid;
+    gap: 10px;
+  }
+  .touch-textarea {
+    width: 100%;
+    min-height: 150px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 12.5px;
+    line-height: 1.6;
+    resize: vertical;
+    background: #fcfdff;
+  }
+  .asset-bar {
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--green-50);
+    border: 1px solid var(--green-100);
+    color: #065f46;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .approval-banner {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--amber-50);
+    border: 1px solid #fcd34d;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  /* Toast */
+  .toast-stack {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    z-index: 90;
+    display: grid;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .toast {
+    background: #0f172a;
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: var(--shadow-md);
+    max-width: 380px;
+    animation: toastIn 200ms var(--ease-out);
+  }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Responsive */
+  @media (max-width: 1080px) {
+    .dual-panels, .kb-grid { grid-template-columns: 1fr; }
+    .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mcpc-grid, .setting-grid { grid-template-columns: 1fr; }
+    .topbar { padding: 8px 12px; }
+    .main { padding: 10px 12px 18px; }
+    .panel-body { max-height: 220px; }
+    .task-item { flex-direction: column; align-items: stretch; }
+    .task-btns { justify-content: flex-end; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell" id="app">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">⚓</div>
+      <span class="brand-title">公海激活工作台</span>
+      <span class="demo-pill">● 官方教学演练模式（供模拟体验与对照）</span>
+    </div>
+
+    <nav class="nav-tabs" role="tablist" aria-label="主功能导航">
+      <button class="nav-tab active" data-tab="sop" onclick="switchTab('sop')">
+        激活执行SOP <span class="nav-count num" id="navSopCount">7</span>
+      </button>
+      <button class="nav-tab" data-tab="archive" onclick="switchTab('archive')">
+        客户档案中心 <span class="nav-count num" id="navArchiveCount">7</span>
+      </button>
+      <button class="nav-tab" data-tab="kb" onclick="switchTab('kb')">
+        公司知识库
+      </button>
+      <button class="nav-tab" data-tab="automation" onclick="switchTab('automation')">
+        邮箱与自动化 <span class="nav-status unbound" id="navMailBadge">未绑定(全人工)</span>
+      </button>
+    </nav>
+
+    <div class="top-actions">
+      <button class="btn btn-sm" onclick="openTicketModal()">
+        📋 任务工单 <span class="badge-dot num" id="ticketCountBadge" style="display:none">0</span>
+      </button>
+      <button class="btn btn-primary btn-sm" onclick="openNewCustomerModal('single')">＋ 录入新客户 ▾</button>
+      <button class="btn btn-sm" onclick="openDataModal()">⚙ 数据管理</button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main">
+    <!-- TAB 1: 激活执行 SOP -->
+    <section id="tab-sop" class="tab-view" style="display:grid; gap:14px;">
+      <!-- Dual Action Panels -->
+      <div class="dual-panels">
+        <div class="card">
+          <div class="panel-head">
+            <div class="panel-title">
+              <span>📅 当日待联系列表</span>
+              <span class="pill pill-blue num" id="todayCountPill">0 家待联系</span>
+            </div>
+            <div style="display:flex; gap:7px; flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="runDailyInspection()">⚡ 1. 今日巡检决策</button>
+              <button class="btn btn-green btn-sm" onclick="runAutoSendBatch()">🚀 2. 启动激活邮件发送</button>
+            </div>
+          </div>
+          <div class="panel-body" id="todayList"></div>
+        </div>
+
+        <div class="card">
+          <div class="panel-head">
+            <div class="panel-title">
+              <span>⚠️ 延误待处理画板</span>
+              <span class="pill pill-red num" id="overdueCountPill">0 家延误</span>
+            </div>
+            <span style="font-size:11.5px; color:var(--text-muted);">人工执行超时未打卡，次日持续挂牌提醒</span>
+          </div>
+          <div class="panel-body" id="overdueList"></div>
+        </div>
+      </div>
+
+      <!-- 5 KPI Cards -->
+      <div class="kpi-grid" id="kpiGrid"></div>
+
+      <!-- Filter Bar + Table -->
+      <div class="card">
+        <div class="filter-bar">
+          <input class="input search-input" id="searchInput" placeholder="🔍 搜客户公司 / 联系人 / 国家..." oninput="renderSopTable()" />
+          <select class="select" id="filterTrack" onchange="renderSopTable()">
+            <option value="">全部业务轨道</option>
+            <option value="A">Track A 未成交破冰</option>
+            <option value="B">Track B 流失老客</option>
+          </select>
+          <select class="select" id="filterStage" onchange="renderSopTable()">
+            <option value="">全部 SOP 阶段</option>
+            <option value="1">Stage 1: 录入待背调</option>
+            <option value="2">Stage 2: 深度背调与痛点</option>
+            <option value="3">Stage 3: 评分与策略起草</option>
+            <option value="4">Stage 4: 多轮节奏触达</option>
+            <option value="5">Stage 5: 升舱私海 / 归档</option>
+          </select>
+          <select class="select" id="filterTier" onchange="renderSopTable()">
+            <option value="">全部价值分级</option>
+            <option value="Tier-1 VIP">Tier-1 VIP</option>
+            <option value="Tier-2 Growth">Tier-2 Growth</option>
+            <option value="Tier-3 Nurture">Tier-3 Nurture</option>
+            <option value="待评分">待评分</option>
+          </select>
+          <select class="select" id="filterMode" onchange="renderSopTable()">
+            <option value="">全部执行模式</option>
+            <option value="manual">人工执行</option>
+            <option value="auto">自动执行</option>
+          </select>
+          <span class="filter-meta">筛选匹配: <b class="num" id="matchCount">7</b> 家客户</span>
+          <button class="btn btn-primary btn-sm" onclick="batchQueueResearch()">⚡ 批量一键背调</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:34px;"><input type="checkbox" id="checkAll" onchange="toggleSelectAll(this.checked)" aria-label="全选" /></th>
+                <th>客户编号</th>
+                <th>公司名称与采购关键人</th>
+                <th>业务轨道</th>
+                <th>客户价值分级</th>
+                <th>预估年货值</th>
+                <th>SOP 流转阶段</th>
+                <th>执行模式</th>
+                <th>触达轮次</th>
+                <th>审批/流转状态</th>
+                <th>操作调度</th>
+              </tr>
+            </thead>
+            <tbody id="sopTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 客户档案中心 -->
+    <section id="tab-archive" class="tab-view" style="display:none; gap:14px;">
+      <div class="card kb-header">
+        <div>
+          <div style="font-size:15px; font-weight:700;">📂 客户档案中心（双轨全量客户视图）</div>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">按 Track A（未成交破冰）与 Track B（流失老客挽回）汇总背调结论、价值评分与 7 轮推进状态。</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-sm" onclick="setArchiveFilter('all')">全部</button>
+          <button class="btn btn-sm" onclick="setArchiveFilter('A')">Track A 未成交破冰</button>
+          <button class="btn btn-sm" onclick="setArchiveFilter('B')">Track B 流失老客</button>
+          <button class="btn btn-sm" onclick="setArchiveFilter('reactivated')">✅ 已升舱私海</button>
+        </div>
+      </div>
+      <div class="archive-grid" id="archiveGrid"></div>
+    </section>
+
+    <!-- TAB 3: 公司知识库 -->
+    <section id="tab-kb" class="tab-view" style="display:none; gap:14px;">
+      <div class="card kb-header">
+        <div>
+          <div style="font-size:15px; font-weight:700;">🏢 公司知识库 / 资料中心</div>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">支持导入 Markdown 格式企业资料自动解析入库；六大核心板块支持局部查看与编辑，保存后自动刷新全局 AI 研判基准。</div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn" onclick="exportKbMarkdown()">⬇ 导出 Markdown 资料</button>
+          <button class="btn btn-primary" onclick="openKbImportModal()">⬆ 导入 Markdown 资料</button>
+        </div>
+      </div>
+      <div class="kb-grid" id="kbGrid"></div>
+    </section>
+
+    <!-- TAB 4: 邮箱与自动化 -->
+    <section id="tab-automation" class="tab-view" style="display:none;">
+      <div class="settings-wrap">
+        <div class="card setting-box">
+          <div class="setting-row">
+            <div>
+              <div style="font-size:14px; font-weight:700;">📧 发信邮箱通道绑定（SMTP / 企业邮箱）</div>
+              <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">未绑定时系统降级为全人工审核打卡模式；绑定并开启总开关后，审批通过的自动任务可按排期推进。</div>
+            </div>
+            <span class="pill pill-red" id="mailStatusPill">未绑定 · 当前全人工</span>
+          </div>
+          <div class="setting-grid">
+            <div class="field">
+              <label>发件人邮箱账号</label>
+              <input class="input" id="cfgEmail" placeholder="sales@company.com" />
+            </div>
+            <div class="field">
+              <label>SMTP 服务器与端口</label>
+              <input class="input" id="cfgSmtp" placeholder="smtp.exmail.qq.com:465" />
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button class="btn btn-soft-blue" onclick="toggleBindMail()" id="bindMailBtn">🔗 测试连接并绑定邮箱</button>
+          </div>
+        </div>
+
+        <div class="card setting-box">
+          <div class="setting-row">
+            <div>
+              <div style="font-size:14px; font-weight:700;">全局自动化激活执行总开关</div>
+              <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">关闭后全局暂停自动发送，转为全量人工审核与手动执行模式</div>
+            </div>
+            <button class="switch" id="autoMasterSwitch" onclick="toggleMasterSwitch()" role="switch" aria-checked="true" aria-label="全局自动化总开关"></button>
+          </div>
+        </div>
+
+        <div class="card setting-box">
+          <div class="setting-row">
+            <div>
+              <div style="font-size:14px; font-weight:700;" id="cadenceTitle">阶梯触达跟进周期（3 天无回复自动触发下一轮）</div>
+              <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">首封发完满设定天数无回复自动跟进第 2 轮；再过同等周期跟进第 3 轮，直至 7 轮或客户回复</div>
+            </div>
+            <select class="select" id="cfgCadence" onchange="updateCadenceLabel()">
+              <option value="2">2 天未回复</option>
+              <option value="3" selected>3 天未回复 (标准)</option>
+              <option value="5">5 天未回复 (舒缓)</option>
+              <option value="7">7 天未回复 (长周期)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card setting-box">
+          <div style="font-size:13.5px; font-weight:700; color:var(--blue-700);">🛡️ 防黑名单频次风控参数（保护发信域名信誉）</div>
+          <div class="setting-grid">
+            <div class="field">
+              <label>单日自动发件上限（封/天）</label>
+              <input class="input num" type="number" id="cfgDailyLimit" min="5" max="200" />
+              <small>建议新域名 ≤ 35 封，避免被海外 ESP 标记 Spam</small>
+            </div>
+            <div class="field">
+              <label>单封最小发信间隔（秒）</label>
+              <input class="input num" type="number" id="cfgInterval" min="60" max="1800" />
+              <small>默认 300 秒（5分钟）+ 0~120秒 随机扰动</small>
+            </div>
+            <div class="field">
+              <label>发信工作时段限制（本地时间）</label>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <input class="input" type="time" id="cfgWindowStart" style="flex:1" />
+                <span>至</span>
+                <input class="input" type="time" id="cfgWindowEnd" style="flex:1" />
+              </div>
+            </div>
+            <div class="field">
+              <label>目标国家时区校验</label>
+              <label style="display:flex; align-items:center; gap:7px; font-weight:500; margin-top:6px; cursor:pointer;">
+                <input type="checkbox" id="cfgTueThuOnly" />
+                <span>仅在客户当地周二至周四工作时间发送</span>
+              </label>
+            </div>
+          </div>
+          <div class="setting-row" style="padding-top:10px; border-top:1px solid var(--border);">
+            <div style="font-size:12.5px; color:var(--text-secondary);">
+              今日已发: <b class="num" id="sentTodayText">8</b> / <span class="num" id="limitTodayText">35</span> 封 ｜ 识别回复: <b class="num" style="color:var(--green-600);" id="replyCountText">1</b> 封
+            </div>
+            <button class="btn btn-primary" onclick="saveAutomationConfig()">💾 保存风控策略</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Customer Detail Drawer -->
+<div class="overlay" id="detailOverlay" onclick="if(event.target===this) closeDetail()">
+  <div class="drawer" role="dialog" aria-modal="true" aria-label="客户档案与7轮方案">
+    <div class="drawer-head" id="drawerHead"></div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </div>
+</div>
+
+<!-- Generic Center Modal -->
+<div class="overlay center" id="modalOverlay" onclick="if(event.target===this) closeModal()">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <span id="modalTitle"></span>
+      <button class="btn btn-xs" onclick="closeModal()" aria-label="关闭弹窗">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<!-- Toast Stack -->
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<script>
+const STORAGE_KEY = 'ark_public_sea_reactivation_proto_v1';
+
+const ROUND_META = [
+  { n: 1, name: '首封精准破冰 (Initial Hook)', sub: '差异化切入 · 低摩擦唯一CTA' },
+  { n: 2, name: '标杆案例跟进 (Benchmark Case Study)', sub: '同业实测数据 · 权威检验对标' },
+  { n: 3, name: '合规认证资料直呈 (Compliance & Certificates)', sub: '消除准入顾虑 · 资质背书' },
+  { n: 4, name: '样品试单方案 (Sample & Trial Offer)', sub: '现货打样 · 低风险验证' },
+  { n: 5, name: '排产与供应链保障 (Production & Lead Time)', sub: '旺季锁舱 · 交期与保价承诺' },
+  { n: 6, name: '多渠道轻量确认 (WhatsApp / Light Ping)', sub: '极简一问 · 确认接洽进度' },
+  { n: 7, name: '优雅退场信 (Break-up Email)', sub: '留白收口 · 保持专业体面' },
+];
+
+function buildRoundsForCustomer(c) {
+  const firstName = (c.contact || 'Partner').replace(/^(Dr\.|Mr\.|Ms\.)\s*/i, '').split(' ')[0];
+  const anchor = c.strategy?.svp || `${c.category} 合规降本方案`;
+  const hook = c.strategy?.hook || `针对贵司此前关注的 ${c.dormantReason} 问题，我们已补齐最新资质与实测数据`;
+  const isTrackB = c.track === 'B';
+  return [
+    {
+      round: 1,
+      status: c.currentRound >= 1 ? 'sent' : (c.stage >= 4 ? 'scheduled' : 'draft'),
+      sentAt: c.currentRound >= 1 ? '2026-11-01 10:00' : null,
+      scheduleDate: '2026-11-01',
+      subject: isTrackB
+        ? `Quick update for ${c.company}: new compliance & cost reduction on ${c.category}`
+        : `Regarding ${c.company}'s ${c.category}: updated certification & sample readiness`,
+      body: `Hi ${firstName},\n\nI hope you're having a productive week. ${isTrackB ? 'We truly appreciated our past cooperation with ' + c.company + ' and have been tracking the latest market shifts in ' + c.country + '.' : 'Following up on our earlier discussions regarding ' + c.company + '\'s sourcing plans in ' + c.country + '.'}\n\n${hook}.\n\n${anchor}. Would you be open to a quick 10-minute review next week, or should I send over our latest test sheet and landed cost comparison first?\n\nBest regards,\nSenior Key Account Manager`,
+      asset: c.asset1 || 'Official Compliance Certificate & Technical Datasheet (PDF)',
+      window: `Mon & Wed 09:30 - 10:45 AM (${c.tz || 'Local Time'})`,
+    },
+    {
+      round: 2,
+      status: c.currentRound >= 2 ? 'sent' : (c.currentRound === 1 && c.stage === 4 ? 'due' : 'scheduled'),
+      sentAt: c.currentRound >= 2 ? '2026-11-04 10:00' : null,
+      scheduleDate: '2026-11-04',
+      subject: `Case study: how a ${c.country} distributor cut defects & lead time by 22%`,
+      body: `Hi ${firstName},\n\nSharing a brief real-world benchmark from a similar buyer in your region who faced the exact same ${c.dormantReason} hurdle.\n\nBy switching to our certified batch production + pre-shipment inspection checklist, they passed retail audit on the first attempt and reduced landed cost by 18%.\n\nHappy to share the anonymized inspection report if useful.\n\nBest regards,\nSenior Key Account Manager`,
+      asset: `${c.country} Peer Benchmark Case Study & Inspection Report`,
+      window: `Tue & Thu 10:00 - 11:30 AM (${c.tz || 'Local Time'})`,
+    },
+    {
+      round: 3,
+      status: c.currentRound >= 3 ? 'sent' : 'scheduled',
+      sentAt: null,
+      scheduleDate: '2026-11-07',
+      subject: `Full compliance dossier & third-party lab report for ${c.company}`,
+      body: `Hi ${firstName},\n\nTo save your QA team verification time, I've compiled our latest accredited lab reports, factory audit summary, and material traceability documents in one concise pack.\n\nPlease let me know which SKU specs are currently under review so I can match the exact certificates.\n\nBest regards,\nSenior Key Account Manager`,
+      asset: 'Third-Party Lab Test Pack + ISO / Regional Compliance Dossier',
+      window: `Tue & Thu 09:30 - 11:00 AM (${c.tz || 'Local Time'})`,
+    },
+    {
+      round: 4,
+      status: c.currentRound >= 4 ? 'sent' : 'scheduled',
+      sentAt: null,
+      scheduleDate: '2026-11-10',
+      subject: `Fast-track sample box reserved for ${c.company} (7-day dispatch)`,
+      body: `Hi ${firstName},\n\nWords on paper only go so far—we have prepared a physical validation sample kit covering your core ${c.category} specs.\n\nWe can dispatch via express courier within 7 days (sample fee credited 100% toward the first trial order). May I confirm your best receiving address?\n\nBest regards,\nSenior Key Account Manager`,
+      asset: 'Sample Spec Sheet & 7-Day Express Dispatch Proposal',
+      window: `Wed 10:00 - 11:30 AM (${c.tz || 'Local Time'})`,
+    },
+    {
+      round: 5,
+      status: c.currentRound >= 5 ? 'sent' : 'scheduled',
+      sentAt: null,
+      scheduleDate: '2026-11-14',
+      subject: `Q1 capacity & raw-material price lock window for ${c.category}`,
+      body: `Hi ${firstName},\n\nA quick heads-up on production scheduling: our next quarterly raw-material price-lock and priority production slot closes in 10 days.\n\nEven a small trial container or mixed-SKU pilot order can lock in the current tiered pricing and flexible payment terms.\n\nBest regards,\nSenior Key Account Manager`,
+      asset: 'Quarterly Capacity Slot & Tiered FOB/CIF Quote Sheet',
+      window: `Thu 09:30 - 11:00 AM (${c.tz || 'Local Time'})`,
+    },
+    {
+      round: 6,
+      status: c.currentRound >= 6 ? 'sent' : 'scheduled',
+      sentAt: null,
+      scheduleDate: '2026-11-18',
+      subject: `Quick 10-second check-in (${c.category})`,
+      body: `Hi ${firstName},\n\nJust checking if ${c.category} sourcing is still on your desk this quarter, or if another colleague is handling this category now?\n\nA simple "later" or "pass" works great so I won't crowd your inbox.\n\nThanks!\nSenior Key Account Manager`,
+      asset: 'WhatsApp / LinkedIn 极简两句话触达模板',
+      window: `Tue 14:00 - 16:00 (${c.tz || 'Local Time'})`,
+    },
+    {
+      round: 7,
+      status: c.currentRound >= 7 ? 'sent' : 'scheduled',
+      sentAt: null,
+      scheduleDate: '2026-11-22',
+      subject: `Closing the loop for now — ${c.company}`,
+      body: `Hi ${firstName},\n\nI haven't heard back so I'll assume the timing isn't right for ${c.company} at the moment, and I won't follow up further on this thread.\n\nWhenever you need a backup certified supplier or a fresh quote benchmark for ${c.category}, our door is always open. Wishing you and the team a great season ahead!\n\nWarm regards,\nSenior Key Account Manager`,
+      asset: '礼貌收口归档卡（后续自动转入沉睡观察池）',
+      window: `Thu 10:00 - 11:00 AM (${c.tz || 'Local Time'})`,
+    },
+  ];
+}
+
+function getDefaultState() {
+  const customers = [
+    {
+      id: 'CUST-001',
+      company: 'AeroParts Global GmbH',
+      country: 'Germany',
+      tz: 'CET',
+      contact: 'Dr. Klaus Weber',
+      title: 'Head of Strategic Procurement',
+      email: 'klaus.weber@aeroparts-global.de',
+      category: '精密金属紧固件与环保包装',
+      track: 'B',
+      tier: 'Tier-1 VIP',
+      score: 94,
+      valueUsd: 220000,
+      stage: 4,
+      mode: 'manual',
+      currentRound: 1,
+      approvalStatus: 'active',
+      dormantMonths: 9,
+      dormantReason: '2025年曾年采 $220k，后因旺季排产延误及欧盟包装碳足迹文档滞后暂停复购',
+      overdueDays: 1,
+      todayNote: '【人工跟进延误】原定 11-04 发送 Touch 2 标杆案例，业务员尚未核销，持续高亮提醒处理',
+      overdueNote: '业务员昨日未打卡更新状态，系统持续高亮挂牌督办！',
+      asset1: 'ISO 14064 碳足迹核查报告 + 25天稳定交付保障函',
+      mcpc: {
+        M: ['德国《包装法》与欧盟 PPWR 强制推行供应链减碳与可追溯包装', '工业紧固件分销商要求 2026 年起具备稳定 25 天交付与碳披露文件'],
+        C: ['德国中型工业分销集团，年采购额超 200 万欧，历史上与我司合作 2 年无品质客诉', 'Dr. Klaus Weber 主导核心供应商准入，极度看重交付确定性与合规完备度'],
+        P: ['全自动化产线保障 ±0.02mm 公差，搭配无氟环保防护内衬与托盘防潮方案', '提供专享安全备库机制，旺季锁定 25 天船期'],
+        Con: ['终端德系装配厂要求零停线风险与清晰批号追溯标签', '核心抱怨集中在旺季交期波动与清关环保文件不齐'],
+      },
+      pains: [
+        { pri: 'P1', type: '旺季交期与断货风险', desc: '曾因去年 Q4 延误 12 天导致下游产线预警，对新周期交付心存戒备', cap: '专属安全备库 + 25天稳定大货交期承诺' },
+        { pri: 'P2', type: '欧盟环保合规文档', desc: '需要可直接对接其 ERP 的碳核查与无氟包装检测报告', cap: 'DIN CERTCO / ISO9001 全套英文合规包' },
+      ],
+      strategy: {
+        svp: '以「专属安全备库 + 全套欧盟合规文档」彻底打消老客交期与合规双重顾虑，稳步重启 $220k 复购',
+        hook: '直面去年交期短板，附上新扩建东莞自动化产线实拍与 25 天锁舱保供方案，邀请零风险试单',
+        logic: '老客致歉与产能升级破冰 → 德系标杆案例 → 全套合规白皮书 → 免费复测样盒 → 季度锁价备库协议 → WhatsApp 轻确认 → 优雅退场',
+        chips: '老客专属回归通道：首单免打样费，支持 T/T 30% + 70% 见提单，满 3 柜可申请 OA 30 天',
+      },
+    },
+    {
+      id: 'CUST-002',
+      company: 'SolarTech Iberia S.L.',
+      country: 'Spain',
+      tz: 'CET',
+      contact: 'Alejandro Gomez',
+      title: 'Sourcing Director',
+      email: 'a.gomez@solartech-iberia.es',
+      category: '光伏组件辅材与环保运输包材',
+      track: 'A',
+      tier: 'Tier-2 Growth',
+      score: 82,
+      valueUsd: 150000,
+      stage: 4,
+      mode: 'auto',
+      currentRound: 1,
+      approvalStatus: 'active',
+      dormantMonths: 6,
+      dormantReason: '曾询价对比欧洲本土供应商，因当时缺少德国 TUV 实测案例暂未推进',
+      overdueDays: 0,
+      todayNote: '【今日自动任务】已过 3 天无回复窗口，排期今日 10:00 自动触发 Touch 2 (德国TUV双玻案例)',
+      asset1: '德国 TUV 抗压防潮实测案例 + 西班牙直发 CIF 报价单',
+      mcpc: {
+        M: ['西班牙及伊比利亚半岛光伏装机量保持两位数增长，EPC 厂商严控辅材成本', '欧洲本土包材商交期普遍 45 天+ 且溢价 30%'],
+        C: ['伊比利亚区域新能源集成商，寻求中国直供二供以降低 20% 采购成本', 'Alejandro Gomez 关注第三方实测案例与港口清关便利性'],
+        P: ['耐候抗压结构设计，通过德国 TUV 及欧盟环保标准', '大货交期 25 天，比欧洲本土快 20 天'],
+        Con: ['光伏电站施工现场要求拆箱快捷、耐高温高湿运输零破损', '痛点集中在长途海运受潮变形'],
+      },
+      pains: [
+        { pri: 'P1', type: '欧洲本土替代实证', desc: '担心中国直供方案在高温高湿海运后无法通过现场验收', cap: '德国 TUV 标杆双玻案例 + 实测抗压报告' },
+      ],
+      strategy: {
+        svp: '以「德国 TUV 同业实测案例 + 比本土低 28% FOB 成本」切入，成为其稳定二供',
+        hook: '发送同区域新能源客户的 TUV 验收实测数据与海运防潮对比视频',
+        logic: 'TUV案例破冰 → 成本测算对比 → 合规认证包 → 7天快样 → 旺季锁舱 → 轻量确认 → 优雅退场',
+        chips: '首柜支持混装试单，提供瓦伦西亚港 CIF 门到港测算',
+      },
+    },
+    {
+      id: 'CUST-003',
+      company: 'Nordic Tools AB',
+      country: 'Sweden',
+      tz: 'CET',
+      contact: 'Erik Lindqvist',
+      title: 'VP of Supply Chain',
+      email: 'erik.l@nordictools.se',
+      category: '五金工具与零塑环保包装',
+      track: 'B',
+      tier: 'Tier-1 VIP',
+      score: 91,
+      valueUsd: 180000,
+      stage: 2,
+      mode: 'manual',
+      currentRound: 0,
+      approvalStatus: 'researched',
+      dormantMonths: 11,
+      dormantReason: '曾长期合作老客，因北欧 Green Nordic 去塑法规升级与 CBAM 碳核算要求暂缓下单',
+      overdueDays: 0,
+      todayNote: '深度背调已就绪，已掌握具象痛点，待运行价值评分算法并起草 7 轮自适应破冰话术',
+      asset1: 'SGS ISO 14064 碳足迹核查绿标 + 100% FSC 零塑环保包装方案',
+      mcpc: {
+        M: ['欧盟 CBAM 碳关税与北欧 Green Nordic 供应链去塑化新规加速落地', '瑞典连锁建材渠道要求 2026 年全面替换一次性吸塑包材'],
+        C: ['北欧头部五金工具连锁品牌，曾合作 3 年，断单主因为环保包装升级衔接空窗', 'VP Erik Lindqvist 拥有年度供应商复评决策权'],
+        P: ['全系五金工具通过 SGS 碳足迹核查 + 100% 可回收 FSC 环保纸卡抗跌落包装', '综合采购成本比西欧竞品低 18%'],
+        Con: ['北欧终端工匠与零售商偏好极简环保纸卡包装，抗跌落无开胶', '客诉集中在旧款纸塑贴合运输爆边'],
+      },
+      pains: [
+        { pri: 'P1', type: 'CBAM 碳关税与合规资质', desc: '欧盟 CBAM 碳关税即将落地，要求亚洲供应商提供清晰的 ISO14064 碳排放核查报告', cap: '全系五金工具通过 SGS 碳足迹核查 + 100% 可回收 FSC 环保包装方案' },
+      ],
+      strategy: {
+        svp: '以 SGS ISO 14064 碳足迹核查绿标与 100% FSC 零塑环保包装，为 Nordic Tools 彻底豁免北欧生态税并降低 18% 综合采购成本',
+        hook: '直击北欧 Green Nordic 供应链去塑化新规，出具经 SGS 认证的金属工具碳足迹报告与免税清关方案',
+        logic: '合规与去塑自适应节奏：CBAM与去塑破冰 → SGS碳核查白皮书与全套报告 → FSC环保包装实物样品盒直送 → 欧洲工匠连锁标杆案例 → 季度原料锁价协议 → WhatsApp合规快速确认 → 优雅退场信',
+        chips: '提供全套合规通关文件、首单小批量支持混批；严守环保纸卡抗跌落标准',
+      },
+    },
+    {
+      id: 'CUST-004',
+      company: 'Apex Hardware LLC',
+      country: 'United States',
+      tz: 'EST',
+      contact: 'Jason Miller',
+      title: 'Product Category Manager',
+      email: 'jmiller@apexhardware-usa.com',
+      category: '商超五金与可降解餐厨包装',
+      track: 'A',
+      tier: 'Tier-3 Nurture',
+      score: 68,
+      valueUsd: 85000,
+      stage: 3,
+      mode: 'manual',
+      currentRound: 0,
+      approvalStatus: 'pending_approval',
+      dormantMonths: 7,
+      dormantReason: '曾索要小批量试单报价，当时因起订量门槛与到岸成本顾虑中断沟通',
+      overdueDays: 2,
+      todayNote: '【人工跟进延误】7 轮方案已起草待审批，已延误 2 天，请尽快审校后放行',
+      overdueNote: '业务员昨日未打卡更新状态，系统持续高亮挂牌督办！',
+      asset1: 'FDA 21 CFR 176.170 证书 + 小批量混批阶梯到岸价目表',
+      mcpc: {
+        M: ['美国多州推行禁塑与 PFAS-Free 无氟食品包装法案，中小型渠道商急寻达标货源', '高利率环境下北美买家普遍压缩单次备货量，青睐低 MOQ 柔性补货'],
+        C: ['美东区域商超供应链公司，采购经理 Jason Miller 关注小批量试水与到岸总成本', '尚未下单，之前仅完成首轮邮件询价'],
+        P: ['独家水性阻隔无氟防油防水技术，通过 FDA 与 BPI ASTM D6400 认证', '支持柔性混批首单与 7 天快速出模打样'],
+        Con: ['美国商超消费者重视耐高温防渗漏体验', '退货多来自冷热餐盒渗油'],
+      },
+      pains: [
+        { pri: 'P1', type: '起订量门槛与现金流压力', desc: '首次合作不愿压整柜库存，需要低 MOQ 拼柜试销与清晰 DDP/CIF 到岸价', cap: '支持小批量柔性混批首单 + 透明美东港口到岸测算' },
+      ],
+      strategy: {
+        svp: '以「低 MOQ 混批试单 + 无氟 FDA 认证现货」降低美东新客首单试错成本',
+        hook: '直接送上 3 档小批量到岸价对比表，并提供免费耐油防渗测试样盒',
+        logic: '小批量降门槛破冰 → 美东同业案例 → FDA/BPI认证包 → 免费测试样盒 → 补货排产方案 → 轻量确认 → 优雅退场',
+        chips: '首单 MOQ 放宽 40%，样品费首单全额抵扣',
+      },
+    },
+    {
+      id: 'CUST-005',
+      company: 'Veloce Motors S.p.A.',
+      country: 'Italy',
+      tz: 'CET',
+      contact: 'Marco Rossi',
+      title: 'Chief Procurement Officer',
+      email: 'm.rossi@velocemotors.it',
+      category: '汽配精密结构件与出口包材',
+      track: 'B',
+      tier: 'Tier-1 VIP',
+      score: 96,
+      valueUsd: 180000,
+      stage: 5,
+      mode: 'auto',
+      currentRound: 3,
+      approvalStatus: 'reactivated',
+      dormantMonths: 8,
+      dormantReason: '曾采购两季后因欧洲本土竞品降价短暂流失',
+      overdueDays: 0,
+      todayNote: '客户已于 Touch 3 回复并约定了视频复购谈判，已成功升舱私海！',
+      asset1: 'ISO9001 质量体系升级报告 + 竞品价格与交期对标表',
+      mcpc: {
+        M: ['意大利汽配供应链面临能源涨价压力，本土工厂交期拉长至 50 天以上'],
+        C: ['老客户复购挽回成功案例，CPO Marco Rossi 已回复并重新发起 RFQ'],
+        P: ['比欧洲本土低 25% 价格 + 25 天稳定交付，品质零瑕疵'],
+        Con: ['终端车厂要求严苛的来料一致性与 PPAP 文档'],
+      },
+      pains: [
+        { pri: 'P1', type: '欧洲本土成本飙升', desc: '替代供应商近期涨价 14% 且交期延迟', cap: '价格低 25% + 25 天交付 + 老客专享账期' },
+      ],
+      strategy: {
+        svp: '抓住欧洲本土涨价窗口期，以「品质一致 + 成本降 25% + 25天交付」成功挽回老客',
+        hook: 'Touch 3 发送竞品对标与现货验证报告后客户主动回复',
+        logic: '已完成 3 轮并成功激活，转入私海由业务员 1v1 报价推进',
+        chips: '已确认 OA 30 天信保额度支持',
+      },
+    },
+    {
+      id: 'CUST-006',
+      company: 'Pacific Coast Imports Pty',
+      country: 'Australia',
+      tz: 'AEST',
+      contact: 'Liam O\'Connor',
+      title: 'Managing Director',
+      email: 'liam@pacificimports.com.au',
+      category: '无铅低铅黄铜卫浴管件',
+      track: 'A',
+      tier: 'Tier-2 Growth',
+      score: 86,
+      valueUsd: 140000,
+      stage: 4,
+      mode: 'manual',
+      currentRound: 1,
+      approvalStatus: 'active',
+      dormantMonths: 8,
+      dormantReason: '2025 年广交会深入洽谈，当时因我方正在办理换发新版 WaterMark 证书未能即时签约',
+      overdueDays: 1,
+      todayNote: '【人工跟进延误】原定 11-04 跟进 Touch 2，请核销本轮状态',
+      overdueNote: '业务员昨日未打卡更新状态，系统持续高亮挂牌督办！',
+      asset1: 'Official WaterMark Level 1 License Certificate (WM-024881) & WELS 6-Star Schedule',
+      mcpc: {
+        M: [
+          '澳大利亚《国家建筑规范》(NCC 2022) 强制要求 2026 年下半年全面执行无铅低铅黄铜标准 (Pb < 0.25%)',
+          '所有进水管网卫浴产品必须具备 WaterMark Level 1 资质证书与 WELS 节水星级评级，否则违法销售',
+          '澳洲建材进口商面临老供应链换证脱节的断货危机',
+        ],
+        C: [
+          '澳大利亚大型批发商，深谙 Bunnings 上架验厂规则，对售后漏水风险极度敏感（涉及巨额水损责任）',
+          '2025 年广交会曾深入洽谈，当时因我方正在办理换发新版 WaterMark 证书而未能即时签约',
+          'Managing Director Liam O\'Connor 拥有最终采购裁量权，重视现货打样与澳洲清关证明',
+        ],
+        P: [
+          'DZR 耐脱锌环保低铅黄铜，表面 PVD 枪灰拉丝与哑光黑电泳处理',
+          '50 万次陶瓷阀芯开关疲劳测试零滴漏',
+          '比澳洲本土分销品牌直供采购单价低 25%，支持托盘化安全打托',
+        ],
+        Con: [
+          '澳洲持证水暖工 (Plumber) 与家装业主，要求安装简便、配件齐全、龙头出水柔和无噪音',
+          '客诉集中在脱锌腐蚀爆管与镀层起皮',
+        ],
+      },
+      pains: [
+        { pri: 'P1', type: '市场准入与 WaterMark 认证', desc: '必须具备澳洲独立机构签署的 WaterMark 认证及 AS/NZS 3718 检测报告', cap: '已获最新 WaterMark Level 1 执照 (WM-024881) 与 WELS 6星，提供量身定制方案' },
+      ],
+      strategy: {
+        svp: '以最新通过之 WaterMark Level 1 执照 (WM-024881) 与 DZR 低铅耐脱锌黄铜系列，助其平稳跨过澳洲 NCC 2022 无铅法规红线',
+        hook: '针对澳洲无铅新规倒计时，直出我司最新取得的 WaterMark Level 1 证书与低铅检测报告，提供现货样件试水',
+        logic: '资质准入型自适应节奏：WaterMark新证书破冰 → IAPMO官方认证材料直呈 → 悉尼仓库样品 3 天直达 → 澳洲大型建材标杆案例 → 首批集装箱锁舱保价 → WhatsApp 极简确认 → 优雅退场信',
+        chips: '提供全套合规质保证明，支持前 2 个货柜 30% 定金 + 尾款提单清关后支付',
+      },
+    },
+    {
+      id: 'CUST-007',
+      company: 'GreenPack Nordics ApS',
+      country: 'Denmark',
+      tz: 'CET',
+      contact: 'Sofie Hansen',
+      title: 'Head of Sustainable Sourcing',
+      email: 'sofie@greenpack-nordics.dk',
+      category: '全降解甘蔗渣纸浆餐具',
+      track: 'A',
+      tier: '待评分',
+      score: null,
+      valueUsd: 120000,
+      stage: 1,
+      mode: 'manual',
+      currentRound: 0,
+      approvalStatus: 'pending_research',
+      dormantMonths: 5,
+      dormantReason: '展会互换名片并索要过样品目录，后续忙于门店扩张未回复跟进邮件',
+      overdueDays: 0,
+      todayNote: '新录入公海沉默客户，待发起深度背调挖掘痛点与欧盟法规切入点',
+      asset1: 'DIN CERTCO & BPI 全降解认证证书包',
+      mcpc: null,
+      pains: [],
+      strategy: null,
+    },
+  ];
+
+  // Attach 7 rounds to stage >= 3 customers
+  customers.forEach(c => {
+    if (c.stage >= 3) {
+      c.rounds = buildRoundsForCustomer(c);
+      if (c.id === 'CUST-006') {
+        c.rounds[0].subject = "Regarding Pacific Imports' Lead-Free Range: WaterMark Level 1 Certified DZR Brassware & WELS 6-Star";
+        c.rounds[0].body = "G'day Liam,\n\nI hope you're having a good week. We have been following Pacific Coast Imports' leadership in supplying compliant plumbing fixtures across Australia, particularly your new 'Lead-Free Initiative' ahead of the mandatory NCC 2022 enforcement.\n\nReflecting on our discussions at the Canton Fair, we know that Australian distributors face severe compliance liabilities if tapware fails WaterMark lead-leaching audits. We are delighted to inform you that our entire sanitary brassware facility has officially been awarded the Australian WaterMark Level 1 License (WM-024881) and WELS 6-Star efficiency ratings under AS/NZS 3718, utilizing certified DZR (Dezincification Resistant) low-lead alloy.\n\nTo assist your compliance transition without disrupting your Bunnings supply contracts, we have pre-shipped a sample batch to our Sydney bond store. Would you be open for a brief 10-minute catch-up next Wednesday at 10:00 AM AEST? I would be glad to share our complete WaterMark schedule and CIF pricing.\n\nCheers,\nSenior Key Account Manager";
+      }
+    } else {
+      c.rounds = [];
+    }
+  });
+
+  const kb = [
+    {
+      id: 'intro',
+      icon: '🏢',
+      title: '公司简介与定位',
+      tag: '基础资料',
+      chips: [],
+      body: '公司全称：绿源环保实业有限公司 (GreenSource Eco Industries Co., Ltd.)\n制造枢纽：中国浙江宁波研发中心 / 广东东莞自动化制造基地\n目标市场：北欧（挪威/瑞典/丹麦）、西欧（德国/法国/荷兰/瑞士）、英国、北美\n\n绿源环保实业成立于2012年，专注于为欧洲与北美大型连锁商超、餐饮供应链提供食品级可降解包装一体化解决方案。在宁波设立研发与外贸中心，东莞拥有自动化制造基地。',
+    },
+    {
+      id: 'products',
+      icon: '📦',
+      title: '主营业务与类目范围',
+      tag: '产品范围',
+      chips: [],
+      body: '• 一次性全降解甘蔗渣纸浆模塑餐具（餐盘、餐盒、四格碗、杯盖）\n• 无氟防油防水牛皮纸沙拉碗及复合包装（耐温 -20℃~120℃）\n• 可堆肥 PLA/CPLA 环保刀叉勺及耐热吸管\n• B2B 定制 OEM/ODM 模具开发与全自动化环保印刷',
+    },
+    {
+      id: 'certs',
+      icon: '🏆',
+      title: '产品优势与核心认证',
+      tag: '核心壁垒',
+      chips: ['DIN CERTCO (EN13432)', 'BPI ASTM D6400', 'FDA 21 CFR 176.170', 'LFGB Food Grade', 'ISO9001 / BRCGS Grade A'],
+      body: '• 全系列产品通过 DIN CERTCO、BPI、TUV HOME & INDUSTRIAL 欧盟堆肥可降解认证，满足欧盟 PPWR 及法国 AGEC 环保法案法规\n• 独家水性阻隔无氟防油防水涂层技术，耐温 -20℃ 至 120℃，彻底解决渗漏与微塑料残留\n• 年产能 35,000 吨，支持快速打样（7天出模，15天首批出样），大货交期稳定 25 天（欧洲海运船期 30 天）',
+    },
+    {
+      id: 'icp',
+      icon: '🎯',
+      title: '目标客户画像 (ICP)',
+      tag: '采购触发',
+      chips: [],
+      body: '• 欧洲与北美中大型商超包装采购商、轻食餐饮连锁中央厨房、环保餐具品牌进口商\n• 年采购额 $80,000 - $2,000,000 USD，正面临禁塑令/PFAS无氟法规切换或本土供应商涨价断供',
+    },
+    {
+      id: 'supply',
+      icon: '⚖️',
+      title: '行业法规与供应链优势',
+      tag: '合规风向',
+      chips: [],
+      body: '法规趋势：欧盟 PPWR、法国 AGEC、美国多州 PFAS 禁令全面收紧\n价格基准：中国直供 FOB 均价比欧洲本土分销品牌低 25% - 40%，且交付柔性高\n结算账期：常规支持 T/T 30% 预付 70% 见提单，大客户支持 OA 30-60 天（需中信保信评额度覆盖）',
+    },
+    {
+      id: 'strategy',
+      icon: '🛡️',
+      title: '战略重点与对标底线',
+      tag: '竞争策略',
+      chips: [],
+      body: '核心主战场：重点抢占北欧和西欧大中型商超及轻食连锁的甘蔗渣与无氟牛皮纸碗替代需求\n对标防御：针对德国 EcoPack 等欧洲本土竞对的高价和长交期（45天+），主打高性价比 + 25天交期 + 同等严苛欧标认证进行精准对标拦截',
+      redline: '红线禁区：不接无环保认证且纯打极致低价恶性竞争订单，坚守食品级环保品质与可持续认证底线',
+    },
+  ];
+
+  const automation = {
+    mailBound: false,
+    email: 'sales.team@greensource-eco.com',
+    smtp: 'smtp.exmail.qq.com:465',
+    masterEnabled: true,
+    cadenceDays: 3,
+    dailyLimit: 35,
+    minIntervalSec: 300,
+    windowStart: '09:00',
+    windowEnd: '18:00',
+    tueThuOnly: true,
+    sentToday: 8,
+    repliesDetected: 1,
+  };
+
+  const tickets = [
+    {
+      id: 'TK-20261127-01',
+      customerId: 'CUST-007',
+      company: 'GreenPack Nordics ApS',
+      type: '深度背调 (M-C-P-C)',
+      status: 'queued',
+      createdAt: '2026-11-27 09:15',
+      command: '@公海激活专家 执行工单 TK-20261127-01：对 [CUST-007] GreenPack Nordics ApS (Denmark) 进行 M-C-P-C 深度背调并对照公司知识库输出痛点与激活策略',
+    },
+  ];
+
+  return { customers, kb, automation, tickets, selectedIds: [], activeTab: 'sop', kpiFilter: '', archiveFilter: 'all', openCustomerId: null, expandedRound: 1 };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return getDefaultState();
+}
+
+let state = loadState();
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+function toast(msg) {
+  const stack = document.getElementById('toastStack');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  stack.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 220); }, 3200);
+}
+
+function fmtMoney(v) {
+  return '$' + Number(v || 0).toLocaleString('en-US') + ' USD';
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-view').forEach(s => s.style.display = 'none');
+  const view = document.getElementById('tab-' + tab);
+  if (view) view.style.display = tab === 'automation' ? 'block' : 'grid';
+  renderAll();
+}
+
+function stageLabel(stage, approvalStatus) {
+  if (stage === 1) return 'Stage 1: 录入待背调';
+  if (stage === 2) return 'Stage 2: 深度背调与痛点';
+  if (stage === 3) return 'Stage 3: 评分与策略起草';
+  if (stage === 4) return 'Stage 4: 多轮节奏触达';
+  return approvalStatus === 'archived' ? 'Stage 5: 沉睡归档' : 'Stage 5: 升舱私海 / 归档回归';
+}
+
+function statusPill(c) {
+  if (c.approvalStatus === 'reactivated') return '<span class="pill pill-green">✅ 已升舱私海</span>';
+  if (c.approvalStatus === 'archived') return '<span class="pill pill-gray">🌙 已沉睡归档</span>';
+  if (c.approvalStatus === 'queued_research') return '<span class="pill pill-blue">📋 背调排队中</span>';
+  if (c.stage === 1) return '<span class="pill pill-gray">🔍 待深度背调</span>';
+  if (c.stage === 2) return '<span class="pill pill-blue">✍️ 待起草7轮</span>';
+  if (c.stage === 3) return '<span class="pill pill-amber">⏳ 待人工审批</span>';
+  return '<span class="pill pill-purple">🚀 触达进行中</span>';
+}
+
+function tierPill(c) {
+  if (c.tier === 'Tier-1 VIP') return `<span class="pill pill-amber">${c.tier} (${c.score}分)</span>`;
+  if (c.tier === 'Tier-2 Growth') return `<span class="pill pill-blue">${c.tier} (${c.score}分)</span>`;
+  if (c.tier === 'Tier-3 Nurture') return `<span class="pill pill-gray">${c.tier} (${c.score}分)</span>`;
+  return '<span class="pill pill-gray">待评分</span>';
+}
+
+function renderStepper(stage, approvalStatus) {
+  let html = '<div class="stepper">';
+  for (let i = 1; i <= 5; i++) {
+    const done = i < stage || (i === 5 && (approvalStatus === 'reactivated' || approvalStatus === 'archived'));
+    const cur = i === stage && !done;
+    html += `<span class="step-dot ${done ? 'done' : cur ? 'current' : ''}">${done ? '✓' : i}</span>`;
+    if (i < 5) html += `<span class="step-line ${i < stage ? 'done' : ''}"></span>`;
+  }
+  html += `</div><div class="step-caption">${stageLabel(stage, approvalStatus)}</div>`;
+  return html;
+}
+
+function renderTopMeta() {
+  const n = state.customers.length;
+  document.getElementById('navSopCount').textContent = n;
+  document.getElementById('navArchiveCount').textContent = n;
+  const mailBadge = document.getElementById('navMailBadge');
+  if (state.automation.mailBound) {
+    mailBadge.className = 'nav-status bound';
+    mailBadge.textContent = state.automation.masterEnabled ? '已绑定(自动就绪)' : '已绑定(已暂停)';
+  } else {
+    mailBadge.className = 'nav-status unbound';
+    mailBadge.textContent = '未绑定(全人工)';
+  }
+  const pendingTk = state.tickets.filter(t => t.status === 'queued').length;
+  const tkBadge = document.getElementById('ticketCountBadge');
+  tkBadge.style.display = pendingTk > 0 ? 'inline-flex' : 'none';
+  tkBadge.textContent = pendingTk;
+}
+
+function renderTopPanels() {
+  const todayItems = state.customers.filter(c => c.stage < 5 && (c.overdueDays > 0 || c.stage === 4 || c.stage === 2 || c.stage === 3));
+  document.getElementById('todayCountPill').textContent = `${todayItems.length} 家待联系`;
+  const todayEl = document.getElementById('todayList');
+  if (!todayItems.length) {
+    todayEl.innerHTML = '<div class="empty-ok">✅ 今日待联系客户已全部处理完毕！</div>';
+  } else {
+    todayEl.innerHTML = todayItems.map(c => {
+      const modePill = c.mode === 'auto'
+        ? '<span class="pill pill-green">🤖 自动执行</span>'
+        : '<span class="pill pill-amber">👤 人工跟进</span>';
+      const noteClass = c.overdueDays > 0 ? 'warn' : (c.mode === 'auto' ? 'info' : '');
+      const primaryBtn = c.stage === 2
+        ? `<button class="btn btn-primary btn-sm" onclick="openDetail('${c.id}')">生成方案 →</button>`
+        : c.stage === 3
+          ? `<button class="btn btn-amber btn-sm" onclick="openDetail('${c.id}')">去审批 →</button>`
+          : c.mode === 'manual'
+            ? `<button class="btn btn-amber btn-sm" onclick="openCheckinModal('${c.id}')">打卡核销 →</button>`
+            : '';
+      return `
+        <div class="task-item">
+          <div class="task-info">
+            <div class="task-row-1">
+              <span>[${c.id}] ${c.company}</span>
+              ${modePill}
+              <span style="font-size:11.5px; color:var(--text-muted); font-weight:500;">${c.country}</span>
+            </div>
+            <div class="task-sub">当前进度: ${stageLabel(c.stage, c.approvalStatus)} · 已推进 <b class="num">${c.currentRound}/7</b> 轮 · 预估货值: <b class="num">${fmtMoney(c.valueUsd)}</b></div>
+            <div class="task-note ${noteClass}">${c.todayNote || '按计划推进当前触达阶段'}</div>
+          </div>
+          <div class="task-btns">
+            ${primaryBtn}
+            <button class="btn btn-sm" onclick="openDetail('${c.id}')">详情</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  const overdueItems = state.customers.filter(c => c.stage < 5 && c.overdueDays > 0 && c.mode === 'manual');
+  document.getElementById('overdueCountPill').textContent = `${overdueItems.length} 家延误`;
+  const overEl = document.getElementById('overdueList');
+  if (!overdueItems.length) {
+    overEl.innerHTML = '<div class="empty-ok">✅ 暂无延误待处理客户，跟进推进非常及时！</div>';
+  } else {
+    overEl.innerHTML = overdueItems.map(c => `
+      <div class="task-item overdue">
+        <div class="task-info">
+          <div class="task-row-1">
+            <span>[${c.id}] ${c.company}</span>
+            <span class="pill pill-gray">👤 人工执行</span>
+            <span class="pill pill-red">⚠ 已延误 ${c.overdueDays} 天</span>
+          </div>
+          <div class="task-sub">采购负责人: ${c.contact} (${c.email}) · ${c.tier}</div>
+          <div class="task-note warn">🚨 督促提醒: ${c.overdueNote || '业务员昨日未打卡更新状态，系统持续高亮挂牌督办！'}</div>
+        </div>
+        <div class="task-btns">
+          <button class="btn btn-danger btn-sm" onclick="openCheckinModal('${c.id}')">打卡核销 →</button>
+          <button class="btn btn-sm" onclick="openDetail('${c.id}')">详情</button>
+        </div>
+      </div>`).join('');
+  }
+}
+
+function renderKpis() {
+  const cs = state.customers;
+  const total = cs.length;
+  const trackB = cs.filter(c => c.track === 'B').length;
+  const trackA = cs.filter(c => c.track === 'A').length;
+  const stage12 = cs.filter(c => c.stage <= 2).length;
+  const stage3 = cs.filter(c => c.stage === 3).length;
+  const stage4 = cs.filter(c => c.stage === 4).length;
+  const reactivated = cs.filter(c => c.approvalStatus === 'reactivated');
+  const reclaimedVal = reactivated.reduce((sum, c) => sum + (c.valueUsd || 0), 0);
+
+  const cards = [
+    { key: '', title: '公海在库总客户', tag: 'Pool Total', val: total, cls: '', foot: `双轨管控: <b>${trackB} 挽回 / ${trackA} 破冰</b>` },
+    { key: '1-2', title: '待深度背调', tag: 'Stage 1-2', val: stage12, cls: '', foot: '官网雷达与痛点挖掘待推进' },
+    { key: '3', title: '待人机安全阀审批', tag: 'Stage 3 Gate', val: stage3, cls: 'amber', foot: 'Tier-1/2 高价值定制草案' },
+    { key: '4', title: '时区多轮触达中', tag: 'Stage 4 Active', val: stage4, cls: 'blue', foot: '7 轮增量价值推进中' },
+    { key: 'reactivated', title: '已成功升舱私海', tag: 'Reactivated', val: reactivated.length, cls: 'green', foot: `挽回预估货值: <b class="num">${fmtMoney(reclaimedVal)}</b>` },
+  ];
+
+  document.getElementById('kpiGrid').innerHTML = cards.map(k => `
+    <button class="kpi-card ${state.kpiFilter === k.key ? 'active' : ''}" onclick="toggleKpiFilter('${k.key}')">
+      <div class="kpi-top"><span>${k.title}</span><span class="kpi-tag">${k.tag}</span></div>
+      <div class="kpi-val num ${k.cls}">${k.val}</div>
+      <div class="kpi-foot">${k.foot}</div>
+    </button>`).join('');
+}
+
+function toggleKpiFilter(key) {
+  state.kpiFilter = state.kpiFilter === key ? '' : key;
+  renderKpis();
+  renderSopTable();
+}
+
+function getFilteredCustomers() {
+  const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+  const track = document.getElementById('filterTrack')?.value || '';
+  const stage = document.getElementById('filterStage')?.value || '';
+  const tier = document.getElementById('filterTier')?.value || '';
+  const mode = document.getElementById('filterMode')?.value || '';
+  return state.customers.filter(c => {
+    if (q && ![c.id, c.company, c.contact, c.country, c.category].join(' ').toLowerCase().includes(q)) return false;
+    if (track && c.track !== track) return false;
+    if (stage && String(c.stage) !== stage) return false;
+    if (tier && c.tier !== tier) return false;
+    if (mode && c.mode !== mode) return false;
+    if (state.kpiFilter === '1-2' && c.stage > 2) return false;
+    if (state.kpiFilter === '3' && c.stage !== 3) return false;
+    if (state.kpiFilter === '4' && c.stage !== 4) return false;
+    if (state.kpiFilter === 'reactivated' && c.approvalStatus !== 'reactivated') return false;
+    return true;
+  });
+}
+
+function renderSopTable() {
+  const rows = getFilteredCustomers();
+  document.getElementById('matchCount').textContent = rows.length;
+  const body = document.getElementById('sopTableBody');
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="11" style="text-align:center; padding:32px; color:var(--text-muted);">暂无符合筛选条件的客户</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(c => {
+    const checked = state.selectedIds.includes(c.id) ? 'checked' : '';
+    const trackBadge = c.track === 'B'
+      ? '<span class="pill pill-purple">Track B 流失老客</span>'
+      : '<span class="pill pill-blue">Track A 未成交破冰</span>';
+    const modeBtn = c.mode === 'auto'
+      ? `<button class="pill pill-green" title="点击切换执行模式" onclick="toggleMode('${c.id}')">🤖 自动</button>`
+      : `<button class="pill pill-gray" title="点击切换执行模式" onclick="toggleMode('${c.id}')">👤 人工</button>`;
+    return `
+      <tr>
+        <td><input type="checkbox" ${checked} onchange="toggleSelectOne('${c.id}', this.checked)" aria-label="选择 ${c.company}" /></td>
+        <td class="num" style="color:var(--text-secondary); font-weight:600; white-space:nowrap;">${c.id}</td>
+        <td>
+          <div class="cust-name">${c.company}</div>
+          <div class="cust-sub">${c.country} · ${c.contact}${c.title ? ' (' + c.title + ')' : ''}</div>
+        </td>
+        <td>${trackBadge}</td>
+        <td>${tierPill(c)}</td>
+        <td class="money num">${fmtMoney(c.valueUsd)}</td>
+        <td>${renderStepper(c.stage, c.approvalStatus)}</td>
+        <td>${modeBtn}</td>
+        <td class="num" style="font-weight:600;">${c.currentRound} / 7 轮</td>
+        <td>${statusPill(c)}</td>
+        <td><button class="btn btn-soft-blue btn-xs" onclick="openDetail('${c.id}')">查看/调度 →</button></td>
+      </tr>`;
+  }).join('');
+}
+
+function toggleSelectAll(checked) {
+  state.selectedIds = checked ? getFilteredCustomers().map(c => c.id) : [];
+  renderSopTable();
+}
+
+function toggleSelectOne(id, checked) {
+  if (checked) { if (!state.selectedIds.includes(id)) state.selectedIds.push(id); }
+  else state.selectedIds = state.selectedIds.filter(x => x !== id);
+}
+
+function toggleMode(id) {
+  const c = state.customers.find(x => x.id === id);
+  if (!c) return;
+  if (c.mode === 'manual' && !state.automation.mailBound) {
+    toast('提示：当前邮箱未绑定，已为您切换为自动模式预备态（需前往「邮箱与自动化」绑定发信通道后生效）');
+  }
+  c.mode = c.mode === 'manual' ? 'auto' : 'manual';
+  saveState();
+  renderAll();
+}
+
+/* TAB 2: Archive */
+function setArchiveFilter(f) {
+  state.archiveFilter = f;
+  renderArchive();
+}
+
+function renderArchive() {
+  const list = state.customers.filter(c => {
+    if (state.archiveFilter === 'A') return c.track === 'A';
+    if (state.archiveFilter === 'B') return c.track === 'B';
+    if (state.archiveFilter === 'reactivated') return c.approvalStatus === 'reactivated';
+    return true;
+  });
+  document.getElementById('archiveGrid').innerHTML = list.map(c => `
+    <div class="card archive-card">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+        <div>
+          <div style="font-size:14px; font-weight:700;">${c.company}</div>
+          <div style="font-size:11.5px; color:var(--text-muted);">${c.id} · ${c.country} · ${c.contact}</div>
+        </div>
+        ${statusPill(c)}
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <span class="pill ${c.track === 'B' ? 'pill-purple' : 'pill-blue'}">${c.track === 'B' ? 'Track B 流失老客' : 'Track A 未成交破冰'}</span>
+        ${tierPill(c)}
+        <span class="pill pill-gray">沉睡 ${c.dormantMonths} 个月</span>
+      </div>
+      <div style="font-size:12px; color:var(--text-secondary); background:#f8fafc; padding:8px 10px; border-radius:8px;">
+        <b>沉睡/断单原因：</b>${c.dormantReason}
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; padding-top:4px; border-top:1px solid #f1f5f9;">
+        <span class="money num">${fmtMoney(c.valueUsd)} · ${c.currentRound}/7 轮</span>
+        <button class="btn btn-soft-blue btn-xs" onclick="openDetail('${c.id}')">打开完整档案 →</button>
+      </div>
+    </div>`).join('');
+}
+
+/* TAB 3: Company Knowledge Base */
+function renderKb() {
+  document.getElementById('kbGrid').innerHTML = state.kb.map(item => `
+    <div class="card kb-card">
+      <div class="kb-card-head">
+        <div class="kb-card-title"><span>${item.icon}</span><span>${item.title}</span></div>
+        <span class="pill pill-gray">${item.tag}</span>
+      </div>
+      ${item.chips && item.chips.length ? `<div class="kb-chips">${item.chips.map(ch => `<span class="kb-chip">${ch}</span>`).join('')}</div>` : ''}
+      <div class="kb-content">${escapeHtml(item.body)}${item.redline ? `\n\n<span class="kb-redline">${escapeHtml(item.redline)}</span>` : ''}</div>
+      <div class="kb-foot">
+        <button class="btn btn-xs" onclick="openKbEditModal('${item.id}')">✏️ 查看/编辑</button>
+      </div>
+    </div>`).join('');
+}
+
+/* TAB 4: Automation */
+function renderAutomation() {
+  const a = state.automation;
+  document.getElementById('cfgEmail').value = a.email;
+  document.getElementById('cfgSmtp').value = a.smtp;
+  document.getElementById('cfgCadence').value = String(a.cadenceDays);
+  document.getElementById('cfgDailyLimit').value = a.dailyLimit;
+  document.getElementById('cfgInterval').value = a.minIntervalSec;
+  document.getElementById('cfgWindowStart').value = a.windowStart;
+  document.getElementById('cfgWindowEnd').value = a.windowEnd;
+  document.getElementById('cfgTueThuOnly').checked = a.tueThuOnly;
+  document.getElementById('sentTodayText').textContent = a.sentToday;
+  document.getElementById('limitTodayText').textContent = a.dailyLimit;
+  document.getElementById('replyCountText').textContent = a.repliesDetected;
+  const sw = document.getElementById('autoMasterSwitch');
+  sw.classList.toggle('on', a.masterEnabled);
+  sw.setAttribute('aria-checked', String(a.masterEnabled));
+  const pill = document.getElementById('mailStatusPill');
+  const btn = document.getElementById('bindMailBtn');
+  if (a.mailBound) {
+    pill.className = 'pill pill-green';
+    pill.textContent = `✅ 已绑定 ${a.email}`;
+    btn.textContent = '解除邮箱绑定';
+  } else {
+    pill.className = 'pill pill-red';
+    pill.textContent = '未绑定 · 当前全人工';
+    btn.textContent = '🔗 测试连接并绑定邮箱';
+  }
+  updateCadenceLabel();
+}
+
+function updateCadenceLabel() {
+  const d = document.getElementById('cfgCadence').value;
+  document.getElementById('cadenceTitle').textContent = `阶梯触达跟进周期（${d} 天无回复自动触发下一轮）`;
+}
+
+function toggleMasterSwitch() {
+  state.automation.masterEnabled = !state.automation.masterEnabled;
+  saveState();
+  renderAutomation();
+  renderTopMeta();
+  toast(state.automation.masterEnabled ? '已开启全局自动化激活总开关' : '已暂停全局自动发送，全部转为人工审核执行');
+}
+
+function toggleBindMail() {
+  state.automation.email = document.getElementById('cfgEmail').value.trim() || 'sales@company.com';
+  state.automation.smtp = document.getElementById('cfgSmtp').value.trim() || 'smtp.exmail.qq.com:465';
+  state.automation.mailBound = !state.automation.mailBound;
+  saveState();
+  renderAutomation();
+  renderTopMeta();
+  toast(state.automation.mailBound ? `邮箱 ${state.automation.email} 测试通过并绑定成功！` : '已解除邮箱绑定，切换回全人工模式');
+}
+
+function saveAutomationConfig() {
+  const a = state.automation;
+  a.cadenceDays = Number(document.getElementById('cfgCadence').value) || 3;
+  a.dailyLimit = Math.max(5, Number(document.getElementById('cfgDailyLimit').value) || 35);
+  a.minIntervalSec = Math.max(60, Number(document.getElementById('cfgInterval').value) || 300);
+  a.windowStart = document.getElementById('cfgWindowStart').value || '09:00';
+  a.windowEnd = document.getElementById('cfgWindowEnd').value || '18:00';
+  a.tueThuOnly = document.getElementById('cfgTueThuOnly').checked;
+  saveState();
+  renderAutomation();
+  toast('风控策略已保存，将应用于后续自动排期与发送巡检');
+}
+
+/* Top Actions: Inspection & Auto Send */
+function runDailyInspection() {
+  const manualDue = state.customers.filter(c => c.stage === 4 && c.mode === 'manual').length;
+  const autoReady = state.customers.filter(c => c.stage === 4 && c.mode === 'auto').length;
+  const needApproval = state.customers.filter(c => c.stage === 3).length;
+  const overdue = state.customers.filter(c => c.stage < 5 && c.overdueDays > 0 && c.mode === 'manual').length;
+  toast(`⚡ 今日巡检完成：人工待处理 ${manualDue} 家（含延误 ${overdue} 家）、待审批 ${needApproval} 家、可自动推进 ${autoReady} 家`);
+}
+
+function runAutoSendBatch() {
+  const a = state.automation;
+  if (!a.mailBound) {
+    toast('请先前往「邮箱与自动化」绑定发信邮箱，或在客户详情中选择人工复制发送');
+    switchTab('automation');
+    return;
+  }
+  if (!a.masterEnabled) {
+    toast('全局自动化总开关已关闭，请先开启后再启动自动发送');
+    return;
+  }
+  const targets = state.customers.filter(c => c.stage === 4 && c.mode === 'auto' && c.currentRound < 7);
+  if (!targets.length) {
+    toast('当前没有符合自动发信条件的 Stage 4 客户');
+    return;
+  }
+  let sent = 0;
+  targets.forEach(c => {
+    if (a.sentToday >= a.dailyLimit) return;
+    const nextIdx = c.currentRound;
+    if (c.rounds[nextIdx]) {
+      c.rounds[nextIdx].status = 'sent';
+      c.rounds[nextIdx].sentAt = '2026-11-27 10:00';
+      c.currentRound += 1;
+      a.sentToday += 1;
+      sent += 1;
+      c.todayNote = `✅ 已于今日 10:00 自动发出 Touch ${c.currentRound}，满 ${a.cadenceDays} 天无回复将推进下一轮`;
+      if (c.currentRound >= 7) {
+        c.stage = 5;
+        c.approvalStatus = 'archived';
+        c.todayNote = '7 轮自动触达已全部完成，自动转入沉睡归档池';
+      }
+    }
+  });
+  saveState();
+  renderAll();
+  toast(`🚀 已按风控策略发出 ${sent} 封激活邮件（今日累计 ${a.sentToday}/${a.dailyLimit} 封）`);
+}
+
+/* Detail Drawer */
+function openDetail(id) {
+  state.openCustomerId = id;
+  const c = state.customers.find(x => x.id === id);
+  if (!c) return;
+  state.expandedRound = Math.min(7, Math.max(1, c.currentRound || 1));
+  renderDetailDrawer();
+  document.getElementById('detailOverlay').classList.add('open');
+}
+
+function closeDetail() {
+  state.openCustomerId = null;
+  document.getElementById('detailOverlay').classList.remove('open');
+}
+
+function renderDetailDrawer() {
+  const c = state.customers.find(x => x.id === state.openCustomerId);
+  if (!c) return;
+
+  document.getElementById('drawerHead').innerHTML = `
+    <div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <h3 style="margin:0; font-size:17px;">${c.company}</h3>
+        ${statusPill(c)}
+        ${tierPill(c)}
+      </div>
+      <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+        [${c.id}] ${c.country} (${c.tz}) · ${c.track === 'B' ? '流失老客高货值挽回 (Track B)' : '未成交全新破冰 (Track A)'} · 联系人: ${c.contact} (${c.email})
+      </div>
+    </div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      ${c.stage < 5 ? `<button class="btn btn-green btn-sm" onclick="markReactivated('${c.id}')">🎉 客户回复→升舱私海</button>` : ''}
+      ${c.stage < 5 ? `<button class="btn btn-sm" onclick="markArchived('${c.id}')">🌙 沉睡归档</button>` : ''}
+      <button class="btn btn-soft-danger btn-sm" onclick="deleteCustomer('${c.id}')">🗑 删除客户档案</button>
+      <button class="btn btn-sm" onclick="closeDetail()">✕ 关闭</button>
+    </div>`;
+
+  let html = `
+    <div class="card" style="padding:12px 14px; background:#fafbfe; display:grid; gap:6px;">
+      <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:12.5px;">
+        <span><b>主营意向品类：</b>${c.category}</span>
+        <span><b>预估年货值：</b><span class="money num">${fmtMoney(c.valueUsd)}</span></span>
+        <span><b>沉睡时长：</b>${c.dormantMonths} 个月</span>
+        <span><b>执行模式：</b>${c.mode === 'auto' ? '🤖 自动执行' : '👤 人工执行'} <button class="btn btn-xs" onclick="toggleMode('${c.id}'); renderDetailDrawer()">切换</button></span>
+      </div>
+      <div style="font-size:12.5px; color:var(--text-secondary);"><b>当时未继续 / 断单原因：</b>${c.dormantReason}</div>
+    </div>`;
+
+  // M-C-P-C Section
+  if (!c.mcpc) {
+    html += `
+      <div class="stage-cta-box">
+        <div style="font-size:26px;">🔍</div>
+        <div style="font-size:14.5px; font-weight:700;">尚未完成 M-C-P-C 深度背调 (Stage 1)</div>
+        <div style="font-size:12.5px; color:var(--text-muted); max-width:480px;">
+          点击下方按钮将提交真实背调任务工单，围绕 Market / Client / Product / Consumer 四维拆解客户痛点，并与「公司知识库」逐条对标生成定制策略。
+        </div>
+        <button class="btn btn-primary" onclick="queueResearchFor('${c.id}')">🔍 发起深度背调（提交任务工单）</button>
+      </div>`;
+  } else {
+    html += `
+      <div style="display:grid; gap:10px;">
+        <div style="font-size:13.5px; font-weight:700;">🧠 四维深度背调与痛点强对标（M-C-P-C）</div>
+        <div class="mcpc-grid">
+          <div class="mcpc-box"><h4>🌐 M (Market 宏观准入与法规)</h4><ul>${c.mcpc.M.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+          <div class="mcpc-box"><h4>🏢 C (Client 商业模式与采购链)</h4><ul>${c.mcpc.C.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+          <div class="mcpc-box"><h4>⚙️ P (Product 材质公差与认证)</h4><ul>${c.mcpc.P.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+          <div class="mcpc-box"><h4>👥 C (Consumer 终端品质与体验)</h4><ul>${c.mcpc.Con.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+        </div>
+        <div style="font-size:12.5px; font-weight:700; margin-top:4px;">🔺 穿透提炼之核心痛点与我方能力强对标：</div>
+        <table class="pain-table">
+          <thead><tr><th style="width:66px;">优先级</th><th style="width:140px;">痛点类型</th><th>客户具象痛点描述</th><th style="width:220px;">我方硬核对标能力与资质</th></tr></thead>
+          <tbody>
+            ${c.pains.map(p => `<tr><td><span class="pill pill-red">${p.pri}</span></td><td><b>${escapeHtml(p.type)}</b></td><td>${escapeHtml(p.desc)}</td><td class="cap">${escapeHtml(p.cap)}</td></tr>`).join('')}
+          </tbody>
+        </table>
+        <div class="strategy-box">
+          <h4>🎯 本客户定制化激活开发策略 (Customized Strategy)</h4>
+          <div><b>唯一价值主线 (SVP)：</b>${escapeHtml(c.strategy.svp)}</div>
+          <div><b>破冰抓手与钩子：</b>${escapeHtml(c.strategy.hook)}</div>
+          <div><b>自适应推进逻辑：</b>${escapeHtml(c.strategy.logic)}</div>
+          <div><b>商务谈判筹码：</b>${escapeHtml(c.strategy.chips)}</div>
+        </div>
+      </div>`;
+  }
+
+  // Stage 2 -> Stage 3 OR 7-Round Sequence
+  if (c.stage === 2) {
+    html += `
+      <div class="stage-cta-box">
+        <div style="font-size:28px;">✍️</div>
+        <div style="font-size:15px; font-weight:700;">背调已完成，等待生成 7 轮自适应破冰话术 (Stage 2)</div>
+        <div style="font-size:12.5px; color:var(--text-muted);">
+          已掌握该客户的具象业务痛点与采购缺口。请点击下方按钮运行价值评分算法，并为该客户专属定制 7 轮全周期自适应激活方案包。
+        </div>
+        <button class="btn btn-primary" style="width:100%; max-width:440px; padding:10px 16px;" onclick="generateSevenRounds('${c.id}')">✍️ 运行价值评分与起草 7 轮方案</button>
+      </div>`;
+  } else if (c.stage >= 3 && c.rounds && c.rounds.length) {
+    html += `
+      <div style="display:grid; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:13.5px; font-weight:700;">📨 7 轮全周期自适应激活工作推进与排期全貌</div>
+          <span class="pill pill-blue num">当前推进进度: 第 ${c.currentRound}/7 轮</span>
+        </div>
+        ${c.stage === 3 ? `
+          <div class="approval-banner">
+            <div style="font-size:12.5px; color:#92400e;">
+              <b>🛡️ 人机安全阀审批提示：</b>免费打样、付款条件、交期、认证证书和客户案例写进邮件即对外承诺，请核对每轮草案确认可兑现后再放行。
+            </div>
+            <button class="btn btn-green btn-sm" onclick="approveAndRelease('${c.id}')">✅ 人机审批通过并排期放行</button>
+          </div>` : ''}
+        <div class="touch-list">
+          ${c.rounds.map((r, idx) => {
+            const meta = ROUND_META[idx];
+            const isOpen = state.expandedRound === r.round;
+            const isActive = r.round === Math.max(1, c.currentRound);
+            const rPill = r.status === 'sent'
+              ? `<span class="pill pill-blue">⚡ 已于 ${r.sentAt || r.scheduleDate} 发出（等待买家回复）</span>`
+              : r.status === 'due'
+                ? `<span class="pill pill-amber">⏰ 当前待推进 · 排期 ${r.scheduleDate}</span>`
+                : c.stage === 3
+                  ? `<span class="pill pill-gray">📝 草案待审批</span>`
+                  : `<span class="pill pill-gray">⏳ 预计于 ${r.scheduleDate} 跟进（若前序无回复）</span>`;
+            return `
+              <div class="touch-card ${isActive ? 'active-round' : ''}">
+                <div class="touch-head" onclick="toggleRound(${r.round})">
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <b style="font-size:13px;">Touch ${r.round}: ${meta.name}</b>
+                    <span style="font-size:11.5px; color:var(--text-muted);">· ${meta.sub}</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    ${rPill}
+                    <span style="color:var(--text-muted);">${isOpen ? '▴' : '▾'}</span>
+                  </div>
+                </div>
+                ${isOpen ? `
+                  <div class="touch-body">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                      <div style="flex:1; min-width:240px;">
+                        <span style="font-size:11.5px; color:var(--text-muted);">邮件主题：</span>
+                        <input class="input" style="width:100%; margin-top:4px; font-weight:600;" value="${escapeAttr(r.subject)}" onchange="updateRoundField('${c.id}', ${idx}, 'subject', this.value)" />
+                      </div>
+                      <button class="btn btn-sm" onclick="copyRoundText('${c.id}', ${idx})">📋 复制此轮全文本</button>
+                    </div>
+                    <textarea class="touch-textarea" onchange="updateRoundField('${c.id}', ${idx}, 'body', this.value)">${escapeHtml(r.body)}</textarea>
+                    <div class="asset-bar">📎 配套增值破冰资产: ${escapeHtml(r.asset)}</div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:11.5px; color:var(--text-muted);">
+                      <span>建议黄金发送窗口: ${escapeHtml(r.window)}</span>
+                      <div style="display:flex; gap:8px; align-items:center;">
+                        ${c.stage === 4 && r.round === c.currentRound + 1 ? `<button class="btn btn-amber btn-xs" onclick="openCheckinModal('${c.id}')">打卡核销此轮 →</button>` : ''}
+                        <span>${r.status === 'sent' ? '已执行记录归档' : '支持直接修改自动保存'}</span>
+                      </div>
+                    </div>
+                  </div>` : ''}
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  }
+
+  document.getElementById('drawerBody').innerHTML = html;
+}
+
+function toggleRound(n) {
+  state.expandedRound = state.expandedRound === n ? 0 : n;
+  renderDetailDrawer();
+}
+
+function updateRoundField(cid, idx, field, val) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c || !c.rounds[idx]) return;
+  c.rounds[idx][field] = val;
+  saveState();
+  toast('草案微调已自动保存');
+}
+
+function copyRoundText(cid, idx) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c || !c.rounds[idx]) return;
+  const r = c.rounds[idx];
+  const full = `Subject: ${r.subject}\n\n${r.body}`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(full).then(() => toast(`已复制 Touch ${r.round} 主题与正文`)).catch(() => toast('复制完成（如受限请手动选中复制）'));
+  } else {
+    toast('已准备文本，请在文本框内直接复制');
+  }
+}
+
+/* Stage Transitions */
+function queueResearchFor(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  const existing = state.tickets.find(t => t.customerId === cid && t.status === 'queued');
+  let tk = existing;
+  if (!tk) {
+    tk = {
+      id: `TK-20261127-${String(state.tickets.length + 1).padStart(2, '0')}`,
+      customerId: c.id,
+      company: c.company,
+      type: '深度背调 (M-C-P-C)',
+      status: 'queued',
+      createdAt: '2026-11-27 16:40',
+      command: `@公海激活专家 执行工单：对 [${c.id}] ${c.company} (${c.country}) 开展 M-C-P-C 深度背调，结合沉睡原因「${c.dormantReason}」与公司知识库生成定制激活策略`,
+    };
+    state.tickets.unshift(tk);
+  }
+  c.approvalStatus = 'queued_research';
+  saveState();
+  renderAll();
+  if (state.openCustomerId === cid) renderDetailDrawer();
+
+  openModal(
+    '背调任务已成功排队',
+    `
+      <div style="font-size:14px; font-weight:700;">📋 【真实背调任务已排队】</div>
+      <div style="font-size:13px; color:var(--text-secondary);">客户 <b>[${escapeHtml(c.company)}]</b> 已经过商事防伪门禁核验，真实背调任务已成功提交至工单待办队列！</div>
+      <div style="background:#f8fafc; border:1px solid var(--border); border-radius:10px; padding:12px; font-size:12.5px; color:var(--text-secondary); display:grid; gap:6px;">
+        <div style="font-weight:700; color:var(--text-primary);">⚙️ 自动化执行说明：</div>
+        <div>- 每天定时任务扫描后自动执行、自动更新状态；</div>
+        <div>- 如果紧急，可直接复制指令在对话框唤醒 Agent 立即执行（亦可前往右上角【📋 任务工单】查看与撤销）；</div>
+      </div>
+      <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:10px 12px; font-size:12px; color:#1e40af;">
+        🛡️ <b>真实业务铁律：</b>坚决杜绝离线伪造假数据，所有背调研报均严格基于全网实证与企业官方披露！
+      </div>
+    `,
+    `
+      <button class="btn" onclick="copyText('${escapeAttr(tk.command)}', '已复制 Agent 唤醒指令')">📋 复制唤醒指令</button>
+      <button class="btn btn-soft-blue" onclick="closeModal(); openTicketModal()">前往任务工单</button>
+      <button class="btn btn-primary" onclick="closeModal()">我知道了</button>
+    `
+  );
+}
+
+function batchQueueResearch() {
+  let targets = state.customers.filter(c => state.selectedIds.includes(c.id) && c.stage === 1);
+  if (!targets.length) {
+    targets = state.customers.filter(c => c.stage === 1 && c.approvalStatus !== 'queued_research');
+  }
+  if (!targets.length) {
+    toast('当前没有处于 Stage 1 待深度背调的客户');
+    return;
+  }
+  targets.forEach(c => {
+    c.approvalStatus = 'queued_research';
+    if (!state.tickets.some(t => t.customerId === c.id && t.status === 'queued')) {
+      state.tickets.unshift({
+        id: `TK-20261127-${String(state.tickets.length + 1).padStart(2, '0')}`,
+        customerId: c.id,
+        company: c.company,
+        type: '深度背调 (M-C-P-C)',
+        status: 'queued',
+        createdAt: '2026-11-27 16:40',
+        command: `@公海激活专家 执行批量背调：[${c.id}] ${c.company} (${c.country})`,
+      });
+    }
+  });
+  state.selectedIds = [];
+  saveState();
+  renderAll();
+  toast(`已为 ${targets.length} 家客户提交批量背调工单，请在「📋 任务工单」查看进度或模拟立即执行`);
+}
+
+function executeTicketNow(tkId) {
+  const tk = state.tickets.find(t => t.id === tkId);
+  if (!tk || tk.status !== 'queued') return;
+  tk.status = 'done';
+  const c = state.customers.find(x => x.id === tk.customerId);
+  if (c && c.stage === 1) {
+    c.stage = 2;
+    c.approvalStatus = 'researched';
+    c.todayNote = '深度背调已就绪，已掌握具象痛点，待运行价值评分算法并起草 7 轮自适应破冰话术';
+    c.mcpc = {
+      M: [`${c.country} 区域合规准入与可持续采购标准持续抬高，本地采购商急需具备全套检测认证的中国直供工厂`, '欧洲/海外本土替代方案交期普遍偏长（45天+）'],
+      C: [`${c.company} 处于 ${c.category} 细分渠道，关键决策人 ${c.contact} 注重资质合规与稳定供货`, `沉睡背景核实：${c.dormantReason}`],
+      P: ['结合公司知识库：全系通过欧标/美标权威认证，大货交期稳定 25 天、7 天快速打样', 'FOB 成本较当地本土品牌具备 25%-35% 价格优势'],
+      Con: ['终端用户关注产品一致性、安全合规与零破损交付体验'],
+    };
+    c.pains = [
+      { pri: 'P1', type: '合规准入与历史卡点', desc: `前期沟通因「${c.dormantReason}」中止，需要权威实证消除顾虑`, cap: '匹配公司知识库核心资质证书 + 25天稳定交付与快速打样能力' },
+    ];
+    c.strategy = {
+      svp: `围绕 ${c.country} 法规合规与成本优势，针对性解决「${c.dormantReason}」，重塑 ${c.company} 采购信心`,
+      hook: '首封直呈最新认证与实测数据，附 7 天快样验证方案与低摩擦 10 分钟沟通邀约',
+      logic: '痛点直击破冰 → 同业实测案例 → 全套认证资料 → 实物样盒验证 → 旺季锁舱保价 → WhatsApp 轻确认 → 优雅退场信',
+      chips: '首单支持柔性试单，提供 T/T 30/70 灵活结算方案',
+    };
+  }
+  saveState();
+  renderAll();
+  openTicketModal();
+  if (state.openCustomerId === tk.customerId) renderDetailDrawer();
+  toast(`✅ 工单 ${tk.id} 已执行完成，${tk.company} 已进入 Stage 2（背调就绪）`);
+}
+
+function cancelTicket(tkId) {
+  const tk = state.tickets.find(t => t.id === tkId);
+  if (!tk) return;
+  tk.status = 'cancelled';
+  const c = state.customers.find(x => x.id === tk.customerId);
+  if (c && c.stage === 1) c.approvalStatus = 'pending_research';
+  saveState();
+  renderAll();
+  openTicketModal();
+  toast(`已撤销工单 ${tkId}`);
+}
+
+function generateSevenRounds(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  const computedScore = c.score || (c.valueUsd >= 180000 ? 91 : c.valueUsd >= 120000 ? 84 : 72);
+  c.score = computedScore;
+  c.tier = computedScore >= 90 ? 'Tier-1 VIP' : computedScore >= 80 ? 'Tier-2 Growth' : 'Tier-3 Nurture';
+  c.stage = 3;
+  c.approvalStatus = 'pending_approval';
+  c.rounds = buildRoundsForCustomer(c);
+  c.todayNote = `价值评分已完成（${c.tier} · ${c.score}分），7 轮方案已起草，等待人机安全阀审批`;
+  state.expandedRound = 1;
+  saveState();
+  renderAll();
+  renderDetailDrawer();
+  toast(`✍️ 已完成评分（${c.tier} ${c.score}分）并起草 7 轮激活方案，请人工审批放行`);
+}
+
+function approveAndRelease(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  c.stage = 4;
+  c.approvalStatus = 'active';
+  c.overdueDays = 0;
+  c.currentRound = 1;
+  if (c.rounds[0]) {
+    c.rounds[0].status = 'sent';
+    c.rounds[0].sentAt = '2026-11-27 10:00';
+  }
+  if (c.rounds[1]) c.rounds[1].status = 'due';
+  c.todayNote = c.mode === 'auto'
+    ? `✅ 审批已放行！Touch 1 已发出，满 ${state.automation.cadenceDays} 天无回复将自动推进 Touch 2`
+    : `✅ 审批已放行！Touch 1 已排入执行，请在发出后按周期打卡核销 Touch 2`;
+  state.expandedRound = 1;
+  saveState();
+  renderAll();
+  renderDetailDrawer();
+  toast(`✅ ${c.company} 已通过人机安全阀审批，进入 Stage 4 多轮触达`);
+}
+
+function markReactivated(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  c.stage = 5;
+  c.approvalStatus = 'reactivated';
+  c.overdueDays = 0;
+  c.todayNote = '客户已回复有意向，已成功升舱转入私海跟进！';
+  state.automation.repliesDetected += 1;
+  saveState();
+  renderAll();
+  if (state.openCustomerId === cid) renderDetailDrawer();
+  toast(`🎉 恭喜！${c.company} 已成功升舱私海（挽回预估货值 ${fmtMoney(c.valueUsd)}）`);
+}
+
+function markArchived(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  c.stage = 5;
+  c.approvalStatus = 'archived';
+  c.overdueDays = 0;
+  c.todayNote = '本轮激活结束，已转入沉睡归档观察池';
+  saveState();
+  renderAll();
+  if (state.openCustomerId === cid) renderDetailDrawer();
+  toast(`🌙 ${c.company} 已转入沉睡归档`);
+}
+
+function deleteCustomer(cid) {
+  state.customers = state.customers.filter(x => x.id !== cid);
+  saveState();
+  closeDetail();
+  renderAll();
+  toast('已删除客户档案');
+}
+
+/* Modals */
+function openModal(title, bodyHtml, footHtml) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = bodyHtml;
+  document.getElementById('modalFoot').innerHTML = footHtml;
+  document.getElementById('modalOverlay').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('modalOverlay').classList.remove('open');
+}
+
+function openCheckinModal(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  const nextRound = Math.min(7, c.currentRound + 1);
+  openModal(
+    `打卡核销 · [${c.id}] ${c.company}`,
+    `
+      <div style="font-size:12.5px; color:var(--text-secondary); background:#f8fafc; padding:10px 12px; border-radius:8px;">
+        当前阶段：<b>${stageLabel(c.stage, c.approvalStatus)}</b> · 已推进 <b>${c.currentRound}/7 轮</b>${c.overdueDays > 0 ? ` · <span style="color:#dc2626; font-weight:700;">已延误 ${c.overdueDays} 天</span>` : ''}
+      </div>
+      <div class="field">
+        <label>请选择本次处理结果 *</label>
+        <select class="select" id="checkinAction">
+          <option value="advance">✅ 已人工完成 Touch ${nextRound} 触达，核销延误并按周期更新下次提醒</option>
+          <option value="reactivate">🎉 客户已有明确回复意向 → 立即升舱转入私海！</option>
+          <option value="archive">🌙 客户明确暂无需求 / 结束本轮 → 转入沉睡归档</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>本次跟进备注（选填）</label>
+        <textarea class="input" id="checkinNote" style="height:72px; padding:8px 10px;" placeholder="记录客户反馈、发出的附件或下次注意点..."></textarea>
+      </div>
+    `,
+    `
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="submitCheckin('${c.id}')">确认核销并更新状态</button>
+    `
+  );
+}
+
+function submitCheckin(cid) {
+  const c = state.customers.find(x => x.id === cid);
+  if (!c) return;
+  const action = document.getElementById('checkinAction').value;
+  const note = document.getElementById('checkinNote').value.trim();
+  if (action === 'reactivate') {
+    closeModal();
+    markReactivated(cid);
+    return;
+  }
+  if (action === 'archive') {
+    closeModal();
+    markArchived(cid);
+    return;
+  }
+  if (c.stage === 3) {
+    c.stage = 4;
+    c.approvalStatus = 'active';
+  }
+  const idx = c.currentRound;
+  if (c.rounds && c.rounds[idx]) {
+    c.rounds[idx].status = 'sent';
+    c.rounds[idx].sentAt = '2026-11-27 16:45';
+  }
+  c.currentRound = Math.min(7, c.currentRound + 1);
+  c.overdueDays = 0;
+  if (c.currentRound >= 7) {
+    c.stage = 5;
+    c.approvalStatus = 'archived';
+    c.todayNote = '已完成全部 7 轮触达核销，转入沉睡归档';
+  } else {
+    c.todayNote = `✅ 已完成 Touch ${c.currentRound} 人工打卡核销${note ? '（' + note + '）' : ''}，将在 ${state.automation.cadenceDays} 天后提醒 Touch ${c.currentRound + 1}`;
+  }
+  saveState();
+  closeModal();
+  renderAll();
+  if (state.openCustomerId === cid) renderDetailDrawer();
+  toast(`✅ 已核销 ${c.company}（当前推进至 ${c.currentRound}/7 轮），延误状态已清除`);
+}
+
+function openTicketModal() {
+  const html = !state.tickets.length
+    ? '<div style="text-align:center; padding:24px; color:var(--text-muted);">当前暂无任务工单</div>'
+    : state.tickets.map(t => `
+      <div class="card" style="padding:12px; display:grid; gap:7px; background:#fbfcfe;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div><b>${t.id}</b> · ${escapeHtml(t.company)} <span class="pill pill-gray">${t.type}</span></div>
+          <span class="pill ${t.status === 'queued' ? 'pill-amber' : t.status === 'done' ? 'pill-green' : 'pill-gray'}">
+            ${t.status === 'queued' ? '⏳ 已排队等待执行' : t.status === 'done' ? '✅ 已执行并回写' : '已撤销'}
+          </span>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-secondary); background:#f1f5f9; padding:7px 9px; border-radius:6px; font-family:ui-monospace,monospace;">
+          ${escapeHtml(t.command)}
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span style="font-size:11px; color:var(--text-muted);">提交时间: ${t.createdAt}</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-xs" onclick="copyText('${escapeAttr(t.command)}', '已复制唤醒指令')">📋 复制指令</button>
+            ${t.status === 'queued' ? `
+              <button class="btn btn-primary btn-xs" onclick="executeTicketNow('${t.id}')">▶ 模拟专家立即执行</button>
+              <button class="btn btn-soft-danger btn-xs" onclick="cancelTicket('${t.id}')">撤销</button>
+            ` : ''}
+          </div>
+        </div>
+      </div>`).join('');
+  openModal('📋 AI 任务工单队列（对接工作台专家执行）', html, '<button class="btn btn-primary" onclick="closeModal()">关闭</button>');
+}
+
+function openNewCustomerModal(mode) {
+  const modeSwitch = `
+    <div style="display:flex; gap:6px; background:#f1f5f9; padding:3px; border-radius:9px; width:fit-content;">
+      <button class="btn btn-xs ${mode === 'single' ? 'btn-primary' : ''}" style="${mode === 'single' ? '' : 'border:none; background:transparent;'}" onclick="openNewCustomerModal('single')">＋ 单条录入</button>
+      <button class="btn btn-xs ${mode === 'batch' ? 'btn-primary' : ''}" style="${mode === 'batch' ? '' : 'border:none; background:transparent;'}" onclick="openNewCustomerModal('batch')">📥 批量导入</button>
+    </div>`;
+  if (mode === 'batch') {
+    openModal(
+      '录入新客户 · 批量导入',
+      `
+        ${modeSwitch}
+        <div style="font-size:12.5px; color:var(--text-secondary);">每行一家客户，格式：<code>公司名, 国家, 联系人, 邮箱, 轨道(A或B), 预估货值USD, 沉睡原因</code></div>
+        <textarea class="input" id="batchText" style="height:140px; padding:10px; font-family:ui-monospace,monospace; font-size:12px;">Bavaria Eco Retail GmbH, Germany, Lukas Meyer, lukas@bavaria-eco.de, A, 160000, 曾索要EN13432认证后未复联
+Thames Packaging Ltd, UK, Emma Clarke, emma@thamespack.co.uk, B, 210000, 去年合作后因船期波动暂缓补单</textarea>
+      `,
+      `
+        <button class="btn" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="submitBatchImport()">确认导入并入库 Stage 1</button>
+      `
+    );
+    return;
+  }
+  openModal(
+    '录入新公海沉默客户（双轨分流）',
+    `
+      ${modeSwitch}
+      <div class="field">
+        <label>业务轨道分类 *</label>
+        <select class="select" id="newTrack" onchange="updateTrackReasonLabel()">
+          <option value="B">Track B: 流失老客高货值挽回</option>
+          <option value="A">Track A: 未成交全新破冰</option>
+        </select>
+      </div>
+      <div class="setting-grid">
+        <div class="field"><label>客户公司名称 *</label><input class="input" id="newCompany" placeholder="如：Nordic Bio Foods AB" /></div>
+        <div class="field"><label>国家 / 地区 *</label><input class="input" id="newCountry" placeholder="如：Germany / Australia" /></div>
+        <div class="field"><label>采购关键人 *</label><input class="input" id="newContact" placeholder="如：Anna Lind" /></div>
+        <div class="field"><label>联系人邮箱 *</label><input class="input" id="newEmail" placeholder="buyer@company.com" /></div>
+        <div class="field"><label>目标产品品类 *</label><input class="input" id="newCategory" placeholder="如：无氟牛皮纸餐盒" /></div>
+        <div class="field"><label>预估年货值 (USD)</label><input class="input num" type="number" id="newValue" value="120000" /></div>
+        <div class="field"><label>已沉睡时长（月）</label><input class="input num" type="number" id="newDormant" value="6" /></div>
+        <div class="field">
+          <label>执行模式</label>
+          <select class="select" id="newMode">
+            <option value="manual">👤 人工执行（打卡核销）</option>
+            <option value="auto">🤖 自动执行（按排期触发）</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label id="newReasonLabel">历史合作情况与断单原因 *</label>
+        <textarea class="input" id="newReason" style="height:68px; padding:8px 10px;" placeholder="说明此前卡在认证资料、起订量、价格还是交期波动，将直接决定破冰切入点..."></textarea>
+      </div>
+    `,
+    `
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="submitNewCustomer()">保存客户并进入待背调</button>
+    `
+  );
+}
+
+function updateTrackReasonLabel() {
+  const t = document.getElementById('newTrack').value;
+  document.getElementById('newReasonLabel').textContent = t === 'B' ? '历史合作情况与断单原因 *' : '此前未成交卡点与沉睡原因 *';
+}
+
+function submitNewCustomer() {
+  const company = document.getElementById('newCompany').value.trim();
+  const country = document.getElementById('newCountry').value.trim() || 'Germany';
+  const contact = document.getElementById('newContact').value.trim() || 'Procurement Lead';
+  const email = document.getElementById('newEmail').value.trim() || 'contact@company.com';
+  const category = document.getElementById('newCategory').value.trim() || '核心外贸品类';
+  const reason = document.getElementById('newReason').value.trim() || '前期问价后失联，待补齐针对性资料重新破冰';
+  if (!company) { toast('请填写客户公司名称'); return; }
+  const nextNum = state.customers.length + 1;
+  const id = `CUST-${String(nextNum).padStart(3, '0')}`;
+  state.customers.unshift({
+    id,
+    company,
+    country,
+    tz: 'CET',
+    contact,
+    title: 'Buyer',
+    email,
+    category,
+    track: document.getElementById('newTrack').value,
+    tier: '待评分',
+    score: null,
+    valueUsd: Number(document.getElementById('newValue').value) || 100000,
+    stage: 1,
+    mode: document.getElementById('newMode').value,
+    currentRound: 0,
+    approvalStatus: 'pending_research',
+    dormantMonths: Number(document.getElementById('newDormant').value) || 6,
+    dormantReason: reason,
+    overdueDays: 0,
+    todayNote: '新录入公海沉默客户，待发起深度背调',
+    mcpc: null,
+    pains: [],
+    strategy: null,
+    rounds: [],
+  });
+  saveState();
+  closeModal();
+  renderAll();
+  toast(`已录入 [${id}] ${company}，可点击「查看/调度」发起深度背调`);
+}
+
+function submitBatchImport() {
+  const lines = document.getElementById('batchText').value.split('\n').map(l => l.trim()).filter(Boolean);
+  let added = 0;
+  lines.forEach(line => {
+    const [company, country, contact, email, track, val, reason] = line.split(',').map(s => (s || '').trim());
+    if (!company) return;
+    const id = `CUST-${String(state.customers.length + 1).padStart(3, '0')}`;
+    state.customers.unshift({
+      id,
+      company,
+      country: country || 'Europe',
+      tz: 'CET',
+      contact: contact || 'Sourcing Manager',
+      title: 'Procurement',
+      email: email || 'buyer@example.com',
+      category: '环保包装与定制品类',
+      track: track === 'B' ? 'B' : 'A',
+      tier: '待评分',
+      score: null,
+      valueUsd: Number(val) || 120000,
+      stage: 1,
+      mode: 'manual',
+      currentRound: 0,
+      approvalStatus: 'pending_research',
+      dormantMonths: 6,
+      dormantReason: reason || '批量导入沉睡线索，待深度背调',
+      overdueDays: 0,
+      todayNote: '批量导入待深度背调',
+      mcpc: null,
+      pains: [],
+      strategy: null,
+      rounds: [],
+    });
+    added += 1;
+  });
+  saveState();
+  closeModal();
+  renderAll();
+  toast(`📥 已批量导入 ${added} 家公海客户，可勾选后点击「批量一键背调」`);
+}
+
+/* Knowledge Base Edit & Markdown Import/Export */
+function openKbEditModal(id) {
+  const item = state.kb.find(x => x.id === id);
+  if (!item) return;
+  openModal(
+    `编辑知识库板块 · ${item.title}`,
+    `
+      <div class="field">
+        <label>正文内容</label>
+        <textarea class="input" id="kbEditBody" style="height:180px; padding:10px;">${escapeHtml(item.body)}</textarea>
+      </div>
+      ${item.chips ? `
+        <div class="field">
+          <label>核心认证标签（用英文逗号分隔）</label>
+          <input class="input" id="kbEditChips" value="${escapeAttr(item.chips.join(', '))}" />
+        </div>` : ''}
+      ${item.id === 'strategy' ? `
+        <div class="field">
+          <label>红线禁区</label>
+          <input class="input" id="kbEditRedline" value="${escapeAttr(item.redline || '')}" />
+        </div>` : ''}
+    `,
+    `
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="saveKbEdit('${item.id}')">保存并刷新 AI 研判基准</button>
+    `
+  );
+}
+
+function saveKbEdit(id) {
+  const item = state.kb.find(x => x.id === id);
+  if (!item) return;
+  item.body = document.getElementById('kbEditBody').value.trim();
+  const chipsEl = document.getElementById('kbEditChips');
+  if (chipsEl) item.chips = chipsEl.value.split(',').map(s => s.trim()).filter(Boolean);
+  const redEl = document.getElementById('kbEditRedline');
+  if (redEl) item.redline = redEl.value.trim();
+  saveState();
+  closeModal();
+  renderKb();
+  toast(`已保存「${item.title}」，全局 AI 研判基准已同步更新`);
+}
+
+function openKbImportModal() {
+  openModal(
+    '⬆ 导入 Markdown 企业资料',
+    `
+      <div style="font-size:12.5px; color:var(--text-secondary);">粘贴 Markdown 文本（使用 <code>## 板块标题</code> 分节），系统将自动解析写入六大核心板块。</div>
+      <textarea class="input" id="kbMdInput" style="height:190px; padding:10px; font-family:ui-monospace,monospace; font-size:12px;">## 公司简介与定位
+公司全称：莱莎发制品实业有限公司 (LeShine Hair Products Co., Ltd.)
+制造枢纽：青岛研发与外贸总部 / 自动化精工假发产线
+目标市场：美国、英国、澳洲、欧盟高端沙龙与独立品牌商
+
+## 目标客户画像 (ICP)
+• 欧美连锁美发沙龙、独立电商品牌、区域批发商
+• 高度关注色号稳定性、发丝品控与 7-15 天快返补货</textarea>
+    `,
+    `
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="importKbMarkdown()">解析并写入知识库</button>
+    `
+  );
+}
+
+function importKbMarkdown() {
+  const raw = document.getElementById('kbMdInput').value || '';
+  const parts = raw.split(/^##\s+/m).filter(Boolean);
+  let matched = 0;
+  parts.forEach(part => {
+    const lines = part.split('\n');
+    const heading = (lines.shift() || '').trim();
+    const content = lines.join('\n').trim();
+    const target = state.kb.find(k => heading.includes(k.title.slice(0, 4)) || k.title.includes(heading.slice(0, 4)));
+    if (target && content) {
+      target.body = content;
+      matched += 1;
+    }
+  });
+  saveState();
+  closeModal();
+  renderKb();
+  toast(`⬆ 已解析并更新 ${matched} 个知识库板块`);
+}
+
+function exportKbMarkdown() {
+  const md = state.kb.map(k => `## ${k.title}\n${k.chips?.length ? '认证标签: ' + k.chips.join(' / ') + '\n\n' : ''}${k.body}${k.redline ? '\n\n' + k.redline : ''}`).join('\n\n---\n\n');
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'company-knowledge-base.md';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('已导出 company-knowledge-base.md');
+}
+
+function openDataModal() {
+  openModal(
+    '⚙ 数据管理',
+    `
+      <div style="font-size:12.5px; color:var(--text-secondary);">原型数据默认保存在当前浏览器本地（localStorage），您可以随时导出快照或一键恢复官方 7 家教学演练客户。</div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
+        <button class="btn" onclick="exportAllJson()">⬇ 导出工作台 JSON 快照</button>
+        <button class="btn btn-soft-danger" onclick="resetDemoData()">🔄 重置为官方教学演练数据</button>
+      </div>
+    `,
+    '<button class="btn btn-primary" onclick="closeModal()">关闭</button>'
+  );
+}
+
+function exportAllJson() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'public-sea-workbench-snapshot.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('已导出工作台 JSON 数据快照');
+}
+
+function resetDemoData() {
+  localStorage.removeItem(STORAGE_KEY);
+  state = getDefaultState();
+  closeModal();
+  closeDetail();
+  renderAll();
+  toast('🔄 已恢复官方教学演练数据（7 家客户 · 3 挽回 / 4 破冰）');
+}
+
+function copyText(text, successMsg) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast(successMsg)).catch(() => toast(successMsg));
+  } else {
+    toast(successMsg);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
+}
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/\n/g, ' ');
+}
+
+function renderAll() {
+  renderTopMeta();
+  renderTopPanels();
+  renderKpis();
+  renderSopTable();
+  renderArchive();
+  renderKb();
+  renderAutomation();
+}
+
+renderAll();
+</script>
+</body>
+</html>

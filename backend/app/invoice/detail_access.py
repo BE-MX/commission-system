@@ -21,13 +21,22 @@ def allowed(user, domain):
     return "super_admin" in user.get("roles", []) or any(p in user.get("permissions", []) for p in PERMISSIONS[domain])
 
 
-def invoice_query(db, user):
-    all_rows = "super_admin" in user.get("roles", []) or "invoice:read_all" in user.get("permissions", [])
-    return service._visible_invoice_query(db, viewer_user_id=None if all_rows else access.user_id(user))
+def viewer_id(user):
+    if "super_admin" in user.get("roles", []) or "invoice:read_all" in user.get("permissions", []):
+        return None
+    return access.user_id(user)
 
 
-def get_order(db, identity, user):
-    if not allowed(user, "order") or not invoice_query(db, user).filter(Invoice.id == identity).first():
+def invoice_query(db, user, *, include_all_delegated=True):
+    return service._visible_invoice_query(
+        db, viewer_user_id=viewer_id(user), user=user,
+        include_all_delegated=include_all_delegated and "invoice:read" in user.get("permissions", []),
+        read_permissions=PERMISSIONS["order"],
+    )
+
+
+def get_order(db, identity, user, *, include_all_delegated=True):
+    if not allowed(user, "order") or not invoice_query(db, user, include_all_delegated=include_all_delegated).filter(Invoice.id == identity).first():
         raise HTTPException(404, "发票不存在")
     return service.get_invoice(db, identity)
 

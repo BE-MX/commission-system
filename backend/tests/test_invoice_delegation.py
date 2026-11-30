@@ -184,7 +184,7 @@ def test_visibility_separates_sales_owner_from_delegate_audit(db):
     assert delegation_service.can_access_invoice(db, sales_a.id, own_delegated)
 
 
-def test_list_scope_returns_owned_orders_and_only_own_authorized_delegations(db):
+def test_list_scope_returns_all_authorized_salesperson_orders(db):
     assistant = _user(db, 251, "B")
     other_assistant = _user(db, 252, "E")
     sales_a = _user(db, 253, "A")
@@ -196,6 +196,10 @@ def test_list_scope_returns_owned_orders_and_only_own_authorized_delegations(db)
                 created_by=assistant.id, invoice_date=date(2026, 8, 12), currency="USD"),
         Invoice(invoice_no="MINE", customer_id="2", customer_name="Mine", sales_user_id=sales_a.id,
                 created_by=assistant.id, invoice_date=date(2026, 8, 12), currency="USD"),
+        Invoice(invoice_no="PORTAL", customer_id="4", customer_name="Portal", sales_user_id=sales_a.id,
+                created_by=None, invoice_date=date(2026, 8, 12), currency="USD"),
+        Invoice(invoice_no="UNRELATED", customer_id="5", customer_name="Unrelated", sales_user_id=other_assistant.id,
+                created_by=assistant.id, invoice_date=date(2026, 8, 12), currency="USD"),
         Invoice(invoice_no="OTHER", customer_id="3", customer_name="Other", sales_user_id=sales_a.id,
                 created_by=other_assistant.id, invoice_date=date(2026, 8, 12), currency="USD"),
     ])
@@ -203,8 +207,8 @@ def test_list_scope_returns_owned_orders_and_only_own_authorized_delegations(db)
 
     rows, total = service.list_invoices(db, viewer_user_id=assistant.id)
 
-    assert total == 2
-    assert {row["invoice_no"] for row in rows} == {"OWN", "MINE"}
+    assert total == 4
+    assert {row["invoice_no"] for row in rows} == {"OWN", "MINE", "OTHER", "PORTAL"}
 
     sales_a.is_active = False
     db.flush()

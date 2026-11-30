@@ -31,7 +31,7 @@
           <el-table-column v-if="visibleKeys.includes('quality')" label="资料质量" min-width="150" max-width="220" show-overflow-tooltip><template #default="{ row }"><StatusBadge size="small" effect="plain" :type="row.ai_eligible ? 'success' : 'warning'">{{ row.ai_eligible ? '可人工选入' : '暂不可选入' }}</StatusBadge><div class="muted small">{{ quality(row) }}</div></template></el-table-column>
           <el-table-column v-if="!narrow" class-name="table-action-column" label="操作" min-width="255" max-width="330" fixed="right"><template #default="{ row }"><FeedRecordActions :row="row" :disabled="saving || uncertain" @detail="openDetail" @customer="openCustomer" @unlink="unlink" @link="openLink" /></template></el-table-column>
         </el-table>
-        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" class="pager" @current-change="handlePageChange" @size-change="handleSizeChange" />
+        <el-pagination v-if="total > 0" v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" class="pager" @current-change="handlePageChange" @size-change="handleSizeChange" />
       </template>
       <FeedSources v-else-if="tab === 'sources' && canManage" />
     </div>
@@ -56,7 +56,7 @@
         <el-form-item label="手动确认客户" required><el-select v-model="companyId" placeholder="请选择匹配客户" :loading="customerLoading" class="customer-select"><el-option v-for="customer in customers" :key="customer.company_id" :label="`${customer.name} · ${customer.country || '国家未提供'}`" :value="String(customer.company_id)" /></el-select></el-form-item></el-form>
       <el-alert v-if="customerError" :title="customerError" type="error" :closable="false" />
       <p v-if="!customers.length && !customerLoading && !customerError" class="muted">暂无本人私海候选客户。</p>
-      <el-pagination :current-page="customerPage" v-model:page-size="customerPageSize" :page-sizes="[20, 50, 100]" :total="customerTotal" layout="total, sizes, prev, pager, next" @current-change="searchCustomers" @size-change="searchCustomers(1)" />
+      <el-pagination v-if="customerTotal > 0" :current-page="customerPage" v-model:page-size="customerPageSize" :page-sizes="[20, 50, 100]" :total="customerTotal" layout="total, sizes, prev, pager, next" @current-change="searchCustomers" @size-change="searchCustomers(1)" />
       <template #footer><GlassButton :disabled="saving" @click="linkVisible = false">取消</GlassButton><GlassButton variant="primary" :loading="saving" :disabled="!companyId || uncertain" @click="linkCustomer">确认关联</GlassButton></template>
     </el-dialog>
   </main>
@@ -64,15 +64,16 @@
 
 <script setup>
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { useAuthStore } from '@/stores/auth'
+import { useRoute, useRouter } from 'vue-router'
+import { getAuthEpoch, useAuthStore } from '@/stores/auth'
 import { useTableView } from '@/composables/useTableView'
 import TableTools from '@/components/TableTools.vue'
 import FeedSources from './FeedSources.vue'
 import FeedRecordActions from './FeedRecordActions.vue'
+import { cancelRecordList, takeRecordList } from './recordListEntry'
 import { useAlibabaFeed } from './useAlibabaFeed'
 import { minuteTime, directionText, visibilityLabel } from './feedState'
-const router = useRouter(), auth = useAuthStore()
+const router = useRouter(), route = useRoute(), auth = useAuthStore()
 const canManage = computed(() => auth.hasPermission('alibaba_feed:admin'))
 const tab = ref(canManage.value ? 'sources' : 'records')
 const showRecords = computed(() => tab.value === 'records' && auth.hasPermission('client_desk:read'))
@@ -83,7 +84,10 @@ onMounted(() => narrowMedia?.addEventListener('change', updateNarrow))
 onUnmounted(() => narrowMedia?.removeEventListener('change', updateNarrow))
 const columns = [{ key: 'buyer', label: '买家' }, { key: 'country', label: '国家' }, { key: 'type', label: '资料类型' }, { key: 'owner', label: '平台负责人' }, { key: 'reply', label: '平台回复' }, { key: 'observed', label: '观察快照' }, { key: 'quality', label: '资料质量' }]
 const { density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullscreen } = useTableView('alibaba-feed', columns)
-const { listPage, listError, detail, detailVisible, detailLoading, detailError, clearDetail, openDetail, selected, selection, saving, actionError, uncertain, linkVisible, linkRow, companyId, customerKeyword, customers, customerTotal, customerPage, customerPageSize, customerLoading, customerError, searchCustomers, openLink, linkCustomer, unlink, reanalyze } = useAlibabaFeed(showRecords)
+const { listPage, listError, detail, detailVisible, detailLoading, detailError, clearDetail, openDetail, selected, selection, saving, actionError, uncertain, linkVisible, linkRow, companyId, customerKeyword, customers, customerTotal, customerPage, customerPageSize, customerLoading, customerError, searchCustomers, openLink, linkCustomer, unlink, reanalyze } = useAlibabaFeed(showRecords,
+  (params, signal) => takeRecordList(route.meta, auth, getAuthEpoch(), params, signal))
+// The initial permission watcher has run. Drop an unused read if the landing tab changed.
+cancelRecordList(route.meta)
 const { loading, list, total, page, pageSize, searchForm, hasPendingSearch, fetchList, handleSearch, handleReset, handlePageChange, handleSizeChange } = listPage
 function issueText(issue) { return typeof issue === 'string' ? issue : issue.message || issue.code || '资料质量待核对' }
 function quality(row) { return visibilityLabel(row) || (row.issues?.length ? row.issues.map(issueText).join('；') : row.window_result || '未提供覆盖结论') }

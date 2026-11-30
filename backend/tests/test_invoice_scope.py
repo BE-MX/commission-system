@@ -283,3 +283,75 @@ def test_pi_template_download_keeps_live_authority_and_scope(db, monkeypatch, fo
     assert calls == [invoice_id]
     db.expire_all()
     assert db.get(Invoice, invoice_id).total_amount == total
+
+
+@pytest.mark.parametrize("creator", [5, 6, None, "portal"])
+@pytest.mark.parametrize("withdrawal", ["revoke", "disable"])
+def test_delegate_reads_all_owner_sources_but_does_not_gain_write_scope(db, creator, withdrawal):
+    from app.invoice.models import InvoiceDelegateGrant
+    from app.invoice import edit_authority
+    from tests.authority_helpers import seed_authority
+
+    grant = InvoiceDelegateGrant(delegate_user_id=5, sales_user_id=7, created_by=6)
+    delegated = Invoice(invoice_no="SHIRLEY-SOURCE", customer_id="delegated", customer_name="Delegated",
+        sales_user_id=7, created_by=7 if creator == "portal" else creator,
+        source_type="portal" if creator == "portal" else "manual", invoice_date=date(2026, 7, 13), currency="USD",
+        total_amount=Decimal("75"), status="ready", sync_status="synced")
+    unrelated = Invoice(invoice_no="UNRELATED-SOURCE", customer_id="other", customer_name="Other",
+        sales_user_id=6, created_by=5, invoice_date=date(2026, 7, 13), currency="USD",
+        total_amount=Decimal("900"), status="ready", sync_status="synced")
+    db.add_all([grant, delegated, unrelated])
+    seed_authority(db, 5, "invoice:read", "invoice:write")
+    identity, hidden_id, grant_id = delegated.id, unrelated.id, grant.id
+    with _client(db, sub="5", permissions=["invoice:read", "invoice:write"]) as client:
+        listing = client.get("/api/invoice/invoices").json()["data"]
+        assert listing["total"] == 1 and listing["items"][0]["id"] == identity
+        assert listing["items"][0]["delegate_read_only"] is (creator != 5)
+        for suffix in ("", "/related-detail"):
+            response = client.get(f"/api/invoice/invoices/{identity}{suffix}")
+            assert response.status_code == 200
+            data = response.json()["data"]
+            assert (data["order"] if suffix else data)["id"] == identity
+            if not suffix and creator != 5:
+                assert data["delegate_read_only"] is True
+            assert client.get(f"/api/invoice/invoices/{hidden_id}{suffix}").status_code == 404
+        summary = client.get("/api/invoice/invoices/summary", params={
+            "date_from": "2026-07-01", "date_to": "2026-07-31"}).json()["data"]
+        assert summary["order_count"] == 1 and summary["gmv"] == 75
+        user = {"sub": "5", "permissions": ["invoice:read", "invoice:write"], "roles": []}
+        if creator == 5:
+            edit_authority._visible(db, db.get(Invoice, identity), user)
+        else:
+            with pytest.raises(HTTPException) as exc:
+                edit_authority._visible(db, db.get(Invoice, identity), user)
+            assert exc.value.status_code == 404
+        if withdrawal == "revoke":
+            db.delete(db.get(InvoiceDelegateGrant, grant_id))
+        else:
+            db.get(ArkUser, 7).is_active = False
+        db.commit()
+        assert client.get("/api/invoice/invoices").json()["data"]["total"] == 0
+        assert client.get("/api/invoice/invoices/summary", params={
+            "date_from": "2026-07-01", "date_to": "2026-07-31"}).json()["data"]["order_count"] == 0
+        for suffix in ("", "/related-detail"):
+            assert client.get(f"/api/invoice/invoices/{identity}{suffix}").status_code == 404
+
+
+@pytest.mark.parametrize("withdrawal", ["disabled", "permissions"])
+def test_related_detail_rejects_stale_token_after_reader_authority_withdrawal(db, withdrawal):
+    from app.auth.models import ArkUserRole
+    from tests.authority_helpers import seed_authority
+
+    invoice = service.create_invoice(db, _create_payload(), user_id=5)
+    seed_authority(db, 5, "invoice:read")
+    identity = invoice.id
+    with _client(db, sub="5", permissions=["invoice:read"]) as client:
+        assert client.get(f"/api/invoice/invoices/{identity}/related-detail").status_code == 200
+        if withdrawal == "disabled":
+            db.get(ArkUser, 5).is_active = False
+        else:
+            db.query(ArkUserRole).filter_by(user_id=5).delete(synchronize_session=False)
+        db.commit()
+        for suffix in ("", "/receipts", "/outbounds"):
+            response = client.get(f"/api/invoice/invoices/{identity}/related-detail{suffix}")
+            assert response.status_code == 403
