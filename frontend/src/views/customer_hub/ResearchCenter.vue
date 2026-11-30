@@ -5,6 +5,7 @@
     <el-tabs v-model="activeTab">
       <el-tab-pane label="研究任务与质量审核" name="research"><CustomerHubWorkspace ref="workspace" kind="research" @inspect-task="inspectTask" /></el-tab-pane>
       <el-tab-pane label="开发资格待审" name="qualification" lazy><QualificationPanel ref="qualification" /></el-tab-pane>
+      <el-tab-pane label="公海详细背调" name="detailed" lazy><PublicPoolDetailedQueue /></el-tab-pane>
     </el-tabs>
     <DetailDrawer class="customer-hub-drawer" v-model="detailVisible" title="背调任务详情" width="640px">
       <div v-loading="detailLoading" class="detail-body">
@@ -32,6 +33,7 @@ import { formatBeijingDateTime } from '@/utils/datetime'
 import CustomerHubWorkspace from './CustomerHubWorkspace.vue'
 import ResearchSummary from './ResearchSummary.vue'
 import QualificationPanel from './QualificationPanel.vue'
+import PublicPoolDetailedQueue from './PublicPoolDetailedQueue.vue'
 import PublicPoolRules from './PublicPoolRules.vue'
 import { canReviewResearchDetail, getResearchReviewSuccessMessage } from './customerHubController'
 import { useResearchWorkflows } from './composables/useCustomerHub'

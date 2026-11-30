@@ -17,6 +17,7 @@
           <section class="rule-section"><h3>国家与联系渠道 <small>同时满足</small></h3>
             <el-form-item label="客户国家（可输入其他两位国家代码）"><el-select v-model="draft.rules.countries" multiple filterable allow-create default-first-option aria-label="客户国家"><el-option v-for="[code, label] in COUNTRY_OPTIONS" :key="code" :label="`${label} · ${code}`" :value="code" /></el-select></el-form-item>
             <el-form-item label="至少拥有一个渠道"><el-checkbox-group v-model="draft.rules.contact_channels"><el-checkbox value="instagram">Instagram</el-checkbox><el-checkbox value="facebook">Facebook</el-checkbox><el-checkbox value="phone">电话</el-checkbox></el-checkbox-group></el-form-item>
+            <el-form-item label="业务类型（初步背调判定；不选则不限制）"><el-checkbox-group v-model="draft.rules.business_types"><el-checkbox value="hair_stylist">个人发型师</el-checkbox><el-checkbox value="salon">沙龙</el-checkbox><el-checkbox value="wholesaler">批发商</el-checkbox><el-checkbox value="retailer">零售商</el-checkbox><el-checkbox value="other">其他</el-checkbox></el-checkbox-group></el-form-item>
             <el-checkbox v-model="draft.rules.prefer_instagram">配额内优先选择有 Instagram 的客户</el-checkbox><p class="hint">失效、争议、退订、退信或禁止联系的渠道不计入。</p>
           </section>
           <section class="rule-section"><h3>成交产品 <small>命中任一产品词</small></h3>
