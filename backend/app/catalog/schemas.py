@@ -32,6 +32,7 @@ class SkuCreate(BaseModel):
     color: str = Field(default="", max_length=128)
     size: str = Field(default="", max_length=128)
     curl: str | None = Field(None, max_length=64)
+    unit: Literal["piece", "gram"] = "piece"
     weight_grams: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=3)
 
 
