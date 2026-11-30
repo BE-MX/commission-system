@@ -234,6 +234,7 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - `POST /quotes` 可选 `payment_term_code`（缺省为站点默认；不存在 422）。响应新增 `fee_estimate`（confirmed：weight_grams/shipping_amount/surcharge_amount/surcharge_name/total_amount；manual：reason=over_limit|unknown_weight）、`fees_confirmed_on_submit`、行 `unit_weight_grams`；原 `fees.status=pending`、`total_amount=null` 不变。运费：总克重 ≤ 阶梯上限取第一档；超过最高档为 manual。手续费 =（货款+运费）× 付款方式比例，半入到分。
 - `POST /orders`：报价为 confirmed 时，修订1直接为客户已接受的系统提案（kind=proposal、created_by=null、费用已确认，有效期为站点最长提案时长），请求状态 `ready_for_review`，回执含 total_amount；业务用既有 `approve` 一键生成正式 PI。manual 或未启用时仍为 `submitted`，走提案流程。
 - 订单详情 `proposal.confirmed_on_submit` 标识上述系统提案；明细新增 `unit_weight_grams`。新发布 PI 模板 `portal-pi-v2`（重量列、Hair cost、Total weight），v1 仍可下载。
+- 客户成功提交新请求后，门户会通过钉钉企业内部应用给当前负责该客户、且有权查看订单的业务员发个人工作通知。通知附请求号和方舟订单链接。业务员须已绑定钉钉账号。门户写入实例使用现有企业应用配置及 `PORTAL_EMPLOYEE_ORIGIN`，可在全站定时任务关闭时单独投递；同一请求重复提交只产生一条个人通知。
 - 钉钉：配置 `PORTAL_DINGTALK_WEBHOOK_URL/SECRET` 后，提交与建票各写一条 outbox（`dingtalk_notice`），每 10 秒发送群 Markdown（客户、请求号、金额、总重、付款方式、方舟订单链接）；送达不确定不重发。
 
 客户账号申请（2026-10-19 开发中）：

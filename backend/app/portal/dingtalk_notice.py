@@ -1,4 +1,4 @@
-"""Internal DingTalk group notices for new portal requests and issued PIs.
+"""Internal DingTalk group and personal notices for new portal requests and issued PIs.
 
 Business commands only enqueue a reference row in the same transaction. The
 worker renders from current database state at send time, links only to the
@@ -23,29 +23,86 @@ from app.portal.models import CustomerAccess, OrderRequest, OutboxEvent, PortalA
 
 logger = logging.getLogger(__name__)
 EVENT = "dingtalk_notice"
+SALES_EVENT = "dingtalk_sales_notice"
 SOURCES = {"access_request_submitted", "order_submitted", "order_invoice_created"}
 
 
-def enabled(settings=None):
+def sales_enabled(settings=None):
     settings = settings or get_settings()
-    return bool(settings.PORTAL_DINGTALK_WEBHOOK_URL)
+    if not (settings.DINGTALK_APP_KEY and settings.DINGTALK_APP_SECRET and settings.DINGTALK_AGENT_ID):
+        return False
+    try:
+        employee_origin(settings)
+    except ValueError:
+        return False
+    return True
 
 
 def enqueue(db, source, request_id, now):
-    if source not in SOURCES or not enabled():
+    if source not in SOURCES or not get_settings().PORTAL_DINGTALK_WEBHOOK_URL:
         return
     db.add(OutboxEvent(event_key=f"dingtalk:{source}:{request_id}", event_type=EVENT,
         aggregate_public_id=request_id, payload_json={"request_id": request_id, "source": source},
         next_attempt_at=now))
 
 
-def claim(db):
-    lock_authority(db, force=True)
+def enqueue_sales(db, request_id, now):
+    """Independent of group webhooks and customer email notification switches."""
+    if not sales_enabled():
+        return
+    db.add(OutboxEvent(event_key=f"dingtalk:sales:order_submitted:{request_id}", event_type=SALES_EVENT,
+        aggregate_public_id=request_id,
+        payload_json={"request_id": request_id, "source": "order_submitted", "channel": "sales"},
+        next_attempt_at=now))
+
+
+def prepare_sales(db, row):
+    """Resolve the current authorized owner; snapshots never select a recipient."""
+    from app.auth.models import ArkUser
+    from app.portal import admin_service, notification_worker, order_queries
+    if row.payload_json.get("source") != "order_submitted":
+        return None
+    _, access, order = notification_worker.scoped_order(db, row)
+    user = db.get(ArkUser, access.sales_user_id, populate_existing=True)
+    if user is None or not user.is_active or user.deleted_at is not None:
+        return None
+    recipient = (user.dingtalk_id or "").strip()
+    # DingTalk interprets a comma as multiple recipients in userid_list.
+    if not recipient or "," in recipient:
+        return None
+    actor = admin_service.employee_principal(db, user.id, "portal_order:read")
+    # Even read_all/super_admin cannot turn this into notification fan-out or
+    # bypass the current primary assignment check.
+    if db.scalar(select(CustomerAccess.id).where(CustomerAccess.id == access.id,
+            admin_service.employee_scope(actor))) is None:
+        return None
+    if db.scalar(order_queries.employee_query(db, actor).where(OrderRequest.id == order.id)) is None:
+        return None
+    link = employee_origin(get_settings()) + "/portal/orders?request=" + order.public_id
+    title = "客户提交了新的下单请求"
+    text = f"### {title}\n\n**请求号**：{_plain(order.public_no)}\n\n[在方舟查看订单]({link})"
+    return recipient, title, text
+
+
+def send_sales(user_id, title, text, sender=None):
+    from app.dingtalk.work_notify import WorkNotifier
+    # WorkNotifier's client creates/closes its AsyncClient within each request;
+    # no loop-bound HTTP client survives this scheduler thread's asyncio.run.
+    if sender is not None:
+        return asyncio.run(sender.send_with_receipt(user_id, title, text))
+    return asyncio.run(WorkNotifier().send_with_receipt(user_id, title, text, retry_definite_failures=True))
+
+
+def claim(db, *, channel=None):
     now = beijing_now()
-    row = db.scalar(select(OutboxEvent).where(OutboxEvent.event_type == EVENT, or_(
-        and_(OutboxEvent.status == "pending", OutboxEvent.next_attempt_at <= now),
-        and_(OutboxEvent.status == "sending", OutboxEvent.lease_until <= now)))
-        .order_by(OutboxEvent.next_attempt_at, OutboxEvent.id).limit(1).with_for_update())
+    event_type = SALES_EVENT if channel == "sales" else EVENT
+    due = or_(and_(OutboxEvent.status == "pending", OutboxEvent.next_attempt_at <= now),
+        and_(OutboxEvent.status == "sending", OutboxEvent.lease_until <= now))
+    query = select(OutboxEvent).where(OutboxEvent.event_type == event_type, due)
+    if db.scalar(select(OutboxEvent.id).where(OutboxEvent.event_type == event_type, due).limit(1)) is None:
+        return None
+    lock_authority(db, force=True)
+    row = db.scalar(query.order_by(OutboxEvent.next_attempt_at, OutboxEvent.id).limit(1).with_for_update())
     if row is None:
         return None
     if row.status == "sending":
@@ -133,37 +190,66 @@ def send(title, text, sender=None):
     return asyncio.run(notifier.send_markdown(title, text))
 
 
-def run_once(session_factory, sender=None):
-    if not (get_settings().PORTAL_ENABLED and enabled()):
+def run_once(session_factory, sender=None, *, channel=None):
+    settings = get_settings()
+    available = sales_enabled(settings) if channel == "sales" else bool(settings.PORTAL_DINGTALK_WEBHOOK_URL)
+    if not settings.PORTAL_ENABLED or not available:
+        return "disabled"
+    if channel == "sales" and not settings.PORTAL_WRITES_ENABLED:
         return "disabled"
     with session_factory() as db:
-        leased = claim(db)
+        leased = claim(db, channel=channel)
         db.commit()
     if leased is None:
         return "idle"
     public_id, lease = leased
-    with session_factory() as db:
-        row = leased_event(db, public_id, lease)
-        try:
-            message = render(db, row) if row is not None else None
-        except PortalError:
-            message = None  # Tampered/unavailable revision evidence: do not announce it.
-        if row is not None and message is None:
-            close_event(row, "cancelled", "NOTIFICATION_OBJECT_INVALID")
-        db.commit()
-    if message is None:
+    personal = channel == "sales"
+    prepare_failed = False
+    row = None
+    message = None
+    try:
+        with session_factory() as db:
+            row = leased_event(db, public_id, lease)
+            if row is not None:
+                try:
+                    message = prepare_sales(db, row) if personal else render(db, row)
+                except PortalError as exc:
+                    if exc.status >= 500:
+                        raise
+                    message = None  # Authority or evidence no longer permits disclosure.
+                if message is None:
+                    close_event(row, "cancelled", "NOTIFICATION_OBJECT_INVALID")
+            db.commit()
+    except Exception as exc:
+        # No external send was attempted. Retrying cannot duplicate a delivery.
+        prepare_failed = True
+        logger.warning("Portal DingTalk preparation failed: type=%s", type(exc).__name__)
+        print(f"[PORTAL] DingTalk preparation failed: type={type(exc).__name__}", flush=True)
+    if not prepare_failed and message is None:
         return "cancelled" if row is not None else "lease_lost"
     from app.dingtalk.webhook import DingTalkWebhookError
     try:
-        result = send(*message, sender=sender)
-        outcome = "sent" if result.get("errcode") == 0 else "uncertain"
-        error = None if outcome == "sent" else "UNEXPECTED_RESPONSE"
+        if prepare_failed:
+            outcome, error = "retry", "DINGTALK_PREPARATION_FAILED"
+        elif personal:
+            receipt, _ = send_sales(*message, sender=sender)
+            if receipt == "accepted":
+                outcome, error = "sent", None
+            elif receipt in {"rejected", "unconfigured"}:
+                outcome, error = "retry", "DINGTALK_SEND_REJECTED"
+            else:
+                outcome, error = "uncertain", "DINGTALK_DELIVERY_UNCERTAIN"
+        else:
+            result = send(*message, sender=sender)
+            outcome = "sent" if result.get("errcode") == 0 else "uncertain"
+            error = None if outcome == "sent" else "UNEXPECTED_RESPONSE"
     except Exception as exc:
         definite = isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)) or (
             isinstance(exc, DingTalkWebhookError) and not exc.delivery_uncertain)
         outcome, error = ("retry", "DINGTALK_SEND_FAILED") if definite else ("uncertain", "DINGTALK_DELIVERY_UNCERTAIN")
         # Never log exception text: network errors may contain the signed webhook URL.
         logger.warning("Portal DingTalk notice %s: type=%s", outcome, type(exc).__name__)
+        print(f"[PORTAL] DingTalk notice {outcome}: type={type(exc).__name__}", flush=True)
     with session_factory() as db:
         row = leased_event(db, public_id, lease)
         if row is None:

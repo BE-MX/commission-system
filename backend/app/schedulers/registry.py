@@ -82,6 +82,7 @@ JOB_PORTAL_AUTH_MAIL = "portal_auth_mail"
 JOB_PORTAL_AUTH_CLEANUP = "portal_auth_cleanup"
 JOB_PORTAL_NOTIFICATIONS = "portal_notifications"
 JOB_PORTAL_DINGTALK = "portal_dingtalk_notices"
+JOB_PORTAL_SALES_NOTICES = "portal_sales_notices"
 JOB_PORTAL_OUTBOUND = "portal_outbound"
 JOB_INVOICE_LINKED_PENDING = "invoice_linked_pending"
 
@@ -94,6 +95,18 @@ def _console_safe(value: object, encoding: str | None = None) -> str:
         return text.encode(target_encoding, errors="backslashreplace").decode(target_encoding)
     except LookupError:
         return text.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def _portal_sales_notices_enabled(settings):
+    from app.portal.dingtalk_notice import sales_enabled
+    return settings.PORTAL_ENABLED and settings.PORTAL_WRITES_ENABLED and sales_enabled(settings)
+
+
+def _register_portal_sales_notices(scheduler):
+    from app.schedulers.portal_notifications import deliver_portal_sales_notices
+    scheduler.add_job(deliver_portal_sales_notices, trigger="interval", seconds=10,
+        id=JOB_PORTAL_SALES_NOTICES, replace_existing=True,
+        max_instances=1, coalesce=True, misfire_grace_time=30)
 
 
 def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
@@ -161,6 +174,8 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
         scheduler.add_job(deliver_portal_notifications, trigger="interval", seconds=5,
             id=JOB_PORTAL_NOTIFICATIONS, replace_existing=True,
             max_instances=1, coalesce=True, misfire_grace_time=30)
+    if _portal_sales_notices_enabled(settings):
+        _register_portal_sales_notices(scheduler)
     if settings.PORTAL_ENABLED and settings.PORTAL_DINGTALK_WEBHOOK_URL:
         from app.schedulers.portal_notifications import deliver_portal_dingtalk_notices
         scheduler.add_job(deliver_portal_dingtalk_notices, trigger="interval", seconds=10,
@@ -827,7 +842,7 @@ def _apply_persisted_job_policies(scheduler: AsyncIOScheduler) -> None:
 
 
 def start_scheduler(*, outbound_mode: str | None = None) -> Optional[AsyncIOScheduler]:
-    """启动 APScheduler。SCHEDULER_ENABLED=false 时返回 None。"""
+    """启动全站任务，或门户写入实例上独立的业务员个人通知任务。"""
     settings = get_settings()
     if outbound_mode is None:
         from app.bootstrap.portal_outbound import initialize_portal_outbound
@@ -835,16 +850,23 @@ def start_scheduler(*, outbound_mode: str | None = None) -> Optional[AsyncIOSche
     worker_enabled = settings.PORTAL_ENABLED and settings.PORTAL_OUTBOUND_WORKER_ENABLED
     if outbound_mode not in {'legacy', 'outbound-worker-v1'} or (worker_enabled and outbound_mode == 'legacy'):
         raise RuntimeError('Outbound mode must be confirmed before scheduler startup')
-    if not settings.SCHEDULER_ENABLED:
+    portal_only = not settings.SCHEDULER_ENABLED
+    if portal_only and not _portal_sales_notices_enabled(settings):
         logger.info("APScheduler disabled (SCHEDULER_ENABLED=false)")
         return None
 
+    scheduler = AsyncIOScheduler(timezone=settings.SCHEDULER_TIMEZONE)
+    if portal_only:
+        # This instance does not own global scheduling, job policies or run audits.
+        _register_portal_sales_notices(scheduler)
+        scheduler.start()
+        logger.info("Portal personal notice scheduler started")
+        return scheduler
     global _active_scheduler, _job_runtime, _job_active_run_keys, _job_completed_before_submission
     with _job_runtime_lock:
         _job_runtime = {}
         _job_active_run_keys = {}
         _job_completed_before_submission = {}
-    scheduler = AsyncIOScheduler(timezone=settings.SCHEDULER_TIMEZONE)
     _register_jobs(scheduler, outbound_mode=outbound_mode)
     try:
         from app.operations.observability import recover_stale_job_runs
