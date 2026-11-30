@@ -104,7 +104,7 @@ def test_plain_invoice_sync_returns_outbound_followup_separately(db, order, monk
     monkeypatch.setattr(execution, 'send', lambda *a, **kw: ({'result_class': 'accepted', 'provider_reference': '1'}, {}))
     monkeypatch.setattr(execution, 'persist', lambda *a, **kw: {'ok': True, 'message': '已同步到小满'})
     monkeypatch.setattr(execution, 'response', lambda *a: a[-1])
-    monkeypatch.setattr(edit_authority, 'prepare_recovery', lambda *a: (order, user))
+    monkeypatch.setattr(edit_authority, 'prepare_recovery', lambda *a, **kw: (order, user))
     seen = []
     def followup_run(db_, reference, actor, **kw):
         seen.append((reference.id, actor, kw))
@@ -125,7 +125,7 @@ def test_linked_invoice_sync_stores_outbound_followup_result(db, order, monkeypa
     # Entry authorization now returns (invoice, live user, installed); this test
     # exercises the followup merge, so the stub keeps the legacy executor path.
     user = {'sub': '1', 'permissions': ['invoice:sync']}
-    monkeypatch.setattr(invoice_router, '_linked_scope', lambda *a: (order, user, False))
+    monkeypatch.setattr(invoice_router, '_linked_scope', lambda *a, **kw: (order, user, False))
     monkeypatch.setattr(linked, 'run', lambda *a, **kw: row)
     monkeypatch.setattr(followup, 'safely_run', lambda *a: {'status': 'done', 'message': '出库已更新'})
     response = invoice_router.run_linked(order.id, row.id, False, db, user)
@@ -137,7 +137,7 @@ def test_linked_receipt_read_failure_does_not_hold_outbound_followup(db, order, 
     row = operation(db, order)
     monkeypatch.setattr(sync_coordinator, 'synchronize', lambda *a, **kw: {'ok': True})
     user = {'sub': '1', 'permissions': ['invoice:sync']}
-    monkeypatch.setattr(invoice_router, '_linked_scope', lambda *a: (order, user, False))
+    monkeypatch.setattr(invoice_router, '_linked_scope', lambda *a, **kw: (order, user, False))
     monkeypatch.setattr(linked.balance, 'calculate', lambda *a: (_ for _ in ()).throw(ValueError('回款暂不可用')))
     monkeypatch.setattr(followup, 'safely_run', lambda *a: {'status': 'done', 'message': '出库已更新'})
     result = invoice_router.run_linked(order.id, row.id, False, db, user)

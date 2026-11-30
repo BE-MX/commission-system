@@ -260,13 +260,16 @@ def test_incomplete_related_list_does_not_prove_absence(db, deleted, monkeypatch
 
 @pytest.mark.parametrize('stale', [True, False])
 def test_saved_editor_checks_current_authority_and_version_before_recovery(db, deleted, monkeypatch, stale):
-    from types import SimpleNamespace
+    from app.invoice.router import LinkedSavePayload
+    from tests.test_invoice_scope import _create_payload
     from tests.authority_helpers import seed_authority
     actor_id = int(deleted[1]['sub'])
     seed_authority(db, actor_id, 'invoice:sync', 'invoice:write', 'invoice:read_all')
     version = linked.edit_version(db.get(Invoice, deleted[0]))
-    body = SimpleNamespace(expected_version='0'*64 if stale else version,
-                           request_key='new-save-key', model_dump_json=lambda:'{}')
+    invoice_data = _create_payload().model_dump(exclude_none=True)
+    invoice_data['inspection_requirement'] = 'single'
+    body = LinkedSavePayload(expected_version='0'*64 if stale else version,
+                             request_key='new-save-request-key', invoice=invoice_data)
     reads=[]
     original = recovery.evidence
     monkeypatch.setattr(recovery, 'evidence', lambda *args: (reads.append(True), original(*args))[1])

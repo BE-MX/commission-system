@@ -26,11 +26,11 @@
         <el-tab-pane :label="`回款单详情${receipts.state === 'ready' ? ` (${receipts.items?.length || 0})` : ''}`" name="receipt">
           <div v-if="receipts.state === 'loading'" class="detail-loading" role="status">正在核验关联回款事实…</div>
           <p v-if="receipts.state === 'ready' && receipts.source === 'background_snapshot'" class="detail-source">回款单与进度来自截至 {{ stamp(receipts) }} 的后台核验快照；按当前保存的订单金额展示，点击“刷新核验”可实时核对。</p>
-          <div v-if="receipts.state !== 'ready' && receipts.message" class="detail-warning" role="alert">{{ receipts.message }}</div><InvoiceDetailReceipts v-if="receipts.state !== 'restricted'" :panel="receipts" :currency="order.currency" :presale="order.order_type === 'presale'" />
+          <div v-if="receipts.state !== 'ready' && receipts.message" class="detail-warning" role="alert">{{ receipts.message }}</div><InvoiceDetailReceipts v-if="receipts.state !== 'restricted'" :panel="receipts" :delegate-read-only="order.delegate_read_only || order.delegate_portal_followup" :currency="order.currency" :presale="order.order_type === 'presale'" />
         </el-tab-pane>
       </el-tabs>
     </template>
-    <template #footer><div class="dialog-footer detail-footer"><small>订单 {{ stamp(header) }} · 回款 {{ stamp(receipts) }} · 出库 {{ stamp(outbounds) }}</small><GlassButton v-if="order?.xiaoman_order_id && !order.delegate_read_only" v-permission="'sales_return:write'" :disabled="loading" @click="createReturn">退货退款</GlassButton><GlassButton :disabled="loading" @click="refresh">{{ loading && order ? '正在刷新' : '刷新核验' }}</GlassButton><GlassButton v-permission="'invoice:read'" :disabled="!order" @click="$emit('print', order)">打印订单预览</GlassButton><GlassButton @click="visible = false">关闭详情</GlassButton></div></template>
+    <template #footer><div class="dialog-footer detail-footer"><small>订单 {{ stamp(header) }} · 回款 {{ stamp(receipts) }} · 出库 {{ stamp(outbounds) }}</small><GlassButton v-if="order?.xiaoman_order_id && !order.delegate_read_only && !order.delegate_portal_followup" v-permission="'sales_return:write'" :disabled="loading" @click="createReturn">退货退款</GlassButton><GlassButton :disabled="loading" @click="refresh">{{ loading && order ? '正在刷新' : '刷新核验' }}</GlassButton><GlassButton v-permission="'invoice:read'" :disabled="!order" @click="$emit('print', order)">打印订单预览</GlassButton><GlassButton @click="visible = false">关闭详情</GlassButton></div></template>
   </el-dialog>
 </template>
 <script setup>
@@ -51,7 +51,7 @@ import { formatMoney } from '@/utils/money'
 defineEmits(['print'])
 const { visible, order, activeTab, fullscreen, header, receipts, outbounds, loading, open, close, refresh } = useInvoiceDetail()
 const router = useRouter()
-function createReturn() { if (order.value?.delegate_read_only) return; const orderId = order.value?.xiaoman_order_id; if (orderId) { visible.value = false; router.push({ path: '/invoice/sales-returns', query: { order_id: orderId } }) } }
+function createReturn() { if (order.value?.delegate_read_only || order.value?.delegate_portal_followup) return; const orderId = order.value?.xiaoman_order_id; if (orderId) { visible.value = false; router.push({ path: '/invoice/sales-returns', query: { order_id: orderId } }) } }
 const dialogWidth = 'min(1200px, calc(100vw - 24px))'
 function navigate(domain) { activeTab.value = {order:'order',outbound:'outbound',receipt:'receipt'}[domain] }
 const progressCards = computed(() => [

@@ -13,11 +13,11 @@
         data-invoice-field="alibaba_order_no" :error="validationErrors.alibaba_order_no">
         <el-input v-model="form.alibaba_order_no" inputmode="numeric" placeholder="15~20位数字" />
       </el-form-item>
-      <el-form-item v-if="form.order_type !== 'presale'" label="预付款" :error="settlementError">
+      <el-form-item v-if="!form.delegate_portal_followup && form.order_type !== 'presale'" label="预付款" :error="settlementError">
         <el-input-number v-model="form.internal_received" :min="0" :max="total" :precision="2" controls-position="right" />
         <div class="field-hint">订单约定金额；实际到账请在回款区登记</div>
       </el-form-item>
-      <el-form-item v-if="form.order_type !== 'presale'" label="尾款">
+      <el-form-item v-if="!form.delegate_portal_followup && form.order_type !== 'presale'" label="尾款">
         <el-input :model-value="form.internal_balance == null ? '' : money(form.internal_balance)" readonly class="balance-field" />
         <div class="field-hint">根据订单总额与预付款自动计算</div>
       </el-form-item>

@@ -62,7 +62,7 @@ def require_valid(issues):
 
 
 def prepare(db,invoice_id,user,linked_id=None,linked_token=None):
-    invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync")
+    invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     linked.ensure_idle(invoice,linked_id);ensure_mutable(db,invoice)
     if linked_id:linked.ensure_running(db,invoice,linked_id,linked_token)
     if facts.unresolved(db,invoice):raise HTTPException(409,"原推单存在未核对执行记录，请先恢复原任务")
@@ -105,7 +105,7 @@ def token(db,force=False):
 
 
 def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None):
-    invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync")
+    invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     linked.ensure_idle(invoice,linked_id);ensure_mutable(db,invoice)
     if linked_id:linked.ensure_running(db,invoice,linked_id,linked_token)
     authority = legacy_sending.authorize(db, invoice, expected[1], confirm=True)
@@ -116,11 +116,12 @@ def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None):
     if issue:  # Keep the concrete reason so the user knows what to check next.
         reason=str(issue.get("message") or "").strip()
         raise HTTPException(409,f"截图订单身份查重未通过：{reason}" if reason else "截图订单身份查重未通过")
-    if not invoice.xiaoman_order_id and invoice.order_type!='presale' and xiaoman_service.get_settings().OKKI_OUTBOUND_AUTO_ENABLED:
+    order_only_delegate = edit_authority.portal_delegate_only(invoice, actor)
+    if not order_only_delegate and not invoice.xiaoman_order_id and invoice.order_type!='presale' and xiaoman_service.get_settings().OKKI_OUTBOUND_AUTO_ENABLED:
         # Persist original fulfillment intent even if the process dies after
         # the provider accepts; a partial response must never lose enrollment.
         invoice.outbound_auto_requested=1
-    receipt_token=invoice_link.arm(db,invoice,int(actor["id"]))
+    receipt_token=None if order_only_delegate else invoice_link.arm(db,invoice,int(actor["id"]))
     operation_key=inventory.prepare_invoice_sync(db,invoice,int(actor["id"]),commit=False)
     inventory.ensure_pending_matches_invoice(db,invoice,operation_key)
     invoice.sync_status=invoice.status="sync_uncertain"
@@ -128,7 +129,8 @@ def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None):
                           "lease_until":(beijing_now()+timedelta(minutes=5)).isoformat()}
     db.flush()
     binding=capture(db,invoice,current_payload)
-    attempt=facts.start(db,invoice,int(actor["id"]),binding,payload,operation_key,receipt_token)
+    attempt=facts.start(db,invoice,int(actor["id"]),binding,payload,operation_key,receipt_token,
+                        order_only_delegate=order_only_delegate)
     ticket = legacy_sending.start(db, invoice, f'legacy:order:{attempt.invoice_id}:{attempt.key}:1', 'order_push', payload,
         {'actor_id': attempt.actor_id, 'task_key': attempt.key, 'binding_hash': facts.digest(attempt.binding), 'inventory_operation_key': operation_key, 'command_input': attempt.data['command_input']}, authority.epoch)
     try:db.commit()
@@ -151,7 +153,7 @@ def owns(db,invoice,attempt):
 
 
 def authorize_retry(db,attempt,user):
-    invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,user,"invoice:sync")
+    invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     facts.validate(db,attempt)
     if not owns(db,invoice,attempt):raise HTTPException(409,"原执行权或完整绑定已变化，停止重发")
     ticket = legacy_sending.start(db, invoice, f'legacy:order:{attempt.invoice_id}:{attempt.key}:2', 'order_push', attempt.payload,
@@ -270,7 +272,7 @@ def apply(db,invoice,attempt,observation,data):
         invoice.sync_attempt=None
         sent_removals=[row for row in attempt.payload["product_list"] if row.get("remove")]
         if sent_removals:invoice.xiaoman_removed_lines=None
-        outbound_enabled=xiaoman_service.get_settings().OKKI_OUTBOUND_AUTO_ENABLED
+        outbound_enabled=xiaoman_service.get_settings().OKKI_OUTBOUND_AUTO_ENABLED and not attempt.data.get("order_only_delegate")
         if attempt.data["action"]=="create" and outbound_enabled:
             invoice.outbound_auto_requested=int(invoice.order_type!="presale")
         # A partial first acceptance is retried as an update. Complete its
@@ -281,19 +283,21 @@ def apply(db,invoice,attempt,observation,data):
             with db.begin_nested():
                 if invoice.outbound_auto_requested and outbound_enabled:
                     outbound_task_service.enqueue_outbound_task(db,invoice)
-                if attempt.data["action"]=="update":
+                if attempt.data["action"]=="update" and not attempt.data.get("order_only_delegate"):
                     outbound_task_service.requeue_waiting_stock_after_invoice_sync(db,invoice)
         except (ValueError,RuntimeError,SQLAlchemyError) as error:
             logger.warning('Synced order outbound enrollment requires recovery (%s)', type(error).__name__)
             print(f'[invoice-push] outbound enrollment requires recovery ({type(error).__name__})', flush=True)
             result.update(outbound_pending=True,outbound_message='订单已同步；出库任务登记待恢复，请核对后续出库')
         result.update(ok=True,message="已同步到小满",xiaoman_order_id=invoice.xiaoman_order_id)
-        result.update(invoice_link.mark_success(db,invoice,attempt.receipt_token))
+        if not attempt.data.get("order_only_delegate"):
+            result.update(invoice_link.mark_success(db,invoice,attempt.receipt_token))
     elif result_class in {"rejected","auth_rejected"}:
         with db.begin_nested():inventory.release_invoice_sync(db,invoice.id,attempt.inventory_key,attempt.actor_id)
         invoice.sync_status=invoice.status="sync_failed";invoice.sync_attempt=None
         invoice.sync_error="小满明确拒绝原推单，请核对后重试"
-        invoice_link.release_rejected(db,invoice,attempt.receipt_token)
+        if not attempt.data.get("order_only_delegate"):
+            invoice_link.release_rejected(db,invoice,attempt.receipt_token)
         result["message"]=invoice.sync_error
         xiaoman_service._write_sync_log(db,invoice,action=attempt.data["action"],success=False,payload=None,
             response=None,error=invoice.sync_error,operator_id=attempt.actor_id,inventory_operation_key=attempt.inventory_key)
@@ -333,7 +337,7 @@ def persist(db,attempt,observations,data,*,finish=True):
     for retry in range(3):
         db.rollback();db.expire_all()
         try:
-            invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,{"id":attempt.actor_id},"invoice:sync")
+            invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,{"id":attempt.actor_id},"invoice:sync",allow_portal_delegate=True)
             facts.validate(db,attempt)
             completed=facts.get(db,invoice.id,attempt.key,facts.FINISH)
             if completed and completed.safe_diff_json.get("final_fingerprint")==facts.digest(capture(db,invoice,xiaoman_service.build_push_payload(db,invoice)[0])):
@@ -363,7 +367,7 @@ def persist(db,attempt,observations,data,*,finish=True):
 
 
 def response(db,invoice_id,user,result):
-    _,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync")
+    _,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     db.commit()
     return result
 
@@ -395,9 +399,9 @@ def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=Tr
             persist(db,attempt,tuple(observations),None,finish=False)
             data=read_accepted_products(api_token,attempt,observation)
         result=persist(db,attempt,tuple(observations),data)
-        if result.get("ok") and follow_outbound:
+        if result.get("ok") and follow_outbound and not attempt.data.get("order_only_delegate"):
             # Preserve the existing continuation; its executor remains separately audited.
-            invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync")
+            invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
             # SessionLocal expires ORM rows on commit. Reading even invoice.id
             # afterwards would issue SELECT and open a transaction before the
             # continuation's fresh-authority boundary.

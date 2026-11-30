@@ -306,13 +306,13 @@ def test_delegate_reads_all_owner_sources_but_does_not_gain_write_scope(db, crea
     with _client(db, sub="5", permissions=["invoice:read", "invoice:write"]) as client:
         listing = client.get("/api/invoice/invoices").json()["data"]
         assert listing["total"] == 1 and listing["items"][0]["id"] == identity
-        assert listing["items"][0]["delegate_read_only"] is (creator != 5)
+        assert listing["items"][0]["delegate_read_only"] is (creator not in (5, "portal"))
         for suffix in ("", "/related-detail"):
             response = client.get(f"/api/invoice/invoices/{identity}{suffix}")
             assert response.status_code == 200
             data = response.json()["data"]
             assert (data["order"] if suffix else data)["id"] == identity
-            if not suffix and creator != 5:
+            if not suffix and creator not in (5, "portal"):
                 assert data["delegate_read_only"] is True
             assert client.get(f"/api/invoice/invoices/{hidden_id}{suffix}").status_code == 404
         summary = client.get("/api/invoice/invoices/summary", params={

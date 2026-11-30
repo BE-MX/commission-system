@@ -240,7 +240,7 @@ frontend/src/
 | `report:read` / `report:design` / `report:admin` | 报表中心（查看 / 编辑模板 / 删除模板） |
 | `governance:read` / `governance:write` / `governance:admin` | 数据概念治理（查看 / 创建编辑 / 审批废弃回滚） |
 | `whatsapp:read` / `whatsapp:write` / `whatsapp:admin` | WhatsApp 同步（查看 / 创建绑定同步 / 管理全部账号） |
-| `invoice:read` / `invoice:write` / `invoice:sync` / `invoice:read_all` | 订单发票（查看 / 创建编辑 / 同步到小满 / 数据范围：本人及当前有效授权业务员名下全部发票，含门户来源；编辑/同步等操作仍沿用本人名下或本人创建且代办有效的原范围，独立客户权限继续适用；read_all 沿用既有全量范围——067） |
+| `invoice:read` / `invoice:write` / `invoice:sync` / `invoice:read_all` | 订单发票（查看 / 创建编辑 / 同步到小满 / 数据范围：本人及当前有效授权业务员名下全部发票，含门户来源；有效代办人可编辑并同步授权业务员的门户小满订单，独立回款、出库及删除另按原权限办理，独立客户权限继续适用；read_all 沿用既有全量范围——067） |
 | `expo:read` / `expo:write` / `expo:admin` | 展会试戴（查看线索发型库 / 展位操作与反馈 / 库维护与删除客户数据） |
 | `dingtalk:admin` | 钉钉手动发送消息 / 查看消息与回调日志（2026-07-03 B-6 收口，原先仅登录即可） |
 | `domestic_followup:read` / `domestic_followup:write` / `domestic_followup:read_all` / `domestic_followup:admin` | 内贸客户跟进（查看 / 录入与处理待办 / 数据范围全部客户 / 配置回访天数与推送接收人，246 迁移，本地实现未部署） |

@@ -18,9 +18,11 @@ def current_order_reader(db: Session = Depends(get_db), user=Depends(get_current
 
 @router.get("/invoices/{invoice_id}/editor-inventory", summary="Advisory stock and verified shipped quantities for invoice editing")
 def editor_inventory(invoice_id: int, response: Response, db: Session = Depends(get_db),
-                     user=Depends(require_any_permission("invoice:read", "invoice:write", "invoice:sync"))):
+                     user=Depends(current_order_reader)):
     from app.invoice import editor_inventory as inventory
-    invoice = detail_access.get_order(db, invoice_id, user, include_all_delegated=False)
+    invoice = detail_access.get_order(db, invoice_id, user)
+    if service.delegate_flags(invoice, detail_access.viewer_id(user), user)["delegate_read_only"]:
+        raise HTTPException(404, "发票不存在")
     response.headers["Cache-Control"] = "private, no-store"
     return ok(inventory.read(db, invoice, user))
 
@@ -50,9 +52,8 @@ def outbound_problems(page: int = Query(1, ge=1), page_size: int = Query(20, ge=
 def header(invoice_id: int, db: Session = Depends(get_db), user=Depends(current_order_reader)):
     invoice = detail_access.get_order(db, invoice_id, user)
     # Do not include the converted receipt draft or editor-only fund snapshots.
-    data = service.serialize_read_only_detail(
-        invoice, delegate_read_only=service.delegate_read_only(invoice, detail_access.viewer_id(user)),
-    )
+    flags = service.delegate_flags(invoice, detail_access.viewer_id(user), user)
+    data = service.serialize_order_detail(invoice, flags)
     document_anomalies.annotate(db, user, [data])
     return ok({"order": data, "checked_at": beijing_now()})
 
