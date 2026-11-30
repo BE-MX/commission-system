@@ -34,6 +34,10 @@ function validQuote(quote, now) {
 export function createCheckout({ api, submission, now = () => Date.now() }) {
   const listeners = new Set()
   let sequence = 0
+  // Only automatically populated defaults follow later profile changes.
+  // Manual edits and explicit repeat-request addresses belong to this draft.
+  let deliverySource = 'default'
+  let reordering = null
   let state = freeze({ lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null,
     quoting: false, acknowledged: false, error: null, receipt: null, submission: submission.state })
   function update(patch) { state = freeze({ ...state, ...patch }); for (const listener of listeners) listener(state) }
@@ -48,12 +52,14 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
   const offSubmission = submission.subscribe(value => {
     if (value.status === 'confirmed') {
       sequence++
+      deliverySource = 'default'
       update({ submission: value, receipt: value.receipt, lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null, acknowledged: false, quoting: false, error: null })
     } else update({ submission: value, ...(value.status === 'failed' ? { error: value.error, quote: null, acknowledged: false } : {}) })
   })
   const offSession = api.subscribe(({ reason }) => {
     if (reason === 'authenticated') return
     sequence++
+    deliverySource = 'default'
     update({ lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null,
       quoting: false, acknowledged: false, error: null, receipt: null, submission: submission.state })
   })
@@ -79,13 +85,16 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
     },
     remove(id) { edit({ lines: state.lines.filter(line => line.item_id !== id) }) },
     defaultDelivery(delivery, expected) {
-      if (!delivery || state.delivery !== expected || Object.values(state.delivery).some(Boolean) || state.quote || state.quoting || pending(state.submission.status)) return false
-      edit({ delivery: Object.fromEntries(Object.keys(blankDelivery()).map(key => [key, delivery[key] || ''])) })
+      if (!delivery || state.delivery !== expected || deliverySource !== 'default' || reordering === sequence || pending(state.submission.status) || !api.session?.capabilities?.place_order) return false
+      const next = Object.fromEntries(Object.keys(blankDelivery()).map(key => [key, delivery[key] || '']))
+      if (Object.keys(next).every(key => next[key] === state.delivery[key])) return false
+      edit({ delivery: next })
       return true
     },
     delivery(field, value) {
       if (!(field in blankDelivery()) || typeof value !== 'string') fail('INVALID_INPUT', 'Check your delivery details.')
       edit({ delivery: { ...state.delivery, [field]: field === 'country_code' ? value.toUpperCase() : value } })
+      deliverySource = 'manual'
     },
     details(field, value) {
       if (!['customer_po', 'remark'].includes(field) || typeof value !== 'string') fail('INVALID_INPUT', 'Check your request details.')
@@ -103,6 +112,7 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
       if (state.lines.length && !replace) fail('REPLACEMENT_REQUIRED', 'Confirm replacement of your current selection first.')
       if (!Array.isArray(lineKeys) || !lineKeys.length || lineKeys.length > 100 || new Set(lineKeys).size !== lineKeys.length) fail('INVALID_SELECTION', 'Choose one or more different products from this request.')
       const selected = [...lineKeys], started = ++sequence
+      reordering = started
       update({ quoting: true, quote: null, acknowledged: false, error: null })
       const aborted = () => {
         if (started === sequence) { sequence++; update({ quoting: false }) }
@@ -125,10 +135,11 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
         })
         if (lines.length !== selected.length || !quote.delivery || typeof quote.remark !== 'string') fail('INVALID_RESPONSE', 'The repeated selection is incomplete. Please review it again.')
         writable()
+        deliverySource = 'reorder'
         update({ lines, delivery: { ...blankDelivery(), ...structuredClone(quote.delivery) }, customer_po: '',
           remark: quote.remark, quote: structuredClone(quote), receipt: null, acknowledged: false })
         return true
-      } finally { signal?.removeEventListener('abort', aborted); if (started === sequence) update({ quoting: false }) }
+      } finally { signal?.removeEventListener('abort', aborted); if (reordering === started) reordering = null; if (started === sequence) update({ quoting: false }) }
     },
     async quote() {
       writable()

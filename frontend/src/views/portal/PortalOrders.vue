@@ -24,7 +24,7 @@ const { density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullsc
 const events = { 'order.submitted': '客户提交请求', 'order.proposed': '已发送确认提案', 'order.accepted': '客户已确认', 'order.proposal_rejected': '客户拒绝提案', 'order.invoice_created': '生成正式 PI', 'order.cancelled': '客户取消请求', 'order.rejected': '业务员拒绝请求', 'order.pi_proposed': '发送 PI 修改提案', 'order.pi_accepted': '客户接受 PI 修改', 'order.pi_rejected': '客户拒绝 PI 修改', 'order.pi_published': '发布已确认 PI', 'order.pi_voided': 'PI 已作废' }
 const deliveryLabels = { contact_name: '联系人', phone: '电话', formatted_address: '完整地址', country_code: '国家', region: '省 / 州', city: '城市', address_line1: '地址', address_line2: '补充地址', postal_code: '邮编' }
 const auth = useAuthStore(), route = useRoute()
-const listError = ref('')
+const listError = ref(''), listReady = ref(false)
 const detailError = ref('')
 const detailVisible = ref(false)
 const detailLoading = ref(false)
@@ -59,25 +59,31 @@ async function closePiReview() {
   const button = piTrigger.value?.$el
   if (button?.isConnected) button.focus()
 }
-let listController, detailController
-let listSequence = 0, detailSequence = 0, disposed = false
+let detailController
+let detailSequence = 0, disposed = false
 const errorText = error => {
   const code = error?.response?.data?.data?.error_code
   return ({ RESOURCE_NOT_FOUND: '请求不存在或已不在当前授权范围内。', AUTH_FORBIDDEN: '当前账号没有查看权限。', ACTION_FORBIDDEN: '当前账号没有查看权限。', PORTAL_DISABLED: '客户下单门户尚未启用。' })[code] || '暂时无法读取数据，请重试。'
 }
-const { list, total, page, pageSize, loading, searchForm, appliedSearchForm, hasPendingSearch, fetchList, handleSearch, handleReset, handlePageChange, handleSizeChange } = useListPage(async params => {
-  const sequence = ++listSequence
-  listController?.abort()
-  listController = new AbortController()
+const { list, total, page, pageSize, loading, searchForm, appliedSearchForm, hasPendingSearch, fetchList, cancel: cancelList, handleSearch, handleReset, handlePageChange, handleSizeChange } = useListPage(async (params, { signal, isCurrent }) => {
   list.value = []
   total.value = 0
   listError.value = ''
+  listReady.value = false
   try {
-    const result = await portalAdminApi.orders(params, listController.signal)
-    return disposed || sequence !== listSequence ? { items: [], total: 0 } : result
+    let result
+    try {
+      result = await portalAdminApi.orders(params, signal)
+    } catch (error) {
+      if (!isCurrent() || disposed || error?.response?.status !== 503 || error?.response?.data?.data?.error_code !== 'TRANSACTION_BUSY') throw error
+      result = await portalAdminApi.orders(params, signal)
+    }
+    if (isCurrent() && !disposed) listReady.value = true
+    return result
   } catch (error) {
-    if (!disposed && sequence === listSequence) listError.value = errorText(error)
-    return { items: [], total: 0 }
+    if (isCurrent() && !disposed) listError.value = error?.response?.status === 503 && error?.response?.data?.data?.error_code === 'TRANSACTION_BUSY'
+      ? '读取超时，请点击刷新重试。' : errorText(error)
+    throw error
   }
 }, { searchForm: { status: '' } })
 
@@ -113,10 +119,11 @@ watch(() => route.query.request, value => {
 }, { immediate: true })
 function clearPrivateState() {
   ++piFocusSequence; piRefresh = Promise.resolve()
-  ++listSequence
-  listController?.abort()
+  cancelList()
   list.value = []
   total.value = 0
+  listReady.value = false
+  listError.value = ''
   detailVisible.value = false
   auditId.value = ''
   notificationId.value = ''
@@ -141,8 +148,8 @@ const amount = (value, currency = 'USD') => value == null ? '待确认' : `${cur
         <TableTools v-model:visible-keys="visibleKeys" v-model:density="density" :columns="columnDefs" :fullscreen="isFullscreen" :loading="loading" @refresh="fetchList" @fullscreen="toggleFullscreen" />
       </div>
       <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon class="panel-alert" />
-      <el-table v-loading="loading" :data="list" border class="list-table" :class="densityClass" :max-height="isFullscreen ? undefined : 640" v-sticky-scrollbar>
-        <template #empty><el-empty v-if="!loading && !listError" :image-size="96" :description="appliedSearchForm.status ? '没有符合条件的请求' : '暂无数据'"><GlassButton v-if="appliedSearchForm.status" left-icon="RefreshLeft" @click="handleReset">重置筛选</GlassButton></el-empty></template>
+      <el-table v-if="listReady || loading" v-loading="loading" :data="list" border class="list-table" :class="densityClass" :max-height="isFullscreen ? undefined : 640" v-sticky-scrollbar>
+        <template #empty><el-empty v-if="listReady && !loading" :image-size="96" :description="appliedSearchForm.status ? '没有符合条件的请求' : '暂无数据'"><GlassButton v-if="appliedSearchForm.status" left-icon="RefreshLeft" @click="handleReset">重置筛选</GlassButton></el-empty></template>
         <el-table-column v-if="visibleKeys.includes('request-no')" prop="request_no" label="请求编号" min-width="180" max-width="300" show-overflow-tooltip />
         <el-table-column v-if="visibleKeys.includes('customer-po')" prop="customer_po" label="客户 PO" min-width="150" max-width="260" show-overflow-tooltip />
         <el-table-column v-if="visibleKeys.includes('status')" prop="status" label="状态" min-width="130" max-width="200"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="ORDER_STATUS" effect="plain" /></template></el-table-column>
@@ -150,7 +157,7 @@ const amount = (value, currency = 'USD') => value == null ? '待确认' : `${cur
         <el-table-column v-if="visibleKeys.includes('submitted-at')" prop="submitted_at" label="提交时间（北京）" min-width="170" max-width="220"><template #default="{ row }">{{ formatBeijingDateTime(row.submitted_at) }}</template></el-table-column>
         <el-table-column label="操作" fixed="right" min-width="100" max-width="140" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_order:read'" variant="link" :left-icon="View" @click="openDetail(row.request_id)">详情</GlassButton></template></el-table-column>
       </el-table>
-      <el-pagination class="pager" :current-page="page" :page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="handlePageChange" @size-change="handleSizeChange" />
+      <el-pagination v-if="listReady" class="pager" :current-page="page" :page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="handlePageChange" @size-change="handleSizeChange" />
     </div>
     <DetailDrawer class="portal-order-drawer" v-model="detailVisible" :title="detail?.request_no || '请求详情'" :width="760" :loading="detailLoading">
       <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
