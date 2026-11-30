@@ -70,8 +70,8 @@ def _validate_skus(db, ids):
             raise ValueError("SKU 不存在")
         if not sku.active:
             raise ValueError("产品或 SKU 已停用")
-        if sku.unit != "piece":
-            raise ValueError("成品库存只接受件数；克数通过半成品账管理")
+        if sku.unit not in {"piece", "gram"}:
+            raise ValueError("成品库存仅支持按件（piece）或按克（gram）整数计量")
 
 
 def _bucket(db, warehouse_id, sku_id, quality, *, create=True):
@@ -150,7 +150,7 @@ def post_document(db: Session, body: DocumentCreate, *, actor_id: int | None) ->
             delta = line.quantity
             if body.kind == "count":
                 delta -= bucket.on_hand
-            if body.kind == "transfer":
+            if body.kind in {"transfer", "outbound"}:
                 delta = -delta
             line_no += 1
             _move(db, doc, line_no, bucket, delta)
@@ -180,7 +180,9 @@ def reverse_document(db: Session, document_id: int, key: str, reason: str, actor
             raise ValueError("该单据不允许再次冲销")
         if original.reversal_of_id:
             raise ValueError("该单据不允许再次冲销")
-        if original.kind not in {"opening", "receipt", "adjustment", "count", "transfer"}:
+        if original.source_type and original.source_type.startswith("qr_"):
+            raise ValueError("二维码扫码单据不能直接冲销库存账，请在扫码仓内处理")
+        if original.kind not in {"opening", "receipt", "outbound", "adjustment", "count", "transfer"}:
             raise ValueError("该业务单据必须通过对应业务办理冲销")
         doc, fresh = _claim_document(db, key, payload, kind="reversal", reason=reason,
                                     reversal_of_id=document_id, created_by=actor_id)

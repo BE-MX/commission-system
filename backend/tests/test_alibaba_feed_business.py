@@ -1,5 +1,6 @@
 """Isolated HTTP contracts for current human scope and manual feed dependencies."""
 from copy import deepcopy
+from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -8,9 +9,10 @@ from app.alibaba_feed import business_service as service
 from app.alibaba_feed.models import AlibabaFeedSource, AlibabaFeedBatch, AlibabaFeedItem, AlibabaFeedLink, AlibabaFeedMessage, AlibabaFeedPilot
 from app.alibaba_feed.source_service import SourcePatch, update_source
 from app.alibaba_feed.source_router import router as admin_router
-from app.auth.models import ArkPermission, ArkRolePermission, ArkUser, ArkUserExternalBinding
+from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserExternalBinding
 from app.auth.utils import create_access_token
 from app.core.database import get_db
+from app.client_desk.unlinked.worker import _current_deps, authorized_item
 from tests.test_alibaba_feed_auth import feed
 from tests.test_alibaba_feed_core import payload, NOW
 
@@ -103,6 +105,80 @@ def test_mapped_admin_needs_the_current_pilot_seat(business):
     db.commit()
     assert client.get("/business/records/1", headers=headers(2)).status_code == 200
     assert client.get("/business/records/1", headers=headers(1)).status_code == 403
+
+
+
+def test_salespeople_see_only_own_tm_records_without_expanding_ai_trial(business):
+    client, db, headers, scope, _ = business
+    scope[17] = {303}
+    permissions = db.query(ArkPermission).filter(ArkPermission.code.in_(["client_desk:read", "client_desk:write"])).all()
+    role = ArkRole(name="salesperson", label="Sales", permissions=permissions)
+    seller = ArkUser(id=17, username="seller-b", real_name="Seller B", password_hash="unused", roles=[role])
+    db.add(seller)
+    source = db.query(AlibabaFeedSource).one()
+    source.owner_aliases = {"Seller A": 1, "Seller B": 17}
+    snapshot = dict(db.get(AlibabaFeedItem, 1).snapshot, assignee_name="Seller B")
+    db.add(AlibabaFeedItem(id=2, batch_id="batch", record_index=1, source_account_uid="shop-a", collection_generation=1,
+        record_type="inquiry", inquiry_id="item-b", observed_at=NOW, snapshot_hash="d"*64, snapshot=snapshot,
+        outcome="current_updated", is_current=True, window_result="uncertain", issues=[]))
+    db.get(AlibabaFeedPilot, 1).unlinked_ai_allowed = True
+    db.commit()
+
+    assert client.get("/business/records", headers=headers(17)).json()["data"]["total"] == 1
+    assert client.get("/business/records/2", headers=headers(17)).status_code == 200
+    assert client.get("/business/records/1", headers=headers(17)).status_code == 404
+    assert client.get("/business/records/2", headers=headers(1)).status_code == 404
+    own_link = {"item_id": 2, "company_id": 303, "expected_mapping_version": 1, "client_request_id": "seller-b-link"}
+    assert client.post("/business/links", headers=headers(17), json={**own_link, "item_id": 1}).status_code == 404
+    assert client.post("/business/links", headers=headers(17), json=own_link).status_code == 200
+    with pytest.raises(HTTPException) as denied:
+        service.require_actor(db, {"sub": "17"}, unlinked=True)
+    assert denied.value.status_code == 403
+
+    seller.roles.clear()
+    db.commit()
+    assert client.get("/business/records", headers=headers(17)).status_code == 403
+
+
+def test_admin_can_save_more_exact_owner_mappings_without_invalidating_pilot_links(business):
+    client, db, headers, _, _ = business
+    permissions = db.query(ArkPermission).filter_by(code="client_desk:read").all()
+    role = ArkRole(name="salesperson", label="Sales", permissions=permissions)
+    db.add(ArkUser(id=17, username="seller-b", real_name="Seller B", password_hash="unused", roles=[role]))
+    pilot = db.get(AlibabaFeedPilot, 1)
+    pilot.unlinked_ai_allowed = True
+    snapshot = dict(db.get(AlibabaFeedItem, 1).snapshot, detail_scraped=True, scrape_status="success")
+    db.add(AlibabaFeedItem(id=2, batch_id="batch", record_index=1, source_account_uid="shop-a", collection_generation=1,
+        record_type="inquiry", inquiry_id="item-b", observed_at=NOW, snapshot_hash="d"*64, snapshot=snapshot,
+        outcome="current_updated", is_current=True, window_result="uncertain", issues=[]))
+    db.commit()
+    assert link(client, headers).status_code == 200
+    source_id = pilot.source_id
+    thread = SimpleNamespace(item_id=2, source_dependencies=_current_deps(db, source_id))
+    assert authorized_item(db, 1, source_id, thread).id == 2
+
+    endpoint = "/admin/pilot/owner-aliases"
+    admin = headers(2)
+    draft = client.get("/admin/pilot", headers=admin).json()["data"]
+    assert "Seller A" in draft["owner_names"]
+    assert [row["id"] for row in draft["staff"]] == [17]
+    body = {"expected_version": draft["version"], "expected_source_version": draft["source"]["version"],
+            "owner_aliases": {"Seller A": 1, "Seller B": 17}}
+    assert client.put(endpoint, headers=headers(17), json=body).status_code == 403
+    saved = client.put(endpoint, headers=admin, json=body)
+    assert saved.status_code == 200, saved.text
+    data = saved.json()["data"]
+    assert data["enabled"] is True
+    assert data["version"] == draft["version"]
+    assert data["source"]["version"] == draft["source"]["version"] + 1
+    assert data["source"]["owner_aliases"] == body["owner_aliases"]
+    assert data["source"]["mapping_version"] == draft["source"]["mapping_version"]
+    assert authorized_item(db, 1, source_id, thread).id == 2
+    assert client.get("/business/customers/101/records", headers=headers()).json()["data"]["total"] == 1
+    assert client.put(endpoint, headers=admin, json=body).status_code == 409
+    body["expected_source_version"] = data["source"]["version"]
+    assert client.put(endpoint, headers=admin, json={**body, "owner_aliases": {"Seller B": 17}}).status_code == 422
+    assert client.put(endpoint, headers=admin, json={**body, "owner_aliases": {"Seller A": 1, "Seller B": 2}}).status_code == 422
 
 
 def test_link_idempotency_and_versions(business):

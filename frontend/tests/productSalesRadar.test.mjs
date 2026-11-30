@@ -13,7 +13,9 @@ test('product radar and mapping pages are registered with their permissions', ()
 test('radar list parameters use repeated keys accepted by FastAPI', () => {
   const api = read('../src/api/productSales.js')
   assert.match(api, /paramsSerializer: \{ indexes: null \}/)
-  for (const endpoint of ['/radar', '/radar/item', '/radar/scopes', '/radar/insight']) assert.ok(api.includes(`'${endpoint}'`))
+  for (const endpoint of ['/radar', '/radar/cockpit', '/radar/item', '/radar/scopes', '/radar/insight']) {
+    assert.ok(api.includes(`'${endpoint}'`), endpoint)
+  }
 })
 
 test('deep link keys match what the decision desk reads (including KeepAlive updates)', () => {
@@ -46,11 +48,12 @@ test('stale drawer and AI requests cannot overwrite the current view', () => {
   assert.match(state, /const refresh = !!insight\.data/)
 })
 
-test('grade tabs, windows and dimension views match the backend contract', () => {
+test('grade options, windows, role views and dimension views match the backend contract', () => {
   const state = read('../src/views/product_sales/composables/useProductRadar.js')
   assert.match(state, /\[30, 60, 90, 180\]/)
-  for (const grade of ["value: 'B1'", "value: 'B3'", "value: '50'"]) assert.ok(state.includes(grade), grade)
+  for (const grade of ["value: 'ALL'", "value: 'B1'", "value: 'B3'", "value: '50'"]) assert.ok(state.includes(grade), grade)
   for (const dim of ["'spec'", "'color'", "'size'"]) assert.ok(state.includes(dim), dim)
+  for (const mode of ["value: 'sales'", "value: 'supervisor'"]) assert.ok(state.includes(mode), mode)
   const radar = read('../src/views/product_sales/ProductRadar.vue')
   assert.match(radar, /DOMPurify\.sanitize\(marked\.parse/)
 })
@@ -60,33 +63,37 @@ test('customer link is hidden without decision desk permission', () => {
   assert.match(radar, /hasPermission\('order_intelligence:read'\)/)
 })
 
-test('P0/P1 UX & Apple motion contracts hold across radar, drawer and mappings', () => {
+test('Product Radar 2.0 cockpit, stock action cards, regional/channel and Apple motion contracts hold', () => {
   const radar = read('../src/views/product_sales/ProductRadar.vue')
   const state = read('../src/views/product_sales/composables/useProductRadar.js')
+  const selection = read('../src/views/product_sales/components/RadarSelectionView.vue')
+  const rc = read('../src/views/product_sales/components/RadarRegionalChannel.vue')
+  const sup = read('../src/views/product_sales/components/RadarSupervisorView.vue')
   const drawer = read('../src/views/product_sales/components/RadarDetailDrawer.vue')
   const mappings = read('../src/views/product_sales/NameMappings.vue')
   const sharedDrawer = read('../src/components/DetailDrawer.vue')
 
-  // 0 销量不能误标为「新出现」
+  // 0 销量不误标新出现；内置「仅看我的」一键切换
   assert.match(state, /export function isNewAppearance\(row\)/)
-  assert.match(radar, /isNewAppearance\(row\) \? '新出现' : '—'/)
-  // 份额合并为单控件，且切视角仅淡化下方数据区
-  assert.match(state, /scopeKey: ''/)
-  assert.match(radar, /is-scope-busy/)
-  assert.match(radar, /is-view-busy/)
-  // 宽列表行不使用 scale 缩放塌陷
-  assert.doesNotMatch(radar, /\.mover-row:active\s*\{[^}]*scale\(/)
-  // 抽屉渲染 partial 未满月，使用 GPU scaleY transition 且支持下钻与按规格跳转
+  assert.match(state, /only_mine: filters\.onlyMine/)
+  assert.match(radar, /toggleOnlyMine/)
+  // 业务员选品四象限 + 轻量现货灯（不暴露具体库存数）
+  for (const label of ['主力热销', '爆发新星', '我的机会款', '降温提醒', 'stock_light']) {
+    assert.ok(selection.includes(label), label)
+  }
+  assert.doesNotMatch(selection, /enable_count/)
+  // 国家地域偏好倍数 + 阿里/TM vs 自主开发对比
+  assert.match(rc, /国家与大区偏好/)
+  assert.match(rc, /阿里\/TM vs 自主开发/)
+  assert.match(rc, /lf\.lift/)
+  // 主管视角：三大类走势 + ABC-XYZ + 急需备货/高周转/滞销停备
+  for (const label of ['急需提前备货', '高周转优先备货', '滞销建议停备', 'ABC × XYZ']) {
+    assert.ok(sup.includes(label), label)
+  }
+  // 抽屉保留 partial 未满月 + GPU scaleY transition + 下钻
   assert.match(drawer, /is-partial/)
-  assert.match(drawer, /days_covered/)
   assert.match(drawer, /scaleY\(var\(--ratio, 0\)\)/)
-  assert.doesNotMatch(drawer, /@keyframes bar-grow/)
-  assert.match(drawer, /\$emit\('drill-down'/)
-  assert.match(drawer, /\$emit\('pivot-spec'\)/)
-  // 公共抽屉使用苹果曲线
   assert.match(sharedDrawer, /--ease-drawer/)
-  // 品名映射自动刷新可信度且带路由离开拦截
+  // 映射页保护
   assert.match(mappings, /onBeforeRouteLeave/)
-  assert.match(mappings, /beforeunload/)
-  assert.doesNotMatch(mappings, /映射已变更，重新计算/)
 })

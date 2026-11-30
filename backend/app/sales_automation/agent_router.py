@@ -284,6 +284,7 @@ def submit_agent_industry_gate(
         payload.lease_token,
         payload.industry_relevance,
         payload.reason,
+        business_type=payload.business_type,
     )
     return ok({
         "research_task_id": row.id,

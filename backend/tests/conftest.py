@@ -72,6 +72,7 @@ from app.sales_return import models as _sales_return_models  # noqa: F401
 # 色板库 FK 指向 ark_customer_accounts / ark_color_palette，显式导入保证 create_all 覆盖到
 from app.color import models as _color_models  # noqa: F401
 from app.color import swatch_library_models as _color_library_models  # noqa: F401
+from app.qr_inventory import models as _qr_inventory_models  # noqa: F401
 
 
 # SQLite 不支持 BIGINT 自增，编译时替换为 INTEGER

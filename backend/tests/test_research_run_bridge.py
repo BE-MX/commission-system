@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.sales_automation import public_pool_service
 from app.agent_runtime.models import AgentRun, AgentEvent, AgentSession
 from app.agent_runtime.seed import seed_default_profiles
 from app.core.database import get_db
@@ -70,6 +71,10 @@ def test_complete_and_lost_fact_response_retry(bridge):
     assert db.query(CustomerAgentRunScope).filter_by(run_id=run.id).one().customer_id == claimed["customer_id"]
     assert post(client, task_id, "industry-gate", lease_token=auth["lease_token"],
                 industry_relevance="core", reason="Official company page describes hair products.").status_code == 200
+    # 门控通过后任务暂停，用户触发详细背调后重新认领，后续事实与完成均使用新的租约
+    public_pool_service.trigger_detailed_research(db, task_id, 1)
+    claimed = claim(client, task_id)
+    auth = {"lease_token": claimed["lease_token"], "agent_run_id": claimed["agent_run_id"]}
     receipts = []
     for _ in range(2):
         response = post(client, task_id, "facts", **auth, facts=[FACT])
@@ -85,7 +90,9 @@ def test_complete_and_lost_fact_response_retry(bridge):
     assert response.status_code == 200, response.text
     assert response.json()["data"]["task_status"] == "completed"
     db.refresh(run)
-    assert run.status == "completed"
+    # 门控后重新认领会取代第一轮运行；最终完成的是新运行
+    assert run.status == "cancelled"
+    assert db.get(AgentRun, auth["agent_run_id"]).status == "completed"
 
 
 def test_claim_and_fact_error_are_atomic(bridge, monkeypatch):
@@ -191,6 +198,9 @@ def test_published_fact_contract_and_company_evidence_complete(bridge):
     auth = {'lease_token': claimed['lease_token'], 'agent_run_id': claimed['agent_run_id']}
     assert post(client, task_id, 'industry-gate', lease_token=auth['lease_token'],
                 industry_relevance='core', reason='Official hair extension catalog').status_code == 200
+    public_pool_service.trigger_detailed_research(db, task_id, 1)
+    claimed = claim(client, task_id)
+    auth = {'lease_token': claimed['lease_token'], 'agent_run_id': claimed['agent_run_id']}
     facts = [dict(FACT, fact_key=key, value='Official page statement '+key,
                   external_record_id='official-'+key) for key in PUBLIC_RESEARCH_FACT_DESCRIPTIONS]
     response = post(client, task_id, 'facts', **auth, facts=facts)

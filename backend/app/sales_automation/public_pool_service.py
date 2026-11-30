@@ -40,7 +40,12 @@ from app.sales_automation.schemas import CustomerResearchResult, PrivateResearch
 
 
 LEASE_MINUTES = 15
-ACTIVE_TASK_STATUSES = ("pending", "running")
+# 等待用户手动触发详细背调；占用客户，不参与认领（D10）。
+ACTIVE_TASK_STATUSES = ("pending", "running", "awaiting_user")
+# 每批次初步背调与手动详细背调的上限（D10）
+PRELIMINARY_LIMIT = 20
+DETAILED_TRIGGER_LIMIT = 20
+BUSINESS_TYPES = ("hair_stylist", "salon", "wholesaler", "retailer", "other")
 CLASSIFICATION_ORDER = (
     "public_business",
     "internal_business",
@@ -385,9 +390,9 @@ def execute_batch(db: Session, batch_id: int) -> PublicPoolBatch:
         CustomerAccount.id <= input_watermark,
     ).order_by(CustomerAccount.id).all()
     quotas = dict((batch.quotas_json or {}).get("tiers") or {})
-    total_limit = int((batch.quotas_json or {}).get("total_limit") or sum(
+    total_limit = min(PRELIMINARY_LIMIT, int((batch.quotas_json or {}).get("total_limit") or sum(
         max(0, int(value)) for value in quotas.values()
-    ))
+    )))
     selected = {"T1": 0, "T2": 0, "T3": 0}
     created = {"T1": 0, "T2": 0, "T3": 0}
     reused = {"T1": 0, "T2": 0, "T3": 0}
@@ -721,6 +726,57 @@ def heartbeat_task(
     return task
 
 
+def _batch_business_types(db: Session, task: CustomerResearchTask) -> list[str]:
+    """读取任务所属批次快照中的业务类型过滤条件；无批次或未设置时返回空列表（不过滤）。"""
+    if task.source_ref_type != "public_pool_batch":
+        return []
+    batch = db.get(PublicPoolBatch, int(task.source_ref_id or 0))
+    if batch is None:
+        return []
+    policy = dict((batch.selection_snapshot or {}).get("policy") or {})
+    return [str(value) for value in policy.get("business_types") or []]
+
+
+def trigger_detailed_research(db: Session, task_id: int, actor_id: int) -> CustomerResearchTask:
+    """用户手动触发详细背调：只对初步背调通过且处于等待状态的任务生效，每批次有上限。"""
+    task = db.query(CustomerResearchTask).filter(
+        CustomerResearchTask.id == task_id,
+    ).with_for_update().one_or_none()
+    if task is None:
+        raise service.NotFoundError("研究任务不存在")
+    if task.task_type != "public_pool" or task.source_ref_type != "public_pool_batch":
+        raise service.ConflictError("只有公海批次任务可以触发详细背调")
+    if task.task_status != "awaiting_user" or task.gate_status != "passed":
+        raise service.ConflictError("只有初步背调通过、等待触发的任务可以触发详细背调")
+    # 锁定批次行，串行化同一批次的计数，避免并发超过上限
+    db.query(PublicPoolBatch).filter(
+        PublicPoolBatch.id == int(task.source_ref_id),
+    ).with_for_update().one_or_none()
+    triggered = db.query(CustomerResearchTask.id).filter(
+        CustomerResearchTask.task_type == "public_pool",
+        CustomerResearchTask.source_ref_type == "public_pool_batch",
+        CustomerResearchTask.source_ref_id == task.source_ref_id,
+        CustomerResearchTask.gate_status == "passed",
+        CustomerResearchTask.task_status.in_(("pending", "running", "completed", "failed")),
+    ).count()
+    if triggered >= DETAILED_TRIGGER_LIMIT:
+        raise service.ConflictError(f"本批次详细背调已达上限 {DETAILED_TRIGGER_LIMIT} 家")
+    task.task_status = "pending"
+    task.updated_at = beijing_now()
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+def list_awaiting_detailed(db: Session, batch_id: int) -> list[CustomerResearchTask]:
+    return db.query(CustomerResearchTask).filter(
+        CustomerResearchTask.task_type == "public_pool",
+        CustomerResearchTask.source_ref_type == "public_pool_batch",
+        CustomerResearchTask.source_ref_id == str(batch_id),
+        CustomerResearchTask.task_status == "awaiting_user",
+    ).order_by(CustomerResearchTask.id).all()
+
+
 def submit_industry_gate(
     db: Session,
     task_id: int,
@@ -729,6 +785,7 @@ def submit_industry_gate(
     lease_token: str,
     industry_relevance: str,
     reason: str,
+    business_type: str | None = None,
 ) -> CustomerResearchTask:
     task = _leased_task(db, task_id, actor_id, agent_id, lease_token)
     if task.gate_status != "pending":
@@ -736,6 +793,18 @@ def submit_industry_gate(
     cleaned_reason = str(reason or "").strip()
     if not cleaned_reason:
         raise service.SalesAutomationError("行业门控原因必填")
+    allowed_types = _batch_business_types(db, task) if task.task_type == "public_pool" else []
+    if industry_relevance in {"core", "adjacent", "uncertain"} and allowed_types:
+        if business_type not in allowed_types:
+            industry_relevance = "irrelevant"
+            cleaned_reason = (
+                f"业务类型不符：判定为{business_type or 'unknown'}，规则要求{'/'.join(allowed_types)}；{cleaned_reason}"
+            )
+            business_type_stop = True
+        else:
+            business_type_stop = False
+    else:
+        business_type_stop = False
     if industry_relevance == "irrelevant":
         task.gate_status = "stopped"
         task.task_status = "skipped"
@@ -747,6 +816,7 @@ def submit_industry_gate(
             "schema_version": "research_gate_v1",
             "industry_relevance": "irrelevant",
             "stop_reason": cleaned_reason,
+            **({"business_type": business_type, "stop_kind": "business_type_mismatch"} if business_type_stop else {}),
         }
         task.research_summary = cleaned_reason
         task.finished_at = beijing_now()
@@ -760,7 +830,14 @@ def submit_industry_gate(
             "schema_version": "research_gate_v1",
             "industry_relevance": industry_relevance,
             "gate_reason": cleaned_reason,
+            "business_type": business_type,
         }
+        if task.task_type == "public_pool":
+            # 初步背调通过后暂停：释放租约，等待用户手动触发详细背调（D10）
+            task.task_status = "awaiting_user"
+            task.claimed_by = None
+            task.lease_token_hash = None
+            task.lease_expires_at = None
     else:
         raise service.SalesAutomationError("industry_relevance 无效")
     db.commit()

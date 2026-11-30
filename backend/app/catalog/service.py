@@ -58,7 +58,7 @@ def create_sku(db, product_id, body):
         raise ValueError("产品不存在或已停用")
     if db.scalar(select(CatalogSku.id).where(CatalogSku.code == body.code)):
         raise ValueError("SKU 编码已存在")
-    sku = CatalogSku(product_id=product_id, unit="piece", **body.model_dump())
+    sku = CatalogSku(product_id=product_id, **body.model_dump())
     db.add(sku)
     db.flush()
     return sku_dict(sku)
@@ -77,6 +77,7 @@ def update_sku(db, sku_id, body):
     from app.catalog.models import CatalogExternalIdentity
     from app.inventory.models import StockLedger
     from app.invoice.models import InvoiceItem, StdPrice
+    from app.qr_inventory.models import StockLabel
     from app.stock.models import ProductionOrderItem, ProductionCart, SafetyStock
     sku = db.scalar(select(CatalogSku).where(CatalogSku.id == sku_id).with_for_update()
                     .execution_options(populate_existing=True))
@@ -89,7 +90,8 @@ def update_sku(db, sku_id, body):
         return sku_dict(sku)
     # All native transaction writers take this same SKU lock before first use.
     # Current locking reads also see references committed after an RR snapshot.
-    for model, column in ((StockLedger, StockLedger.sku_id), (InvoiceItem, InvoiceItem.local_sku_id),
+    for model, column in ((StockLedger, StockLedger.sku_id), (StockLabel, StockLabel.sku_id),
+                          (InvoiceItem, InvoiceItem.local_sku_id),
                           (ProductionOrderItem, ProductionOrderItem.local_sku_id),
                           (CatalogExternalIdentity, CatalogExternalIdentity.sku_id), (StdPrice, StdPrice.local_sku_id),
                           (ProductionCart, ProductionCart.local_sku_id), (SafetyStock, SafetyStock.local_sku_id)):

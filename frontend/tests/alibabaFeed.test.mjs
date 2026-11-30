@@ -1,3 +1,4 @@
+import './alibabaFeedOwnerAliases.test.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -185,7 +186,7 @@ test('permission loss clears list, body and customer candidates and rejects late
 })
 test('503 remains a disabled error and cannot be presented as a successful empty result', async () => {
   const h = await harness({ records: async () => { throw { response: { status: 503 }, message: 'disabled' } } })
-  assert.equal(h.state.listError.value, 'TM 资料试点尚未启用')
+  assert.equal(h.state.listError.value, 'TM 资料尚未开放，请联系管理员确认店铺状态')
   assert.equal(h.state.listPage.isEmpty.value, false)
   h.stop()
 })

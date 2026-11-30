@@ -409,9 +409,10 @@ def seed_role_permissions(db: Session):
         ("commerce_shadow:read", "commerce_shadow", "read", "查看交易双路线核对结果"),
         ("commerce_shadow:write", "commerce_shadow", "write", "提交交易独立验证运行"),
         ("commerce_shadow:admin", "commerce_shadow", "admin", "核验交易双路线差异依据"),
-        ("inventory:read",        "inventory", "read",        "查看仓库、库存余额和流水"),
-        ("inventory:write",       "inventory", "write",       "录入收货与仓库调拨"),
-        ("inventory:admin",       "inventory", "admin",       "维护仓库、期初、盘点、调整及冲销"),
+        ("inventory:read",        "inventory", "read",        "查看仓库、库存余额、标签和流水"),
+        ("inventory:write",       "inventory", "write",       "录入收货、扫码出入库、调库、盘点与门禁核验"),
+        ("inventory:print",       "inventory", "print",       "打印二维码标签、库位码与补打换码"),
+        ("inventory:admin",       "inventory", "admin",       "维护仓库、库位、期初、盘点审批、调整及冲销"),
         ("stock_daily:read",      "stock",   "read",          "查看安全库存日报"),
         # 半成品订单及库存（尺寸+颜色为共享物料，库存单位g）
         ("semifinished:read",     "semifinished", "read",     "查看半成品列表、订单、库存和流水"),

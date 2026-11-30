@@ -9,7 +9,7 @@ from app.auth.dependencies import require_permission
 from app.core.database import get_db
 from app.core.response import ok
 from app.core.time import beijing_today
-from app.product_sales import insight_service, radar_service, service
+from app.product_sales import cockpit_service, insight_service, radar_service, service
 from app.product_sales.models import MAPPING_STATUSES
 from app.product_sales.schemas import InsightRequest, MappingSaveRequest
 
@@ -101,6 +101,33 @@ def radar(
     data["insight"] = insight_service.latest_grade_insight(
         db, data["grade"], window, data["window"]["current"][1], service.persistent_mapping_version(db),
     )
+    return ok(data)
+
+
+@router.get("/radar/cockpit")
+def radar_cockpit(
+    grade: str = Query("ALL", max_length=8),
+    dim: str = Query("sku", max_length=16),
+    window: int = Query(90),
+    user_id: str | None = Query(None, max_length=64),
+    team: str | None = Query(None, max_length=100),
+    only_mine: bool = Query(False),
+    db: Session = Depends(get_db),
+    user=Depends(require_permission(READ_PERMISSION)),
+):
+    share = _share(db, user, user_id, team)
+    perms = set(user.get("permissions") or [])
+    roles = set(user.get("roles") or [])
+    can_view_stock = "stock:read" in perms or "super_admin" in roles
+    data = cockpit_service.get_cockpit(
+        db, share, can_view_stock, grade, dim, window, only_mine, service.mapping_version(db),
+    )
+    if grade != "ALL":
+        data["insight"] = insight_service.latest_grade_insight(
+            db, data["grade"], window, data["window"]["current"][1], service.persistent_mapping_version(db),
+        )
+    else:
+        data["insight"] = None
     return ok(data)
 
 
