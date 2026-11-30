@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.alibaba_feed.http import FeedRoute
 from app.alibaba_feed.auth import require_current_feed_admin as _require_feed_admin
 from app.alibaba_feed import pilot_service, source_service
-from app.alibaba_feed.pilot_service import PilotActivation, PilotConfiguration
+from app.alibaba_feed.pilot_service import PilotActivation, PilotConfiguration, PilotOwnerAliases
 from app.alibaba_feed.source_service import SourceCreate, SourcePatch
 from app.core.database import get_db
 from app.core.response import ok
@@ -47,6 +47,12 @@ def get_pilot(db: Session = Depends(get_db), current_user: dict = Depends(_requi
 def save_pilot(request: PilotConfiguration, db: Session = Depends(get_db),
                current_user: dict = Depends(_require_feed_admin)):
     return ok(pilot_service.save_configuration(db, request, actor_id=int(current_user["sub"])))
+
+
+@router.put("/pilot/owner-aliases")
+def save_owner_aliases(request: PilotOwnerAliases, db: Session = Depends(get_db),
+                       current_user: dict = Depends(_require_feed_admin)):
+    return ok(pilot_service.save_owner_aliases(db, request, actor_id=int(current_user["sub"])))
 
 
 @router.post("/pilot/activation")

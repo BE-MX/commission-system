@@ -37,8 +37,8 @@ export function useAlibabaFeed(showRecords, takeInitialRead) {
   }, { immediate: false, searchForm: { linked: 'unlinked', keyword: '' } })
   const listError = computed(() => {
     const status = listPage.error.value?.response?.status
-    if (status === 503) return 'TM 资料试点尚未启用'
-    if (status === 403) return '当前账号没有 TM 资料试点的访问权限'
+    if (status === 503) return 'TM 资料尚未开放，请联系管理员确认店铺状态'
+    if (status === 403) return '当前账号没有 TM 资料访问权限，请联系管理员确认业务员账号'
     return listPage.errorMessage.value
   })
   const selection = computed(() => analysisSelection(selected.value))

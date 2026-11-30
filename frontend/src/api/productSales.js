@@ -16,6 +16,7 @@ export const getSalesCoverage = (params, config = {}) => unwrap(
 
 const query = (params, config = {}) => ({ ...config, params, paramsSerializer: { indexes: null }, showLoading: false })
 export const getRadar = (params, config) => unwrap(productSalesClient.get('/radar', query(params, config)))
+export const getRadarCockpit = (params, config) => unwrap(productSalesClient.get('/radar/cockpit', query(params, config)))
 export const getRadarItem = (params, config) => unwrap(productSalesClient.get('/radar/item', query(params, config)))
 export const getRadarScopes = (params, config) => unwrap(productSalesClient.get('/radar/scopes', query(params, config)))
 export const explainRadarGrade = payload => unwrap(productSalesClient.post('/radar/insight', payload, { showLoading: false }))

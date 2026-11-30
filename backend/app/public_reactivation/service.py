@@ -9,17 +9,20 @@ from datetime import date, timedelta
 import hashlib
 import logging
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.client_desk.calendar import is_workday, offset_workdays
 from app.core.time import beijing_now, beijing_today
-from app.customer.models import PublicPoolBatch
+from app.customer.models import CustomerAccount, PublicPoolBatch
 from app.customer.workflow_service import (
     CustomerWorkflowConflict,
     CustomerWorkflowNotFound,
     claim_public_pool_customer,
 )
+from app.sales_automation import public_pool_service
+from app.sales_automation.service import ConflictError, NotFoundError, SalesAutomationError
 from app.public_reactivation.models import (
     PublicReactivationAction,
     PublicReactivationItem,
@@ -299,6 +302,125 @@ def upgrade(db: Session, *, item_id: int, actor_id: int) -> PublicReactivationIt
     return row
 
 
+MANUAL_REVIEW_POLICY = "public_reactivation_manual_v1"
+OVERDUE_LIST_LIMIT = 50
+ITEM_STATUSES = ("待激活", "序列中", "已升舱")
+
+
+def record_manual_qualification(
+    db: Session,
+    *,
+    item_id: int,
+    actor_id: int,
+    decision_request_key: str,
+    reason_text: str | None = None,
+) -> None:
+    """试点阶段的人工资格复核：复用客户域资格复核写入口，结论为 approved + qualified，
+    范围与认领一致（source/public_pool）。认领函数随后读取这条当前复核。
+
+    复核人由路由层用 sales_automation:admin 限定，不要求是条目负责人。
+    幂等键由客户端生成，重复提交同一键返回同一结果。
+    """
+    row = _item(db, item_id, for_update=True)
+    if row.status not in ("待激活", "序列中"):
+        raise ReactivationConflict("只有待激活或序列中的条目可以记录资格复核")
+    text = (reason_text or "").strip() or None
+    if text is not None and len(text) > NOTE_MAX_CHARS:
+        raise ReactivationConflict(f"复核说明不能超过{NOTE_MAX_CHARS}字")
+    current = public_pool_service.current_qualification(
+        db, row.customer_id, POOL_SCOPE_TYPE, POOL_SCOPE_REF_ID,
+    )
+    try:
+        public_pool_service.submit_qualification_review(
+            db,
+            customer_id=row.customer_id,
+            review_source="manual",
+            source_ref_id=None,
+            decision="approved",
+            reason_code="qualified",
+            scope_type=POOL_SCOPE_TYPE,
+            scope_ref_id=POOL_SCOPE_REF_ID,
+            policy_version=MANUAL_REVIEW_POLICY,
+            review_snapshot={"schema_version": MANUAL_REVIEW_POLICY, "item_id": row.id},
+            decision_request_key=decision_request_key,
+            reviewed_by=actor_id,
+            expected_current_review_id=current.id if current is not None else None,
+            reason_text=text,
+        )
+    except (SalesAutomationError, ConflictError, NotFoundError) as exc:
+        raise ReactivationConflict(str(exc)) from exc
+    _log(db, row, "manual_qualify", actor_id, payload={"decision": "approved", "reason_code": "qualified"})
+
+
+def overview(db: Session, *, actor_id: int) -> dict:
+    """当前用户的工作台概览：各状态条目数，以及自己名下已延误的轮次。"""
+    counts = {status: 0 for status in ITEM_STATUSES}
+    rows = db.query(PublicReactivationItem.status, func.count(PublicReactivationItem.id)).filter(
+        PublicReactivationItem.owner_user_id == actor_id,
+    ).group_by(PublicReactivationItem.status).all()
+    for status, count in rows:
+        counts[status] = int(count)
+    overdue = db.query(PublicReactivationStep, PublicReactivationItem.customer_id).join(
+        PublicReactivationItem, PublicReactivationItem.id == PublicReactivationStep.item_id,
+    ).filter(
+        PublicReactivationItem.owner_user_id == actor_id,
+        PublicReactivationStep.status == "延误",
+    ).order_by(PublicReactivationStep.planned_date).limit(OVERDUE_LIST_LIMIT).all()
+    return {
+        "status_counts": counts,
+        "overdue_total": db.query(func.count(PublicReactivationStep.id)).join(
+            PublicReactivationItem, PublicReactivationItem.id == PublicReactivationStep.item_id,
+        ).filter(
+            PublicReactivationItem.owner_user_id == actor_id,
+            PublicReactivationStep.status == "延误",
+        ).scalar() or 0,
+        "overdue_steps": [
+            {"item_id": step.item_id, "customer_id": customer_id, "step_no": step.step_no,
+             "planned_date": step.planned_date.isoformat()}
+            for step, customer_id in overdue
+        ],
+    }
+
+
+def list_completed_batches(db: Session, *, limit: int = 30) -> list[dict]:
+    """可入册的批次：已完成的公海批次，按批次日期倒序。"""
+    rows = db.query(PublicPoolBatch).filter(
+        PublicPoolBatch.status == "completed",
+    ).order_by(PublicPoolBatch.id.desc()).limit(limit).all()
+    return [{"batch_id": row.id, "batch_date": row.batch_date.isoformat()} for row in rows]
+
+
+def batch_members(db: Session, *, batch_id: int, actor_id: int) -> list[dict]:
+    """批次快照中入选的客户及名称。只返回统一ID与显示名称，不含联系方式。"""
+    batch = db.query(PublicPoolBatch).filter(PublicPoolBatch.id == batch_id).one_or_none()
+    if batch is None:
+        raise ReactivationNotFound("批次不存在")
+    if batch.status != "completed":
+        raise ReactivationConflict("批次尚未完成")
+    ids = [int(value) for value in (batch.selection_snapshot or {}).get("selected_customer_ids") or []]
+    if not ids:
+        return []
+    names = dict(db.query(CustomerAccount.id, CustomerAccount.display_name).filter(
+        CustomerAccount.id.in_(ids),
+    ).all())
+    enrolled = {
+        row.customer_id: row.owner_user_id
+        for row in db.query(PublicReactivationItem).filter(
+            PublicReactivationItem.batch_id == batch_id,
+            PublicReactivationItem.customer_id.in_(ids),
+        ).all()
+    }
+    return [
+        {
+            "customer_id": customer_id,
+            "display_name": names.get(customer_id) or f"客户 {customer_id}",
+            "enrolled_by_me": enrolled.get(customer_id) == actor_id,
+            "enrolled": customer_id in enrolled,
+        }
+        for customer_id in ids
+    ]
+
+
 def list_items(db: Session, *, actor_id: int, batch_id: int | None, status: str | None,
                page: int, page_size: int) -> tuple[list[PublicReactivationItem], int]:
     query = db.query(PublicReactivationItem).filter(PublicReactivationItem.owner_user_id == actor_id)
@@ -330,6 +452,10 @@ __all__ = [
     "get_item",
     "list_items",
     "mark_overdue",
+    "batch_members",
+    "list_completed_batches",
+    "overview",
+    "record_manual_qualification",
     "start_sequence",
     "upgrade",
 ]

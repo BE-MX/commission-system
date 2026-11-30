@@ -1,33 +1,39 @@
 /**
- * 产品风向标页面状态：大类标签（B1 / B3 / 50%幅度）× 窗口 × 维度组合 → 排行与涨跌；
- * 大类级 AI 分析（带冷却期感知）；点开某一行看 12 个月走势、下钻维度与上下项切换。
- * 需求：docs/requirements/2026-11-18-product-sales-radar/README.md（第 8 节）
+ * 产品风向标 2.0 驾驶舱状态：
+ * - 双视角切换（选品风向 / 趋势与备货），按权限智能选择默认视角
+ * - 大类范围（全部 / B1 / B3 / 50%幅度）× 窗口（30/60/90/180 天）× 维度（SKU/颜色/尺寸/规格）
+ * - 顶部「看全盘对照 ↔ 仅看我的」一键切换；URL query 同步可分享
+ * - 详情下钻抽屉（支持 12 月走势 + 维度下钻 + 上一项/下一项）+ 完整排行抽屉
  */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { explainRadarGrade, getRadar, getRadarItem, getRadarScopes } from '@/api/productSales'
+import { explainRadarGrade, getRadarCockpit, getRadarItem, getRadarScopes } from '@/api/productSales'
+import { useAuthStore } from '@/stores/auth'
 import { parseApiDateTime } from '@/utils/datetime'
 import { errorMessage as toErrorMessage } from '@/utils/errors'
 
 export const WINDOW_OPTIONS = [30, 60, 90, 180].map(value => ({ value, label: `近 ${value} 天` }))
 export const GRADE_OPTIONS = [
+  { value: 'ALL', label: '全部大类' },
   { value: 'B1', label: 'B1' },
   { value: 'B3', label: 'B3' },
   { value: '50', label: '50%幅度' },
+]
+export const ROLE_VIEW_OPTIONS = [
+  { value: 'sales', label: '选品风向' },
+  { value: 'supervisor', label: '趋势与备货' },
 ]
 export const DIMENSIONS = [
   { value: 'spec', label: '规格' },
   { value: 'color', label: '颜色' },
   { value: 'size', label: '尺寸' },
 ]
-// 视图预设：前四个是常用视角，「自定义组合」让用户自由勾选维度
 export const VIEW_OPTIONS = [
   { value: 'sku', label: '全部 SKU', dims: ['spec', 'color', 'size'] },
   { value: 'color', label: '颜色', dims: ['color'] },
   { value: 'size', label: '尺寸', dims: ['size'] },
   { value: 'spec', label: '规格', dims: ['spec'] },
-  { value: 'custom', label: '自定义组合', dims: null },
 ]
 export const QUICK_FILTERS = [
   { value: 'all', label: '全部' },
@@ -39,46 +45,38 @@ export const QUICK_FILTERS = [
 
 const VALID_GRADES = new Set(GRADE_OPTIONS.map(g => g.value))
 const VALID_WINDOWS = new Set(WINDOW_OPTIONS.map(w => w.value))
-const VALID_DIMS = new Set(DIMENSIONS.map(d => d.value))
 const VALID_VIEWS = new Set(VIEW_OPTIONS.map(v => v.value))
-
-export function matchPresetView(selectedDims) {
-  const key = [...selectedDims].sort().join(',')
-  const preset = VIEW_OPTIONS.find(v => v.dims && [...v.dims].sort().join(',') === key)
-  return preset ? preset.value : 'custom'
-}
+const VALID_ROLES = new Set(ROLE_VIEW_OPTIONS.map(r => r.value))
 
 export function isNewAppearance(row) {
   return row && Number(row.kg) > 0 && Number(row.prev_kg || 0) <= 0
 }
 
-function readInitialFilters(query) {
-  const grade = VALID_GRADES.has(String(query?.grade || '')) ? String(query.grade) : 'B1'
+function readInitialFilters(query, defaultRoleView) {
+  const grade = VALID_GRADES.has(String(query?.grade || '')) ? String(query.grade) : 'ALL'
   const rawWindow = Number(query?.window)
   const window = VALID_WINDOWS.has(rawWindow) ? rawWindow : 90
-  const rawView = String(query?.view || '')
-  let view = VALID_VIEWS.has(rawView) ? rawView : 'sku'
-  let customDims = ['color', 'size']
-  if (query?.dims) {
-    const parsed = String(query.dims).split(',').filter(d => VALID_DIMS.has(d))
-    if (parsed.length) {
-      customDims = parsed
-      const matched = matchPresetView(parsed)
-      view = matched
-    }
-  }
-  return { grade, window, view, customDims }
+  const view = VALID_VIEWS.has(String(query?.view || '')) ? String(query.view) : 'sku'
+  const roleView = VALID_ROLES.has(String(query?.mode || '')) ? String(query.mode) : defaultRoleView
+  const onlyMine = String(query?.mine || '') === '1'
+  return { grade, window, view, roleView, onlyMine }
 }
 
 export function useProductRadar() {
   const route = useRoute()
   const router = useRouter()
-  const initial = readInitialFilters(route?.query)
+  const auth = useAuthStore()
+  const defaultRoleView = (auth.hasPermission('stock:read') || auth.hasPermission('product_sales:read_all'))
+    ? 'supervisor'
+    : 'sales'
+
+  const initial = readInitialFilters(route?.query, defaultRoleView)
   const filters = reactive({
+    roleView: initial.roleView,
     grade: initial.grade,
     window: initial.window,
     view: initial.view,
-    customDims: initial.customDims,
+    onlyMine: initial.onlyMine,
     // 统一单选份额值：''=我 / 'team:<name>' / 'user:<id>'
     scopeKey: '',
   })
@@ -88,6 +86,7 @@ export function useProductRadar() {
   const loadingKind = ref('scope') // 'scope' | 'view'
   const error = ref('')
   const scopes = ref({ teams: [], users: [] })
+  const rankingVisible = ref(false)
   const table = reactive({
     keyword: '',
     quickFilter: 'all',
@@ -100,7 +99,7 @@ export function useProductRadar() {
 
   const scopeLoading = computed(() => loading.value && loadingKind.value === 'scope')
   const viewLoading = computed(() => loading.value && loadingKind.value === 'view')
-  const dims = computed(() => VIEW_OPTIONS.find(v => v.value === filters.view)?.dims || filters.customDims)
+  const dims = computed(() => VIEW_OPTIONS.find(v => v.value === filters.view)?.dims || ['spec', 'color', 'size'])
 
   const scopeParams = () => {
     const key = String(filters.scopeKey || '')
@@ -112,47 +111,44 @@ export function useProductRadar() {
   function syncUrl() {
     if (!router || !route || route.path !== '/customer-hub/product-radar') return
     const next = {
+      mode: filters.roleView,
       grade: filters.grade,
       window: String(filters.window),
       view: filters.view,
-      ...(filters.view === 'custom' ? { dims: filters.customDims.join(',') } : {}),
+      ...(filters.onlyMine ? { mine: '1' } : {}),
     }
     const cur = route.query || {}
-    const same = cur.grade === next.grade && cur.window === next.window
-      && cur.view === next.view && (cur.dims || undefined) === next.dims
+    const same = cur.mode === next.mode && cur.grade === next.grade
+      && cur.window === next.window && cur.view === next.view
+      && (cur.mine || undefined) === next.mine
     if (!same) router.replace({ query: next }).catch(() => {})
   }
 
-  function onCustomDimsChange() {
-    if (!filters.customDims.length) return
-    const matched = matchPresetView(filters.customDims)
-    if (matched !== 'custom') filters.view = matched
-    load('view')
-  }
-
   async function load(kind = 'scope') {
-    if (!dims.value.length) return
     syncUrl()
     const requestId = ++latest
     loadingKind.value = kind
     loading.value = true
     error.value = ''
     try {
-      const data = await getRadar({ grade: filters.grade, window: filters.window, dims: dims.value, ...scopeParams() }, { suppressToast: true })
+      const data = await getRadarCockpit({
+        grade: filters.grade,
+        window: filters.window,
+        dim: filters.view,
+        only_mine: filters.onlyMine,
+        ...scopeParams(),
+      }, { suppressToast: true })
       if (requestId === latest) {
         const switched = !radar.value || radar.value.grade !== data.grade || radar.value.window.days !== data.window.days
         radar.value = data
         table.page = 1
-        // 切视角且原先排序列不在新列中时回归默认 kg 降序
         if (table.sortProp?.startsWith('dim:') && !data.dims.includes(table.sortProp.slice(4))) {
           table.sortProp = 'kg'
           table.sortOrder = 'descending'
         }
-        // 未绑定份额且开启了「我未卖过」时回退为全部
-        if (data.summary?.my_kg === null && table.quickFilter === 'opportunity') {
+        if ((data.summary?.my_kg === null || data.only_mine) && table.quickFilter === 'opportunity') {
           table.quickFilter = 'all'
         }
-        // 只在换了大类或窗口时同步服务端已有的分析；切视角、切份额不动页面上的分析和报错
         if (switched && !insight.loading) {
           Object.assign(insight, { data: data.insight || null, error: '' })
         }
@@ -167,7 +163,6 @@ export function useProductRadar() {
   async function loadScopes() {
     try {
       scopes.value = await getRadarScopes({ window: filters.window }, { suppressToast: true })
-      // 切换时间窗口后，若原先选中的团队/业务员在新窗口无销量，自动回退到「我」避免无效口径
       if (filters.scopeKey) {
         const validTeam = filters.scopeKey.startsWith('team:') && scopes.value.teams.includes(filters.scopeKey.slice(5))
         const validUser = filters.scopeKey.startsWith('user:') && scopes.value.users.some(u => String(u.user_id) === filters.scopeKey.slice(5))
@@ -180,9 +175,10 @@ export function useProductRadar() {
   }
 
   const comparable = computed(() => !!radar.value?.credibility?.comparable)
+  const rankingRows = computed(() => radar.value?.selection?.rows || [])
 
   const quickFilterCounts = computed(() => {
-    const all = radar.value?.rows || []
+    const all = rankingRows.value
     let up = 0; let down = 0; let fresh = 0; let opportunity = 0
     for (const row of all) {
       if (row.delta_kg > 0) up += 1
@@ -196,7 +192,7 @@ export function useProductRadar() {
   const filteredRows = computed(() => {
     const keyword = table.keyword.trim().toLowerCase()
     const qf = table.quickFilter
-    const rows = (radar.value?.rows || []).filter(row => {
+    const rows = rankingRows.value.filter(row => {
       if (keyword && !row.key.toLowerCase().includes(keyword)) return false
       if (qf === 'up') return row.delta_kg > 0
       if (qf === 'down') return row.delta_kg < 0
@@ -218,7 +214,6 @@ export function useProductRadar() {
         return String(left).localeCompare(String(right), 'zh-CN', { numeric: true }) * sign
       })
     }
-    // 「新出现」的增长率或本期无排名项为空，排序时始终置末
     const value = row => (row[sortProp] === null || row[sortProp] === undefined ? null : row[sortProp])
     return [...rows].sort((a, b) => {
       const left = value(a)
@@ -246,32 +241,40 @@ export function useProductRadar() {
     table.page = 1
   }
 
-  // 详情抽屉：支持下钻栈（点击「主要规格/颜色/尺寸」进入子组合）与列表上一项/下一项切换
+  function openRanking(quickFilter = 'all') {
+    table.quickFilter = quickFilter
+    table.page = 1
+    rankingVisible.value = true
+  }
+
+  // 详情抽屉：支持下钻栈与列表上一项/下一项切换
   const detail = reactive({
     visible: false,
     loading: false,
     error: '',
     data: null,
     values: null,
+    grade: 'ALL',
     history: [],
     navList: [],
     navIndex: -1,
   })
-  // 每次打开新行都换一个序号；旧请求回来时序号不符，不写入当前行的任何状态
   let detailSeq = 0
 
-  async function fetchDetail(values, { preserveData = false } = {}) {
+  async function fetchDetail(values, { preserveData = false, grade = null } = {}) {
     if (!radar.value) return
     const seq = ++detailSeq
+    const targetGrade = grade || detail.grade || radar.value.grade
     Object.assign(detail, {
       visible: true,
       loading: true,
       error: '',
       values,
+      grade: targetGrade,
       ...(preserveData ? {} : { data: null }),
     })
     try {
-      const data = await getRadarItem({ grade: radar.value.grade, window: radar.value.window.days, ...values, ...scopeParams() }, { suppressToast: true })
+      const data = await getRadarItem({ grade: targetGrade, window: radar.value.window.days, ...values, ...scopeParams() }, { suppressToast: true })
       if (seq === detailSeq) detail.data = data
     } catch (failure) {
       if (seq === detailSeq) detail.error = toErrorMessage(failure)
@@ -281,17 +284,18 @@ export function useProductRadar() {
   }
 
   async function openItem(row, navList = null) {
-    // 加载中（含切换大类或窗口后）的行属于旧数据，不允许点开
     if (loading.value || !radar.value) return
     const seq = ++detailSeq
     const list = Array.isArray(navList) ? navList : filteredRows.value
     const idx = row.key ? list.findIndex(item => item.key === row.key) : -1
+    const targetGrade = row.grade || radar.value.grade
     Object.assign(detail, {
       visible: true,
       loading: true,
       error: '',
       data: null,
       values: row.values,
+      grade: targetGrade,
       history: [],
       navList: list,
       navIndex: idx,
@@ -309,8 +313,7 @@ export function useProductRadar() {
   function drillDown(dim, name) {
     if (!detail.values || !radar.value) return
     detail.history = [...detail.history, detail.values]
-    const nextValues = { ...detail.values, [dim]: name }
-    fetchDetail(nextValues, { preserveData: true })
+    fetchDetail({ ...detail.values, [dim]: name }, { preserveData: true })
   }
 
   function drillBack() {
@@ -325,26 +328,23 @@ export function useProductRadar() {
     const nextIdx = detail.navIndex + delta
     if (nextIdx < 0 || nextIdx >= detail.navList.length) return
     detail.navIndex = nextIdx
-    fetchDetail(detail.navList[nextIdx].values, { preserveData: true })
+    fetchDetail(detail.navList[nextIdx].values, { preserveData: true, grade: detail.navList[nextIdx].grade || radar.value?.grade })
   }
 
   function pivotToSpecFilter() {
     if (!detail.values) return
     const nonSpec = Object.entries(detail.values).filter(([k]) => k !== 'spec')
-    const nextDims = ['spec', ...nonSpec.map(([k]) => k)]
-    const matched = matchPresetView(nextDims)
-    filters.customDims = nextDims
-    filters.view = matched
+    filters.view = 'sku'
     table.keyword = nonSpec.map(([, v]) => v).join(' ')
     table.quickFilter = 'all'
     detail.visible = false
+    rankingVisible.value = true
     load('view')
   }
 
-  const insight = reactive({ loading: false, error: '', data: null, expanded: true })
+  const insight = reactive({ loading: false, error: '', data: null, expanded: false })
   let insightSeq = 0
 
-  // 实时跟踪冷却剩余秒数，到期自动解禁刷新按钮
   const nowTick = ref(Date.now())
   const tickTimer = setInterval(() => { nowTick.value = Date.now() }, 15000)
   onBeforeUnmount(() => clearInterval(tickTimer))
@@ -358,15 +358,14 @@ export function useProductRadar() {
 
   async function explain() {
     if (loading.value || !radar.value) return
+    if (radar.value.grade === 'ALL') return
     if (insight.data && inCooldown.value) return
     const seq = ++insightSeq
-    // 以页面上正在显示的数据为准，而不是还没加载回来的筛选值
     const target = { grade: radar.value.grade, window: radar.value.window.days }
     const refresh = !!insight.data
     Object.assign(insight, { loading: true, error: '', expanded: true })
     try {
       const data = await explainRadarGrade({ ...target, refresh })
-      // 生成期间切了大类或窗口，结果不属于当前视图，丢弃
       if (seq === insightSeq && target.grade === radar.value?.grade && target.window === radar.value?.window.days) {
         insight.data = data
         nowTick.value = Date.now()
@@ -378,9 +377,6 @@ export function useProductRadar() {
     }
   }
 
-  // 换大类或窗口：旧内容保留并淡出（不整页清空，避免跳动），加载期间禁止点行和生成分析，
-  // 防止新数据回来前按旧大类的行去点详情、生成分析
-  // 标签 kg 带上所属窗口，窗口不一致时仍保留旧值淡化防抖动；份额选择器不因重新加载而消失
   const tabs = ref({ days: null, items: [] })
   const canReadAll = ref(false)
   watch(radar, value => {
@@ -395,10 +391,15 @@ export function useProductRadar() {
     detail.visible = false
   }
 
+  function setRoleView(mode) {
+    filters.roleView = mode
+    syncUrl()
+  }
+
   return {
     filters, dims, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
-    table, quickFilterCounts, filteredRows, pagedRows, onSort, resetTableFilters, onCustomDimsChange,
+    rankingVisible, table, quickFilterCounts, filteredRows, pagedRows, onSort, resetTableFilters, openRanking,
     detail, insight, inCooldown, cooldownRemainingSeconds,
-    load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter, explain, switchScope,
+    load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter, explain, switchScope, setRoleView,
   }
 }

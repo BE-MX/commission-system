@@ -424,3 +424,93 @@
   --qc-cn: 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
   --qc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
+
+/* 扫码仓工作台：平板/手机全屏作业，浅色默认 + 深色主题，仅在 .qr-app 内生效。 */
+.qr-app {
+  --qr-bg:            #f2f4f7;
+  --qr-surface:       #ffffff;
+  --qr-surface-2:     #f7f8fa;
+  --qr-pill:          #e8ecf2;
+  --qr-ink:           #141820;
+  --qr-ink-2:         #475262;
+  --qr-ink-3:         #6d7787;
+  --qr-border:        rgba(15, 23, 42, 0.09);
+  --qr-border-strong: rgba(15, 23, 42, 0.16);
+  --qr-shadow-sm:     0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --qr-shadow-lg:     0 20px 50px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
+  --qr-scrim:         rgba(15, 20, 30, 0.42);
+  --qr-toast-bg:      #1a202c;
+  --qr-toast-ink:     #f8fafc;
+  --qr-toast-btn-bg:  rgba(240, 185, 41, 0.2);
+  --qr-toast-btn-ink: #F7CE65;
+  --qr-white:         #ffffff;
+  --qr-white-soft:    rgba(255, 255, 255, 0.18);
+  --qr-white-line:    rgba(255, 255, 255, 0.28);
+
+  --qr-primary:       var(--button-primary);
+  --qr-primary-ink:   var(--button-primary-ink);
+  --qr-primary-soft:  var(--button-primary-soft);
+  --qr-primary-text:  var(--button-primary-text);
+  --qr-primary-line:  var(--button-primary-border);
+  --qr-primary-glow:  rgba(224, 165, 11, 0.25);
+
+  --qr-ok:            var(--button-success);
+  --qr-ok-soft:       var(--button-success-soft);
+  --qr-ok-line:       var(--button-success-border);
+  --qr-ok-text:       var(--button-success-text);
+  --qr-ok-glow:       rgba(15, 132, 121, 0.28);
+
+  --qr-warn:          var(--tag-warning-solid);
+  --qr-warn-soft:     var(--tag-warning-bg);
+  --qr-warn-line:     var(--tag-warning-border);
+  --qr-warn-text:     var(--tag-warning-text);
+
+  --qr-bad:           var(--button-danger);
+  --qr-bad-soft:      var(--button-danger-soft);
+  --qr-bad-line:      var(--button-danger-border);
+  --qr-bad-text:      var(--button-danger-text);
+
+  --qr-info-soft:     var(--tag-info-bg);
+  --qr-info-line:     var(--tag-info-border);
+  --qr-info-text:     var(--tag-info-text);
+}
+
+.qr-app[data-theme="dark"] {
+  --qr-bg:            #0c0f14;
+  --qr-surface:       #151a23;
+  --qr-surface-2:     #1c2330;
+  --qr-pill:          #1e2533;
+  --qr-ink:           #f1f4f9;
+  --qr-ink-2:         #b0bac9;
+  --qr-ink-3:         #7c889b;
+  --qr-border:        rgba(255, 255, 255, 0.09);
+  --qr-border-strong: rgba(255, 255, 255, 0.16);
+  --qr-shadow-sm:     0 1px 2px rgba(0, 0, 0, 0.35);
+  --qr-shadow-lg:     0 24px 60px rgba(0, 0, 0, 0.65);
+  --qr-scrim:         rgba(0, 0, 0, 0.64);
+
+  --qr-primary:       #F0B929;
+  --qr-primary-ink:   #1E1602;
+  --qr-primary-soft:  rgba(240, 185, 41, 0.15);
+  --qr-primary-text:  #F7CE65;
+  --qr-primary-line:  rgba(240, 185, 41, 0.32);
+
+  --qr-ok:            #14B8A6;
+  --qr-ok-soft:       rgba(20, 184, 166, 0.15);
+  --qr-ok-line:       rgba(20, 184, 166, 0.34);
+  --qr-ok-text:       #5EEAD4;
+
+  --qr-warn:          #F59E0B;
+  --qr-warn-soft:     rgba(245, 158, 11, 0.15);
+  --qr-warn-line:     rgba(245, 158, 11, 0.34);
+  --qr-warn-text:     #FCD34D;
+
+  --qr-bad:           #EF4444;
+  --qr-bad-soft:      rgba(239, 68, 68, 0.16);
+  --qr-bad-line:      rgba(239, 68, 68, 0.36);
+  --qr-bad-text:      #FCA5A5;
+
+  --qr-info-soft:     rgba(96, 165, 250, 0.15);
+  --qr-info-line:     rgba(96, 165, 250, 0.34);
+  --qr-info-text:     #93C5FD;
+}

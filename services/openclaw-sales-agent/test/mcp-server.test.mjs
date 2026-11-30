@@ -125,6 +125,7 @@ test("MCP exposes only the Ark workflow and never returns the lease token", asyn
       research_task_id: 7,
       industry_relevance: "core",
       reason: "Official catalog match.",
+      business_type: "salon",
     },
   });
   assert.equal(gate.structuredContent.gate_status, "passed");

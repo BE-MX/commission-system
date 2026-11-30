@@ -17,6 +17,17 @@ Use low-cost business signals first: Ark's frozen seed, opened official pages, p
 
 Missing websites, free mailboxes, inactive accounts, generic names, photos, country, race, or failed searches never prove irrelevance. `irrelevant` stops the task before deeper collection.
 
+Business type (submit with the gate):
+
+- `hair_stylist`: an individual hair stylist or colorist working as a service provider, with public evidence of their own practice.
+- `salon`: a salon, barbershop, or beauty studio with a physical location or booking page.
+- `wholesaler`: sells to other businesses (trade pricing, minimum orders, distributor or B2B wording).
+- `retailer`: sells directly to consumers online or in a shop, without a trade or salon focus.
+- `other`: a clear business type that none of the above fit.
+- `unknown`: the public evidence does not establish the type. Use it rather than guessing.
+
+Business type is a classification of the account, not a judgement of quality or intent. It is required even when the gate result is `passed`.
+
 ## 3. Identity and public-social research
 
 When a website is absent or weak, public business profiles, booking/store pages, Google Business, registries, and commercial directories may provide operating evidence. A matching name or handle is only a candidate. Prefer two compatible anchors such as a reciprocal link, business name, public role, city, logo, public business contact, or consistent service content.

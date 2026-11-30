@@ -22,7 +22,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.dingtalk.gmv_daily_service import VALID_ORDER_SQL
-from app.order_intelligence.filtering import name_color
+from app.order_intelligence.filtering import CONTINENT_COUNTRIES, name_color
+from app.order_intelligence.service import RESOURCE_SOURCE_FIELD, classify_source
 from app.product_sales.models import MAPPING_CONFIRMED, MAPPING_SUGGESTED, ProductSalesNameMapping
 
 EXACT = "exact"
@@ -33,6 +34,31 @@ CONFIDENCES = (EXACT, DERIVED, ASSUMED, UNKNOWN)
 CREDIBLE = (EXACT, DERIVED)
 CREDIBLE_MONTH_SHARE = Decimal("0.9")
 UNKNOWN_LABEL = "未知"
+
+CHANNEL_GROUPS = (
+    ("alibaba_tm", "阿里 / TM"),
+    ("self_dev", "自主开发"),
+    ("other", "其他渠道"),
+)
+CHANNEL_LABELS = dict(CHANNEL_GROUPS)
+_COUNTRY_TO_REGION = {
+    country: continent
+    for continent, countries in CONTINENT_COUNTRIES.items()
+    for country in countries
+}
+
+
+def channel_group(source_category: str) -> str:
+    """将决策台细粒度渠道归并为风向标三组：阿里/TM、自主开发、其他渠道。"""
+    if source_category in ("alibaba_inquiry", "alibaba_ecosystem"):
+        return "alibaba_tm"
+    if source_category in ("social_owned", "referral"):
+        return "self_dev"
+    return "other"
+
+
+def country_region(country: str) -> str:
+    return _COUNTRY_TO_REGION.get(country, "其他")
 
 _GRAMS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*g\s*$", re.IGNORECASE)
 _QUOTES = str.maketrans({"“": '"', "”": '"', "″": '"', "＂": '"', "（": "(", "）": ")", "　": " "})
@@ -73,14 +99,20 @@ def classify_line(row: dict, mappings: dict[str, ProductSalesNameMapping], known
     name = row.get("product_name")
     parts = _segments(name)
     quantity = Decimal(str(row.get("quantity") or 0))
+    country = _clean(row.get("country")) or UNKNOWN_LABEL
+    source_category = classify_source(row.get("source_raw"))
     line = {
         "order_id": str(row.get("order_id") or ""),
         "company_id": str(row.get("company_id") or ""),
+        "product_id": _clean(row.get("product_id")),
         "user_id": str(row.get("user_id") or ""),
         "user_name": _clean(row.get("user_name")),
         "team": _clean(row.get("team")),
         "account_date": row.get("account_date"),
-        "country": _clean(row.get("country")) or UNKNOWN_LABEL,
+        "country": country,
+        "region": country_region(country),
+        "source_category": source_category,
+        "channel": channel_group(source_category),
         "product_name": _clean(name),
         "quantity": quantity,
         "model": UNKNOWN_LABEL,
@@ -140,11 +172,16 @@ def load_known_specs(db: Session) -> set[str]:
 
 def load_raw_rows(db: Session, date_from: date, date_to: date) -> list[dict]:
     schema = get_settings().BUSINESS_DB_NAME
+    source_expr = (
+        f"COALESCE(NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(o.custom_fields, "
+        f"'$.\\\"{RESOURCE_SOURCE_FIELD}\\\"')), ''), 'null'), ci.origin_name, '')"
+    )
     sql = f"""
         SELECT o.order_id, o.company_id, o.user_id, o.account_date,
                COALESCE(NULLIF(NULLIF(TRIM(ci.country_name), ''), '0'), '未知') country,
+               {source_expr} source_raw,
                COALESCE(rt.Name, ub.full_name, o.user_id) user_name, COALESCE(rt.Team, '') team,
-               oi.product_name, oi.quantity,
+               oi.product_id, oi.product_name, oi.quantity,
                p.model p_model, p.color p_color, p.size p_size, p.unit p_unit
         FROM `{schema}`.okki_orders o
         JOIN `{schema}`.okki_order_items oi ON oi.order_id = o.order_id

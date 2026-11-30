@@ -20,7 +20,7 @@ class DocumentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9:_./-]+$")
-    kind: Literal["opening", "receipt", "adjustment", "count", "transfer"]
+    kind: Literal["opening", "receipt", "outbound", "adjustment", "count", "transfer"]
     reason: str = Field(min_length=1, max_length=500)
     source_type: str | None = Field(None, max_length=32)
     source_id: str | None = Field(None, max_length=64)

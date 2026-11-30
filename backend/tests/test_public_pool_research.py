@@ -286,6 +286,10 @@ def test_research_task_lease_fences_other_agents_and_gate_precedes_completion(db
         db, task.id, 1, "research-agent", token, "core", "Relevant business verified",
     )
     assert passed.gate_status == "passed"
+    # 初步背调通过后任务暂停，需用户手动触发才能重新认领做详细背调
+    assert passed.task_status == "awaiting_user"
+    public_pool_service.trigger_detailed_research(db, task.id, 1)
+    running, token = public_pool_service.claim_task(db, task.id, 1, "research-agent")
     run = _governed_run(db, task)
     fact = _research_fact(db, task, run)
     _record_fact_tool_output(db, task, run, fact)
@@ -311,6 +315,8 @@ def test_revision_requested_requeues_same_task_with_new_fencing_generation(db):
     public_pool_service.submit_industry_gate(
         db, task.id, 1, "research-agent", first_token, "core", "Relevant business verified",
     )
+    public_pool_service.trigger_detailed_research(db, task.id, 1)
+    _, first_token = public_pool_service.claim_task(db, task.id, 1, "research-agent")
     run = _governed_run(db, task)
     fact = _research_fact(db, task, run, suffix="revision")
     _record_fact_tool_output(db, task, run, fact)
@@ -347,7 +353,8 @@ def test_revision_requested_requeues_same_task_with_new_fencing_generation(db):
     rerun, second_token = public_pool_service.claim_task(db, task.id, 1, "research-agent")
 
     assert rerun.id == revision.id == running.id
-    assert rerun.lease_generation == 2
+    # 首次认领、门控后重新认领、修订重新入队，共三代
+    assert rerun.lease_generation == 3
     assert second_token != first_token
     assert rerun.result_review_status == "pending"
     with pytest.raises(service.ConflictError, match="input_hash|Run"):
@@ -420,6 +427,8 @@ def test_research_fact_ingestion_keeps_registered_source_classification(db):
     public_pool_service.submit_industry_gate(
         db, task.id, 1, "research-agent", token, "core", "Relevant business verified",
     )
+    public_pool_service.trigger_detailed_research(db, task.id, 1)
+    _, token = public_pool_service.claim_task(db, task.id, 1, "research-agent")
     sources, facts = enrichment_service.append_research_facts(db, task.id, [{
         "fact_key": "business.industry",
         "value_type": "string",
@@ -461,10 +470,13 @@ def test_research_completion_rejects_cross_customer_evidence_and_cannot_downgrad
         "observed_at": datetime(2026, 8, 30, 9, 0),
     }], agent_run_id=run_b.id)
     running_a, token_a = public_pool_service.claim_task(db, task_a.id, 1, "research-a")
-    run_a = _governed_run(db, task_a)
     public_pool_service.submit_industry_gate(
         db, task_a.id, 1, "research-a", token_a, "core", "Relevant business verified",
     )
+    public_pool_service.trigger_detailed_research(db, task_a.id, 1)
+    _, token_a = public_pool_service.claim_task(db, task_a.id, 1, "research-a")
+    # 门控通过并重新认领后，租约代数已变化，运行记录必须在此之后创建
+    run_a = _governed_run(db, task_a)
 
     with pytest.raises(service.ConflictError, match="证据事实.*客户"):
         public_pool_service.complete_task_research(
@@ -517,6 +529,8 @@ def test_same_run_fact_must_be_in_successful_tool_evidence_refs(db):
     public_pool_service.submit_industry_gate(
         db, task.id, 1, "research-agent", token, "core", "Relevant business verified",
     )
+    public_pool_service.trigger_detailed_research(db, task.id, 1)
+    _, token = public_pool_service.claim_task(db, task.id, 1, "research-agent")
     run = _governed_run(db, task)
     fact = _research_fact(db, task, run, suffix="tool-proof")
     _record_fact_tool_output(db, task, run, fact)
@@ -547,6 +561,8 @@ def test_research_completion_requires_structured_claims_current_run_and_fresh_ev
     public_pool_service.submit_industry_gate(
         db, task.id, 1, "research-agent", token, "core", "Relevant business verified",
     )
+    public_pool_service.trigger_detailed_research(db, task.id, 1)
+    _, token = public_pool_service.claim_task(db, task.id, 1, "research-agent")
     run = _governed_run(db, task)
     fact = _research_fact(db, task, run, suffix="contract")
     _record_fact_tool_output(db, task, run, fact)

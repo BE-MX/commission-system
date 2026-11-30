@@ -60,8 +60,33 @@ test("missing Run from old backend fails closed without claiming another task", 
 test("terminal industry gate releases the local task", async t => {
   const {call} = await fixture(t);
   await call("ark_claim_research_task", {research_task_id: 11});
-  await call("ark_submit_research_industry_gate", {research_task_id:11,industry_relevance:"irrelevant",reason:"Unrelated official business"});
+  await call("ark_submit_research_industry_gate", {research_task_id:11,industry_relevance:"irrelevant",reason:"Unrelated official business",business_type:"unknown"});
   assert.equal((await call("ark_claim_research_task", {research_task_id: 12})).isError,undefined);
+});
+
+test("industry gate accepts an omitted business type for non-public-pool tasks", async t => {
+  const {call} = await fixture(t, { submitResearchIndustryGate: async () => ({ gate_status: "passed", task_status: "running" }) });
+  await call("ark_claim_research_task", {research_task_id: 11});
+  const result = await call("ark_submit_research_industry_gate", {research_task_id:11,industry_relevance:"core",reason:"Official salon page"});
+  assert.equal(result.isError, undefined);
+});
+
+test("industry gate rejects an unknown business type value", async t => {
+  const {call} = await fixture(t);
+  await call("ark_claim_research_task", {research_task_id: 11});
+  const result = await call("ark_submit_research_industry_gate", {research_task_id:11,industry_relevance:"core",reason:"Official salon page",business_type:"boutique"});
+  assert.equal(result.isError, true);
+});
+
+test("awaiting_user after a passed gate releases the lease and stops further research", async t => {
+  const {call} = await fixture(t, {
+    submitResearchIndustryGate: async () => ({ gate_status: "passed", task_status: "awaiting_user" }),
+  });
+  await call("ark_claim_research_task", {research_task_id: 11});
+  const gate = await call("ark_submit_research_industry_gate", {research_task_id:11,industry_relevance:"core",reason:"Official salon page",business_type:"salon"});
+  assert.equal(gate.isError, undefined);
+  const facts = await call("ark_append_research_facts", {research_task_id:11, facts:[fact]});
+  assert.equal(facts.isError, true, "paused task must not accept more research facts");
 });
 
 

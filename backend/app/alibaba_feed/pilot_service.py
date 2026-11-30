@@ -1,6 +1,6 @@
-"""One-store, one-person pilot control shared by both deployments."""
+"""Store access, exact owner mappings and the separate unlinked AI pilot."""
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy.orm import Session
 
 from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserRole
@@ -12,8 +12,8 @@ from app.integration.models import IntegrationApp
 from .authority_query import authority_query
 from .auth import FEED_SCOPES
 from .errors import FeedError
-from .models import AlibabaFeedPilot, AlibabaFeedSource
-from .source_service import SourceIdentity, _commit, _validated_app, source_payload
+from .models import AlibabaFeedItem, AlibabaFeedPilot, AlibabaFeedSource
+from .source_service import SourceIdentity, SourcePatch, _commit, _validated_app, source_payload
 
 
 class PilotConfiguration(SourceIdentity):
@@ -34,6 +34,18 @@ class PilotConfiguration(SourceIdentity):
         if not value.strip():
             raise ValueError("AW owner alias must contain visible characters")
         return value
+
+
+class PilotOwnerAliases(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(gt=0, strict=True)
+    expected_source_version: int = Field(gt=0, strict=True)
+    owner_aliases: dict[str, StrictInt]
+
+    @field_validator("owner_aliases")
+    @classmethod
+    def exact_aliases(cls, aliases):
+        return SourcePatch.exact_aliases(aliases)
 
 
 class PilotActivation(BaseModel):
@@ -90,15 +102,25 @@ def _eligible_users(db):
             .order_by(ArkUser.real_name, ArkUser.username))
 
 
+def _eligible_staff(db):
+    salespeople = (db.query(ArkUserRole.user_id)
+                   .join(ArkRole, ArkRole.id == ArkUserRole.role_id)
+                   .filter(ArkRole.name == "salesperson"))
+    return _eligible_users(db).filter(ArkUser.id.in_(salespeople.statement))
+
+
 def _ensure_user(db, user_id):
     if user_id is None or _eligible_users(db).filter(ArkUser.id == user_id).first() is None:
         raise FeedError(422, "PILOT_USER_INVALID", "user_id")
 
 
+def _pilot_alias(source, user_id):
+    return next((name for name, owner in (source.owner_aliases or {}).items() if owner == user_id), "")
+
+
 def _payload(db, pilot):
     source = db.get(AlibabaFeedSource, pilot.source_id) if pilot.source_id is not None else None
-    alias = next((name for name, user_id in (source.owner_aliases or {}).items()
-                  if user_id == pilot.user_id), "") if source else ""
+    alias = _pilot_alias(source, pilot.user_id) if source else ""
     return {"version": pilot.version, "enabled": pilot.enabled, "user_id": pilot.user_id,
             "unlinked_ai_allowed": pilot.unlinked_ai_allowed,
             "owner_alias": alias, "source": source_payload(source) if source else None}
@@ -119,23 +141,55 @@ def _collector_options(db):
     return items
 
 
+def _observed_owner_names(db, pilot):
+    source = db.get(AlibabaFeedSource, pilot.source_id) if pilot.source_id is not None else None
+    if source is None:
+        return []
+    item = AlibabaFeedItem
+    collation = "utf8mb4_0900_bin" if db.get_bind().dialect.name == "mysql" else "BINARY"
+    name = item.snapshot["assignee_name"].as_string().collate(collation)
+    external = item.snapshot["assignee_external_user_id"].as_string()
+    return [value for (value,) in db.query(name).filter(
+        item.source_account_uid == source.source_account_uid,
+        item.collection_generation == source.collection_generation,
+        item.is_current.is_(True),
+        external.is_(None) | (external == ""),
+        name.is_not(None),
+        name != "",
+    ).distinct().order_by(name).limit(500) if value.strip() and len(value) <= 200]
+
+
 def get_configuration(db):
     pilot = read_pilot(db)
     if pilot is None:
         raise FeedError(503, "PILOT_CONFIGURATION_UNAVAILABLE")
+    return _configuration(db, pilot)
+
+
+def _configuration(db, pilot):
     return {
         **_payload(db, pilot),
         "collectors": _collector_options(db),
         "users": [{"id": user.id, "username": user.username, "real_name": user.real_name}
                   for user in _eligible_users(db)],
+        "staff": [{"id": user.id, "username": user.username, "real_name": user.real_name}
+                  for user in _eligible_staff(db)],
+        "owner_names": _observed_owner_names(db, pilot),
     }
 
 
-def _set_source_policy(source, *, enabled, actor_id=None, aliases=None):
-    if aliases is not None and aliases != (source.owner_aliases or {}):
-        source.owner_aliases = aliases
+def _set_owner_aliases(source, aliases, actor_id):
+    current = source.owner_aliases or {}
+    if aliases == current:
+        return False
+    if any(aliases.get(alias) != user_id for alias, user_id in current.items()):
         source.mapping_version += 1
-        source.mapping_updated_by = actor_id
+    source.owner_aliases = aliases
+    source.mapping_updated_by = actor_id
+    return True
+
+
+def _set_source_policy(source, *, enabled):
     policy = {
         "ingest_enabled": enabled,
         "crm_shared": enabled,
@@ -171,11 +225,40 @@ def save_configuration(db, request: PilotConfiguration, *, actor_id: int):
         db.flush()
     else:
         source.name = request.name
-        _set_source_policy(source, enabled=False, actor_id=actor_id, aliases={request.owner_alias: request.user_id})
+        aliases = dict(source.owner_aliases or {})
+        if aliases.get(request.owner_alias, request.user_id) != request.user_id:
+            raise FeedError(422, "PILOT_MAPPING_REQUIRED", "owner_alias")
+        aliases[request.owner_alias] = request.user_id
+        _set_owner_aliases(source, aliases, actor_id)
+        _set_source_policy(source, enabled=False)
     pilot.source_id = source.id
     pilot.user_id = request.user_id
     pilot.version += 1
     result = _payload(db, pilot)
+    _commit(db)
+    return result
+
+
+def save_owner_aliases(db, request: PilotOwnerAliases, *, actor_id):
+    pilot = _draft(db, request.expected_version)
+    source = (db.query(AlibabaFeedSource).filter_by(id=pilot.source_id)
+              .populate_existing().with_for_update().one_or_none())
+    if source is None:
+        raise FeedError(422, "PILOT_MAPPING_REQUIRED", "owner_aliases")
+    if source.version != request.expected_source_version:
+        raise FeedError(409, "PILOT_VERSION_CONFLICT")
+    current = source.owner_aliases or {}
+    aliases = request.owner_aliases
+    pilot_alias = _pilot_alias(source, pilot.user_id)
+    if pilot_alias and aliases.get(pilot_alias) != pilot.user_id:
+        raise FeedError(422, "PILOT_MAPPING_REQUIRED", "owner_aliases")
+    changed = {uid for name, uid in aliases.items() if current.get(name) != uid}
+    if changed and {user.id for user in _eligible_staff(db).filter(ArkUser.id.in_(changed))} != changed:
+        raise FeedError(422, "PILOT_USER_INVALID", "owner_aliases")
+    if _set_owner_aliases(source, aliases, actor_id):
+        # Source changes must not invalidate the separate unlinked AI grant epoch.
+        source.version += 1
+    result = _configuration(db, pilot)
     _commit(db)
     return result
 
@@ -217,7 +300,7 @@ def set_activation(db, request: PilotActivation):
         _collector(db, binding[0])
         _ensure_user(db, pilot.user_id)
     source = db.query(AlibabaFeedSource).filter_by(id=pilot.source_id).populate_existing().with_for_update().first()
-    if request.enabled and (source is None or set((source.owner_aliases or {}).values()) != {pilot.user_id}):
+    if request.enabled and (source is None or not _pilot_alias(source, pilot.user_id)):
         raise FeedError(422, "PILOT_MAPPING_REQUIRED")
     if source is not None:
         _set_source_policy(source, enabled=request.enabled)

@@ -17,6 +17,9 @@
       <el-tab-pane label="仓库" name="warehouses" lazy>
         <Warehouses />
       </el-tab-pane>
+      <el-tab-pane label="二维码扫码仓" name="qr" lazy>
+        <QrAdminPanel />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -25,5 +28,6 @@ import { ref } from 'vue'
 import StockRows from './StockRows.vue'
 import StockDocuments from './StockDocuments.vue'
 import Warehouses from './Warehouses.vue'
+import QrAdminPanel from '@/views/qr_inventory/QrAdminPanel.vue'
 const tab = ref('balances')
 </script>

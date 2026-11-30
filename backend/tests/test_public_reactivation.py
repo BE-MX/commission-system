@@ -330,3 +330,162 @@ def test_upgrade_cancels_unchecked_steps_and_records_claim(db, seeded, monkeypat
     assert all(s == "已取消" for s in statuses[1:])
     with pytest.raises(service.ReactivationConflict):
         service.upgrade(db, item_id=item.id, actor_id=1)
+
+
+def _projection(db, customer: CustomerAccount) -> None:
+    from app.customer.models import CustomerListProjection
+
+    db.add(CustomerListProjection(
+        customer_id=customer.id,
+        has_valid_order=False,
+        valid_order_count=0,
+        valid_order_amount_usd=0,
+        engagement_health="unknown",
+        open_opportunity_count=0,
+        global_claim_blocked=False,
+        has_active_dnc=False,
+        data_quality_score=20,
+        profile_version_id=1,
+        compiled_at=datetime(2026, 11, 1, 8, 0),
+    ))
+    db.flush()
+
+
+def test_upgrade_without_qualification_returns_requirement_from_real_claim(db, seeded):
+    """不 mock 认领函数：未记录资格复核时必须被客户域门槛拒绝。"""
+    item = _enrolled_sequence(db, seeded)
+    _projection(db, seeded["member"])
+    with pytest.raises(service.ReactivationConflict, match="QUALIFICATION_REQUIRED"):
+        service.upgrade(db, item_id=item.id, actor_id=1)
+    assert item.status == "序列中"
+
+
+def test_manual_qualification_then_real_upgrade_writes_claim(db, seeded):
+    """人工复核后，经真实认领函数升舱，归属记录来源为公海认领。"""
+    from app.customer.models import CustomerAssignment
+
+    item = _enrolled_sequence(db, seeded)
+    _projection(db, seeded["member"])
+    _grant_customer_write(db, 1)
+    service.record_manual_qualification(db, item_id=item.id, actor_id=1, decision_request_key="manual-key-0001")
+    service.upgrade(db, item_id=item.id, actor_id=1)
+
+    assert item.status == "已升舱"
+    assignment = db.get(CustomerAssignment, item.claim_assignment_id)
+    assert assignment is not None
+    assert assignment.assignment_source == "public_pool_claim"
+    assert assignment.user_id == 1
+    assert assignment.customer_id == seeded["member"].id
+
+
+def test_manual_qualification_is_idempotent_for_same_key(db, seeded):
+    item = _enrolled_sequence(db, seeded)
+    service.record_manual_qualification(db, item_id=item.id, actor_id=1, decision_request_key="manual-key-0002")
+    service.record_manual_qualification(db, item_id=item.id, actor_id=1, decision_request_key="manual-key-0002")
+
+
+def test_manual_qualification_rejected_after_upgrade(db, seeded):
+    item = _enrolled_sequence(db, seeded)
+    _projection(db, seeded["member"])
+    _grant_customer_write(db, 1)
+    service.record_manual_qualification(db, item_id=item.id, actor_id=1, decision_request_key="manual-key-0003")
+    service.upgrade(db, item_id=item.id, actor_id=1)
+    with pytest.raises(service.ReactivationConflict):
+        service.record_manual_qualification(db, item_id=item.id, actor_id=1, decision_request_key="manual-key-0004")
+
+
+def _grant_customer_write(db, user_id: int) -> None:
+    """客户域要求认领操作人持有 customer:write（_require_active_human）；测试中显式授予。"""
+    from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUserRole
+
+    role = db.get(ArkRole, 90) or ArkRole(id=90, name="pr_customer_writer", label="PR customer writer")
+    db.add(role)
+    perm = db.query(ArkPermission).filter_by(code="customer:write").one_or_none()
+    if perm is None:
+        perm = ArkPermission(id=990, code="customer:write", module="customer", action="write", label="customer write")
+        db.add(perm)
+    db.flush()
+    db.add(ArkRolePermission(role_id=role.id, permission_id=perm.id))
+    db.add(ArkUserRole(user_id=user_id, role_id=role.id))
+    db.flush()
+
+
+def test_overview_counts_own_items_and_overdue_steps(db, seeded):
+    item = _enrolled_sequence(db, seeded)
+    summary = service.overview(db, actor_id=1)
+    assert summary["status_counts"]["序列中"] == 1
+    assert summary["overdue_total"] == 0
+    other = service.overview(db, actor_id=2)
+    assert other["status_counts"]["序列中"] == 0
+    step = db.query(PublicReactivationStep).filter_by(item_id=item.id, step_no=1).one()
+    service.mark_overdue(db, today=service.offset_workdays(START, service.OVERDUE_GRACE_WORKDAYS) + timedelta(days=1))
+    summary = service.overview(db, actor_id=1)
+    assert summary["overdue_total"] == 1
+    assert summary["overdue_steps"][0]["step_no"] == 1
+    assert summary["overdue_steps"][0]["customer_id"] == seeded["member"].id
+    assert service.overview(db, actor_id=2)["overdue_total"] == 0
+
+
+def test_qualify_route_is_guarded_by_sales_admin_permission():
+    """复核接口必须挂着 sales_automation:admin 的真实权限依赖（不被测试里的依赖覆盖掉）。"""
+    from app.public_reactivation.router import router
+
+    route = next(r for r in router.routes if getattr(r, "path", "").endswith("/items/{item_id}/qualify"))
+    closures = []
+    for dep in route.dependant.dependencies:
+        cells = getattr(dep.call, "__closure__", None) or ()
+        for cell in cells:
+            value = cell.cell_contents
+            if isinstance(value, str):
+                closures.append(value)
+            elif isinstance(value, tuple):
+                closures.extend(str(item) for item in value)
+    assert "sales_automation:admin" in closures
+
+
+def test_http_qualify_maps_conflict_after_upgrade(db, seeded):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.core.database import get_db
+    from app.public_reactivation.router import router
+
+    item = _enrolled_sequence(db, seeded)
+    _projection(db, seeded["member"])
+    _grant_customer_write(db, 1)
+    service.record_manual_qualification(db, item_id=item.id, actor_id=1, decision_request_key="http-key-0001")
+    service.upgrade(db, item_id=item.id, actor_id=1)
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api/public-reactivation")
+    app.dependency_overrides[get_db] = lambda: db
+    for route in router.routes:
+        for dep in route.dependant.dependencies:
+            if dep.call is get_db:
+                continue
+            app.dependency_overrides[dep.call] = lambda: {"sub": "1"}
+    client = TestClient(app)
+    resp = client.post(
+        f"/api/public-reactivation/items/{item.id}/qualify",
+        json={"decision_request_key": "http-key-0002"},
+    )
+    assert resp.status_code == 409, resp.text
+
+
+def test_batch_members_come_from_snapshot_with_names_and_no_contacts(db, seeded):
+    rows = service.batch_members(db, batch_id=1, actor_id=1)
+    assert [row["customer_id"] for row in rows] == [seeded["member"].id]
+    assert rows[0]["display_name"] == "CUS-PR-MEMBER"
+    assert rows[0]["enrolled"] is False
+    service.enroll(db, batch_id=1, customer_id=seeded["member"].id, actor_id=1)
+    mine = service.batch_members(db, batch_id=1, actor_id=1)[0]
+    assert mine["enrolled"] is True and mine["enrolled_by_me"] is True
+    other = service.batch_members(db, batch_id=1, actor_id=2)[0]
+    assert other["enrolled"] is True and other["enrolled_by_me"] is False
+    assert set(rows[0]) == {"customer_id", "display_name", "enrolled", "enrolled_by_me"}
+
+
+def test_completed_batches_listed_newest_first(db, seeded):
+    rows = service.list_completed_batches(db)
+    assert rows and rows[0]["batch_id"] == 1
+    assert "batch_date" in rows[0]

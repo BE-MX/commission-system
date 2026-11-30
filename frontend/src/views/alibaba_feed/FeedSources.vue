@@ -2,8 +2,8 @@
   <section class="source-settings" v-permission="'alibaba_feed:admin'" v-loading="loading">
     <header class="pilot-header">
       <div>
-        <h2>店铺试点</h2>
-        <p>登记一个店铺和一位业务员。保存配置后，可单独启用试点。</p>
+        <h2>店铺采集与资料开放</h2>
+        <p>启用店铺后，业务员可读取自己的 TM 资料。独立试点业务员用于未绑定线索 AI 分析。</p>
       </div>
       <GlassButton :disabled="loading || !!busy" left-icon="Refresh" @click="load()">刷新配置</GlassButton>
     </header>
@@ -31,7 +31,7 @@
               <GlassButton v-permission="'integration:admin'" variant="link" :disabled="!canIssue" @click="issueCollector">创建 AW 专用凭据</GlassButton>
             </div>
           </el-form-item>
-          <el-form-item label="试点业务员" required>
+          <el-form-item label="独立试点业务员" required>
             <el-select v-model="form.user_id" filterable placeholder="选择有 TM 资料读取权限的业务员">
               <el-option v-if="missingUser" disabled :value="form.user_id" label="已选业务员已停用或缺少权限" />
               <el-option v-for="user in pilot.users" :key="user.id" :value="user.id" :label="userLabel(user)" />
@@ -41,20 +41,21 @@
             <el-input v-model="form.owner_alias" maxlength="200" placeholder="输入完整显示名，按原文精确匹配" />
           </el-form-item>
         </div>
-        <p v-if="pilot.enabled" class="pilot-hint">停用试点后可修改店铺配置。已接收的批次会保留。</p>
-        <p v-else-if="dirty && pilot.source" class="pilot-hint">请先保存更改，再启用试点。</p>
+        <p v-if="pilot.enabled" class="pilot-hint">停用店铺后可修改采集与独立试点配置。已接收的批次会保留。</p>
+        <p v-else-if="dirty && pilot.source" class="pilot-hint">请先保存更改，再启用店铺。</p>
         <div class="pilot-actions">
           <GlassButton v-if="!pilot.enabled" native-type="submit" variant="primary" :disabled="!dirty || !valid || locked" :loading="busy === 'save'">保存配置</GlassButton>
-          <GlassButton v-if="!pilot.enabled" :disabled="!canActivate" :loading="busy === 'activation'" @click="setEnabled(true)">启用试点</GlassButton>
-          <GlassButton v-else :disabled="locked" :loading="busy === 'activation'" @click="setEnabled(false)">停用试点</GlassButton>
+          <GlassButton v-if="!pilot.enabled" :disabled="!canActivate" :loading="busy === 'activation'" @click="setEnabled(true)">启用店铺</GlassButton>
+          <GlassButton v-else :disabled="locked" :loading="busy === 'activation'" @click="setEnabled(false)">停用店铺</GlassButton>
         </div>
       </el-form>
       <div v-if="pilot.enabled" class="pilot-actions">
-        <span>未绑定线索 AI 分析 {{ pilot.unlinked_ai_allowed ? '已授权' : '未授权' }}</span>
+        <span>独立试点业务员的未绑定线索 AI 分析 {{ pilot.unlinked_ai_allowed ? '已授权' : '未授权' }}</span>
         <GlassButton :disabled="locked" :loading="busy === 'unlinked-ai'" @click="setUnlinkedAi(!pilot.unlinked_ai_allowed)">
           {{ pilot.unlinked_ai_allowed ? '撤回授权' : '授权分析' }}
         </GlassButton>
       </div>
+      <OwnerAliases v-if="pilot.source" :pilot="pilot" :disabled="locked" :saving="busy === 'aliases'" @save="saveAliases" />
     </template>
     <el-dialog :model-value="!!issuedToken" title="AW 专用凭据" width="480px" @update:model-value="visible => { if (!visible) issuedToken = '' }" destroy-on-close>
       <p>Token 仅显示一次。请将它保存到 AW 的凭据环境变量。</p>
@@ -76,17 +77,18 @@ import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { confirmAction, isFeedbackCancelled, msgSuccessText } from '@/utils/feedback'
 import { createReadScope } from './feedState'
+import OwnerAliases from './OwnerAliases.vue'
 
 const errors = {
-  PILOT_CONFIGURATION_UNAVAILABLE: '试点配置尚未初始化，请联系系统管理员。',
+  PILOT_CONFIGURATION_UNAVAILABLE: '店铺配置尚未初始化，请联系系统管理员。',
   PILOT_VERSION_CONFLICT: '其他管理员已更新配置。请刷新后核对。',
-  PILOT_PAUSE_REQUIRED: '试点正在启用，请刷新并停用后再修改。',
+  PILOT_PAUSE_REQUIRED: '店铺正在启用，请刷新并停用后再修改。',
   PILOT_SOURCE_ALREADY_BOUND: '该来源标识已绑定其他采集账号。请选择原账号，或使用新的来源标识。',
   PILOT_COLLECTOR_ALREADY_BOUND: '该采集账号已绑定其他店铺来源。请选择另一 AW 专用账号。',
   PILOT_COLLECTOR_INVALID: '采集账号不可用。请选择有接收和回执权限的 AW 专用应用。',
-  PILOT_USER_INVALID: '试点业务员须为有效账号，且拥有 TM 资料读取权限。',
+  PILOT_USER_INVALID: '所选业务员不可用，请刷新后选择符合条件的在职业务员。',
   PILOT_CONSENT_REQUIRED: '请先保存配置并确认店铺已授权采集和资料共享。',
-  PILOT_MAPPING_REQUIRED: '请先保存 AW 负责人与试点业务员的精确映射。',
+  PILOT_MAPPING_REQUIRED: '请保留 AW 负责人与独立试点业务员的精确映射。',
 }
 
 const auth = useAuthStore()
@@ -117,7 +119,7 @@ const missingCollector = computed(() => !!form.value.integration_app_id && !pilo
 const missingUser = computed(() => !!form.value.user_id && !pilot.value?.users.some(user => user.id === form.value.user_id))
 const valid = computed(() => !!(form.value.name && /^[A-Za-z0-9._:-]{1,64}$/.test(form.value.source_account_uid)
   && form.value.integration_app_id && !missingCollector.value && form.value.user_id && !missingUser.value && form.value.owner_alias.trim()))
-const statusLabel = computed(() => pilot.value?.enabled ? '试点已启用' : pilot.value?.source ? '已配置 · 未启用' : '未配置')
+const statusLabel = computed(() => pilot.value?.enabled ? '店铺已启用' : pilot.value?.source ? '已配置 · 未启用' : '未配置')
 const canActivate = computed(() => !!pilot.value?.source && !dirty.value && valid.value && !locked.value)
 const canIssue = computed(() => !locked.value && !pilot.value?.enabled && !!auth.user?.id && form.value.name.length >= 2
   && ['integration:admin', 'alibaba_feed:read', 'alibaba_feed:write'].every(permission => auth.hasPermission(permission)))
@@ -171,7 +173,26 @@ async function save() {
     const data = await api.savePilot({ ...form.value, expected_version: pilot.value.version })
     if (current !== authority) return
     applyState(data)
-    msgSuccessText('已保存配置，试点仍未启用')
+    msgSuccessText('已保存配置，店铺仍未启用')
+  } catch (failure) {
+    if (current === authority) reportFailure(failure)
+  } finally {
+    if (current === authority) busy.value = ''
+  }
+}
+
+async function saveAliases(ownerAliases) {
+  if (locked.value || !pilot.value?.source || !auth.hasPermission('alibaba_feed:admin')) return
+  const current = authority
+  busy.value = 'aliases'
+  error.value = ''
+  try {
+    const data = await api.saveOwnerAliases({
+      expected_version: pilot.value.version, expected_source_version: pilot.value.source.version, owner_aliases: ownerAliases,
+    })
+    if (current !== authority) return
+    pilot.value = data
+    msgSuccessText('已保存业务员资料归属')
   } catch (failure) {
     if (current === authority) reportFailure(failure)
   } finally {
@@ -188,15 +209,14 @@ async function setEnabled(enabled) {
   error.value = ''
   try {
     if (enabled) {
-      const user = pilot.value.users.find(row => row.id === pilot.value.user_id)
-      await confirmAction('确认“' + pilot.value.source.name + '”已授权采集和资料共享。启用后接收该店铺的 AW 批次，资料只开放给 ' + userLabel(user) + '。',
-        '确认启用试点', { confirmButtonText: '确认授权并启用', cancelButtonText: '取消', type: 'warning' })
+      await confirmAction('确认“' + pilot.value.source.name + '”已授权采集和资料共享。启用后接收该店铺的 AW 批次，业务员只能读取自己的资料；负责人映射在下方单独管理。',
+        '确认启用店铺', { confirmButtonText: '确认授权并启用', cancelButtonText: '取消', type: 'warning' })
     }
     if (current !== authority) return
     const data = await api.activatePilot({ enabled, expected_version: version, consent_confirmed: enabled })
     if (current !== authority) return
     applyState(data)
-    msgSuccessText(enabled ? '试点已启用' : '试点已停用')
+    msgSuccessText(enabled ? '店铺已启用' : '店铺已停用')
   } catch (failure) {
     if (current === authority && !isFeedbackCancelled(failure)) reportFailure(failure)
   } finally {

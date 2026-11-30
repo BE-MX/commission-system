@@ -244,6 +244,14 @@ def create_configured_public_pool_batch(payload: PoolConfiguredBatch, db: Sessio
 def create_public_pool_batch(payload: PublicPoolBatchCreate, db: Session = Depends(get_db), user=Depends(require_permission("sales_automation:admin"))):
     return acquisition_views.create_public_pool_batch(payload, db, user)
 
+@router.get("/public-pool/batches/{batch_id}/awaiting-detailed")
+def list_public_pool_awaiting_detailed(batch_id: int, db: Session = Depends(get_db), user=Depends(require_any_permission(*RESEARCH_READ))):
+    return acquisition_views.list_public_pool_awaiting_detailed(batch_id=batch_id, db=db, _user=user)
+
+@router.post("/public-pool/tasks/{task_id}/trigger-detailed")
+def trigger_public_pool_detailed(task_id: int, db: Session = Depends(get_db), user=Depends(require_permission("sales_automation:write"))):
+    return acquisition_views.trigger_public_pool_detailed(task_id=task_id, db=db, user=user)
+
 @router.get("/research-tasks/{task_id}")
 def research_task_detail(task_id: int, db: Session = Depends(get_db), user=Depends(require_any_permission(*RESEARCH_READ))):
     try:

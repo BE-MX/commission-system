@@ -100,6 +100,7 @@ export const portalAdminClient = createApiClient({ baseURL: '/api/portal/admin/v
 
 export const catalogClient = createApiClient({ baseURL: '/api/catalog' })
 export const inventoryClient = createApiClient({ baseURL: '/api/inventory' })
+export const qrInventoryClient = createApiClient({ baseURL: '/api/qr-inventory', timeout: 60000 })
 export const tradeClient = createApiClient({ baseURL: '/api/trade' })
 
 export const nativeInvoiceClient = createApiClient({ baseURL: '/api/invoice/local' })

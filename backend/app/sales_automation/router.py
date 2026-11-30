@@ -289,6 +289,39 @@ def list_search_results(
     return ok(page_result([_result(row) for row in rows], total, page, page_size))
 
 
+def list_public_pool_awaiting_detailed(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    _user=Depends(require_any_permission(*READ_PERMISSIONS)),
+):
+    """批次内初步背调通过、等待用户手动触发详细背调的客户（仅统一ID与初步判定，不含联系方式）。"""
+    rows = public_pool_service.list_awaiting_detailed(db, batch_id)
+    from app.customer.models import CustomerAccount
+    names = dict(db.query(CustomerAccount.id, CustomerAccount.display_name).filter(
+        CustomerAccount.id.in_([row.customer_id for row in rows]),
+    ).all()) if rows else {}
+    items = [
+        {
+            "research_task_id": row.id,
+            "customer_id": row.customer_id,
+            "display_name": names.get(row.customer_id) or f"客户 {row.customer_id}",
+            "business_type": (row.result_json or {}).get("business_type"),
+            "industry_relevance": (row.result_json or {}).get("industry_relevance"),
+        }
+        for row in rows
+    ]
+    return ok({"items": items, "total": len(items), "detailed_limit": public_pool_service.DETAILED_TRIGGER_LIMIT})
+
+
+def trigger_public_pool_detailed(
+    task_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_permission("sales_automation:write")),
+):
+    row = _call(public_pool_service.trigger_detailed_research, db, task_id, _user_id(user))
+    return ok({"research_task_id": row.id, "task_status": row.task_status})
+
+
 def get_public_pool_audit(
     db: Session = Depends(get_db),
     _user=Depends(require_any_permission(*READ_PERMISSIONS)),

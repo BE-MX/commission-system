@@ -1,5 +1,5 @@
 {
-  "source_sha256": "cccd2a4b0d95bdda5dcc166e9e508c59517a28758547a5bb43b15cae2fd648fd",
+  "source_sha256": "32ece4055bcdb8853b9a166c26c7fee2d2da5e078fa0356dd16fa292e364f4ca",
   "nodes": [
     {
       "id": "customerPortal",
@@ -683,6 +683,26 @@
       "path": "/stock/inventory",
       "external": false,
       "rule": "inventory:read / stock:read / stock:write / stock:admin / stock_daily:read / catalog:read / inventory:read / production:read / production:write / production:print / production:admin / production_product:read / production_dashboard:read / production_route:read / semifinished:read / semifinished:write / semifinished:admin",
+      "business": "",
+      "phase": false
+    },
+    {
+      "id": "QrScannerStation",
+      "kind": "page",
+      "label": "扫码仓工作台",
+      "icon": "Box",
+      "parent": "stock",
+      "order": 3,
+      "visible": true,
+      "builtin": true,
+      "protected": false,
+      "badge": "",
+      "badgePlace": "text",
+      "badgeTone": "gold",
+      "titleSync": false,
+      "path": "/inventory/scanner",
+      "external": false,
+      "rule": "inventory:read / inventory:write / inventory:admin / inventory:read / inventory:write / inventory:admin / stock:read / stock:write / stock:admin / stock_daily:read / catalog:read / inventory:read / production:read / production:write / production:print / production:admin / production_product:read / production_dashboard:read / production_route:read / semifinished:read / semifinished:write / semifinished:admin",
       "business": "",
       "phase": false
     },

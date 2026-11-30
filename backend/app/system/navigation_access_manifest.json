@@ -1,5 +1,5 @@
 {
-  "source_sha256": "cccd2a4b0d95bdda5dcc166e9e508c59517a28758547a5bb43b15cae2fd648fd",
+  "source_sha256": "32ece4055bcdb8853b9a166c26c7fee2d2da5e078fa0356dd16fa292e364f4ca",
   "favorite_access": {
     "CrossBorderReview": [
       {
@@ -436,6 +436,42 @@
         "permission": "inventory:read"
       },
       {},
+      {
+        "anyPermission": [
+          "stock:read",
+          "stock:write",
+          "stock:admin",
+          "stock_daily:read",
+          "catalog:read",
+          "inventory:read",
+          "production:read",
+          "production:write",
+          "production:print",
+          "production:admin",
+          "production_product:read",
+          "production_dashboard:read",
+          "production_route:read",
+          "semifinished:read",
+          "semifinished:write",
+          "semifinished:admin"
+        ]
+      }
+    ],
+    "QrScannerStation": [
+      {
+        "anyPermission": [
+          "inventory:read",
+          "inventory:write",
+          "inventory:admin"
+        ]
+      },
+      {
+        "anyPermission": [
+          "inventory:read",
+          "inventory:write",
+          "inventory:admin"
+        ]
+      },
       {
         "anyPermission": [
           "stock:read",
