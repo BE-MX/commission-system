@@ -501,7 +501,7 @@ def analyze_run(db, run_id, token):
     run.source_dependencies = _evidence_dependencies(thread, raw_messages)
 
     cfg = get_settings()
-    snapshot = prepare_text_chat(db, cfg.CLIENT_DESK_UNLINKED_PRESET_NAME, MAX_OUTPUT_TOKENS, deepseek_json=True)
+    snapshot = prepare_text_chat(db, cfg.CLIENT_DESK_UNLINKED_PRESET_NAME, MAX_OUTPUT_TOKENS, structured_json=True)
     if snapshot.provider.id not in cfg.CLIENT_DESK_ALLOWED_PROVIDER_IDS or snapshot.preset.system_prompt:
         return _finish(db, run, token, "failed", "unapproved_preset")
     db.commit()
@@ -693,7 +693,7 @@ def generate_weekly(db, uid, *, today=None, action="read"):
 
     prompt = (core.protocol_text("unlinked_weekly_v1.md")
               + "\n\n<external_data>\n" + "\n".join(lines) + "\n</external_data>")
-    snapshot = prepare_text_chat(db, cfg.CLIENT_DESK_UNLINKED_PRESET_NAME, MAX_WEEKLY_OUTPUT_TOKENS, deepseek_json=True)
+    snapshot = prepare_text_chat(db, cfg.CLIENT_DESK_UNLINKED_PRESET_NAME, MAX_WEEKLY_OUTPUT_TOKENS, structured_json=True)
     if snapshot.provider.id not in cfg.CLIENT_DESK_ALLOWED_PROVIDER_IDS or snapshot.preset.system_prompt:
         review.status = "failed"
         review.error_code = "unapproved_preset"

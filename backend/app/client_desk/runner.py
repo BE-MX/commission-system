@@ -183,7 +183,7 @@ def run_job(db, job):
                 base, messages=list(conversation), refs=dict(refs), hash=digest(conversation)
             )
             snapshot = prepare_text_chat(
-                db, cfg.CLIENT_DESK_PRESET_NAME, MAX_OUTPUT_TOKENS, deepseek_json=True
+                db, cfg.CLIENT_DESK_PRESET_NAME, MAX_OUTPUT_TOKENS, structured_json=True
             )
             if (
                 snapshot.provider.id not in cfg.CLIENT_DESK_ALLOWED_PROVIDER_IDS

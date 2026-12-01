@@ -408,7 +408,7 @@ def analyze_run(db, run, token, thread):
     run.source_dependencies = evidence(account, packed)
 
     cfg = get_settings()
-    snapshot = prepare_text_chat(db, cfg.CLIENT_DESK_UNLINKED_PRESET_NAME, MAX_OUTPUT_TOKENS, deepseek_json=True)
+    snapshot = prepare_text_chat(db, cfg.CLIENT_DESK_UNLINKED_PRESET_NAME, MAX_OUTPUT_TOKENS, structured_json=True)
     if snapshot.provider.id not in cfg.CLIENT_DESK_ALLOWED_PROVIDER_IDS or snapshot.preset.system_prompt:
         return _finish(db, run, token, "failed", "unapproved_preset")
     db.commit()
