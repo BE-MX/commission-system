@@ -4,7 +4,7 @@ from datetime import datetime
 import logging
 from typing import Any
 
-from sqlalchemy import desc
+from sqlalchemy import and_, desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.time import beijing_now, to_beijing_naive
@@ -24,6 +24,8 @@ from app.whatsapp.models import (
 
 logger = logging.getLogger(__name__)
 
+_SYNCABLE_ACCOUNT_STATES = ('active', 'binding', 'reconnecting')
+_PROTECTED_RETRY_PENDING = 'connection_405_retry_pending'
 
 
 def can_manage_all(current_user: dict) -> bool:
@@ -399,7 +401,14 @@ def auto_sync_accounts(
     message_limit_per_chat = max(1, min(int(message_limit_per_chat or 100), 500))
     account_query = (
         db.query(WhatsAppAccount)
-        .filter(WhatsAppAccount.status.in_(("active", "binding", "reconnecting")), WhatsAppAccount.consent_state == "active")
+        .filter(
+            WhatsAppAccount.consent_state == 'active',
+            or_(
+                WhatsAppAccount.status.in_(_SYNCABLE_ACCOUNT_STATES),
+                and_(WhatsAppAccount.provider == 'baileys', WhatsAppAccount.status == 'protected',
+                     WhatsAppAccount.last_error == _PROTECTED_RETRY_PENDING),
+            ),
+        )
         .order_by(WhatsAppAccount.last_sync_at.asc(), WhatsAppAccount.id.asc())
     )
     if provider:
@@ -425,6 +434,27 @@ def auto_sync_accounts(
                 db.commit()
                 continue
             if account.provider == 'baileys':
+                if account.status == 'protected':
+                    # The connector owns the retry. During protection, only read metadata.
+                    try:
+                        metadata = WhatsAppConnectorClient().get_account(account_uid)
+                    except ConnectorError:
+                        logger.warning('WhatsApp recovery status readback unavailable')
+                        print('[WhatsApp] recovery status readback unavailable', flush=True)
+                        stats['error'] += 1
+                        db.rollback()
+                        continue
+                    if metadata.get('status') == 'paused' and metadata.get('last_error_code') == _PROTECTED_RETRY_PENDING:
+                        continue
+                    # A manual operation can change the account while the metadata request is in flight.
+                    account = db.query(WhatsAppAccount).filter_by(account_uid=account_uid).populate_existing().with_for_update().first()
+                    if not account or account.status != 'protected' or account.last_error != _PROTECTED_RETRY_PENDING:
+                        db.rollback()
+                        continue
+                    _upsert_account(db, metadata, account.ark_user_id, lock=False)
+                    db.commit()
+                    if account.status not in _SYNCABLE_ACCOUNT_STATES:
+                        continue
                 from app.whatsapp.event_sync import pull_changes
                 count, _cursor = pull_changes(db, account_uid, message_limit_per_chat)
                 db.commit()
@@ -477,7 +507,7 @@ def auto_sync_accounts(
                     except ConnectorError:
                         logger.warning('WhatsApp metadata readback unavailable after feed failure')
                         print('[WhatsApp] metadata readback unavailable after feed failure', flush=True)
-                if failed_account.status in ('active', 'binding', 'reconnecting'):
+                if failed_account.status in _SYNCABLE_ACCOUNT_STATES:
                     failed_account.connector_status = "sync_error"
                 # Latest cause wins; a stale error from an earlier incident misleads diagnosis.
                 failed_account.last_error = readback or type(exc).__name__
