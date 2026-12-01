@@ -3,24 +3,24 @@
     <div class="pg-card-title"><h2>推送规则</h2></div>
     <div class="pg-rule-line">
       <span class="pg-big">{{ cronText }}</span>
-      <span class="pg-badge pg-blue"><span class="pg-dot"></span>AI 分析 · perf_report_analyst preset</span>
+      <span class="pg-badge pg-blue"><span class="pg-dot"></span>AI 智能评估与建议</span>
     </div>
     <div class="pg-countdown" v-if="schedule?.next_run_at">
-      下次推送：<b>{{ formatBeijingDateTime(schedule.next_run_at) }}</b>（{{ remainText }}） · 触发后自动补发失败项 · 时区 Asia/Shanghai
+      下次推送：<b>{{ formatBeijingDateTime(schedule.next_run_at) }}</b>（{{ remainText }}） · 10日/20日统计当月，1日统计上月全月 · 北京时间
     </div>
     <div class="pg-countdown" v-else>推送计划未配置或后端尚未接入。</div>
     <div class="pg-role-cards">
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-primary)">员</span>业务员</h4>
-        <p>仅接收<b>本人</b>报告：四指标完成、与时间进度差、缺口与日均冲刺量、亮点/风险订单。</p>
+        <p>① 本人月度目标完成情况（新签、GMV、复购客户、复购金额）；② AI 评估与建议。</p>
       </div>
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-purple)">组</span>组长（队长）</h4>
-        <p>接收<b>本人 + 本战队</b>报告：战队汇总、队内排名、掉队预警、缺口分解到人。</p>
+        <p>① 本人完成情况；② 所属战队整体汇总；③ 战队成员明细；④ AI 评估与建议。</p>
       </div>
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-teal)">管</span>管理层</h4>
-        <p>接收<b>整体</b>报告：公司四指标、战队对比、TOP/末位、缺口预测、需关注名单。</p>
+        <p>① 公司整体完成情况；② 各战队完成情况；③ 全员个人明细；④ AI 评估与建议。</p>
       </div>
     </div>
   </div>

@@ -125,9 +125,11 @@ test('payment and channel follow the group table; 其他快递 fits every paymen
     for (const method of rule.methods) {
       for (const channel of EXPRESS_CHANNEL_OPTIONS) {
         const expected = channel !== '其他快递' && !rule.channels.includes(channel)
+          && !(method === 'PayPal' && channel === 'DHL9610')
         assert.equal(Boolean(paymentChannelError(method, channel)), expected, `${key}: ${method} / ${channel}`)
       }
-      assert.deepEqual(channelsForPayment(method), [...rule.channels, '其他快递'])
+      const extra = method === 'PayPal' ? ['DHL9610'] : []
+      assert.deepEqual(channelsForPayment(method), [...rule.channels, ...extra, '其他快递'])
     }
   }
   // 存量 DHL/FEDEX 视同普货
@@ -142,6 +144,7 @@ test('payment and channel follow the group table; 其他快递 fits every paymen
   assert.equal(paymentChannelError(null, 'DHL 报关'), '')
   assert.equal(paymentChannelError('大莱莎信保（报关）', 'DHL 报关'), '')
   assert.match(paymentChannelError(null, 'FEDEX9610'), /须配合付款方式「信保便捷发货」/)
+  assert.match(paymentChannelError(null, 'DHL9610'), /须配合付款方式「信保便捷发货」或「PayPal」/)
   assert.match(paymentChannelError('', 'DHL报关'), /须配合付款方式「信保报关 \/ 对公转账」/)
   assert.equal(channelsForPayment(''), null)
   // 未登记但含「便捷发货」沿用 9610 口径
@@ -154,6 +157,8 @@ test('changing payment keeps the carrier when possible, otherwise clears with a 
     { channel: 'DHL9610', notice: '快递渠道已从「DHL普货」自动改为「DHL9610」' })
   assert.equal(reconcileChannelForPayment('对公转账（旭和）', 'FEDEX9610').channel, 'FEDEX报关')
   assert.equal(reconcileChannelForPayment('PayPal', 'DHL').channel, 'DHL')
+  assert.deepEqual(reconcileChannelForPayment('PayPal', 'DHL9610'), { channel: 'DHL9610', notice: '' })
+  assert.equal(reconcileChannelForPayment('TT', 'DHL9610').channel, 'DHL普货')
   assert.equal(reconcileChannelForPayment('TT', 'DHL报关').channel, 'DHL普货')
   const cleared = reconcileChannelForPayment('小莱莎信保（报关）', '顺丰')
   assert.equal(cleared.channel, '')
@@ -171,6 +176,9 @@ test('payment options put the group matching the chosen channel first', () => {
   assert.deepEqual(groups.map(group => group.label),
     ['信保报关 / 对公转账（适用「DHL报关」）', '普通付款（选了会改渠道）', '信保便捷发货（选了会改渠道）'])
   assert.deepEqual(groups.flatMap(group => group.methods).sort(), [...PAYMENT_METHOD_OPTIONS].sort())
+  const dhl9610Groups = paymentMethodGroupsFor('DHL9610')
+  assert.deepEqual(dhl9610Groups[1], { label: '普通付款（适用「DHL9610」）', methods: ['PayPal'] })
+  assert.deepEqual(dhl9610Groups[2], { label: '普通付款（选了会改渠道）', methods: ['TT', '现金', '支付宝', '微信'] })
 })
 
 test('stored legacy channels load as ordinary cargo without changing other channels', () => {

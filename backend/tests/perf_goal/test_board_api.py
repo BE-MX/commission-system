@@ -41,8 +41,14 @@ def test_overview_company_listed_only(perf):
     assert repeat["target"] is None and repeat["rate"] is None and repeat["achieved"] == 2
     assert data["metrics"]["repeat_amount"]["achieved"] == 2500.0
     warnings = data["warnings"]
-    assert any(w["user_id"] == s.users[1].id and w["metric"] == "new_sign"
-               and w["projected_rate"] < 0.8 and w["text"] for w in warnings)
+    new_sign_warn = next(w for w in warnings if w["user_id"] == s.users[1].id and w["metric"] == "new_sign")
+    assert new_sign_warn["projected_rate"] < 0.8
+    assert new_sign_warn["achieved"] == 1 and new_sign_warn["target"] == 10 and new_sign_warn["gap"] == 9
+    assert "新签客户" in new_sign_warn["summary"] and "目标 10 个" in new_sign_warn["summary"]
+    assert "还差 9 个" in new_sign_warn["summary"]
+    assert "new_sign" not in new_sign_warn["text"] and "外推" not in new_sign_warn["text"]
+    assert "USD" not in new_sign_warn["text"]
+    assert not new_sign_warn["summary"].startswith(new_sign_warn["name"])
 
 
 def test_overview_person_and_team(perf):

@@ -1,5 +1,9 @@
 # 莱莎方舟 数据库表参考
 
+## 订单发票 PayPal 账单号（288_invoice_paypal_bill_no）
+
+迁移在 `ark_invoices` 增加可空的 `paypal_invoice_no VARCHAR(64)`。PayPal 与 DHL9610 同时选用时保存账单号。历史订单的该字段初始为空。
+
 ## AI 订阅管理与统一计费（285_ai_subscription_billing）
 
 迁移接 `282_client_desk_unlinked`（避开其他分支已占用的 283/284），位于提成系统库，所有业务时间使用北京时间，审计人列为 MySQL `INT UNSIGNED`。

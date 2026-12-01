@@ -6,7 +6,7 @@
 
 | 事实 | 位置 | 对实现的影响 |
 | --- | --- | --- |
-| 发票保存时已校验「付款方式含便捷发货 ⇔ 快递渠道含 9610」 | `invoice/shipping_policy.py::validate_payment_channel`，被 `invoice/service.py` 的 `create_invoice`/`update_invoice` 和 `invoice/commerce_service.py` 调用 | 阿里订单号必填校验加在同一处 |
+| 发票保存时已校验付款方式与快递渠道的配对规则 | `invoice/shipping_policy.py::validate_payment_channel`，被 `invoice/service.py` 的 `create_invoice`/`update_invoice` 和 `invoice/commerce_service.py` 调用 | 阿里订单号必填校验加在同一处 |
 | 写付款方式的入口不止两处 | 经典 `invoice/schemas.py`、本地商业 `invoice/commerce_schemas.py`、`app/commerce_migration/order_schemas.py` / `order_service.py` | 三处 schema 都加 `alibaba_order_no`；`service.py:30`、`commerce_service.py:151` 的白名单字段列表也要加；`commerce_migration` 是否需要校验在开工时确认（第 10 节 R6） |
 | 本地商业保存有请求幂等哈希 | `commerce_service`（`_claim`）对请求体做哈希；`internal_payment_method` 为 None 时已有剔除逻辑（`commerce_service.py:56`） | 新字段为 None 时同样剔除，否则老客户端重放会被判为不同请求 |
 | 生产库快递渠道含 9610 的只有 `DHL9610`（113 张）和 `FEDEX9610`（7 张） | 只读查询 | 核对范围限定 `DHL9610`；`FEDEX9610` 只做阿里订单号必填（需求 D25，已确认） |

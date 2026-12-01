@@ -1,5 +1,5 @@
 {
-  "source_sha256": "367afd4b99ab2fb038cdd02f5807afce14ffb50cdde6f66b465da358092a41f6",
+  "source_sha256": "7f33ff33f291078fac95b129ac4cfd3b4ee8f8cf0ee78960e443cb547137f677",
   "nodes": [
     {
       "id": "customerPortal",
@@ -3449,7 +3449,7 @@
     {
       "id": "https://color-guide.leshine.cloud/",
       "kind": "page",
-      "label": "38色现货选色工具",
+      "label": "39色现货选色工具",
       "icon": "Brush",
       "parent": "colorwork",
       "order": 40,

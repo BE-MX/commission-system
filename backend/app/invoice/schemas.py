@@ -6,7 +6,9 @@ from typing import Annotated, Optional
 
 from pydantic import BeforeValidator, BaseModel, Field, field_validator, model_validator
 
-from app.invoice.shipping_policy import normalize_alibaba_order_no
+from app.invoice.shipping_policy import normalize_alibaba_order_no, normalize_paypal_invoice_no
+
+PayPalInvoiceNo = Annotated[str | None, BeforeValidator(normalize_paypal_invoice_no)]
 
 
 class CustomerSearchItem(BaseModel):
@@ -288,6 +290,7 @@ class _InvoiceHeaderPayload(BaseModel):
     payment_term: Optional[str] = Field(None, max_length=256)
     internal_payment_method: Optional[str] = Field(None, max_length=64)
     alibaba_order_no: Annotated[str | None, BeforeValidator(normalize_alibaba_order_no)] = None
+    paypal_invoice_no: PayPalInvoiceNo = None
     internal_discount: Optional[Decimal] = Field(None, le=0)
     packaging_quantity: int = Field(default=0, ge=0)
     internal_accessory: Optional[Decimal] = Field(
@@ -378,6 +381,7 @@ class InvoiceListItem(BaseModel):
 
 class InvoiceDetail(InvoiceListItem):
     customer_grade: Optional[str] = None
+    paypal_invoice_no: str | None = None
     remark: Optional[str] = None
     xiaoman_order_id: Optional[str] = None
     xiaoman_order_no: Optional[str] = None

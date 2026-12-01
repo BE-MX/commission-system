@@ -15,6 +15,13 @@ from app.perf_goal.teams import all_people, roster
 ZERO = Decimal(0)
 logger = logging.getLogger(__name__)
 COUNT_METRICS = {"new_sign", "repeat_customers"}
+METRIC_PLAIN_NAMES = {
+    "gmv": "GMV",
+    "new_sign": "新签客户",
+    "repeat_customers": "复购客户",
+    "repeat_amount": "复购金额",
+}
+PERIOD_END_WORDS = {"year": "年底", "quarter": "本季度末", "month": "月底"}
 SORT_FIELDS = {f"{m}_rate" for m in METRICS} | {f"{m}_achieved" for m in METRICS} | {"delta_pp"}
 
 
@@ -207,11 +214,26 @@ def _metric_view(metric: str, target: Decimal | None, achieved, time_progress: f
             "unit": stats.METRIC_UNITS[metric]}
 
 
+def _fmt_plain_metric(metric: str, value) -> str:
+    if metric in COUNT_METRICS:
+        return f"{int(Decimal(str(value)).quantize(Decimal('1'), rounding=ROUND_HALF_UP)):,} 个"
+    amount = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if amount == amount.to_integral_value():
+        return f"{int(amount):,} 美元"
+    return f"{amount:,.2f} 美元"
+
+
+def _fmt_plain_pct(rate: float) -> str:
+    text = f"{round(rate * 100, 1):.1f}".rstrip("0").rstrip(".")
+    return f"{text}%"
+
+
 def _warnings(people: list[dict], goals: dict[tuple, Decimal], granularity: str,
               quarter: int | None, month: int | None, totals: dict[str, dict],
               start: date, end: date, as_of: date) -> list[dict]:
     elapsed = stats.workdays_between(start, min(as_of, end))
     remaining = stats.workdays_between(start, end) - elapsed
+    end_word = PERIOD_END_WORDS.get(granularity, "期末")
     rows = []
     for person in people:
         if person["user_id"] is None:
@@ -222,13 +244,34 @@ def _warnings(people: list[dict], goals: dict[tuple, Decimal], granularity: str,
             projected = stats.projected_rate(achieved[metric], target, elapsed, remaining)
             if projected is None or projected >= 0.8:
                 continue
-            gap = Decimal(target) - Decimal(str(achieved[metric]))
-            rows.append({"user_id": person["user_id"], "name": person["name"], "metric": metric,
-                         "gap": _num(metric, gap if gap > 0 else ZERO),
-                         "projected_rate": projected,
-                         "text": (f"{person['name']} 的{metric}按当前日均速率外推期末约完成 "
-                                  f"{round(projected * 100, 1)}%，缺口 {_num(metric, gap if gap > 0 else ZERO)}"
-                                  f"{stats.METRIC_UNITS[metric]}")})
+            achieved_val = Decimal(str(achieved[metric]))
+            target_val = Decimal(target)
+            gap = target_val - achieved_val
+            gap_val = gap if gap > 0 else ZERO
+            label = METRIC_PLAIN_NAMES.get(metric, metric)
+            achieved_text = _fmt_plain_metric(metric, achieved_val)
+            target_text = _fmt_plain_metric(metric, target_val)
+            gap_text = _fmt_plain_metric(metric, gap_val)
+            pct_text = _fmt_plain_pct(projected)
+            if remaining <= 0:
+                summary = f"{label}已完成 {achieved_text}（目标 {target_text}），还差 {gap_text}，最终完成 {pct_text}（未达标）"
+            elif achieved_val <= 0:
+                summary = f"{label}目前还未完成（目标 {target_text}），还差 {gap_text}，建议尽快推进"
+            else:
+                summary = (f"{label}已完成 {achieved_text}（目标 {target_text}），还差 {gap_text}，"
+                           f"按目前进度{end_word}预计约完成 {pct_text}")
+            rows.append({
+                "user_id": person["user_id"],
+                "name": person["name"],
+                "metric": metric,
+                "achieved": _num(metric, achieved_val),
+                "target": _num(metric, target_val),
+                "gap": _num(metric, gap_val),
+                "projected_rate": projected,
+                "remaining_workdays": remaining,
+                "summary": summary,
+                "text": f"{person['name']}：{summary}",
+            })
     rows.sort(key=lambda row: row["projected_rate"])
     return rows[:20]
 

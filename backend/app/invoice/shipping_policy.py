@@ -1,8 +1,7 @@
 """Payment and express channel must agree before an invoice is saved.
 
-Rule table (2026-11-24) is mirrored in the frontend
-``views/invoice/composables/invoiceSettlement.js`` (PAYMENT_CHANNEL_GROUPS);
-tests keep both copies identical.
+The rules are mirrored in the frontend
+``views/invoice/composables/invoiceSettlement.js``.
 """
 
 ANY_CHANNEL = "其他快递"
@@ -17,6 +16,7 @@ PAYMENT_CHANNEL_GROUPS = (
      "methods": ("大莱莎信保（报关）", "小莱莎信保（报关）", "新莱莎信保（报关）", "对公转账（莱莎）", "对公转账（旭和）"),
      "channels": ("DHL报关", "FEDEX报关")},
 )
+EXTRA_CHANNELS_BY_PAYMENT = {"PayPal": ("DHL9610",)}
 # Values stored before 2026-11-04 mean the 普货 channel.
 LEGACY_CHANNEL_ALIASES = {"DHL": "DHL普货", "FEDEX": "FEDEX普货"}
 
@@ -36,7 +36,7 @@ def _group_of_channel(channel: str, *, keywords: bool = True) -> dict | None:
     for group in PAYMENT_CHANNEL_GROUPS:
         if channel in group["channels"]:
             return group
-    # "9610" text has always required 便捷发货; "报关" free text only counts
+    # Free-text 9610 channels belong to 便捷发货. Free-text 报关 only counts
     # when a registered payment method is present (keywords=True).
     if "9610" in channel:
         return PAYMENT_CHANNEL_GROUPS[1]
@@ -45,8 +45,8 @@ def _group_of_channel(channel: str, *, keywords: bool = True) -> dict | None:
     return None
 
 
-def _allowed_text(group: dict) -> str:
-    return "、".join((*group["channels"], ANY_CHANNEL))
+def _allowed_text(group: dict, extra_channels: tuple[str, ...] = ()) -> str:
+    return "、".join((*group["channels"], *extra_channels, ANY_CHANNEL))
 
 
 def validate_payment_channel(method: str | None, channel: str | None) -> None:
@@ -61,14 +61,17 @@ def validate_payment_channel(method: str | None, channel: str | None) -> None:
         return
     channel_group = _group_of_channel(channel, keywords=method_group is not None)
     if method_group is not None:
-        # Registered payment: the channel must come from its own group.
-        if channel_group is not method_group:
-            raise ValueError(f"付款方式「{method}」只能选择快递渠道：{_allowed_text(method_group)}，请修改快递渠道")
+        extra_channels = EXTRA_CHANNELS_BY_PAYMENT.get(method, ())
+        if channel_group is not method_group and channel not in extra_channels:
+            raise ValueError(f"付款方式「{method}」只能选择快递渠道：{_allowed_text(method_group, extra_channels)}，请修改快递渠道")
         return
     # Missing/unregistered payment (portal, integrations): only the declaration
     # channels are bound to a payment group.
     if channel_group is not None and channel_group["key"] != "normal":
-        raise ValueError(f"快递渠道「{channel}」须配合付款方式「{channel_group['label']}」，请选择对应付款方式")
+        labels = [channel_group["label"]]
+        labels.extend(method for method, channels in EXTRA_CHANNELS_BY_PAYMENT.items() if channel in channels)
+        methods = "或".join(f"「{label}」" for label in labels)
+        raise ValueError(f"快递渠道「{channel}」须配合付款方式{methods}，请选择对应付款方式")
 
 
 def normalize_alibaba_order_no(value: str | None) -> str | None:
@@ -94,3 +97,23 @@ def validate_alibaba_order(method: str | None, value: str | None) -> None:
     normalized = normalize_alibaba_order_no(value)
     if alibaba_order_required(method) and not normalized:
         raise ValueError("便捷发货必须填写阿里信保订单号")
+
+
+def normalize_paypal_invoice_no(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("PayPal账单号须为文本")
+    value = value.strip()
+    if len(value) > 64:
+        raise ValueError("PayPal账单号最多64个字符")
+    return value or None
+
+
+def validate_payment_reference(
+    method: str | None, channel: str | None, alibaba_order_no: str | None, paypal_invoice_no: str | None,
+) -> None:
+    validate_alibaba_order(method, alibaba_order_no)
+    if (method or "").strip() == "PayPal" and (channel or "").strip() == "DHL9610":
+        if not normalize_paypal_invoice_no(paypal_invoice_no):
+            raise ValueError("请填写PayPal账单号")
