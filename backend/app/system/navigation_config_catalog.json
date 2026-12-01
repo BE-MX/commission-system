@@ -1,5 +1,5 @@
 {
-  "source_sha256": "32ece4055bcdb8853b9a166c26c7fee2d2da5e078fa0356dd16fa292e364f4ca",
+  "source_sha256": "367afd4b99ab2fb038cdd02f5807afce14ffb50cdde6f66b465da358092a41f6",
   "nodes": [
     {
       "id": "customerPortal",
@@ -942,7 +942,7 @@
       "titleSync": false,
       "path": "/client-desk",
       "external": false,
-      "rule": "client_desk:read / client_desk:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "client_desk:read / client_desk:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -962,7 +962,7 @@
       "titleSync": false,
       "path": "/alibaba-feed",
       "external": false,
-      "rule": "client_desk:read / alibaba_feed:admin / client_desk:read / alibaba_feed:admin / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "client_desk:read / alibaba_feed:admin / client_desk:read / alibaba_feed:admin / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -982,7 +982,7 @@
       "titleSync": false,
       "path": "/public-reactivation",
       "external": false,
-      "rule": "public_reactivation:read / public_reactivation:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "public_reactivation:read / public_reactivation:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1002,7 +1002,7 @@
       "titleSync": false,
       "path": "/customer-hub/customers",
       "external": false,
-      "rule": "customer:read / customer_radar:read / customer_pcw:read / customer:read / customer_radar:read / customer_pcw:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "customer:read / customer_radar:read / customer_pcw:read / customer:read / customer_radar:read / customer_pcw:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1022,7 +1022,7 @@
       "titleSync": false,
       "path": "/customer-hub/product-radar",
       "external": false,
-      "rule": "product_sales:read / product_sales:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "product_sales:read / product_sales_trend:read / product_sales:read / product_sales_trend:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1042,7 +1042,7 @@
       "titleSync": false,
       "path": "/customer-hub/acquisition",
       "external": false,
-      "rule": "sales_automation:read / sales_automation:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "sales_automation:read / sales_automation:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1062,7 +1062,7 @@
       "titleSync": false,
       "path": "/customer-hub/research",
       "external": false,
-      "rule": "sales_automation:read / sales_automation:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "sales_automation:read / sales_automation:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1082,7 +1082,7 @@
       "titleSync": false,
       "path": "/customer-hub/opportunities",
       "external": false,
-      "rule": "customer_opportunity:read / customer_opportunity:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "customer_opportunity:read / customer_opportunity:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1102,7 +1102,7 @@
       "titleSync": false,
       "path": "/customer-hub/calendar",
       "external": false,
-      "rule": "customer_pcw:read / customer_radar:read / customer_pcw:read / customer_radar:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "customer_pcw:read / customer_radar:read / customer_pcw:read / customer_radar:read / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },
@@ -1122,7 +1122,7 @@
       "titleSync": false,
       "path": "/mail-outreach",
       "external": false,
-      "rule": "mail_outreach:read / mail_outreach:write / mail_outreach:admin / mail_outreach:read / mail_outreach:write / mail_outreach:admin / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
+      "rule": "mail_outreach:read / mail_outreach:write / mail_outreach:admin / mail_outreach:read / mail_outreach:write / mail_outreach:admin / product_sales:read / product_sales_trend:read / customer:read / client_desk:read / alibaba_feed:admin / sales_automation:read / customer_opportunity:read / customer_radar:read / mail_outreach:read / mail_outreach:write / mail_outreach:admin",
       "business": "",
       "phase": false
     },

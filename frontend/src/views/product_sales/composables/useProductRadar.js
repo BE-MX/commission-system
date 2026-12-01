@@ -9,9 +9,11 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { explainRadarGrade, getRadarCockpit, getRadarItem, getRadarScopes } from '@/api/productSales'
+import { PRODUCT_RADAR_SELECTION_PERMISSION, PRODUCT_RADAR_TREND_PERMISSION } from '@/config/navigation'
 import { useAuthStore } from '@/stores/auth'
 import { parseApiDateTime } from '@/utils/datetime'
 import { errorMessage as toErrorMessage } from '@/utils/errors'
+import { useRadarDrilldown } from './useRadarDrilldown'
 
 export const WINDOW_OPTIONS = [30, 60, 90, 180].map(value => ({ value, label: `近 ${value} 天` }))
 export const GRADE_OPTIONS = [
@@ -20,9 +22,9 @@ export const GRADE_OPTIONS = [
   { value: 'B3', label: 'B3' },
   { value: '50', label: '50%幅度' },
 ]
-export const ROLE_VIEW_OPTIONS = [
-  { value: 'sales', label: '选品风向' },
-  { value: 'supervisor', label: '趋势与备货' },
+const ROLE_VIEW_OPTIONS = [
+  { value: 'sales', label: '选品风向', permission: PRODUCT_RADAR_SELECTION_PERMISSION },
+  { value: 'supervisor', label: '趋势与备货', permission: PRODUCT_RADAR_TREND_PERMISSION },
 ]
 export const DIMENSIONS = [
   { value: 'spec', label: '规格' },
@@ -46,18 +48,16 @@ export const QUICK_FILTERS = [
 const VALID_GRADES = new Set(GRADE_OPTIONS.map(g => g.value))
 const VALID_WINDOWS = new Set(WINDOW_OPTIONS.map(w => w.value))
 const VALID_VIEWS = new Set(VIEW_OPTIONS.map(v => v.value))
-const VALID_ROLES = new Set(ROLE_VIEW_OPTIONS.map(r => r.value))
 
 export function isNewAppearance(row) {
   return row && Number(row.kg) > 0 && Number(row.prev_kg || 0) <= 0
 }
 
-function readInitialFilters(query, defaultRoleView) {
+function readInitialFilters(query, roleView) {
   const grade = VALID_GRADES.has(String(query?.grade || '')) ? String(query.grade) : 'ALL'
   const rawWindow = Number(query?.window)
   const window = VALID_WINDOWS.has(rawWindow) ? rawWindow : 90
   const view = VALID_VIEWS.has(String(query?.view || '')) ? String(query.view) : 'sku'
-  const roleView = VALID_ROLES.has(String(query?.mode || '')) ? String(query.mode) : defaultRoleView
   const onlyMine = String(query?.mine || '') === '1'
   return { grade, window, view, roleView, onlyMine }
 }
@@ -66,11 +66,15 @@ export function useProductRadar() {
   const route = useRoute()
   const router = useRouter()
   const auth = useAuthStore()
-  const defaultRoleView = (auth.hasPermission('stock:read') || auth.hasPermission('product_sales:read_all'))
-    ? 'supervisor'
-    : 'sales'
+  const roleViews = computed(() => ROLE_VIEW_OPTIONS.filter(option => auth.hasPermission(option.permission)))
+  function permittedRoleView(mode) {
+    if (roleViews.value.some(option => option.value === mode)) return mode
+    const prefersTrend = auth.hasPermission('stock:read') || auth.hasPermission('product_sales:read_all')
+    if (prefersTrend && roleViews.value.some(option => option.value === 'supervisor')) return 'supervisor'
+    return roleViews.value[0]?.value || ''
+  }
 
-  const initial = readInitialFilters(route?.query, defaultRoleView)
+  const initial = readInitialFilters(route?.query, permittedRoleView(route?.query?.mode))
   const filters = reactive({
     roleView: initial.roleView,
     grade: initial.grade,
@@ -109,7 +113,7 @@ export function useProductRadar() {
   }
 
   function syncUrl() {
-    if (!router || !route || route.path !== '/customer-hub/product-radar') return
+    if (!router || !route || route.path !== '/customer-hub/product-radar' || !filters.roleView) return
     const next = {
       mode: filters.roleView,
       grade: filters.grade,
@@ -125,6 +129,10 @@ export function useProductRadar() {
   }
 
   async function load(kind = 'scope') {
+    if (!filters.roleView) {
+      error.value = '当前账号无权查看产品风向标'
+      return
+    }
     syncUrl()
     const requestId = ++latest
     loadingKind.value = kind
@@ -332,7 +340,7 @@ export function useProductRadar() {
   }
 
   function pivotToSpecFilter() {
-    if (!detail.values) return
+    if (!detail.values || !radar.value?.selection) return
     const nonSpec = Object.entries(detail.values).filter(([k]) => k !== 'spec')
     filters.view = 'sku'
     table.keyword = nonSpec.map(([, v]) => v).join(' ')
@@ -385,21 +393,54 @@ export function useProductRadar() {
     canReadAll.value = !!value.share_scope?.can_read_all
   })
 
+  const {
+    segment, stockCell, openSegment, changeSegmentDim, openStockCell, resetDrilldowns,
+  } = useRadarDrilldown({ radar, loading, scopeParams })
+
   function switchScope() {
     insightSeq += 1
     Object.assign(insight, { loading: false, error: '' })
     detail.visible = false
+    resetDrilldowns()
   }
 
   function setRoleView(mode) {
-    filters.roleView = mode
+    filters.roleView = permittedRoleView(mode)
     syncUrl()
   }
 
+  watch(() => route.query.mode, mode => {
+    if (route.path === '/customer-hub/product-radar') setRoleView(mode)
+  })
+  watch([
+    ...ROLE_VIEW_OPTIONS.map(option => () => auth.hasPermission(option.permission)),
+    () => auth.hasPermission('stock:read'),
+    () => auth.hasPermission('product_sales:read_all'),
+  ], () => {
+    latest += 1
+    detailSeq += 1
+    loading.value = false
+    radar.value = null
+    tabs.value = { days: null, items: [] }
+    canReadAll.value = false
+    filters.scopeKey = ''
+    scopes.value = { teams: [], users: [] }
+    rankingVisible.value = false
+    switchScope()
+    resetDrilldowns({ clearData: true })
+    insight.data = null
+    detail.data = null
+    setRoleView(filters.roleView)
+    load().then(() => {
+      if (radar.value?.share_scope?.can_read_all) loadScopes()
+    })
+  })
+
   return {
-    filters, dims, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
+    filters, roleViews, dims, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
     rankingVisible, table, quickFilterCounts, filteredRows, pagedRows, onSort, resetTableFilters, openRanking,
-    detail, insight, inCooldown, cooldownRemainingSeconds,
-    load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter, explain, switchScope, setRoleView,
+    detail, segment, stockCell, insight, inCooldown, cooldownRemainingSeconds,
+    load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter,
+    openSegment, changeSegmentDim, openStockCell, explain, switchScope, setRoleView,
   }
 }

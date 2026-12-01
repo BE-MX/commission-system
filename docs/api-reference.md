@@ -70,11 +70,11 @@ JWT 管理入口 POST `/api/alibaba-feed/sources`、PATCH `/api/alibaba-feed/sou
 ## 私海助理 B 轨（TM 未绑定线索）
 
 TM 资料人工查看和关联开放给启用的外贸业务员角色，并继续校验私海读写权限。列表和详情仅返回本人负责的资料。含外部负责人 ID 的资料仅使用有效且唯一的阿里国际站账号绑定，历史资料缺少外部 ID 时用店铺负责人显示名的精确映射。
-管理入口 `GET /api/alibaba-feed/pilot` 返回可选业务员 `staff` 和现行历史资料中的负责人名称 `owner_names`。`PUT /api/alibaba-feed/pilot/owner-aliases` 带当前 `expected_version` 和 `expected_source_version` 提交完整 `owner_aliases` 映射，要求来源管理权限，可在线更新。新增映射保留已有资料关联。删除或转移旧映射后，相关资料归属和已有依赖以最新配置核验。未关联线索 AI 分析仍沿用原本的试点名额和授权。
+管理入口 `GET /api/alibaba-feed/pilot` 返回可选业务员 `staff` 和现行历史资料中的负责人名称 `owner_names`。`PUT /api/alibaba-feed/pilot/owner-aliases` 带当前 `expected_version` 和 `expected_source_version` 提交完整 `owner_aliases` 映射，要求来源管理权限，可在线更新。新增映射保留已有资料关联。删除或转移旧映射后，相关资料归属和已有依赖以最新配置核验。
 
-阿里来源管理 `POST /api/alibaba-feed/pilot/activation` 接收可选的 `unlinked_ai_allowed`。已启用的试点以当前 `expected_version` 更新，授权时还需 `consent_confirmed: true`。撤权或停用试点立即阻止 B 轨读取和运行。现有 A 轨来源授权独立。
+阿里来源管理 `POST /api/alibaba-feed/pilot/activation` 接收可选的 `unlinked_ai_allowed`，控制店铺是否允许各业务员本人负责的 TM 未绑定线索进入 AI 分析。店铺启用后以当前 `expected_version` 更新，授权时还需 `consent_confirmed: true`。下次每日扫描会为有权限的业务员同步和排队。撤权或停用店铺立即阻止 TM 未绑定线索读取和运行。已绑定客户的分析授权独立。
 
-`/api/client-desk/unlinked` 读取使用 GET `/threads?view=active|prospect` 和 `/weekly-reviews`。写入使用 POST `/threads/{id}/handled`、`ignore`、`restore`、`prospect`、`bind`、`analyze` 及 `/weekly-reviews/generate`。一个列表同时返回 TM（`channel: "tm"`，仅试点本人）和 WhatsApp（`channel: "whatsapp"`，仅号码持有人本人、账号已开 `unlinked_ai_allowed`，`company_hint` 为脱敏号码）的线索，实时校验业务员和来源。WhatsApp 的「不是客户」「绑定」写入同一条私海会话关联（与未关联会话页互通），「恢复」撤销该忽略关联。写入要求当前读写权限，跟进需日期和说明，绑定复用 TM 关联及私海校验。生成周报返回 `id`、`week_start_date`、`status`，报告正文从列表读取。
+`/api/client-desk/unlinked` 读取使用 GET `/threads?view=active|prospect` 和 `/weekly-reviews`。写入使用 POST `/threads/{id}/handled`、`ignore`、`restore`、`prospect`、`bind`、`analyze` 及 `/weekly-reviews/generate`。一个列表同时返回 TM（`channel: "tm"`，有效业务员角色与私海权限，本人负责的线索）和 WhatsApp（`channel: "whatsapp"`，仅号码持有人本人、账号已开 `unlinked_ai_allowed`，`company_hint` 为脱敏号码）的线索，实时校验业务员和来源。WhatsApp 的「不是客户」「绑定」写入同一条私海会话关联（与未关联会话页互通），「恢复」撤销该忽略关联。写入要求当前读写权限，跟进需日期和说明，绑定复用 TM 关联及私海校验。生成周报返回 `id`、`week_start_date`、`status`，报告正文从列表读取。
 
 ## 私海助理（2026-11-04，本地实现，默认关闭）
 
@@ -1732,7 +1732,7 @@ LOGO 写接口和 generation 提交使用两个独立 limiter，均按 `invite i
 
 ## 产品风向标（`/api/product-sales`，2026-11-18）
 
-映射与可信度端点要求 `product_sales:admin`；风向端点要求 `product_sales:read`：公司级产品汇总对所有业务员开放（只到产品级 kg/件数），「我的份额」默认取本人 OKKI 绑定，`product_sales:read_all` 才能用 `user_id/team` 切换。只读 `lsordertest` 订单、明细与产品表，映射写 commission_db。口径与分期见 [需求](requirements/2026-11-18-product-sales-radar/README.md)。
+映射与可信度端点要求 `product_sales:admin`。选品风向由 `product_sales:read` 授权，趋势与备货由 `product_sales_trend:read` 授权。任一权限可查看两页共用的产品级汇总、详情、地域渠道及大类 AI 分析。「我的份额」默认取本人 OKKI 绑定，`product_sales:read_all` 才能用 `user_id/team` 切换。只读 `lsordertest` 订单、明细与产品表，映射写 commission_db。口径与分期见 [需求](requirements/2026-11-18-product-sales-radar/README.md)。
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
@@ -1741,9 +1741,10 @@ LOGO 写接口和 generation 提交使用两个独立 limiter，均按 `invite i
 | PUT | `/mappings` | `product_sales:admin` | body `{items:[{id,status,model,unit_grams}]}`（≤200）；confirmed 必须有型号和克重；ignored 不计重量、不清型号 |
 | GET | `/models` | `product_sales:admin` | 当前产品表型号及其最常见克重，供下拉选择 |
 | GET | `/radar` | `product_sales:read` | `grade`（B1/B3/50，默认 B1）、`dims[]`（spec/color/size 任选 ≥1，默认三者=SKU）、`window`（30/60/90/180，默认 90）、`user_id`/`team`（read_all）；返回三个大类本期/上期 kg（`tabs`）与未归类 kg、全公司口径可信度与可比标记、该大类总览与份额、按维度组合的全部排行行（含名次与上期名次）、涨跌榜各 10 条、24 小时内已生成的大类 AI 分析（`insight`，可能为空）。全公司明细按截止日+映射版本缓存 5 分钟 |
-| GET | `/radar/item` | `product_sales:read` | `grade` + `spec`/`color`/`size`（至少一个）+ `window`；近 12 个月走势（含可信月标记）、未选维度与国家分布、实际型号列表（客户深链用）、份额；无销量 404 |
-| GET | `/radar/scopes` | `product_sales:read` + read_all | 窗口内有销量的团队与业务员，供份额切换；无 read_all 403 |
-| POST | `/radar/insight` | `product_sales:read` | body `{grade,window,refresh?}`；大类 AI 分析（preset `product_sales_grade_insight`，45 秒总超时，失败降级规则摘要），公司口径不含个人份额，按大类+窗口+日期+映射版本存 `ark_product_sales_ai_insights`（dimension=`grade`）24 小时全员复用；同 key 进程内单飞，`refresh` 有 5 分钟冷却（返回 `cooldown_until`），重新分析失败时返回上次结果并标 `refresh_failed` |
+| GET | `/radar/cockpit` | 任一标签页权限 | 接受 `grade`、`dim`、`window`、`only_mine` 和份额筛选。按当前授权返回 `selection` 或 `macro` 与 `inventory`；详细库存还需 `stock:read` |
+| GET | `/radar/item` | 任一标签页权限 | `grade` + `spec`/`color`/`size`（至少一个）+ `window`；近 12 个月走势（含可信月标记）、未选维度与国家分布、实际型号列表（客户深链用）、份额；无销量 404 |
+| GET | `/radar/scopes` | 任一标签页权限 + `product_sales:read_all` | 窗口内有销量的团队与业务员，供份额切换；无数据范围权限时返回 403 |
+| POST | `/radar/insight` | 任一标签页权限 | body `{grade,window,refresh?}`；大类 AI 分析（preset `product_sales_grade_insight`，45 秒总超时，失败降级规则摘要），公司口径不含个人份额，按大类+窗口+日期+映射版本存 `ark_product_sales_ai_insights`（dimension=`grade`）24 小时全员复用；同 key 进程内单飞，`refresh` 有 5 分钟冷却（返回 `cooldown_until`），重新分析失败时返回上次结果并标 `refresh_failed` |
 | GET | `/coverage` | `product_sales:admin` | `date_from`/`date_to`（默认 2025-01-01 至今）；按月件数分档与 kg，`credible`=exact+derived 件数占比 ≥90%；按窗口+映射版本缓存 5 分钟 |
 
 ## 订单经营智能分析（`/api/order-intelligence`，2026-08-12）
@@ -2984,7 +2985,7 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 | GET | `/customers/search` | 按当前用户可见范围搜索客户，`q` 关键字。有实时跟进写权限时，也可按店名或编号找到启用的流失客户；原可见范围外的联系人和微信备注不参与搜索。仅能录入沟通时返回 `writable: true, record_only: true`。 |
 | POST | `/customers/prospect` | 按店铺名建潜在客户（未成交线索先建档才能录跟进）。 |
 | GET | `/customers/{customer_id}/timeline` | 客户时间线：跟进记录 + 任务 + 发货/AI 背景；可读/可写分开判定，不可读时隐藏发货和 AI 背景（见模块说明）。 |
-| POST | `/attachments` | 上传跟进截图，≤10MB；先上传拿到附件 ID，建草稿或直接保存时再绑定。 |
+| POST | `/attachments` | 上传 PNG/JPEG/WebP 跟进截图，≤10MB、宽≤4,096、高≤40,000 像素且总像素≤4,000 万。返回附件 ID 后开始后台转写，建草稿或直接保存时绑定。 |
 | GET | `/attachments/{attachment_id}/file` | 读取截图原图，鉴权后返回文件，不走静态目录直连。 |
 | POST | `/followups` | 直接保存一条跟进（不经 AI 草稿），`result_code` 本次结果必填且需符合当前字典；缺失或空白返回 400。`followup_date` 可为今天或过去日期；协作客户带下一步计划或显式更新当前进度时不再限制为今天，仍校验责任版本与权限。已绑定未 OCR 的附件在后台线程补跑 OCR。 |
 | GET | `/followups` | 已确认记录列表，支持 `customer_id`、`mine`、`author_user_id`、`keyword`、`date_from` / `date_to`（跟进日期，含首尾）和分页；筛选始终与当前用户可见范围取交集。关键字按字面匹配客户名/编码/联系人及原文/摘要/条目，反向日期范围返回 400。 |
@@ -3008,7 +3009,7 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 流失客户例外同时适用于直接保存、建 AI 草稿和确认草稿；确认时重新锁定客户并校验启用状态、生命周期和实时跟进写权限。仅凭此例外录入时，不允许安排或完成待办、变更开发进度或共享摘要；`timeline.customer.record_only` 为 true 表示能新增沟通，既有历史的查看范围不变。
 
-AI 整理走 `app.ai.service.chat` facade，预设 `domestic_followup_parse`（文字归一化）与 `domestic_followup_ocr`（截图 OCR）；两个 preset 启动时自动绑定与 `invoice_screenshot_extract` 相同的视觉 provider/模型（不退回其他 provider）。后台 AI/OCR 走 `jobs.py` 独立线程池（上限 3）。输出宽进：坏字段只丢弃该字段，不整条拒绝。
+截图上传后由 RapidOCR 在后端转写，保留原图。草稿中的附件返回 `ocr_status`、`ocr_text` 和 `unreadable_note`。AI 整理待转写后只提交文字，走 `app.ai.service.chat` facade 和 `domestic_followup_parse` 预设。上传转写与 AI 整理使用 `jobs.py` 的有界后台线程池（上限 3）。输出宽进，坏字段只丢弃该字段。
 
 `GET /followups`、`/followups/authors`、`/drafts`、`/tasks`、`/tasks/summary`、`/items` 均接受 `potential_only=true`（默认 false），与原有数据范围和筛选取交集，只返回客户**当前** `lifecycle_status=潜在` 的数据；无客户的草稿在勾选时不显示。此筛选不改变详情/历史的查看权限。
 

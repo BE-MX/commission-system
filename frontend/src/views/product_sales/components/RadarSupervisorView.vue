@@ -64,21 +64,22 @@
       <article class="sup-card">
         <header class="card-head">
           <div>
-            <h3>头部集中度（帕累托 Top 3）</h3>
-            <p>判断需求是否高度集中，决定标准备货还是按单生产</p>
+            <h3>热销集中程度</h3>
+            <p>前 3 名卖得越集中，越适合做常规现货；越分散，越适合按单定制</p>
           </div>
         </header>
         <div class="conc-list">
           <div v-for="c in macro.concentration" :key="c.dim" class="conc-row">
             <div class="conc-top">
-              <strong>{{ c.label }} Top 3</strong>
-              <span>合计占 <b>{{ pct(c.top3_share) }}</b>（共 {{ c.total_groups }} 项）</span>
+              <strong>前 3 个{{ c.label }}占 <b>{{ pct(c.top3_share) }}</b></strong>
+              <span class="conc-verdict" :class="`conc-verdict--${concVerdict(c.top3_share).tone}`">{{ concVerdict(c.top3_share).label }}</span>
             </div>
             <div class="conc-track"><i class="conc-fill" :style="{ transform: `scaleX(${Math.max(0.03, c.top3_share)})` }" /></div>
             <div class="conc-items">
               <button v-for="it in c.top3" :key="it.name" type="button" class="conc-chip" @click="$emit('open-attr', c.dim, it.name)">
                 {{ it.name }} · {{ pct(it.share) }}
               </button>
+              <span class="conc-total">共 {{ c.total_groups }} 种</span>
             </div>
           </div>
         </div>
@@ -175,22 +176,32 @@
         </article>
       </div>
 
-      <!-- ABC-XYZ 3x3 策略矩阵 -->
+      <!-- 备货分层矩阵（大白话标签 + 点击看明细） -->
       <article class="sup-card">
         <header class="card-head">
           <div>
-            <h3>ABC × XYZ 备货策略矩阵</h3>
-            <p>A/B/C 按近窗销量权重（75% / 95% / 100%），X 稳单 / Y 波动 / Z 偶发（按近 6 个完整月波动率）</p>
+            <h3>备货分层矩阵（按销量 × 稳定性）</h3>
+            <p>纵向看“卖得多不多”（主力 / 腰部 / 长尾），横向看“每个月稳不稳”（稳单 / 波动 / 偶发）——点击任意格子查看具体产品明细</p>
           </div>
         </header>
         <div class="matrix-grid">
-          <div v-for="cell in inventory.abc_xyz" :key="cell.code" class="matrix-cell" :class="`matrix-cell--${matrixTone(cell.code)}`">
+          <button
+            v-for="cell in inventory.abc_xyz"
+            :key="cell.code"
+            type="button"
+            class="matrix-cell"
+            :class="`matrix-cell--${cellMeta(cell.code).tone}`"
+            @click="$emit('open-stock-cell', cell.code)"
+          >
             <div class="mc-top">
-              <strong>{{ cell.code }}</strong>
-              <span>{{ MATRIX_HINT[cell.code] }}</span>
+              <span class="mc-title-wrap">
+                <strong>{{ cellMeta(cell.code).title }}</strong>
+                <em class="mc-code">{{ cell.code }}</em>
+              </span>
+              <span class="mc-action">{{ cellMeta(cell.code).action }}<el-icon class="mc-arrow"><ArrowRight /></el-icon></span>
             </div>
             <div class="mc-nums"><b>{{ cell.count }}</b> 款 · {{ kg(cell.sales_kg) }} · 存 {{ count(cell.enable_qty) }} 件</div>
-          </div>
+          </button>
         </div>
       </article>
     </template>
@@ -202,15 +213,11 @@
 </template>
 
 <script setup>
+import { ArrowRight } from '@element-plus/icons-vue'
 import { computed, ref } from 'vue'
 
 import { formatMoney } from '@/utils/money'
-
-const MATRIX_HINT = {
-  AX: '核心稳单 · 强备货', AY: '核心季节 · 动态补', AZ: '核心波动 · 设缓冲',
-  BX: '腰部稳单 · 常规备', BY: '腰部波动 · 控节奏', BZ: '腰部偶发 · 谨慎备',
-  CX: '长尾稳单 · 轻备货', CY: '长尾波动 · 低水位', CZ: '长尾偶发 · 建议停备',
-}
+import { STOCK_MATRIX_META } from '../composables/stockMatrixMeta'
 
 const props = defineProps({
   macro: { type: Object, required: true },
@@ -218,7 +225,7 @@ const props = defineProps({
   activeGrade: { type: String, default: 'ALL' },
   comparable: { type: Boolean, default: true },
 })
-defineEmits(['select-grade', 'open-item', 'open-attr', 'go-stock'])
+defineEmits(['select-grade', 'open-item', 'open-attr', 'open-stock-cell', 'go-stock'])
 
 const hoveredMonth = ref(null)
 const pinnedMonth = ref(null)
@@ -229,11 +236,11 @@ const maxMonthKg = computed(() => Math.max(1, ...(props.macro.monthly_stacked ||
 const kg = v => `${formatMoney(v, 1)} kg`
 const count = v => formatMoney(v, 0)
 const pct = v => `${formatMoney((Number(v) || 0) * 100, 0)}%`
-function matrixTone(code) {
-  if (code === 'AX' || code === 'AY') return 'gold'
-  if (code === 'AZ' || code === 'BX') return 'success'
-  if (code === 'CZ' || code === 'CY') return 'warn'
-  return 'neutral'
+const cellMeta = code => STOCK_MATRIX_META[code] || { title: code, action: '', tone: 'neutral' }
+function concVerdict(share) {
+  if (share >= 0.6) return { label: '高度集中 · 适合常备', tone: 'gold' }
+  if (share >= 0.35) return { label: '较集中 · 挑主力备', tone: 'success' }
+  return { label: '较分散 · 按单为主', tone: 'neutral' }
 }
 </script>
 
@@ -275,8 +282,13 @@ function matrixTone(code) {
 .conc-top b { color: var(--color-primary-text); }
 .conc-track { height: 5px; margin: 5px 0 6px; border-radius: 99px; background: var(--stats-track); overflow: hidden; }
 .conc-fill { display: block; height: 100%; border-radius: 99px; background: var(--tag-gold-solid); transform-origin: 0 50%; transition: transform var(--motion-base) var(--ease-out-strong); }
-.conc-items { display: flex; flex-wrap: wrap; gap: 5px; }
+.conc-items { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .conc-chip { padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 999px; background: var(--card-bg); color: var(--text-secondary); font-size: 11px; cursor: pointer; }
+.conc-total { margin-left: auto; color: var(--text-muted); font-size: 11px; }
+.conc-verdict { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.conc-verdict--gold { background: var(--tag-gold-bg); color: var(--tag-gold-text); }
+.conc-verdict--success { background: var(--tag-success-bg); color: var(--tag-success-text); }
+.conc-verdict--neutral { background: var(--tag-neutral-bg); color: var(--tag-neutral-text); }
 
 .inv-kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .inv-kpi { padding: 12px 14px; border: 1px solid var(--dash-glass-border); border-left-width: 4px; border-radius: var(--dash-card-radius); background: var(--dash-glass-bg); box-shadow: var(--dash-glass-shadow); font-variant-numeric: tabular-nums; }
@@ -310,15 +322,24 @@ function matrixTone(code) {
 .dos-pill.is-warn { background: var(--tag-warning-bg); color: var(--tag-warning-text); }
 
 .matrix-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.matrix-cell { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color); font-variant-numeric: tabular-nums; }
+.matrix-cell { display: flex; flex-direction: column; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color); text-align: left; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, transform var(--motion-press) var(--ease-out-strong); }
+@media (hover: hover) and (pointer: fine) {
+  .matrix-cell:hover { border-color: var(--color-primary); box-shadow: var(--card-shadow-hover); }
+  .matrix-cell:hover .mc-arrow { color: var(--color-primary-text); transform: translateX(2px); }
+}
+.matrix-cell:active { transform: scale(0.985); }
+.matrix-cell:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .matrix-cell--gold { background: var(--tag-gold-bg); border-color: var(--tag-gold-border); }
 .matrix-cell--success { background: var(--tag-success-bg); border-color: var(--tag-success-border); }
 .matrix-cell--warn { background: var(--tag-warning-bg); border-color: var(--tag-warning-border); }
 .matrix-cell--neutral { background: var(--tag-neutral-bg); }
-.mc-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-.mc-top strong { font-family: var(--font-display); font-size: 14px; font-weight: 700; }
-.mc-top span { font-size: 11px; color: var(--text-secondary); }
-.mc-nums { margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
+.mc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; }
+.mc-title-wrap { display: inline-flex; align-items: baseline; gap: 5px; }
+.mc-top strong { font-family: var(--font-display); font-size: 14px; font-weight: 700; color: var(--text-primary); }
+.mc-code { font-style: normal; font-size: 10px; color: var(--text-muted); font-weight: 600; }
+.mc-action { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-secondary); font-weight: 600; }
+.mc-arrow { font-size: 11px; color: var(--text-muted); transition: transform var(--motion-press) var(--ease-out-strong), color var(--motion-fast) ease; }
+.mc-nums { margin-top: 5px; font-size: 12px; color: var(--text-secondary); }
 .mc-nums b { color: var(--text-primary); }
 
 .is-up { color: var(--color-success-text); }

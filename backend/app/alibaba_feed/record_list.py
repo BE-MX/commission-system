@@ -11,7 +11,7 @@ from .models import AlibabaFeedItem as Item, AlibabaFeedLink as Link
 REVIEW_BUYER = "资料待重新确认"
 
 
-def _owned_items(db, source, uid):
+def owner_filter(db, source, uid):
     # Use no-pad, case-sensitive comparison even on legacy binding columns.
     collation = "utf8mb4_0900_bin" if db.get_bind().dialect.name == "mysql" else "BINARY"
     binding = ArkUserExternalBinding
@@ -32,10 +32,12 @@ def _owned_items(db, source, uid):
     name = Item.snapshot["assignee_name"].as_string().collate(collation)
     aliases = [key for key, owner in (source.owner_aliases or {}).items() if owner == uid]
     has_external = and_(external.is_not(None), external != "")
-    owner = or_(
+    return or_(
         and_(has_external, external.in_(select(bound.c.external_id))), and_(~has_external, name.in_(aliases))
     )
 
+
+def _owned_items(db, source, uid):
     # An active link takes precedence. After revocation only the newest prior
     # customer's live scope can authorize even a redacted repair row.
     history = aliased(Link)
@@ -61,7 +63,7 @@ def _owned_items(db, source, uid):
             Item.is_current.is_(True),
             Item.source_account_uid == source.source_account_uid,
             Item.collection_generation == source.collection_generation,
-            owner,
+            owner_filter(db, source, uid),
         )
         .populate_existing()
     )

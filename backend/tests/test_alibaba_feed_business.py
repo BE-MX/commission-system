@@ -108,7 +108,7 @@ def test_mapped_admin_needs_the_current_pilot_seat(business):
 
 
 
-def test_salespeople_see_only_own_tm_records_without_expanding_ai_trial(business):
+def test_salespeople_see_only_own_tm_records_and_can_access_unlinked_leads(business):
     client, db, headers, scope, _ = business
     scope[17] = {303}
     permissions = db.query(ArkPermission).filter(ArkPermission.code.in_(["client_desk:read", "client_desk:write"])).all()
@@ -131,13 +131,17 @@ def test_salespeople_see_only_own_tm_records_without_expanding_ai_trial(business
     own_link = {"item_id": 2, "company_id": 303, "expected_mapping_version": 1, "client_request_id": "seller-b-link"}
     assert client.post("/business/links", headers=headers(17), json={**own_link, "item_id": 1}).status_code == 404
     assert client.post("/business/links", headers=headers(17), json=own_link).status_code == 200
+    assert service.require_actor(db, {"sub": "17"}, unlinked=True) == (17, source.id)
     with pytest.raises(HTTPException) as denied:
-        service.require_actor(db, {"sub": "17"}, unlinked=True)
-    assert denied.value.status_code == 403
+        service.require_actor(db, {"sub": "1"}, unlinked=True)
+    assert denied.value.status_code == 403  # The collection contact still needs the salesperson role.
 
     seller.roles.clear()
     db.commit()
     assert client.get("/business/records", headers=headers(17)).status_code == 403
+    with pytest.raises(HTTPException) as denied:
+        service.require_actor(db, {"sub": "17"}, unlinked=True)
+    assert denied.value.status_code == 403
 
 
 def test_admin_can_save_more_exact_owner_mappings_without_invalidating_pilot_links(business):

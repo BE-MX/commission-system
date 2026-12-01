@@ -1,6 +1,7 @@
 import io
 from contextlib import nullcontext
 from datetime import date
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -134,15 +135,16 @@ def test_ocr_job_fills_text_and_survives_failures(db, storage, monkeypatch):
     bad_att = attachment_service.upload(db, user.id, "b.png", "image/png", _png())
     db.commit()  # run_ocr 失败分支会 rollback，先提交，避免把上传记录一起回滚
 
-    def fake_chat(**kwargs):
-        kwargs["db"].commit()  # 真实 facade 写调用日志会提交事务；打桩也要模拟，防 savepoint 类回归
-        assert kwargs["snapshot_mode"] == "metadata"  # 截图隐私：不落全量快照
-        if kwargs["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/png") and fake_chat.calls == 0:
-            fake_chat.calls += 1
-            return {"content": '{"text": "客户：退货率太高", "unreadable": ["语音条 3″"]}'}
+    original = _png()
+    calls = []
+
+    def inspect(content):
+        assert content == original
+        calls.append(content)
+        if len(calls) == 1:
+            return SimpleNamespace(text="客户：退货率太高", unreadable_note="语音条 3″")
         raise TimeoutError("slow")
-    fake_chat.calls = 0
-    monkeypatch.setattr(attachment_service, "chat", fake_chat)
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot", inspect)
 
     attachment_service.run_ocr([ok_att.id, bad_att.id], session_factory=lambda: nullcontext(db))
     assert ok_att.ocr_status == "done" and "退货率" in ok_att.ocr_text
@@ -156,10 +158,8 @@ def test_run_ocr_survives_session_get_crash(db, storage, monkeypatch):
     ok_att = attachment_service.upload(db, user.id, "b.png", "image/png", _png())
     db.commit()
 
-    def fake_chat(**kwargs):
-        kwargs["db"].commit()
-        return {"content": '{"text": "ok"}'}
-    monkeypatch.setattr(attachment_service, "chat", fake_chat)
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot",
+                        lambda content: SimpleNamespace(text="ok", unreadable_note=None))
 
     original_get = db.get
 
@@ -173,4 +173,49 @@ def test_run_ocr_survives_session_get_crash(db, storage, monkeypatch):
     monkeypatch.setattr(db, "get", original_get)
 
     assert ok_att.ocr_status == "done"  # 第一张彻底取不出来，后面这张仍要被处理
-    assert crash_att.ocr_status == "pending"  # 连取附件都失败，没法标记，保持原状不假装成功
+    assert crash_att.ocr_status == "failed"  # 读取失败仍可用条件更新标记，不能假装识别成功
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_empty_local_ocr_is_failed_and_original_is_preserved(db, storage, monkeypatch, text):
+    user = make_user(db, "fu_att_empty")
+    original = _png()
+    att = attachment_service.upload(db, user.id, "chat.png", "image/png", original)
+    db.commit()
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot",
+                        lambda content: SimpleNamespace(text=text, unreadable_note="未识别到文字"))
+    attachment_service.run_ocr([att.id], session_factory=lambda: nullcontext(db))
+    assert att.ocr_status == "failed"
+    assert (storage / att.file_path).read_bytes() == original
+
+
+def test_completed_ocr_is_not_repeated(db, storage, monkeypatch):
+    user = make_user(db, "fu_att_done")
+    att = attachment_service.upload(db, user.id, "chat.png", "image/png", _png())
+    att.ocr_status, att.ocr_text = "done", "客户确认补货"
+    db.commit()
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot",
+                        lambda content: pytest.fail("completed OCR must not run again"))
+    attachment_service.run_ocr([att.id], session_factory=lambda: nullcontext(db))
+    assert att.ocr_text == "客户确认补货"
+
+
+
+def test_failed_ocr_retries_only_when_requested(db, storage, monkeypatch):
+    user = make_user(db, "fu_att_retry")
+    att = attachment_service.upload(db, user.id, "chat.png", "image/png", _png())
+    att.ocr_status, att.unreadable_note = "failed", "此前识别失败"
+    db.commit()
+    calls = []
+
+    def inspect(content):
+        calls.append(content)
+        return SimpleNamespace(text="客户确认补货", unreadable_note=None)
+
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot", inspect)
+    attachment_service.run_ocr([att.id], session_factory=lambda: nullcontext(db))
+    assert calls == [] and att.ocr_status == "failed"
+    attachment_service.run_ocr([att.id], session_factory=lambda: nullcontext(db), retry_failed=True)
+    assert len(calls) == 1
+    assert att.ocr_status == "done" and att.ocr_text == "客户确认补货"
+    assert att.unreadable_note is None

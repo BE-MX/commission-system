@@ -18,7 +18,7 @@
         </el-form-item>
         <GlassButton :disabled="disabled || isPilot(row)" variant="danger" @click="rows.splice(index, 1)">移除</GlassButton>
       </div>
-      <p v-if="pilot.owner_alias">“{{ pilot.owner_alias }}”用于独立试点，须在店铺配置中调整。</p>
+      <p v-if="pilot.owner_alias">“{{ pilot.owner_alias }}”的映射须在店铺采集配置中调整。</p>
       <el-alert v-if="validation" :title="validation" type="warning" :closable="false" />
       <div class="alias-actions">
         <GlassButton :disabled="disabled" @click="rows.push({ name: '', userId: null })">添加负责人映射</GlassButton>

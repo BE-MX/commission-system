@@ -33,14 +33,20 @@ test('periodic owner denial closes socket and cancels events within configured i
 })
 
 test('one unavailable check inside the lease grace keeps collecting without renewing', async t => {
-  const { manager, store, sockets, setAuthorization } = fakeManager(t, { authInterval: 30, leaseTTL: 100 })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { manager, store, sockets, setAuthorization } = fakeManager(t, { authInterval: 1000, leaseTTL: 3000 })
   const entry = await manager.start('account_a')
+  const leaseExpiry = () => store.db.prepare('SELECT expires FROM leases WHERE uid=?').get('account_a').expires
+  const expiresBeforeTimeout = leaseExpiry()
   setAuthorization(error('authorization_unavailable', 503))
-  await sleep(40)
+  t.mock.timers.tick(1000)
+  await tick()
   assert.equal(entry.stopped, false)
   assert.equal(entry.authFailures, 1)
+  assert.equal(leaseExpiry(), expiresBeforeTimeout)
   setAuthorization({ ...authorization })
-  await sleep(35)
+  t.mock.timers.tick(1000)
+  await tick()
   assert.equal(entry.stopped, false)
   assert.equal(entry.authFailures, 0)
   assert.equal(sockets.length, 1)
@@ -86,6 +92,113 @@ test('explicit pause cancels a scheduled automatic resume', async t => {
   await sleep(120)
   assert.equal(sockets.length, 1)
   assert.equal(store.account('account_a').status, 'paused')
+})
+
+function disconnect(socket, statusCode) {
+  socket.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode } } } })
+}
+
+async function pauseLinkedAccountOn405(manager, sockets) {
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  disconnect(sockets[0], 405)
+  await tick()
+}
+
+test('a 405 protection stop retries once, one hour later, with the same linked device', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T23:30:00+08:00') })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  assert.equal(store.account('account_a').connection_state, 'protected_pause')
+  t.mock.timers.tick(3_599_999)
+  await tick()
+  assert.equal(sockets.length, 1)
+
+  t.mock.timers.tick(1)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.equal(sockets[1].config.auth.creds.me.id, sockets[0].user.id)
+  assert.equal(store.account('account_a').status, 'paused')
+  disconnect(sockets[1], 405)
+  await tick()
+  t.mock.timers.tick(7_200_000)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.equal(store.account('account_a').connection_state, 'protected_pause')
+  assert.equal(store.account('account_a').needs_user_action, true)
+})
+
+test('a connector restart preserves the original 405 retry time and a successful retry resumes collection', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T08:00:00+08:00') })
+  const { manager, store, sockets, onCleanup } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  manager.shutdown()
+  t.mock.timers.tick(1_800_000)
+  const restored = new Manager(store, { authorize: manager.authorize, socketFactory: manager.socketFactory })
+  onCleanup(() => restored.shutdown())
+  await restored.restore()
+  t.mock.timers.tick(1_799_999)
+  await tick()
+  assert.equal(sockets.length, 1)
+  t.mock.timers.tick(1)
+  await tick()
+  assert.equal(sockets.length, 2)
+  sockets[1].ev.emit('connection.update', { connection: 'open' })
+  sockets[1].ev.emit('messages.upsert', { messages: [message('after-recovery')] })
+  assert.equal(store.account('account_a').connection_state, 'connected')
+  assert.equal(store.account('account_a').coverage.gap_reason, 'protected_pause')
+  assert.equal(store.feed('account_a', 0, 100, 'message').items[0].payload.external_message_id, 'after-recovery')
+})
+
+test('manual pause, revoke, changed authorization and changed generation prevent a pending 405 retry', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const change of ['manual-pause', 'manual-revoke', 'owner-denied', 'consent-changed', 'generation-changed']) {
+    const { manager, sockets, store, setAuthorization } = fakeManager(t)
+    await pauseLinkedAccountOn405(manager, sockets)
+    assert.equal(store.account('account_a').connection_state, 'protected_pause')
+    if (change === 'manual-pause') await manager.pause('account_a')
+    if (change === 'manual-revoke') await manager.revoke('account_a')
+    if (change === 'owner-denied') setAuthorization({ ...authorization, allowed: false })
+    if (change === 'consent-changed') setAuthorization({ ...authorization, consent_version: '2' })
+    if (change === 'generation-changed') setAuthorization({ ...authorization, session_generation: 2 })
+    t.mock.timers.tick(3_600_000)
+    await tick()
+    assert.equal(sockets.length, 1, change)
+    assert.equal(store.account('account_a').status, 'paused', change)
+    manager.shutdown()
+  }
+})
+
+test('a manual resume takes over the pending 405 retry', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, sockets, store } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  await manager.reauthorize('account_a')
+  assert.equal(sockets.length, 2)
+  sockets[1].ev.emit('connection.update', { connection: 'open' })
+  t.mock.timers.tick(3_600_000)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('405 during first pairing and other protective stops do not schedule a retry', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const code of [405, 403, 440]) {
+    const { manager, sockets } = fakeManager(t)
+    await manager.start('account_a')
+    if (code !== 405) {
+      sockets[0].ev.emit('creds.update', { registered: true })
+      sockets[0].ev.emit('connection.update', { connection: 'open' })
+    }
+    disconnect(sockets[0], code)
+    await tick()
+    t.mock.timers.tick(3_600_000)
+    await tick()
+    assert.equal(sockets.length, 1, String(code))
+    manager.shutdown()
+  }
 })
 
 test('a burst of 65 events is persisted in source order without a pending memory queue', async t => {

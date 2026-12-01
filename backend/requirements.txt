@@ -30,6 +30,9 @@ scipy>=1.13
 scikit-learn>=1.4
 opencv-python>=4.9
 Pillow>=10.0
+# 内贸客户跟进截图，CPU 本地转写。PP-OCRv4 模型随包发布。
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.20.1
 # 生产报工二维码
 qrcode[pil]>=7.4
 # AI key encryption

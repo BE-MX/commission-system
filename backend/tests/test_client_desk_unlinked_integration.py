@@ -7,14 +7,15 @@ from fastapi import HTTPException
 from sqlalchemy import event, select
 from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
 
 from app.alibaba_feed.models import AlibabaFeedItem, AlibabaFeedLink, AlibabaFeedPilot, AlibabaFeedSource
-from app.alibaba_feed import pilot_service
 from app.alibaba_feed.worker import process_next_batch
-from app.auth.models import ArkPermission, ArkRolePermission
+from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserExternalBinding
 from app.client_desk import private_scope
 from app.client_desk.models import ClientDeskUnlinkedReview, ClientDeskUnlinkedRun, ClientDeskUnlinkedThread
 from app.client_desk.unlinked import service, wa, worker
+from app.client_desk.unlinked.router import router as unlinked_router
 from tests.test_alibaba_feed_auth import feed  # noqa: F401
 from tests.test_alibaba_feed_business import business  # noqa: F401
 from tests.test_alibaba_feed_pilot import collector, jwt, payload, pilot_api, raw  # noqa: F401
@@ -26,11 +27,12 @@ def create_b_tables(db):
         model.__table__.create(db.get_bind())
 
 
-def test_pilot_can_authorize_b_track_without_a_track_source_flags(pilot_api, monkeypatch):
+def test_source_can_authorize_tm_leads_without_linked_feed_ai_flags(pilot_api, monkeypatch):
     client, db, issued, draft, _, _ = pilot_api
     create_b_tables(db)
+    db.query(ArkRole).filter(ArkRole.permissions.any(code="client_desk:read")).one().name = "salesperson"
+    db.commit()
     monkeypatch.setattr(wa, "get_settings", _settings)
-    monkeypatch.setattr(pilot_service, "get_settings", _settings)
     monkeypatch.setattr(worker, "get_settings", _settings)
     monkeypatch.setattr(worker, "prepare_text_chat", lambda *args, **kwargs: SimpleNamespace(
         provider=SimpleNamespace(id=7), preset=SimpleNamespace(system_prompt=None),
@@ -51,7 +53,7 @@ def test_pilot_can_authorize_b_track_without_a_track_source_flags(pilot_api, mon
     detail["records"][0]["assignee_name"] = detail["by_assignee"][0]["assignee_name"] = draft["owner_alias"]
     assert client.post("/v1/batches", headers=collector(issued), content=raw(detail)).status_code == 202
     assert process_next_batch(db, pilot_only=True)
-    assert worker._pilot_scope(db) is None
+    assert worker._tm_scope(db, 1) is None
     requested = {"enabled": True, "expected_version": 3, "unlinked_ai_allowed": True}
     assert client.post("/pilot/activation", headers=auth, json=requested).status_code == 422
 
@@ -60,6 +62,9 @@ def test_pilot_can_authorize_b_track_without_a_track_source_flags(pilot_api, mon
     data = enrolled.json()["data"]
     assert data["unlinked_ai_allowed"]
     assert not data["source"]["private_feed_enabled"] and not data["source"]["ai_egress_allowed"]
+    assert service.list_threads(db, USER)["total"] == 0
+    factory = sessionmaker(bind=db.get_bind())
+    assert worker.scan_tm(factory, quota=20) == 1
     assert service.list_threads(db, USER)["total"] == 1
     [(run_id, token)] = worker._claim(db, worker.beijing_now(), 1)
     assert worker.analyze_run(db, run_id, token).status == "succeeded"
@@ -69,7 +74,7 @@ def test_pilot_can_authorize_b_track_without_a_track_source_flags(pilot_api, mon
         "enabled": True, "expected_version": data["version"], "unlinked_ai_allowed": False,
     })
     assert revoked.status_code == 200 and not revoked.json()["data"]["unlinked_ai_allowed"]
-    assert worker._pilot_scope(db) is None
+    assert worker._tm_scope(db, 1) is None
     with pytest.raises(HTTPException) as exc:
         service.list_threads(db, USER)
     assert exc.value.status_code == 403
@@ -80,6 +85,7 @@ def test_pilot_can_authorize_b_track_without_a_track_source_flags(pilot_api, mon
         "unlinked_ai_allowed": True, "consent_confirmed": True,
     })
     assert reenabled.status_code == 200
+    worker.scan_tm(factory, quota=20)
     card = service.list_threads(db, USER)["items"][0]
     assert card["run"] is None and card["analysis_stale"]
 
@@ -88,6 +94,8 @@ def test_pilot_can_authorize_b_track_without_a_track_source_flags(pilot_api, mon
 def authorized_track(business, monkeypatch):
     client, db, headers, _, _ = business
     create_b_tables(db)
+    db.query(ArkRole).filter(ArkRole.permissions.any(code="client_desk:read")).one().name = "salesperson"
+    db.commit()
     monkeypatch.setattr(wa, "get_settings", _settings)
     monkeypatch.setattr(worker, "get_settings", _settings)
     pilot = db.get(AlibabaFeedPilot, 1)
@@ -143,7 +151,7 @@ def test_role_revocation_blocks_b_track_access_and_worker(authorized_track):
     db.query(ArkRolePermission).filter_by(permission_id=permission.id).delete()
     db.commit()
     assert client.get("/business/records", headers=old_token).status_code == 403
-    assert worker._pilot_scope(db) is None
+    assert worker._tm_scope(db, 1) is None
     with pytest.raises(HTTPException) as exc:
         service.list_threads(db, USER)
     assert exc.value.status_code == 403
@@ -239,7 +247,7 @@ def test_in_flight_manual_run_rechecks_write_permission(authorized_track, monkey
     [(run_id, token)] = worker._claim(db, worker.beijing_now(), 1)
     run = worker.analyze_run(db, run_id, token)
     assert run.status == "discarded_stale" and run.one_line_summary is None
-    assert worker._pilot_scope(db) is not None
+    assert worker._tm_scope(db, 1) is not None
 
 
 def test_new_collection_generation_does_not_reuse_an_old_handled_watermark(authorized_track):
@@ -263,3 +271,60 @@ def test_new_collection_generation_does_not_reuse_an_old_handled_watermark(autho
     assert thread.item_id == new_item.id and thread.seen_watermark == [1, 0]
     assert thread.handled_at is None and thread.done_watermark is None
     assert service.list_threads(db, USER)["total"] == 1
+
+
+def test_tm_staff_scan_isolates_owners_and_rechecks_run_permissions(authorized_track, monkeypatch):
+    client, db, headers, pilot_thread_id, source_id = authorized_track
+    client.app.include_router(unlinked_router, prefix="/unlinked")
+    seller_token = headers(17)
+    sales_role = db.query(ArkRole).filter_by(name="salesperson").one()
+    seller = ArkUser(id=17, username="seller-b", real_name="Seller B", password_hash="unused", roles=[sales_role])
+    db.add(seller)
+    db.add(ArkUserExternalBinding(id=17, ark_user_id=17, provider="alibaba_icbu", external_account_id="seller-b-id"))
+    original = db.get(AlibabaFeedItem, 1)
+    # The stable owner wins even when the historical display-name alias belongs to someone else.
+    db.add(AlibabaFeedItem(
+        id=2, batch_id=original.batch_id, record_index=1, source_account_uid=original.source_account_uid,
+        collection_generation=original.collection_generation, record_type=original.record_type, inquiry_id="item-b",
+        observed_at=original.observed_at, snapshot_hash="seller-b",
+        snapshot={**original.snapshot, "assignee_external_user_id": "seller-b-id",
+                  "buyer": {**original.snapshot["buyer"], "name": "Seller B lead"}},
+        outcome=original.outcome, is_current=True, window_result=original.window_result, issues=[],
+    ))
+    db.commit()
+
+    monkeypatch.setattr(private_scope, "list_private_companies", lambda *args, **kwargs: [])
+    response = client.get("/unlinked/threads", headers=seller_token)
+    assert response.status_code == 200 and response.json()["data"]["total"] == 0
+    factory = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+    assert worker.scan_tm(factory, quota=1) == 2
+    response = client.get("/unlinked/threads", headers=seller_token)
+    assert response.status_code == 200
+    card, = response.json()["data"]["items"]
+    assert card["id"] != pilot_thread_id
+    assert db.get(ClientDeskUnlinkedThread, card["id"]).item_id == 2
+    assert [item["id"] for item in service.list_threads(db, USER)["items"]] == [pilot_thread_id]
+    assert worker.weekly_for_reps(factory) == {1: "succeeded", 17: "succeeded"}
+    assert worker.weekly_scope(db, 17) == (source_id, False)
+    assert client.post(f"/unlinked/threads/{pilot_thread_id}/handled", headers=seller_token).status_code == 404
+    assert client.post(f"/unlinked/threads/{card['id']}/handled", headers=seller_token).status_code == 200
+
+    inputs = []
+    monkeypatch.setattr(worker, "prepare_text_chat", lambda *args, **kwargs: SimpleNamespace(
+        provider=SimpleNamespace(id=7), preset=SimpleNamespace(system_prompt=None),
+    ))
+
+    def chat_and_revoke(session, **kwargs):
+        inputs.append(kwargs["caller_user_id"])
+        assert "Seller B lead" in kwargs["messages"][0]["content"]
+        session.get(ArkUser, 17).is_active = False
+        session.commit()
+        return {"content": json.dumps({**GOOD, "cites": ["M-1"]}), "finish_reason": "stop"}
+
+    monkeypatch.setattr(worker, "chat", chat_and_revoke)
+    for run_id, token in worker._claim(db, worker.beijing_now(), 10):
+        if db.get(ClientDeskUnlinkedRun, run_id).user_id == 17:
+            run = worker.analyze_run(db, run_id, token)
+            assert run.status == "discarded_stale" and run.one_line_summary is None
+    assert inputs == [17]
+    assert client.get("/unlinked/threads", headers=seller_token).status_code == 403

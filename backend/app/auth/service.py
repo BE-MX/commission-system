@@ -494,7 +494,8 @@ def seed_role_permissions(db: Session):
         ("order_intelligence:read",     "order_intelligence", "read",     "查看订单经营分析（仅本人数据）"),
         ("order_intelligence:read_all", "order_intelligence", "read_all", "查看全部订单经营分析（数据范围）"),
         # 产品风向标（2026-11-18）：read 看公司级产品汇总与本人份额；read_all 放开团队/个人筛选；admin 维护历史品名映射
-        ("product_sales:read",     "product_sales", "read",     "查看产品风向标（公司级产品汇总 + 本人份额）"),
+        ("product_sales:read",     "product_sales", "read",     "产品风向标 · 查看选品风向"),
+        ("product_sales_trend:read", "product_sales", "read",   "产品风向标 · 查看趋势与备货"),
         ("product_sales:read_all", "product_sales", "read_all", "查看全部业务员的产品销量份额（数据范围）"),
         ("product_sales:admin",    "product_sales", "admin",    "维护历史品名映射与销量可信度"),
         # 客户售后管理（2026-07-12 售后分析拆独立码；2026-07-14 审核拆 aftersales:review，
@@ -748,6 +749,7 @@ def seed_role_permissions(db: Session):
         "customer:manage_dnc",
         "customer:confirm_material_risk",
         "customer:read_all",
+        "product_sales_trend:read",
         "shipping_inspection:inspection_read_all",
         "domestic_followup:read_all", "domestic_followup:admin", "domestic_followup:coordinate",
     }

@@ -1,4 +1,4 @@
-"""后台 AI/OCR 线程池：并发上限、异常不吞（红线 6）、预置模型绑定视觉 provider。"""
+"""后台 AI/OCR 线程池：并发上限、异常不吞（红线 6）、跟进整理使用文字预设。"""
 from app.domestic_followup import jobs
 
 
@@ -23,14 +23,14 @@ def test_failed_job_is_logged_and_printed(capsys, caplog):
     assert any("boom" in r.getMessage() for r in caplog.records if r.levelname == "WARNING")
 
 
-def test_followup_presets_bind_same_vision_model_as_invoice_screenshot(monkeypatch):
+def test_followup_parse_preset_consumes_transcripts_without_visual_binding(monkeypatch):
     from app.bootstrap import seed_ai
 
     created = {}
     monkeypatch.setattr(seed_ai, "_auto_create_preset", lambda **kw: created.setdefault(kw["preset_name"], kw))
     seed_ai._init_domestic_followup_presets()
-    for name in ("domestic_followup_parse", "domestic_followup_ocr"):
-        kw = created[name]
-        assert kw["provider_name_hint"] == seed_ai._TEAMROUTER_CHAT_PROVIDER
-        assert kw["model_name_hint"] == seed_ai._VISION_MODEL
-        assert kw["require_direct_anthropic"] is True and kw["allow_provider_fallback"] is False
+    preset = created["domestic_followup_parse"]
+    assert "screenshot_transcripts" in preset["system_prompt"]
+    assert "model_name_hint" not in preset
+    assert "provider_name_hint" not in preset
+    assert "domestic_followup_ocr" not in created
