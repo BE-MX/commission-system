@@ -257,27 +257,46 @@ def sales_portal_customer_detail(
     }
 
 
+def _can_book_all_customers(payload: dict) -> bool:
+    permissions = payload.get("permissions", [])
+    return "design:write" in permissions and "design_customer:read_all" in permissions
+
+
 def list_customers(db: Session, payload: dict, search: str) -> list[dict]:
-    """Booking customers follow OKKI ownership, independent of media action grants."""
     from app.customer_image.service import CustomerScopeConflictError, list_available_customers
     user_id, _, _ = user_identity(db, payload)
+    all_customers = "super_admin" in payload.get("roles", []) or _can_book_all_customers(payload)
     try:
-        return list_available_customers(db, user_id, "super_admin" in payload.get("roles", []), search, 20)
+        return list_available_customers(db, user_id, all_customers, search, 20)
     except CustomerScopeConflictError as exc:
         raise CustomerMediaConflict(str(exc)) from exc
 
 
-def validate_customer_access(db: Session, payload: dict, customer_id: str) -> dict:
-    """Recheck the same OKKI scope for booking submission and customer tags."""
+def validate_customer_access(
+    db: Session, payload: dict, customer_id: str, *, booking_scope: bool = False,
+) -> dict:
+    """Use OKKI ownership by default, including for customer tag mutations."""
     from app.customer_image.service import CustomerScopeConflictError, get_available_customer
     user_id, _, _ = user_identity(db, payload)
+    all_customers = "super_admin" in payload.get("roles", []) or (booking_scope and _can_book_all_customers(payload))
     try:
-        match = get_available_customer(db, user_id, "super_admin" in payload.get("roles", []), customer_id)
+        match = get_available_customer(db, user_id, all_customers, customer_id)
     except CustomerScopeConflictError as exc:
         raise CustomerMediaConflict(str(exc)) from exc
     if not match:
         raise CustomerMediaForbidden("所选客户不存在或不在当前用户负责范围内")
     return match
+
+
+def get_booking_customer_tags(db: Session, payload: dict, customer_id: str) -> tuple[list[dict], bool]:
+    try:
+        validate_customer_access(db, payload, customer_id)
+    except (CustomerMediaConflict, CustomerMediaForbidden):
+        if not _can_book_all_customers(payload):
+            raise
+        validate_customer_access(db, payload, customer_id, booking_scope=True)
+        return list_customer_tags(db, customer_id), False
+    return list_customer_tags(db, customer_id), True
 
 
 def _load_task(db: Session, task_id: int) -> tuple[DesignScheduleTask, DesignScheduleRequest]:

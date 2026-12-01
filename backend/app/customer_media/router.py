@@ -192,8 +192,8 @@ def customer_tags_for_booking(
     db: Session = Depends(get_db),
     payload: dict = Depends(require_any_permission("design:write", "design:manage", "customer_media:admin")),
 ):
-    _call(service.validate_customer_access, db, payload, customer_id)
-    return ok(_call(service.list_customer_tags, db, customer_id))
+    tags, can_edit_tags = _call(service.get_booking_customer_tags, db, payload, customer_id)
+    return {**ok(tags), "can_edit_tags": can_edit_tags}
 
 
 @router.post("/customers/{customer_id}/tags")

@@ -243,6 +243,7 @@ _PAGE_KIND_EXTRA = {"tracking:daily_report"}
 _DATA_KIND_CODES.add("sales_return:read_all")
 _DATA_KIND_CODES.add("domestic_followup:read_all")
 _DATA_KIND_CODES.add("client_desk:read_all")
+_DATA_KIND_CODES.add("design_customer:read_all")
 
 
 def _perm_kind(code: str, action: str) -> str:
@@ -335,6 +336,7 @@ def seed_role_permissions(db: Session):
         # design:read 保留为数据读取码，提交预约=write、审批队列=audit、设计管理=manage 不变）
         ("design:read",    "design", "read",     "查看设计预约数据"),
         ("design:write",   "design", "write",    "提交/编辑预约"),
+        ("design_customer:read_all", "design", "read_all", "搜索全部 OKKI 客户"),
         ("design:audit",   "design", "audit",    "审批设计预约"),
         ("design:manage",  "design", "manage",   "设计管理"),
         ("design_gantt:read", "design", "read",  "查看排期甘特图"),
@@ -738,6 +740,7 @@ def seed_role_permissions(db: Session):
     # 高爆炸半径权限只能人工授予；启动 seed 不得静默扩大既有 admin 的生产控制权。
     manual_grant_codes = {
         "battle_report:read_all",
+        "design_customer:read_all",
         "customer_media:read_all", "customer_media_portal:read_all", "customer_media_account:read_all",
         "invoice:delete", "receipt:delete",
         "domestic_decision:read", "domestic_decision:read_all", "domestic_decision:admin",

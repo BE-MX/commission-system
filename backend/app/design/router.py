@@ -75,7 +75,7 @@ def create_request(
     """提交设计预约申请"""
     try:
         user_id, user_name, _ = customer_media_service.user_identity(db, _user)
-        customer = customer_media_service.validate_customer_access(db, _user, data.customer_id)
+        customer = customer_media_service.validate_customer_access(db, _user, data.customer_id, booking_scope=True)
     except customer_media_service.CustomerMediaForbidden as exc:
         raise HTTPException(403, str(exc)) from exc
     except customer_media_service.CustomerMediaConflict as exc:

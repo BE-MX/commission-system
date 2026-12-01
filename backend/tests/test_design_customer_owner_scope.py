@@ -6,12 +6,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from app.asset.models import TagDimension, TagValue
 from app.auth.dependencies import get_current_user
-from app.auth.models import ArkRole, ArkUser, ArkUserExternalBinding, ArkUserRole
+from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserExternalBinding, ArkUserRole
+from app.auth.service import seed_role_permissions
 from app.commerce_transition.models import PlatformPolicy  # noqa: F401 - shared fixture FK target
 from app.core.database import get_db
 from app.core.time import beijing_today
 from app.customer_media import router as media_router
+from app.customer_media.models import CustomerMediaCustomerTag
 from app.design import router as design_router
 from app.design import request_service
 from app.design.models import DesignScheduleRequest
@@ -62,6 +65,7 @@ def submit(client, customer_id="104825242721250"):
 @pytest.mark.parametrize("extra", [
     [], ["customer_media:admin"], ["design:manage"],
     ["customer_media:admin", "customer_media_account:read_all", "customer_media:read_all"],
+    ["customer:read_all"],
 ])
 def test_owner_without_snapshot_can_search_and_submit_despite_action_grants(db, booking, extra):
     client, user, _, actor = booking
@@ -128,6 +132,85 @@ def test_contact_name_search_keeps_owner_scope(db, booking):
     db.commit()
     rows = client.get("/media/customers", params={"search": "Same Contact"}).json()["data"]
     assert [row["id"] for row in rows] == ["104825242721250"]
+
+
+def test_booking_all_customers_scope_requires_explicit_role_grant(db):
+    admin = ArkRole(name="admin", label="Admin")
+    db.add(admin)
+    db.commit()
+
+    seed_role_permissions(db)
+
+    permission = db.query(ArkPermission).filter_by(code="design_customer:read_all").one()
+    assert (permission.module, permission.kind) == ("design", "data")
+    assert db.get(ArkRolePermission, (admin.id, permission.id)) is None
+
+
+def test_all_customer_scope_applies_to_booking_and_read_only_foreign_tags(db, booking):
+    client, user, binding, _ = booking
+    db.connection().exec_driver_sql(
+        "INSERT INTO lsordertest.customer_contacts (company_id, name) VALUES (?, ?)",
+        ("other-customer", "Other Contact"),
+    )
+    dimension = TagDimension(name="booking_style", label="Style", tag_scope="customer")
+    db.add(dimension)
+    db.flush()
+    tag = TagValue(dimension_id=dimension.id, value="Studio", is_active=1)
+    db.add(tag)
+    db.flush()
+    db.add(CustomerMediaCustomerTag(
+        customer_id="other-customer", dimension_id=dimension.id, tag_value_id=tag.id,
+    ))
+    set_grants(db, user.id, ["design:write", "design_customer:read_all"])
+
+    for term in ("Tilly Gay Other", "Other Contact"):
+        response = client.get("/media/customers", params={"search": term})
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()["data"]] == ["other-customer"]
+    tag_path = "/media/customers/other-customer/tags"
+    response = client.get(tag_path)
+    assert response.status_code == 200
+    assert [row["value"] for row in response.json()["data"]] == ["Studio"]
+    assert response.json()["can_edit_tags"] is False
+    tag_values_path = "/media/customers/other-customer/tag-values"
+    assert client.post(tag_path, json={"tags": [
+        {"dimension_id": dimension.id, "tag_value_ids": [tag.id]},
+    ]}).status_code == 403
+    assert client.post(tag_values_path, json={"dimension_id": dimension.id, "value": "New"}).status_code == 403
+    assert client.patch(f"{tag_values_path}/{tag.id}", json={"value": "Renamed"}).status_code == 403
+    assert client.delete(f"{tag_values_path}/{tag.id}").status_code == 403
+
+    db.delete(binding)
+    db.commit()
+    assert client.get("/media/customers", params={"search": "Other Contact"}).status_code == 200
+    assert client.get(tag_path).json()["can_edit_tags"] is False
+    assert submit(client, "missing-customer").status_code == 403
+    response = submit(client, "other-customer")
+    assert response.status_code == 200, response.text
+    row = db.get(DesignScheduleRequest, response.json()["data"]["id"])
+    assert (row.customer_id, row.customer_name, row.salesperson_id) == ("other-customer", "Tilly Gay Other", user.id)
+
+
+def test_booking_all_customer_permission_live_revocation_and_action_gate(db, booking):
+    client, user, _, actor = booking
+    set_grants(db, user.id, ["design:write", "design_customer:read_all"])
+    own_tags = client.get("/media/customers/104825242721250/tags")
+    assert own_tags.json()["can_edit_tags"] is True
+    assert len(client.get("/media/customers", params={"search": "Tilly"}).json()["data"]) == 2
+
+    actor["permissions"].append("design_customer:read_all")
+    set_grants(db, user.id, ["design:write"])
+    assert [row["id"] for row in client.get("/media/customers", params={"search": "Tilly"}).json()["data"]] == ["104825242721250"]
+    assert client.get("/media/customers/other-customer/tags").status_code == 403
+    assert submit(client, "other-customer").status_code == 403
+
+    set_grants(db, user.id, ["design_customer:read_all"])
+    assert client.get("/media/customers", params={"search": "Tilly"}).status_code == 403
+    assert submit(client, "other-customer").status_code == 403
+
+    set_grants(db, user.id, ["design:manage", "design_customer:read_all"])
+    assert [row["id"] for row in client.get("/media/customers", params={"search": "Tilly"}).json()["data"]] == ["104825242721250"]
+    assert submit(client, "other-customer").status_code == 403
 
 
 def test_super_admin_retains_explicit_all_customer_access(db, booking):
