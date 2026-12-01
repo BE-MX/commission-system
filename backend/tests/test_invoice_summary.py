@@ -33,15 +33,60 @@ def _client(db, *, user_id=5, permissions=("invoice:read",)):
 
 def _invoice(db, number, *, day=date(2026, 9, 15), salesperson=5, creator=5,
              customer="A", amount="100.00", currency="USD", new_deal=0,
-             sync_status="synced", status="ready", fee="0.00", **fields):
+             sync_status="synced", status="ready", fee="0.00", order_type="stock", **fields):
     db.add(invoice := Invoice(
-        invoice_no=number, order_type="stock", customer_id=customer,
+        invoice_no=number, order_type=order_type, customer_id=customer,
         customer_name=f"Customer {customer}", invoice_date=day,
         sales_user_id=salesperson, created_by=creator,
         total_amount=Decimal(amount), surcharge_amount=Decimal(fee), currency=currency, okki_new_deal=new_deal,
         sync_status=sync_status, status=status, **fields,
     ))
     return invoice
+
+
+def test_summary_applies_the_list_filters_to_all_matching_orders(db):
+    seed_authority(db, 5, "invoice:read")
+    _invoice(db, "MATCH-1", customer="A", order_type="production", status="synced",
+             xiaoman_order_id="102", new_deal=1, amount="100", fee="5")
+    _invoice(db, "MATCH-2", customer="A", order_type="production", status="synced",
+             xiaoman_order_id="103", new_deal=1, amount="50")
+    _invoice(db, "MATCH-RETURN", customer="A", order_type="production", status="synced",
+             xiaoman_order_id="104", okki_first_return=1, amount="70")
+    _invoice(db, "MATCH-WRONG-TYPE", customer="A", status="synced", new_deal=1, amount="500")
+    _invoice(db, "MATCH-WRONG-STATUS", customer="A", order_type="production", new_deal=1, amount="600")
+    _invoice(db, "UNRELATED", customer="B", order_type="production", status="synced", new_deal=1, amount="700")
+    _invoice(db, "MATCH-DRAFT", customer="A", order_type="production", status="draft", sync_status="not_synced")
+    db.commit()
+
+    dates = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
+    filters = {**dates, "keyword": "Customer A", "status": "synced", "order_type": "production"}
+    with _client(db) as client:
+        def summary(**params):
+            response = client.get("/api/invoice/invoices/summary", params=params)
+            assert response.status_code == 200
+            return response.json()["data"]
+
+        overview = summary(**filters)
+        assert overview["order_count"] == 3
+        assert overview["gmv"] == 215
+        assert overview["receivable_amount"] == 220
+        assert overview["new_sign_count"] == overview["first_return_count"] == 1
+
+        for page in (1, 2):
+            listing = client.get("/api/invoice/invoices", params={**filters, "page_size": 1, "page": page}).json()["data"]
+            assert listing["total"] == overview["order_count"] and len(listing["items"]) == 1
+
+        new_sign = summary(**filters, overview_metric="new_sign")
+        assert new_sign["order_count"] == 2 and new_sign["gmv"] == 145
+        assert new_sign["new_sign_count"] == 1 and new_sign["first_return_count"] == 0
+        assert summary(**filters, overview_metric="first_return")["gmv"] == 70
+        assert summary(**filters, order_id="102")["receivable_amount"] == 100
+        assert summary(**filters, order_id="999")["order_count"] == 0
+        assert summary(**dates, status="draft")["order_count"] == 0
+        for invalid in ({"order_id": "-1"}, {"order_type": "unknown"}, {"overview_metric": "unknown"}):
+            params = {**dates, **invalid}
+            for endpoint in ("invoices", "invoices/summary"):
+                assert client.get(f"/api/invoice/{endpoint}", params=params).status_code == 422
 
 
 def test_summary_uses_all_visible_synced_invoices_not_current_page(db):
@@ -234,16 +279,19 @@ def test_summary_receipts_follow_list_amounts_and_receipt_authorization(db):
     snapshot(db, rows)
     db.commit()
 
-    def totals(user_id):
+    def totals(user_id, **filters):
         with _client(db, user_id=user_id) as client:
             summary = client.get("/api/invoice/invoices/summary", params={
-                "date_from": "2026-09-01", "date_to": "2026-09-30",
+                "date_from": "2026-09-01", "date_to": "2026-09-30", **filters,
             }).json()["data"]
             return summary["received_amount"], summary["received_amount_partial"]
 
     assert totals(5) == (50.0, True)
     assert totals(7) == (100.0, False)
     assert totals(8) == (None, False)
+    assert totals(7, order_id="901") == (50.0, False)
+    assert totals(5, order_id="902") == (None, False)
+    assert totals(8, order_id="901") == (None, False)
     snapshot(db, rows, age=121)
     db.commit()
     assert totals(7) == (None, False)

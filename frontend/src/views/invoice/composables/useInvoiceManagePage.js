@@ -25,16 +25,10 @@ import { useAuthStore } from '@/stores/auth'
 
 export function useInvoiceManagePage() {
   const summaryMetric = ref('')
-  const listPage = useListPage((params, { signal }) => {
-    if (params.order_id) params.order_id = params.order_id.trim()
-    if (!params.order_id) delete params.order_id
-    if (!params.order_type) delete params.order_type
-    const [dateFrom, dateTo] = summaryDateRange.value
-    params.date_from = dateFrom
-    params.date_to = dateTo
-    if (summaryMetric.value) params.overview_metric = summaryMetric.value
-    return listInvoices(params, { signal, suppressToast: true })
-  }, { searchForm: { keyword: '', order_id: '', status: '', order_type: '' } })
+  const listPage = useListPage(
+    (params, { signal }) => listInvoices(invoiceQueryParams(params), { signal, suppressToast: true }),
+    { immediate: false, searchForm: { keyword: '', order_id: '', status: '', order_type: '' } },
+  )
   const {
     loading, list: invoices, searchForm: filters, page, pageSize, total,
     appliedSearchForm, errorMessage: listErrorMessage, hasLoaded, hasData, dataPage, hasPendingSearch,
@@ -51,6 +45,17 @@ export function useInvoiceManagePage() {
   let summaryRequestId = 0
   let summaryController
   const hasActiveFilters = computed(() => Boolean(summaryMetric.value) || Object.values(appliedSearchForm.value).some(Boolean))
+
+  function invoiceQueryParams(params) {
+    const [date_from, date_to] = summaryDateRange.value || []
+    const query = { ...params, date_from, date_to }
+    const orderId = query.order_id?.trim()
+    if (orderId) query.order_id = orderId
+    else delete query.order_id
+    if (!query.order_type) delete query.order_type
+    if (summaryMetric.value) query.overview_metric = summaryMetric.value
+    return query
+  }
 
   // 列配置数组：TableTools 列显隐的数据源 + 表格渲染驱动（Action Bar Spec / List Page Spec 第 9 节）
   const columnDefs = [
@@ -123,8 +128,8 @@ export function useInvoiceManagePage() {
 
   async function loadSummary() {
     const ticket = readTicket()
-    const [dateFrom, dateTo] = summaryDateRange.value || []
-    if (!currentRead(ticket) || !dateFrom || !dateTo) return
+    const params = invoiceQueryParams(appliedSearchForm.value)
+    if (!currentRead(ticket) || !params.date_from || !params.date_to) return
     const requestId = ++summaryRequestId
     summaryController?.abort()
     const controller = new AbortController()
@@ -133,7 +138,7 @@ export function useInvoiceManagePage() {
     summaryLoading.value = true
     summaryError.value = ''
     try {
-      const result = await getInvoiceSummary({ date_from: dateFrom, date_to: dateTo }, { signal: controller.signal, suppressToast: true })
+      const result = await getInvoiceSummary(params, { signal: controller.signal, suppressToast: true })
       if (currentRead(ticket) && requestId === summaryRequestId) summary.value = result
     } catch (error) {
       if (!currentRead(ticket) || requestId !== summaryRequestId) return
@@ -147,13 +152,17 @@ export function useInvoiceManagePage() {
     }
   }
 
-  async function loadInvoices() {
-    const [loaded] = await Promise.all([listPage.fetchList(), loadSummary()])
+  async function refreshListAndSummary(listRequest) {
+    const [loaded] = await Promise.all([listRequest, loadSummary()])
     return loaded
   }
 
+  function loadInvoices() {
+    return refreshListAndSummary(listPage.fetchList())
+  }
+
   function handleSearch() {
-    return listPage.handleSearch()
+    return refreshListAndSummary(listPage.handleSearch())
   }
 
   function setSummaryMetric(metric) {
@@ -164,12 +173,12 @@ export function useInvoiceManagePage() {
 
   function toggleSummaryMetric(metric) {
     setSummaryMetric(summaryMetric.value === metric ? '' : metric)
-    return listPage.handlePageChange(1)
+    return refreshListAndSummary(listPage.handlePageChange(1))
   }
 
   function resetFilters() {
     if (summaryMetric.value) setSummaryMetric('')
-    return listPage.handleReset()
+    return refreshListAndSummary(listPage.handleReset())
   }
 
   function handleDateRangeChange() {
@@ -177,15 +186,13 @@ export function useInvoiceManagePage() {
     return loadInvoices()
   }
 
-  async function refreshUpdate() {
-    const [loaded] = await Promise.all([listPage.refreshUpdate(), loadSummary()])
-    return loaded
+  function refreshUpdate() {
+    return refreshListAndSummary(listPage.refreshUpdate())
   }
 
-  async function handleSaved({ created = false } = {}) {
+  function handleSaved({ created = false } = {}) {
     // Invoice lists are sorted by created_at descending; a new invoice belongs on page one.
-    const [loaded] = await Promise.all([created ? listPage.refreshCreate() : listPage.refreshUpdate(), loadSummary()])
-    return loaded
+    return refreshListAndSummary(created ? listPage.refreshCreate() : listPage.refreshUpdate())
   }
 
   async function validateAndSync(id) {
@@ -308,7 +315,7 @@ export function useInvoiceManagePage() {
         await confirmDanger('删除', `发票 ${row.invoice_no}`)
         await deleteInvoice(row.id)
         msgSuccess('删除')
-        await Promise.all([listPage.refreshRemove(), loadSummary()])
+        await refreshListAndSummary(listPage.refreshRemove())
       })
     } catch (error) {
       if (!isFeedbackCancelled(error)) throw error
@@ -344,7 +351,7 @@ export function useInvoiceManagePage() {
   const syncType = status => SYNC_DICT[status]?.tone || 'info'
   const orderTypeTone = type => (type === 'production' ? 'warning' : 'info')
 
-  onMounted(loadSummary)
+  onMounted(loadInvoices)
   onUnmounted(() => {
     summaryRequestId += 1
     summaryController?.abort()

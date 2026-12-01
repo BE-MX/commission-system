@@ -60,28 +60,11 @@ def list_invoices(
     sort_order: str = "",
     user=None,
 ) -> tuple[list[dict], int]:
-    query = _visible_invoice_query(db, created_by=created_by, viewer_user_id=viewer_user_id, user=user, include_all_delegated=True).filter(
-        Invoice.status != "cancelled",
+    query = _filtered_invoice_query(
+        db, created_by=created_by, viewer_user_id=viewer_user_id, user=user,
+        keyword=keyword, order_id=order_id, status=status, order_type=order_type,
+        date_from=date_from, date_to=date_to, overview_metric=overview_metric,
     )
-    if keyword:
-        like = f"%{keyword}%"
-        query = query.filter(
-            (Invoice.invoice_no.like(like)) |
-            (Invoice.customer_name.like(like)) |
-            (Invoice.customer_id.like(like))
-        )
-    if order_id:
-        query = query.filter(Invoice.xiaoman_order_id == order_id)
-    if status:
-        query = query.filter(Invoice.status == status)
-    if order_type:
-        query = query.filter(Invoice.order_type == order_type)
-    if date_from:
-        query = query.filter(Invoice.invoice_date >= date_from)
-    if date_to:
-        query = query.filter(Invoice.invoice_date <= date_to)
-    if overview_metric:
-        query = _overview_scope(query).filter(_OVERVIEW_METRIC_FLAGS[overview_metric] == 1)
     total = query.count()
     item_count = func.count(InvoiceItem.id)
     total_quantity = func.coalesce(func.sum(InvoiceItem.quantity), 0)
@@ -145,11 +128,44 @@ def _visible_invoice_query(
     return query
 
 
-def _overview_scope(query):
-    return query.filter(
-        Invoice.sync_status == "synced",
-        Invoice.status.notin_(("cancel_pending", "cancelled")),
+def _filtered_invoice_query(
+    db: Session,
+    *,
+    created_by: int | None,
+    viewer_user_id: int | None,
+    user,
+    keyword: str | None,
+    order_id: str | None,
+    status: str | None,
+    order_type: str | None,
+    date_from: date | None,
+    date_to: date | None,
+    overview_metric: OverviewMetric | None,
+    overview_only: bool = False,
+):
+    query = _visible_invoice_query(
+        db, created_by=created_by, viewer_user_id=viewer_user_id, user=user, include_all_delegated=True,
     )
+    if overview_only or overview_metric:
+        query = query.filter(Invoice.sync_status == "synced", Invoice.status.notin_(("cancel_pending", "cancelled")))
+    else:
+        query = query.filter(Invoice.status != "cancelled")
+    if keyword:
+        like = f"%{keyword}%"
+        query = query.filter(or_(Invoice.invoice_no.like(like), Invoice.customer_name.like(like), Invoice.customer_id.like(like)))
+    if order_id:
+        query = query.filter(Invoice.xiaoman_order_id == order_id)
+    if status:
+        query = query.filter(Invoice.status == status)
+    if order_type:
+        query = query.filter(Invoice.order_type == order_type)
+    if date_from:
+        query = query.filter(Invoice.invoice_date >= date_from)
+    if date_to:
+        query = query.filter(Invoice.invoice_date <= date_to)
+    if overview_metric:
+        query = query.filter(_OVERVIEW_METRIC_FLAGS[overview_metric] == 1)
+    return query
 
 
 def summarize_invoices(
@@ -157,13 +173,20 @@ def summarize_invoices(
     *,
     date_from: date,
     date_to: date,
+    keyword: str | None = None,
+    order_id: str | None = None,
+    status: str | None = None,
+    order_type: str | None = None,
+    overview_metric: OverviewMetric | None = None,
     created_by: int | None = None,
     viewer_user_id: int | None = None,
     user=None,
 ) -> dict:
-    """Aggregate synced visible invoices by order date, independent of pagination."""
-    query = _overview_scope(_visible_invoice_query(db, created_by=created_by, viewer_user_id=viewer_user_id, user=user, include_all_delegated=True)).filter(
-        Invoice.invoice_date.between(date_from, date_to),
+    """Aggregate all matching visible orders within the overview's synced scope."""
+    query = _filtered_invoice_query(
+        db, created_by=created_by, viewer_user_id=viewer_user_id, user=user,
+        keyword=keyword, order_id=order_id, status=status, order_type=order_type,
+        date_from=date_from, date_to=date_to, overview_metric=overview_metric, overview_only=True,
     )
     is_usd = func.upper(Invoice.currency) == "USD"
     order_count, new_sign_count, first_return_count, unknown_new_sign_count, gmv, receivable_amount, usd_order_count = query.with_entities(
