@@ -2984,7 +2984,7 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 | GET | `/customers/search` | 按当前用户可见范围搜索客户，`q` 关键字。有实时跟进写权限时，也可按店名或编号找到启用的流失客户；原可见范围外的联系人和微信备注不参与搜索。仅能录入沟通时返回 `writable: true, record_only: true`。 |
 | POST | `/customers/prospect` | 按店铺名建潜在客户（未成交线索先建档才能录跟进）。 |
 | GET | `/customers/{customer_id}/timeline` | 客户时间线：跟进记录 + 任务 + 发货/AI 背景；可读/可写分开判定，不可读时隐藏发货和 AI 背景（见模块说明）。 |
-| POST | `/attachments` | 上传跟进截图，≤10MB；先上传拿到附件 ID，建草稿或直接保存时再绑定。 |
+| POST | `/attachments` | 上传 PNG/JPEG/WebP 跟进截图，≤10MB、宽≤4,096、高≤40,000 像素且总像素≤4,000 万。返回附件 ID 后开始后台转写，建草稿或直接保存时绑定。 |
 | GET | `/attachments/{attachment_id}/file` | 读取截图原图，鉴权后返回文件，不走静态目录直连。 |
 | POST | `/followups` | 直接保存一条跟进（不经 AI 草稿），`result_code` 本次结果必填且需符合当前字典；缺失或空白返回 400。`followup_date` 可为今天或过去日期；协作客户带下一步计划或显式更新当前进度时不再限制为今天，仍校验责任版本与权限。已绑定未 OCR 的附件在后台线程补跑 OCR。 |
 | GET | `/followups` | 已确认记录列表，支持 `customer_id`、`mine`、`author_user_id`、`keyword`、`date_from` / `date_to`（跟进日期，含首尾）和分页；筛选始终与当前用户可见范围取交集。关键字按字面匹配客户名/编码/联系人及原文/摘要/条目，反向日期范围返回 400。 |
@@ -3008,7 +3008,7 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 流失客户例外同时适用于直接保存、建 AI 草稿和确认草稿；确认时重新锁定客户并校验启用状态、生命周期和实时跟进写权限。仅凭此例外录入时，不允许安排或完成待办、变更开发进度或共享摘要；`timeline.customer.record_only` 为 true 表示能新增沟通，既有历史的查看范围不变。
 
-AI 整理走 `app.ai.service.chat` facade，预设 `domestic_followup_parse`（文字归一化）与 `domestic_followup_ocr`（截图 OCR）；两个 preset 启动时自动绑定与 `invoice_screenshot_extract` 相同的视觉 provider/模型（不退回其他 provider）。后台 AI/OCR 走 `jobs.py` 独立线程池（上限 3）。输出宽进：坏字段只丢弃该字段，不整条拒绝。
+截图上传后由 RapidOCR 在后端转写，保留原图。草稿中的附件返回 `ocr_status`、`ocr_text` 和 `unreadable_note`。AI 整理待转写后只提交文字，走 `app.ai.service.chat` facade 和 `domestic_followup_parse` 预设。上传转写与 AI 整理使用 `jobs.py` 的有界后台线程池（上限 3）。输出宽进，坏字段只丢弃该字段。
 
 `GET /followups`、`/followups/authors`、`/drafts`、`/tasks`、`/tasks/summary`、`/items` 均接受 `potential_only=true`（默认 false），与原有数据范围和筛选取交集，只返回客户**当前** `lifecycle_status=潜在` 的数据；无客户的草稿在勾选时不显示。此筛选不改变详情/历史的查看权限。
 

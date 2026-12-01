@@ -2,7 +2,42 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as vue from 'vue'
+import { compile } from '@vue/compiler-dom'
+import { renderToString } from '@vue/server-renderer'
 import * as draft from '../src/views/domestic_followup/followupDraft.js'
+
+async function renderAttachmentReview(attachments, showRecognition = true) {
+  const component = readFileSync(new URL('../src/views/domestic_followup/components/FollowupAttachmentPreview.vue', import.meta.url), 'utf8')
+  const template = component.match(/<template>([\s\S]*?)<\/template>\s*<script/)[1]
+  const render = new Function('Vue', compile(template, { mode: 'function', prefixIdentifiers: true }).code)(vue)
+  const app = vue.createSSRApp({ render, setup: () => ({ attachments, showRecognition, previewUrl: '', preview() {} }) })
+  app.component('GlassButton', { render() { return vue.h('button', this.$slots.default?.()) } })
+  app.component('ElImageViewer', { render: () => null })
+  return renderToString(app)
+}
+
+test('review associates recognized text and unreadable notes with each original screenshot', async () => {
+  const html = await renderAttachmentReview([
+    { id: 1, seq: 1, ocr_status: 'done', ocr_text: '客户需要浅色', unreadable_note: '右侧文字模糊' },
+    { id: 2, seq: 2, ocr_status: 'failed', ocr_text: '', unreadable_note: '图片无法解码' },
+  ])
+  assert.ok(html.indexOf('查看截图 1') < html.indexOf('客户需要浅色'))
+  assert.ok(html.indexOf('右侧文字模糊') < html.indexOf('查看截图 2'))
+  assert.match(html, /图片无法解码/)
+  assert.doesNotMatch(html, /未识别到文字/)
+})
+
+test('review distinguishes pending, failed and empty recognition while keeping original access', async () => {
+  const html = await renderAttachmentReview([
+    { id: 1, ocr_status: 'pending' }, { id: 2, ocr_status: 'failed' }, { id: 3, ocr_status: 'done' },
+  ])
+  assert.match(html, /文字仍在识别中/)
+  assert.match(html, /文字识别失败/)
+  assert.match(html, /未识别到文字/)
+  assert.equal((html.match(/查看截图/g) || []).length, 3)
+  const previewOnly = await renderAttachmentReview([{ id: 1, ocr_status: 'failed' }], false)
+  assert.doesNotMatch(previewOnly, /文字识别失败/)
+})
 
 const source = readFileSync(new URL('../src/views/domestic_followup/composables/useFollowupComposer.js', import.meta.url), 'utf8')
   .replace(/^import[\s\S]*?from ['"][^'"]+['"]\r?\n/gm, '')
@@ -35,7 +70,7 @@ function uploadZone(composer) {
     get modelValue() { return composer.attachments.value.filter(row => !row.uploading) },
     uploadFn: composer.uploadAttachment }
   const deps = { ref: vue.ref, reactive: vue.reactive, computed: vue.computed,
-    defineProps: () => props, defineEmits: () => () => {}, msgError() {} }
+    defineProps: () => props, defineEmits: () => () => {}, defineExpose() {}, msgError() {} }
   return new Function(...Object.keys(deps), `${script}\nreturn { onPaste, onDrop, uploading }`)(...Object.values(deps))
 }
 const paste = (file, types = ['Files']) => ({
