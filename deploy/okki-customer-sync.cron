@@ -1,0 +1,5 @@
+# Replacement lines for the customer jobs in /etc/cron.d/ark-agent-sync (Beijing time).
+*/3 * * * * root flock -xn /tmp/okki-owner.lock -c 'cd /root/.openclaw/workspace/okki-sync && timeout --kill-after=10 145 /root/.nvm/versions/node/v22.22.1/bin/node sync-owner-daily.js reconcile >> logs/customer-owner-reconcile.log 2>&1'
+*/30 * * * * root flock -xn /tmp/okki-cust-inc.lock -c 'cd /root/.openclaw/workspace/okki-sync && timeout --kill-after=10 240 /root/.nvm/versions/node/v22.22.1/bin/node sync-customer-info.js incremental >> logs/customer-incremental.log 2>&1'
+0 4 * * * root flock -xw 255 /tmp/okki-cust-inc.lock -c 'cd /root/.openclaw/workspace/okki-sync && timeout --kill-after=10 3600 /root/.nvm/versions/node/v22.22.1/bin/node sync-customer-info.js all >> logs/customer-sync.log 2>&1'
+1 * * * * root flock -xw 60 /tmp/okki-owner.lock -c 'cd /root/.openclaw/workspace/okki-sync && timeout --kill-after=10 40 /root/.nvm/versions/node/v22.22.1/bin/node sync-owner-daily.js audit >> logs/customer-owner-audit.log 2>&1'
