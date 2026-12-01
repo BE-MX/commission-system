@@ -236,7 +236,16 @@ def test_validation_distinguishes_truncation_and_safe_structure_details():
     assert validator.validate("```json\n" + json.dumps(valid()) + "\n```", p, DAY)
 
 
-def test_deepseek_json_settings_and_finish_metadata_are_scoped(db, monkeypatch):
+@pytest.mark.parametrize(
+    ("host", "model_name", "max_output_tokens", "expected_options"),
+    [
+        ("api.deepseek.com", "deepseek-flash", 4000, {"thinking": {"type": "disabled"}}),
+        ("api.stepfun.com", "step-5", 1200, {"reasoning_effort": "low"}),
+    ],
+)
+def test_private_desk_json_settings_and_finish_metadata_are_scoped(
+    db, monkeypatch, host, model_name, max_output_tokens, expected_options,
+):
     from app.ai import call_service
     from app.ai.models import AiCallLog, AiPreset, AiProvider
     from app.ai.text_snapshot import prepare_text_chat
@@ -244,26 +253,26 @@ def test_deepseek_json_settings_and_finish_metadata_are_scoped(db, monkeypatch):
     for model in (AiProvider, AiPreset, AiCallLog):
         model.__table__.create(db.get_bind())
     provider = AiProvider(
-        name="DeepSeek", provider_type="direct", api_type="openai",
-        api_base="https://api.deepseek.com/v1", is_enabled=True,
+        name="Provider", provider_type="direct", api_type="openai",
+        api_base=f"https://{host}/v1", is_enabled=True,
     )
     db.add(provider)
     db.flush()
     preset = AiPreset(
-        preset_name="client_desk_daily", provider_id=provider.id, model="deepseek-flash",
+        preset_name="client_desk_daily", provider_id=provider.id, model=model_name,
         parameters={"max_tokens": 1800}, is_enabled=True,
     )
     db.add(preset)
     db.commit()
     assert prepare_text_chat(db, preset.preset_name, 4000).preset.parameters == {"max_tokens": 1800}
-    assert prepare_text_chat(db, preset.preset_name, 4000, deepseek_json=True).preset.parameters["max_tokens"] == 1800
+    assert prepare_text_chat(db, preset.preset_name, 4000, structured_json=True).preset.parameters["max_tokens"] == 1800
     preset.parameters = {"max_tokens": 6000}
     db.commit()
 
     def post(url, *, body, timeout_sec, **kwargs):
-        assert body["max_tokens"] == 4000
+        assert body["max_tokens"] == max_output_tokens
         assert body["response_format"] == {"type": "json_object"}
-        assert body["thinking"] == {"type": "disabled"}
+        assert {key: body[key] for key in ("thinking", "reasoning_effort") if key in body} == expected_options
         assert timeout_sec == 60
         return {"choices": [{
             "finish_reason": "length",
@@ -271,7 +280,7 @@ def test_deepseek_json_settings_and_finish_metadata_are_scoped(db, monkeypatch):
         }]}
 
     monkeypatch.setattr(call_service, "post_json", post)
-    snapshot = prepare_text_chat(db, preset.preset_name, 4000, deepseek_json=True)
+    snapshot = prepare_text_chat(db, preset.preset_name, max_output_tokens, structured_json=True)
     result = call_service.chat(
         db, preset.preset_name, [{"role": "system", "content": "JSON"}],
         "client_desk", snapshot_mode="metadata", timeout_sec=85,
@@ -281,7 +290,7 @@ def test_deepseek_json_settings_and_finish_metadata_are_scoped(db, monkeypatch):
     assert "private reasoning" not in db.query(AiCallLog).one().response_snapshot
     provider.api_base = "https://gateway.example.test/v1"
     db.commit()
-    assert prepare_text_chat(db, preset.preset_name, 4000, deepseek_json=True).preset.parameters == {"max_tokens": 4000}
+    assert prepare_text_chat(db, preset.preset_name, 4000, structured_json=True).preset.parameters == {"max_tokens": 4000}
 
 
 @pytest.fixture

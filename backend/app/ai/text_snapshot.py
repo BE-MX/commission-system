@@ -31,7 +31,7 @@ def freeze_text_call_config(preset, provider) -> TextChatSnapshot:
 
 
 def prepare_text_chat(
-    db, preset_name: str, max_output_tokens: int, *, deepseek_json: bool = False
+    db, preset_name: str, max_output_tokens: int, *, structured_json: bool = False
 ) -> TextChatSnapshot:
     """Take current reads inside the caller's short admission transaction.
 
@@ -64,14 +64,15 @@ def prepare_text_chat(
     if type(configured) is not int or configured <= 0 or max_output_tokens <= 0:
         raise ValueError("invalid output limit")
     parameters["max_tokens"] = min(configured, max_output_tokens)
-    if (
-        deepseek_json
-        and provider.api_type == "openai"
-        and urlsplit(provider.api_base).hostname == "api.deepseek.com"
-        and preset.model == "deepseek-flash"
-    ):
-        parameters["response_format"] = {"type": "json_object"}
-        parameters["thinking"] = {"type": "disabled"}
+    if structured_json and provider.api_type == "openai":
+        host = urlsplit(provider.api_base).hostname
+        if (host, preset.model) == ("api.deepseek.com", "deepseek-flash"):
+            parameters["response_format"] = {"type": "json_object"}
+            parameters["thinking"] = {"type": "disabled"}
+        elif (host, preset.model) == ("api.stepfun.com", "step-5"):
+            # The unlinked daily budget also covers reasoning tokens.
+            parameters["response_format"] = {"type": "json_object"}
+            parameters["reasoning_effort"] = "low"
     if transport is not None:
         parameters["transport"] = transport
     return TextChatSnapshot(
