@@ -42,3 +42,20 @@ deploy\deploy.bat --okki-sync-only .deploy_state\okki-sync-plan.json
 - 回退时先切回兼容旧应用，再停证明写入。保留衍生证明表可缩短再次上线时间。
 
 验证命令：`node --test services/okki-sync/outbound-store.test.mjs`；`python -m pytest deploy/tests/test_okki_sync_release.py`。部署测试只用临时目录和模拟进程。生产 SQL 只读规划不能证明实际并发锁行为，正式激活后仍需运行验证。
+
+## 客户归属与档案调度候选
+
+客户任务由北京的 `/etc/cron.d/ark-agent-sync` 调度。候选配置见 [客户任务调度](okki-customer-sync.cron)，用于替换原有客户档案增量、凌晨档案全量和整点归属三条配置。两份脚本及归属模块在 `services/okki-sync/`。上文的出库专项发布入口只接收出库文件，客户候选需要独立的受管发布授权和入口。
+
+| 北京时间 | 任务 | 写入范围 |
+|---|---|---|
+| 每 3 分钟 | `sync-owner-daily.js reconcile` | 更新 `customer_info.owner_user_ids`。同时发现名称变更时标记档案待补，由档案任务更新名称。镜像缺行时插入 ID、名称、国家、负责人，档案待补标记沿用默认值。 |
+| 每 30 分钟 | `sync-customer-info.js incremental` | 客户基础资料、详情和联系人。额外轮转补齐待完善的私海档案，每轮最多 50 条。 |
+| 每小时第 1 分钟 | `sync-owner-daily.js audit` | 只读比较私海列表和本地镜像，记录差异。与归属写入共用锁，留出整点归属任务启动时间。 |
+| 04:00 | `sync-customer-info.js all` | 全量更新档案基础字段，再处理非私海的待补详情。与半小时任务共用档案锁。 |
+
+归属对账校验私海分页总数、每页条数及公司 ID 唯一性，按 `company_id` 比较数字 JSON 归属。只回查差异、缺行和疑似移出私海的客户，列表和详情归属成员一致后才补齐或转移。疑似移出须由同一客户详情明确返回公海状态和空负责人列表，才把镜像写成 `[]`。详情 404 保留原有归属并在该条镜像归属未变化时延后一小时再查，缓存保存在现有日志目录的 `owner-not-found.json`。写入时核对读到的镜像原值，遇到其他同步先写入则下轮重新核对。
+
+正式切换需要核对线上脚本和计划文件摘要，排空旧客户归属与档案任务，协调安装两份脚本、归属模块和使用 LF 换行的调度配置。保留原脚本和原客户调度供回退。部署后用真实运行账号检查一次归属执行、一次只读核验和一次档案增量，读回实际归属及档案写入结果。
+
+隔离验证命令为 `node --test services/okki-sync/customer-owner-reconcile.test.mjs services/okki-sync/customer-profile-sync.test.mjs`。
