@@ -85,7 +85,11 @@ miniprogram/  pda-reporting/  tablet-kiosk/  services/whatsapp-connector/  deplo
 5. **数据库变更只走 Alembic**：revision ID ≤32 字符；创建后立即 `git add`；FK 类型与目标列完全一致（含 unsigned）；MySQL DDL 不可回滚，迁移前自查；建迁移前查全部分支的最新编号（见 AGENTS.md）。新表新列按 `docs/database.md` 的「命名宪法」起名（表 `ark_<domain>_<entity>` 复数并带表注释，列带 `comment=`（中文优先），禁用列名脚本会报红）
 6. **异常不许无声吞**：except 至少 `logger.warning` + `print(flush=True)`（NSSM service.log 只认 print）；批量循环用 savepoint 隔离单条失败，commit 失败后必须 rollback
 7. **AI 调用**统一走 `app.ai.service` facade：文本用 `from app.ai.service import chat`，业务图片只允许从同一 facade 导入 `generate_image` / `edit_image`，业务域禁止自建模型 HTTP client；preset 后台可配；多模态 image_url 不传 detail；参数用 max_tokens；**枚举值域禁止写死在 prompt 里**，必须运行时从 DB 注入 user message（写死则体系一变静默失效）
-8. **新增权限三步**：`auth/service.py` 的 `seed_role_permissions` 加 code（seed 是 **upsert**，元数据每次启动刷新）→ 重启后端 → 角色管理页分配。动作词汇只允许 read/write/delete/admin + 已登记特例（白名单见 `scripts/check_conventions.py` 的 `ALLOWED_PERM_ACTIONS`）；数据范围权限（read_all/self_read 类）kind=data，控查询口径不控显隐
+8. **权限命名与定义规则（前后端同步，禁止随意命名）**：
+   - **权限码与动作**：统一 `<prefix>:<action>`（全小写 `snake_case`），已上线 `code` 永不修改；主模块用领域名，同域独立子页/子能力用 `<domain>_<subpage>`。动作只允许 `read` / `write` / `delete` / `admin` + `scripts/check_conventions.py` 的 `ALLOWED_PERM_ACTIONS` 已登记特例，禁止随手造新动词。数据范围权限（`read_all` / `self_read` 等）必须入 `auth/service.py` 的 `_DATA_KIND_CODES`（`kind=data`，控查询口径不控显隐）；高爆炸半径权限必须入 `manual_grant_codes`，禁止 `admin` 启动静默扩权
+   - **中文名 `label`（面向业务管理员）**：统一「`<动作><业务对象>`」短语，脱离矩阵行也能独立看懂（如 `查看订单发票（本人/代办）`、`查看全部外贸退货单`）；默认仅本人可读时用`（本人）`，全量统一写`查看全部<对象>`。**禁止**混写冗余前缀分隔符（`模块：`/`模块-`/`模块 ·`，仅小程序与独立子站多入口例外）、开发/排期备注（`一期`/`二期`/`页面数据需…`/`（数据范围）`/`操作按钮`）或内部实现黑话
+   - **前端目录同步（缺一不可）**：在 `frontend/src/views/system/composables/permissionCatalog.js` 同步登记 `PREFIX_LABELS`（对齐侧栏的中文模块名，禁止裸英文）、`PERMISSION_GROUPS`（归入 12 个业务域之一，禁止掉入未分类）、`PAGE_PARENTS`（同域子页/子能力挂载，父子同域），以及非标准动作的 2~6 字简明芯片名（`ACTION_LABELS` / `CODE_ACTION_LABELS`，禁止拿整句 `label` 当芯片）
+   - **新增流程与门禁**：`auth/service.py` 的 `seed_role_permissions` 加 code（**upsert**，元数据随启动刷新）→ 同步 `permissionCatalog.js` → 跑 `node --test frontend/tests/permissionMatrix.test.mjs`（强制校验 100% 前缀中文名、业务域归属、专项短标签与父子同域）→ 重启后端 → 角色管理页分配
 9. ORM relationship 默认 `noload`，由查询显式 selectinload/joinedload（主表有 LIMIT 或关联均值 >3 行用 selectinload）
 
 ### 前端

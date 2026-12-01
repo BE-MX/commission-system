@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 
-const matrix = fs.readFileSync(new URL('../src/views/system/composables/usePermissionMatrix.js', import.meta.url), 'utf8')
+const matrix = fs.readFileSync(new URL('../src/views/system/composables/permissionCatalog.js', import.meta.url), 'utf8')
 const navigation = fs.readFileSync(new URL('../src/config/navigation.js', import.meta.url), 'utf8')
 const operations = fs.readFileSync(new URL('../src/views/system/OperationsCenter.vue', import.meta.url), 'utf8')
 const composable = fs.readFileSync(new URL('../src/views/system/composables/useOperationsCenter.js', import.meta.url), 'utf8')
@@ -11,7 +11,7 @@ const app = fs.readFileSync(new URL('../src/styles/app.css', import.meta.url), '
 test('new domains have Chinese permission ownership instead of falling into English fallback', () => {
   const expected = {
     ai_chat: 'AI 方案对话',
-    festival_order: '采购节数据明细',
+    festival_order: '采购节订单明细',
     knowledge: '企业知识库',
     operations: '运行与自动化中心',
     agent_runtime: 'AI Agent 任务中心',
@@ -21,18 +21,21 @@ test('new domains have Chinese permission ownership instead of falling into Engl
   for (const [prefix, label] of Object.entries(expected)) {
     assert.match(matrix, new RegExp(`${prefix}: '${label}'`))
   }
-  assert.match(matrix, /label: '系统 · 接入与运维'/)
+  assert.match(matrix, /label: '系统、报表与集成'/)
   assert.match(matrix, /read_all: '查看全部'/)
   assert.match(matrix, /invoke: 'Agent 调用'/)
-  const orderGroup = matrix.match(/label: '单据 · 订单与物流', prefixes: \[([\s\S]*?)\]/)?.[1]
-  const marketingGroup = matrix.match(/label: '营销 · 展会与洞见', prefixes: \[([\s\S]*?)\]/)?.[1]
-  assert.ok(orderGroup, 'missing order and logistics permission group')
-  assert.ok(marketingGroup, 'missing marketing permission group')
-  for (const prefix of ['festival_order', 'order_intelligence', 'domestic']) {
+  const orderGroup = matrix.match(/key: 'trade_orders',[\s\S]*?prefixes: \[([\s\S]*?)\]/)?.[1]
+  const domesticGroup = matrix.match(/key: 'domestic_business',[\s\S]*?prefixes: \[([\s\S]*?)\]/)?.[1]
+  const expoGroup = matrix.match(/key: 'expo_marketing',[\s\S]*?prefixes: \[([\s\S]*?)\]/)?.[1]
+  assert.ok(orderGroup, 'missing trade orders permission group')
+  assert.ok(domesticGroup, 'missing domestic business permission group')
+  assert.ok(expoGroup, 'missing expo marketing permission group')
+  for (const prefix of ['festival_order', 'order_intelligence']) {
     assert.match(orderGroup, new RegExp(`'${prefix}'`))
   }
+  assert.match(domesticGroup, /'domestic'/)
   for (const prefix of ['expo_lead', 'expo_store', 'card']) {
-    assert.match(marketingGroup, new RegExp(`'${prefix}'`))
+    assert.match(expoGroup, new RegExp(`'${prefix}'`))
   }
 })
 

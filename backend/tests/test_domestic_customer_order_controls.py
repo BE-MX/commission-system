@@ -229,7 +229,7 @@ def test_customer_admin_permission_is_seeded_as_independent_button(db):
     permission = db.query(ArkPermission).filter_by(code="domestic_customer:admin").one()
     assert permission.kind == "action"
     assert permission.module == "domestic"
-    assert permission.label == "管理员可以显示所有客户的操作按钮"
+    assert permission.label == "操作全部内贸客户（管理按钮）"
     assert db.query(ArkRolePermission).filter_by(
         role_id=role.id, permission_id=permission.id,
     ).count() == 0

@@ -6,7 +6,7 @@ from app.portal import admin_service as admin, password_service
 from app.portal.catalog_access_service import granted_items
 from app.portal.domain import content_hash, normalize_email, require_version
 from app.portal.errors import reject
-from app.portal.models import CommandReceipt
+from app.portal.models import CatalogGrant, CommandReceipt
 from app.portal.schemas import AccountCreate, CustomerCreate, CustomerUpdate
 from app.portal.security import keyed_digest
 
@@ -47,10 +47,17 @@ def copy(db, actor_id, public_id, command_key, body, password_hash):
         capabilities=capabilities, catalog_item_ids=[item.public_id for item in items]))
     target = admin.update_customer(db, actor_id, target['id'], target['row_version'],
         CustomerUpdate(status='enabled', capabilities=capabilities, reason='Copied reviewed customer access'))
+    access = admin.scoped_access(db, target['id'], actor)
+    prices = dict(db.execute(select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price).where(
+        CatalogGrant.access_id == template.id, CatalogGrant.status == 'enabled',
+        CatalogGrant.unit_price.is_not(None))).all())
+    if prices:
+        for grant in db.scalars(select(CatalogGrant).where(CatalogGrant.access_id == access.id,
+                CatalogGrant.catalog_item_id.in_(prices))):
+            grant.unit_price = prices[grant.catalog_item_id]
     account = password_service.create_account(db, actor_id, target['id'], command_key,
         AccountCreate(email=payload['email'], password=body.password,
             contact_name=payload['email'].split('@')[0][:100]), password_hash)
-    access = admin.scoped_access(db, target['id'], actor)
     admin.audit(db, actor, access, access, 'access_copied', changes={'source_access_id': template.public_id})
     result = {**target, 'account_id': account['id']}
     db.add(CommandReceipt(action='access.copy', object_public_id=template.public_id,

@@ -38,12 +38,10 @@ from app.core.database import SessionLocal
 from app.core.config import get_settings
 from app.customer.profile_service import compile_customer_profile
 from app.customer.projection_common import ProjectionRetryRequired
+from app.customer.projection_okki import OKKI_MIRROR_ACCOUNT_KEY as OKKI_ACCOUNT_KEY
 from app.customer.projection_service import project_okki_customer, project_okki_order
 from app.customer.workflow_service import CustomerWorkflowError, assign_customer
 from app.sales_automation import private_research_service
-
-OKKI_ACCOUNT_KEY = "leshine-okki"
-
 
 def _business_schema() -> str:
     return get_settings().BUSINESS_DB_NAME

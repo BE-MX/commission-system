@@ -3,7 +3,7 @@
     <CustomerTagBoard
       :dimensions="dimensions"
       :tags="customerTags"
-      :disabled="!customerId || saving"
+      :disabled="!canEditTags || saving"
       @add="pickerVisible = true"
     />
     <CustomerMediaTagPicker
@@ -31,6 +31,7 @@ import CustomerMediaTagPicker from './CustomerMediaTagPicker.vue'
 const props = defineProps({ customerId: { type: [String, Number], default: '' } })
 const dimensions = ref([])
 const customerTags = ref([])
+const canEditTags = ref(false)
 const pickerVisible = ref(false)
 const saving = ref(false)
 let loadVersion = 0
@@ -42,11 +43,15 @@ onMounted(async () => {
 watch(() => props.customerId, async customerId => {
   const version = ++loadVersion
   customerTags.value = []
+  canEditTags.value = false
   pickerVisible.value = false
   if (!customerId) return
   try {
     const response = await getCustomerTags(customerId)
-    if (version === loadVersion) customerTags.value = response.data || []
+    if (version === loadVersion) {
+      customerTags.value = response.data || []
+      canEditTags.value = response.can_edit_tags === true
+    }
   } catch { /* API interceptor reports errors */ }
 }, { immediate: true })
 

@@ -76,6 +76,7 @@ JOB_DOMESTIC_PUBLIC_SEA_DAILY = "domestic_public_sea_daily"
 JOB_PCW_DAILY_EVALUATION = "pcw_daily_evaluation"
 JOB_CUSTOMER_DELEGATION_ENQUEUE = "customer_delegation_enqueue"
 JOB_CUSTOMER_SOURCE_RECONCILE = "customer_source_reconcile"
+JOB_OKKI_PRIVATE_CUSTOMER_SYNC = "okki_private_customer_sync"
 JOB_OKKI_OUTBOUND_RECONCILE = "okki_outbound_reconcile"
 JOB_OKKI_OUTBOUND_DELETE_RECONCILE = "okki_outbound_delete_reconcile"
 JOB_PORTAL_AUTH_MAIL = "portal_auth_mail"
@@ -148,8 +149,13 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     from app.customer.pcw_evaluation_service import run_scheduled_evaluation
     from app.customer.delegation_service import enqueue_waiting_delegations_job
     from app.customer.work_item_source_service import reconcile_sources_job
+    from app.schedulers.okki_private_sync import sync_okki_private_customers
 
     settings = get_settings()
+    if settings.OKKI_PRIVATE_CUSTOMER_SYNC_ENABLED:
+        scheduler.add_job(sync_okki_private_customers, trigger="interval", minutes=5,
+            id=JOB_OKKI_PRIVATE_CUSTOMER_SYNC, replace_existing=True, max_instances=1,
+            coalesce=True, misfire_grace_time=300)
     from app.trade.scheduler import refresh_orders_job
     # The job re-reads persistent phase before scanning. Registering it also
     # supports a controlled phase change without relying on a process env flag.

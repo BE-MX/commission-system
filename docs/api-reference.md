@@ -198,7 +198,7 @@ GET `/reports/handoff` 仅公开无敏感内容壳。POST `/reports/redeem` 需�
 Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务衔接。精确契约见 [实现说明](requirements/2026-10-13-whatsapp-baileys.md) 和 [Connector README](../services/whatsapp-connector/README.md)。
 ## 客户门户访问复制与收货资料（2026-10-26）
 
-- `POST /api/portal/admin/v1/customers/{access_id}/copy`：当前 `portal_access:admin` 及源、目标客户归属范围；`Idempotency-Key` 必填 UUID。body 为目标 `canonical_customer_id/assignment_id/okki_identity_id/binding_fingerprint`、源 `source_version/source_catalog_version` 和新 `email/password`。只从服务端继承源客户能力及已发布商品授权；一次事务创建并启用目标访问与采购账号。历史订单、收货资料、客户专属价格和型号颜色映射不复制。已下架商品阻断复制；相同 key/body 返回同一结果，改内容返回409；密码不入回执或审计。目标已有授权/邮箱已有账号须使用原管理入口。
+- `POST /api/portal/admin/v1/customers/{access_id}/copy`：当前 `portal_access:admin` 及源、目标客户归属范围；`Idempotency-Key` 必填 UUID。body 为目标 `canonical_customer_id/assignment_id/okki_identity_id/binding_fingerprint`、源 `source_version/source_catalog_version` 和新 `email/password`。从服务端复制源客户能力、已发布商品授权及相应的客户专属单价。未设置专属单价的商品按目标客户的定价规则取价。一次事务创建并启用目标访问与采购账号。历史订单、收货资料和型号颜色映射不复制。已下架商品阻断复制；相同 key/body 返回同一结果，改内容返回409；密码不入回执或审计。目标已有授权/邮箱已有账号须使用原管理入口。
 - `GET /api/portal/v1/delivery-profile`：当前客户会话的账号默认收货资料，返回 `{delivery:null|Delivery,row_version}`；不接受客户端账号ID。
 - `PUT /api/portal/v1/delivery-profile`：body `{delivery:Delivery}`，同源 Origin、客户 CSRF 和 `If-Match: "<row_version>"` 必填；冲突409。保存只更新本人默认资料和记录版本，不改会话授权版本、历史订单或报价快照。超时/未知先GET核对，不自动重发。
 - 商品图片 `GET /api/portal/v1/catalog/{item_id}/image?version=...&size=thumb|full`：新增 `size=thumb`（96px），默认full（最长边1200px）。色卡接口尺寸契约不变。所有图片仍 no-store、前后两次当前授权复查；服务器仅缓存已处理图像，完整性与权限不缓存。
@@ -849,10 +849,10 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `GET /invoices` — 发票列表（分页+搜索+状态+order_type；可选 `date_from`/`date_to`，格式 `YYYY-MM-DD`，按 `invoice_date` 含首尾日期过滤后计算总数和分页；可单独传起止日期，不传则不限制日期，起始晚于结束返回 422。订单发票页顶部日期同时应用于概览和列表，默认北京时间当月；切换日期回到第一页，保留已应用的列表筛选与排序。普通用户返回 `sales_user_id=本人` 及当前有效授权业务员名下的全部订单，不受 `created_by` 或来源限制，包含门户订单；授权撤销或被授权业务员停用后不再开放其名下订单，现有独立客户权限限制继续适用）
     - 当订单仅凭代办授权可见时，列表与详情用 `delegate_portal_followup` 表示允许跟进门户小满订单，用 `delegate_read_only` 表示仅可查看。门户跟进按当前的 `invoice:write`、`invoice:sync` 分别授权。订单编辑请求应省略回款草稿、预付款、尾款和本地定金字段。删除、取消、退货、回款及独立出库操作继续校验原有权限。
     - 列表行含 `item_count`（当前型号明细行数）和 `total_quantity`（件数之和），均包含配件、排除预售归档行。已回款 `received_amount` 按发票原币返回，沿用回款查看动作、本人/全量范围及跨归属批次限制；本地订单取累计核销金额，小满订单取近期完整快照中的财务生效回款（匹配到方舟回款时含手续费，计入已生效的退款冲销，不含独立运费）。已知无生效款返回 0；无权限、快照不可用、截图已匹配既有小满订单但尚未绑定、回款发送结果待核对或关联数据不一致返回 null。小满镜像的回款、订单和客户 ID 统一为字符串后精确匹配。回款颜色比较使用 `receipt_payable_amount`（扣除退货冲减后的应收），原应付合计列口径不变。列表只读，不向小满发起实时核验。
-  - `GET /invoices/summary?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD` 汇总发票日期闭区间内当前用户可见的已同步发票，排除取消处理中及已取消单据。概览独立于列表分页与搜索，沿用列表的本人及有效授权业务员读取范围，支持 `invoice:read_all` 和超管的全量范围。开始日期晚于结束日期返回 422。
-    - `gmv` 汇总 USD 发票的 `total_amount - surcharge_amount`，保留运费与包装费。`receivable_amount` 汇总同一日期和发票可见范围的 USD「应付合计」`total_amount`，包含手续费，空范围返回 0。`received_amount` 按同一批订单汇总列表中可见且已核验的 USD「已回款」金额，沿用回款权限、快照时效和退款口径。缺少权限或全部金额无法核验时返回 `null`，汇总部分订单时 `received_amount_partial=true`。
+  - `GET /invoices/summary?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD` 汇总发票日期闭区间内当前用户可见的已同步发票，排除取消处理中及已取消单据。接受与列表相同的可选筛选条件 `keyword`（发票号、客户名称或客户 ID）、`order_id`、`status`、`order_type`、`overview_metric`，统计覆盖全部符合条件的订单。沿用列表的本人及有效授权业务员读取范围，支持 `invoice:read_all` 和超管的全量范围。开始日期晚于结束日期返回 422。
+    - `gmv` 汇总 USD 发票的 `total_amount - surcharge_amount`，保留运费与包装费。`receivable_amount` 汇总同一筛选结果中的 USD「应付合计」`total_amount`，包含手续费，空范围返回 0。`received_amount` 按同一批订单汇总列表中可见且已核验的 USD「已回款」金额，沿用回款权限、快照时效和退款口径。缺少权限或全部金额无法核验时返回 `null`，汇总部分订单时 `received_amount_partial=true`。
     - `new_sign_count` 按 `okki_new_deal=1` 的客户去重，`first_return_count` 按 `okki_first_return=1` 的客户去重，`order_count` 统计订单张数。非 USD 发票参与数量统计。`unknown_new_sign_count` 报告新成交标记为 NULL 的单据数，`non_usd_count` 报告非 USD 单据数。API 仍返回 `average_order_amount`，分母为 USD 发票数。
-    - `GET /invoices` 接受 `overview_metric=new_sign|first_return`，在计数和分页之前，按同一统计范围和相应标记与现有列表条件取交集。下钻返回全部对应订单，同一客户可显示多张。列表返回 `order_amount`，支持 `sort_field=order_amount`，`total_amount` 为含手续费的应付合计。
+    - 列表与概览均接受 `overview_metric=new_sign|first_return`，按同一统计范围和相应标记与其他条件取交集。下钻可显示同一客户的多张对应订单。列表返回 `order_amount`，支持 `sort_field=order_amount`，`total_amount` 为含手续费的应付合计。
     - 列表与概览以 JWT 识别员工，并在查询前从数据库读取当前账号状态、角色、操作及数据范围权限。权限撤销和授予即时生效。缺少读取权限返回 403，授权数据库不可用返回 503，借用已有事务返回 409。普通读取不会锁定权限或召回在途响应。
   - `POST /invoices` — 创建普通发票；请求显式提交 `sales_user_id`，后端校验本人/代办授权并从该用户生成姓名、电话、邮箱快照，忽略客户端伪造文本；保存 `created_by=实际录入人`。截图来源发票必须走 `/import/screenshot/create`；同来源订单或同图唯一约束防并发重复创建。
   - `GET /invoices/{id}` — 发票详情；详情、同步日志和Excel/HTML/PDF导出均在首次发票查询前重新读取当前数据库active/deleted/角色/读取动作和数据范围。撤读取动作或停用员工403；撤全量范围后的他人订单404，本人及当前有效授权业务员名下的全部订单可读，包含门户来源且不要求由本人创建；现有独立客户权限限制继续适用。当前新grant无需重签JWT；拒绝发生在序列化、日志读取或文件生成之前。授权数据库不可用503，借用已有事务409；普通读取不获取写屏障、不召回已在途响应。
@@ -1461,7 +1461,9 @@ LOGO 写接口和 generation 提交使用两个独立 limiter，均按 `invite i
 
 ## 客户拍摄素材门户（`/api/customer-media`，114 迁移，2026-08-17 业务预览入口）
 
-设计预约客户搜索 `GET /customers`、预约提交 `POST /api/design/requests` 及预约上下文客户标签，统一通过本人 active OKKI 绑定匹配 `lsordertest.customer_info.owner_user_ids`，不依赖提成归属快照。`customer_media:admin`、门户及账号 `read_all` 权限不扩大预约客户范围；super_admin 保留全客户权限。搜索和提交均读取数据库当前角色授权，旧 JWT 不保留已撤销的写权限或管理员范围。提交时按客户 ID 重新核验当前归属；缺少有效 OKKI 绑定返回 409，客户不存在或越权返回 403。名称/联系人搜索最多返回20条。
+设计预约普通客户范围通过本人有效的 OKKI 绑定匹配 `lsordertest.customer_info.owner_user_ids`。同时获授 `design:write` 和 `design_customer:read_all` 的用户可搜索全部 OKKI 客户、提交任意有效客户的预约，并查看预约页中的客户标签。`super_admin` 保有全量访问。客户标签修改继续检查原有客户归属，`GET /customers/{customer_id}/tags` 返回标签数组及顶层 `can_edit_tags`。素材、门户和客户档案权限各自控制对应模块的数据范围。
+
+`GET /customers` 按客户名或联系人名搜索，每次最多返回 20 条。`POST /api/design/requests` 按客户 ID 重新核验是否在当前范围内。搜索、提交及标签接口读取数据库的当前角色授权。仅有本人客户范围且缺少有效 OKKI 绑定时返回 409，客户不存在或越权时返回 403。
 
 内部素材交付沿用 `customer_media:*` 权限；业务员预览入口使用页面权限 `customer_media_portal:read`。普通业务员通过本人 active OKKI 绑定映射到当前 `customer_commission_snapshot.salesperson_id`，只能看到当前归属客户；只有 `customer_media_portal:read_all`（或 super_admin）可查看全部门户；`customer_media:admin` 不再隐含全量范围。内部接口每次按数据库当前角色授权校验，不使用旧 JWT 权限作为最终依据。详情越权与不存在统一返回 404。预览数据与客户门户共用 `portal_library()`，只返回仍处于 `published` 状态的批次和未删除素材，草稿、待审核、待修改与已下架批次不会进入响应。
 
