@@ -231,6 +231,84 @@ def test_automatic_sync_reads_protected_pause_metadata_after_feed_rejection(db, 
     assert snapshot['allowed'] is True and account.consent_version == 3
 
 
+def test_automatic_sync_keeps_tracking_pending_405_and_pulls_messages_after_recovery(db, account, monkeypatch):
+    from app.whatsapp.connector_client import ConnectorError
+
+    account.status = 'protected'
+    account.last_error = 'connection_405_retry_pending'
+    db.commit()
+    recovered = page(account, [msg()])
+    metadata = {**recovered['account'], 'status': 'paused', 'connector_status': 'protected_pause',
+                'last_error_code': 'connection_405_retry_pending'}
+    reads = []
+
+    def get_account(uid):
+        reads.append(uid)
+        if len(reads) == 1:
+            raise ConnectorError('status temporarily unavailable', status_code=503)
+        return metadata
+
+    monkeypatch.setattr(service, 'WhatsAppConnectorClient', lambda: SimpleNamespace(get_account=get_account))
+    stub(monkeypatch, recovered)
+    unavailable = service.auto_sync_accounts(db, provider='baileys')
+    assert unavailable['error'] == 1
+    assert account.last_error == 'connection_405_retry_pending'
+
+    waiting = service.auto_sync_accounts(db, provider='baileys')
+    assert waiting['error'] == 0 and waiting['messages'] == 0
+    assert account.status == 'protected'
+    assert db.query(WhatsAppMessage).count() == 0
+
+    metadata = {**recovered['account'], 'connector_status': 'connected'}
+    synced = service.auto_sync_accounts(db, provider='baileys')
+    assert synced['error'] == 0 and synced['messages'] == 1
+    assert reads == [account.account_uid] * 3
+    assert account.status == 'active' and account.consent_state == 'active'
+    assert db.query(WhatsAppMessage).count() == 1
+
+
+def test_automatic_sync_stops_polling_after_a_405_retry_fails(db, account, monkeypatch):
+    account.status = 'protected'
+    account.last_error = 'connection_405_retry_pending'
+    db.commit()
+    metadata = {**page(account, [])['account'], 'status': 'paused', 'connector_status': 'protected_pause',
+                'last_error_code': 'protected_pause'}
+    monkeypatch.setattr(service, 'WhatsAppConnectorClient', lambda: SimpleNamespace(get_account=lambda uid: metadata))
+    monkeypatch.setattr(event_sync, 'WhatsAppConnectorClient', lambda: pytest.fail('Unexpected feed request'))
+    assert service.auto_sync_accounts(db, provider='baileys')['accounts'] == 1
+    assert account.status == 'protected' and account.last_error == 'protected_pause'
+    assert service.auto_sync_accounts(db, provider='baileys')['accounts'] == 0
+
+
+def test_stale_405_status_does_not_reverse_a_manual_recovery(db, account, monkeypatch):
+    account.status = 'protected'
+    account.last_error = 'connection_405_retry_pending'
+    db.commit()
+    stale = {**page(account, [])['account'], 'status': 'paused', 'connector_status': 'protected_pause',
+             'last_error_code': 'protected_pause'}
+
+    def get_account(uid):
+        account.status = 'active'
+        account.connector_status = 'connected'
+        account.last_error = None
+        db.commit()
+        return stale
+
+    monkeypatch.setattr(service, 'WhatsAppConnectorClient', lambda: SimpleNamespace(get_account=get_account))
+    monkeypatch.setattr(event_sync, 'WhatsAppConnectorClient', lambda: pytest.fail('Unexpected feed request'))
+    service.auto_sync_accounts(db, provider='baileys')
+    assert account.status == 'active' and account.connector_status == 'connected'
+
+
+@pytest.mark.parametrize('cause', ['disk_capacity', 'protected_pause'])
+def test_automatic_sync_does_not_poll_pauses_without_an_automatic_retry(db, account, monkeypatch, cause):
+    account.status = 'protected'
+    account.last_error = cause
+    db.commit()
+    monkeypatch.setattr(service, 'WhatsAppConnectorClient', lambda: pytest.fail('Unexpected connector request'))
+    assert service.auto_sync_accounts(db, provider='baileys')['accounts'] == 0
+
+
 def test_owner_resumes_protected_collection_without_changing_consent(db, account, monkeypatch):
     account.status = 'protected'
     db.commit()

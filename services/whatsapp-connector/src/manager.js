@@ -9,7 +9,33 @@ import { diagnostic as defaultDiagnostic } from './diagnostics.js'
 
 const INGEST_EVENTS = ['messages.upsert', 'messages.update', 'messages.delete', 'messaging-history.set',
   'messaging-history.status', 'chats.upsert', 'chats.update', 'chats.delete', 'contacts.upsert', 'contacts.update', 'lid-mapping.update']
+const HISTORY_COLLECTIONS = ['lidPnMappings', 'contacts', 'chats', 'messages']
+const PROTECTED_RETRY_DELAY_MS = 60 * 60 * 1000
+const PROTECTED_RETRY_PENDING = 'connection_405_retry_pending'
 const logger = pino({ level: 'silent' }) // Upstream debug records can contain keys/bodies/QR; never enable them here.
+
+const serializedBytes = value => Buffer.byteLength(JSON.stringify(value, BufferJSON.replacer))
+// Baileys consolidates history records into one event. Measure records individually
+// to avoid materializing a second copy of the entire batch as a JSON string.
+function measureEvent(kind, value, maxEventBytes, maxHistoryBatchBytes) {
+  if (kind !== 'messaging-history.set') {
+    const bytes = serializedBytes(value)
+    return { bytes, limit: maxEventBytes, threshold: 'event_bytes' }
+  }
+  let bytes = 0
+  for (const field of HISTORY_COLLECTIONS) {
+    for (const record of value[field] || []) {
+      const recordBytes = serializedBytes(record)
+      if (recordBytes > maxEventBytes) return { bytes: recordBytes, limit: maxEventBytes, threshold: 'history_record_bytes' }
+      bytes += recordBytes
+      if (bytes > maxHistoryBatchBytes) return { bytes, limit: maxHistoryBatchBytes, threshold: 'history_batch_bytes' }
+    }
+  }
+  return { bytes, limit: maxHistoryBatchBytes, threshold: 'history_batch_bytes' }
+}
+
+// Successful QR pairing in Baileys rc14 stores me.id without setting registered.
+const hasLinkedCredentials = credentials => credentials?.registered === true || Boolean(credentials?.me?.id)
 
 export function classifyDisconnect(code) {
   if (code === DisconnectReason.loggedOut) return 'reauth_required'
@@ -50,13 +76,13 @@ export function backendAuthorizer(baseUrl, apiKey, fetcher = fetch, diagnostic =
 
 export class Manager {
   constructor(store, { authorize, socketFactory = makeWASocket, encodeQR = qrcode.toDataURL,
-    authInterval = 10000, leaseTTL = 30000, maxQueueEvents = 64, maxQueueBytes = 16 * 1024 ** 2,
-    maxEventBytes = 8 * 1024 ** 2, maxRetries = 5, retryBase = 1000, random = Math.random, agent, dispatcher,
+    authInterval = 10000, leaseTTL = 30000, maxEventBytes = 8 * 1024 ** 2, maxHistoryBatchBytes = 64 * 1024 ** 2,
+    maxRetries = 5, retryBase = 1000, random = Math.random, agent, dispatcher,
     resumeBase = 5000, resumeMax = 300000, diagnostic = defaultDiagnostic } = {}) {
     if (!authorize) throw error('authorizer_required', 500)
     if (authInterval > 15000 || authInterval < 20 || leaseTTL <= authInterval * 2) throw error('invalid_lease_interval', 500)
     Object.assign(this, { store, authorize, socketFactory, encodeQR, authInterval, leaseTTL,
-      maxQueueEvents, maxQueueBytes, maxEventBytes, maxRetries, retryBase, random, agent, dispatcher,
+      maxEventBytes, maxHistoryBatchBytes, maxRetries, retryBase, random, agent, dispatcher,
       resumeBase, resumeMax, diagnostic })
     // Consecutive unavailable checks tolerated while the lease is still valid; renewal stops meanwhile,
     // so the fence expires (and collection stops) no later than one lease TTL after the last success.
@@ -130,6 +156,12 @@ export class Manager {
     if (!account) throw error('account_not_found', 404)
     const safe = { ...account, connector_status: account.connection_state, last_error: account.last_error_code || null }
     delete safe.self_jid
+    delete safe.protected_retry_at_ms
+    if (account.last_error_code === PROTECTED_RETRY_PENDING && !account.protected_retry_at_ms
+      && !this.pending.has(account.account_uid) && !this.entries.get(account.account_uid)?.recoveringProtection) {
+      // A restart after claiming the attempt must neither retry nor leave Ark waiting for it.
+      safe.last_error = safe.last_error_code = 'protected_pause'
+    }
     if (safe.self_identity?.session_generation !== account.session_generation) delete safe.self_identity
     return safe
   }
@@ -157,7 +189,7 @@ export class Manager {
     if (['paused', 'revoking', 'revoked'].includes(account.status)) throw error(account.status === 'revoked' ? 'revoked' : 'account_paused', 403)
     return account
   }
-  async start(uid, { session = null, freshBind = false, auth = null } = {}) {
+  async start(uid, { session = null, freshBind = false, auth = null, protectedLease = null } = {}) {
     if (this.closed) throw error('connector_stopping', 503)
     if (this.entries.has(uid)) return this.entries.get(uid)
     const account = this.store.account(uid)
@@ -166,15 +198,17 @@ export class Manager {
     if (this.closed) throw error('connector_stopping', 503)
     if (allowed.session_generation !== account.session_generation || allowed.ark_user_id !== account.ark_user_id
       || String(allowed.consent_version) !== account.consent_version) throw error('authorization_changed', 403)
-    const lease = this.store.acquire(uid, this.holder, this.leaseTTL)
+    const lease = protectedLease || this.store.acquire(uid, this.holder, this.leaseTTL)
     session ||= [...this.sessions.values()].filter(value => value.account_uid === uid && value.session_generation === account.session_generation
       && value.consent_version === account.consent_version).sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1) || null
-    const entry = { uid, lease, session, freshBind, stopped: false, collecting: true, queue: Promise.resolve(),
-      queueCount: 0, queueBytes: 0, retries: 0, authFailures: 0, listeners: [], socket: null, qr: null, validating: false, epoch: 0 }
+    const entry = { uid, lease, session, freshBind, stopped: false, collecting: !protectedLease,
+      recoveringProtection: Boolean(protectedLease),
+      retries: 0, authFailures: 0, listeners: [], socket: null, qr: null, validating: false, epoch: 0 }
     this.entries.set(uid, entry)
     try {
-      this.store.patchAccount(lease, { status: freshBind ? 'binding' : account.status,
-        connection_state: 'connecting', sync_state: 'collecting', needs_user_action: false, last_error_code: null })
+      if (!protectedLease) this.store.patchAccount(lease, { status: freshBind ? 'binding' : account.status,
+        connection_state: 'connecting', sync_state: 'collecting', needs_user_action: false, last_error_code: null,
+        protected_retry_at_ms: null })
       if (session) this.store.transaction(() => {
         this.store.fence(lease)
         this.store.putEntity(lease, 'bind', session.bind_session_uid, session, {}, true)
@@ -192,7 +226,7 @@ export class Manager {
     if (entry.stopped) return
     this.store.renew(entry.lease)
     const credentials = this.store.authGet(entry.lease, 'creds', ['current']).current?.value
-    if (!entry.freshBind && (credentials?.registered || credentials?.me?.id)) {
+    if (!entry.freshBind && !entry.recoveringProtection && hasLinkedCredentials(credentials)) {
       await this.projector.refreshMetadata(entry.lease, () => this.authorized(entry.uid, this.store.account(entry.uid)))
     }
     if (entry.stopped) return
@@ -238,21 +272,22 @@ export class Manager {
       } catch (err) { this.protect(entry, err.code || 'auth_store_failed') }
     })
     on('connection.update', update => { void this.connection(entry, update, epoch).catch(err => this.protect(entry, err.code || 'connection_update_failed')) })
-    for (const name of INGEST_EVENTS) on(name, value => this.enqueue(entry, name, value))
+    for (const name of INGEST_EVENTS) on(name, value => this.ingest(entry, name, value))
     } finally { entry.opening = false }
   }
-  enqueue(entry, kind, value) {
+  ingest(entry, kind, value) {
     if (entry.stopped || !entry.collecting) return
-    let bytes
-    try { bytes = Buffer.byteLength(JSON.stringify(value, BufferJSON.replacer)) }
+    let size
+    try { size = measureEvent(kind, value, this.maxEventBytes, this.maxHistoryBatchBytes) }
     catch { this.protect(entry, 'invalid_event'); return }
-    if (bytes > this.maxEventBytes || entry.queueCount >= this.maxQueueEvents || entry.queueBytes + bytes > this.maxQueueBytes) {
+    if (size.bytes > size.limit) {
+      this.diagnostic('ingest_capacity', entry.uid, size)
       this.protect(entry, 'backpressure_gap'); return
     }
-    entry.queueCount++; entry.queueBytes += bytes
-    entry.queue = entry.queue.then(() => {
-      if (!entry.stopped && entry.collecting) this.projector.ingest(entry.lease, kind, value, randomUUID(), bytes)
-    }).catch(err => this.protect(entry, err.code || 'event_store_failed')).finally(() => { entry.queueCount--; entry.queueBytes -= bytes })
+    // SQLite projection is synchronous. Commit in emission order before Baileys can
+    // deliver another event, without building a second, deferred in-memory queue.
+    try { this.projector.ingest(entry.lease, kind, value, randomUUID(), size.bytes) }
+    catch (err) { this.protect(entry, err.code || 'event_store_failed') }
   }
   async checkAuthorization(entry) {
     if (entry.stopped || entry.validating) return
@@ -273,6 +308,7 @@ export class Manager {
     if (entry.stopped || epoch !== entry.epoch) return
     this.store.fence(entry.lease)
     if (update.qr) {
+      if (entry.recoveringProtection) { this.protect(entry, 'reauth_required', 'reconnect_required'); return }
       // rc14 captures the adv secret once per pair-device; after a rotation its next ref would
       // re-advertise the retired secret. Always render with the current one.
       const parts = update.qr.split(',')
@@ -295,6 +331,8 @@ export class Manager {
       this.store.patchAccount(entry.lease, { status: 'active', connection_state: 'connected', sync_state: 'collecting',
         needs_user_action: false, last_error_code: null, self_jid: me.id || null,
         phone_number: phone(me.id), display_name: me.name || null })
+      entry.recoveringProtection = false
+      entry.collecting = true
       if (entry.session) entry.session.status = 'active'
       this.diagnostic('connection_open', entry.uid, { registered: entry.auth?.creds.registered, has_identity: Boolean(entry.auth?.creds.me) })
     }
@@ -307,9 +345,13 @@ export class Manager {
     this.clearQR(entry)
     if (['reauth_required', 'blocked', 'protected_pause'].includes(classification)) {
       if (classification === 'reauth_required') this.store.clearAuth(entry.lease)
-      this.protect(entry, classification, classification === 'reauth_required' ? 'reconnect_required' : 'paused')
+      const shouldRetry = code === 405 && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
+        && this.store.account(entry.uid).status === 'active'
+      this.protect(entry, classification, classification === 'reauth_required' ? 'reconnect_required' : 'paused',
+        shouldRetry ? Date.now() + PROTECTED_RETRY_DELAY_MS : null)
       return
     }
+    if (entry.recoveringProtection) { this.protect(entry, 'protected_pause'); return }
     if (++entry.retries > this.maxRetries) { this.suspend(entry, 'reconnect_exhausted'); return }
     this.store.patchAccount(entry.lease, { connection_state: 'reconnecting', sync_state: 'idle', last_error_code: classification })
     const delay = classification === 'restart' ? 100 : Math.min(30000, this.retryBase * 2 ** (entry.retries - 1)) * (0.75 + this.random() * 0.5)
@@ -353,16 +395,19 @@ export class Manager {
     if (!preserveSocket) this.store.release(entry.lease)
     return entry
   }
-  protect(entry, code, status = 'paused') {
+  protect(entry, code, status = 'paused', retryAt = null) {
     if (!entry || entry.stopped) return
     this.diagnostic('protected_pause', entry.uid, { reason: code })
+    let saved
     try {
       const account = this.store.fence(entry.lease)
-      this.store.patchAccount(entry.lease, { status, connection_state: code === 'reauth_required' ? 'reauth_required' : 'protected_pause',
-        sync_state: 'paused', last_error_code: code, needs_user_action: true,
+      saved = this.store.patchAccount(entry.lease, { status, connection_state: code === 'reauth_required' ? 'reauth_required' : 'protected_pause',
+        sync_state: 'paused', last_error_code: retryAt === null ? code : PROTECTED_RETRY_PENDING,
+        protected_retry_at_ms: retryAt, needs_user_action: true,
         coverage: { ...account.coverage, gap_reason: code } })
     } catch (err) { console.warn(`connector_protection_failed:${err.code || 'store_error'}`) }
     this.stop(entry.uid)
+    if (saved && retryAt !== null) this.scheduleResume(entry.uid, retryAt)
   }
   protectOffline(uid, code) {
     if (!this.store.account(uid)) return
@@ -378,7 +423,7 @@ export class Manager {
   // Transient failures (Ark unreachable, network flapping) keep status/consent untouched so Ark does not
   // read them back as a withdrawal; collection stops and a bounded backoff restart is scheduled.
   fail(entry, code) {
-    if (['authorization_unavailable', 'reconnect_exhausted'].includes(code)) this.suspend(entry, code)
+    if (!entry.recoveringProtection && ['authorization_unavailable', 'reconnect_exhausted'].includes(code)) this.suspend(entry, code)
     else this.protect(entry, code)
   }
   suspend(entry, code) {
@@ -403,13 +448,15 @@ export class Manager {
     finally { if (lease) this.store.release(lease) }
     this.scheduleResume(uid)
   }
-  scheduleResume(uid) {
+  scheduleResume(uid, protectedRetryAt = null, minimumDelay = 0) {
     if (this.closed) return
     const previous = this.resumeTimers.get(uid)
     clearTimeout(previous?.timer)
     const attempt = (previous?.attempt || 0) + 1
-    const delay = Math.min(this.resumeMax, this.resumeBase * 2 ** (attempt - 1)) * (0.75 + this.random() * 0.5)
-    const state = { attempt }
+    const delay = protectedRetryAt === null
+      ? Math.min(this.resumeMax, this.resumeBase * 2 ** (attempt - 1)) * (0.75 + this.random() * 0.5)
+      : Math.max(minimumDelay, protectedRetryAt - Date.now())
+    const state = { attempt, protectedRetryAt }
     state.timer = setTimeout(() => { void this.resume(uid, state) }, delay)
     state.timer.unref?.()
     this.resumeTimers.set(uid, state)
@@ -420,6 +467,21 @@ export class Manager {
   }
   async resume(uid, state) {
     if (this.closed || this.resumeTimers.get(uid) !== state) return
+    if (state.protectedRetryAt !== null) {
+      try {
+        await this.exclusive(uid, () => this.retryProtected(uid, state.protectedRetryAt))
+      } catch (err) {
+        if (this.resumeTimers.get(uid) !== state) return
+        if (['lease_busy', 'account_operation_busy'].includes(err.code)
+          && this.protectedRetryAt(this.store.account(uid)) === state.protectedRetryAt) {
+          this.scheduleResume(uid, state.protectedRetryAt, this.resumeBase)
+          return
+        }
+        console.warn(`connector_protected_retry_failed:${err.code || 'start_failed'}`)
+      }
+      if (this.resumeTimers.get(uid) === state) this.cancelResume(uid)
+      return
+    }
     const account = this.store.account(uid)
     // Only accounts still owned by an active consent are resumed; explicit pause/revoke/denial win.
     if (!account || !['active', 'binding'].includes(account.status) || this.entries.has(uid)) { this.cancelResume(uid); return }
@@ -435,6 +497,32 @@ export class Manager {
       if (!this.entries.has(uid)) this.protectOffline(uid, err.code || 'start_failed')
     }
   }
+  protectedRetryAt(account) {
+    return account?.status === 'paused' && account.connection_state === 'protected_pause'
+      && account.last_error_code === PROTECTED_RETRY_PENDING && Number.isSafeInteger(account.protected_retry_at_ms)
+      ? account.protected_retry_at_ms : null
+  }
+  async retryProtected(uid, retryAt) {
+    if (this.closed || this.entries.has(uid) || this.protectedRetryAt(this.store.account(uid)) !== retryAt) return
+    const lease = this.store.acquire(uid, this.holder, this.leaseTTL)
+    try {
+      const account = this.store.fence(lease)
+      if (this.protectedRetryAt(account) !== retryAt) return
+      // Consume the one attempt durably before authorizing or opening a socket.
+      this.store.patchAccount(lease, { protected_retry_at_ms: null })
+      const auth = await this.authorized(uid, account)
+      if (this.closed) return
+      const credentials = this.store.authGet(lease, 'creds', ['current']).current?.value
+      if (!hasLinkedCredentials(credentials)) {
+        this.store.patchAccount(lease, { status: 'reconnect_required', connection_state: 'reauth_required',
+          last_error_code: 'rebind_required' })
+        return
+      }
+      await this.start(uid, { auth, protectedLease: lease })
+    } finally {
+      if (this.entries.get(uid)?.lease !== lease) this.store.release(lease)
+    }
+  }
   async pause(uid) {
     return this.exclusive(uid, async () => {
       this.cancelResume(uid)
@@ -442,7 +530,8 @@ export class Manager {
       if (entry) this.protect(entry, 'collection_paused')
       else {
         const lease = this.store.acquire(uid, this.holder, this.leaseTTL)
-        try { this.store.patchAccount(lease, { status: 'paused', sync_state: 'paused', connection_state: 'paused', last_error_code: 'collection_paused' }) }
+        try { this.store.patchAccount(lease, { status: 'paused', sync_state: 'paused', connection_state: 'paused',
+          last_error_code: 'collection_paused', protected_retry_at_ms: null }) }
         finally { this.store.release(lease) }
       }
       return this.metadata(this.store.account(uid))
@@ -463,7 +552,7 @@ export class Manager {
       const lease = this.store.acquire(uid, this.holder, this.leaseTTL)
       try {
         const credentials = this.store.authGet(lease, 'creds', ['current']).current?.value
-        if (!credentials?.registered) {
+        if (!hasLinkedCredentials(credentials)) {
           this.store.patchAccount(lease, { status: 'reconnect_required', connection_state: 'reauth_required',
             sync_state: 'paused', needs_user_action: true, last_error_code: 'rebind_required' })
           return this.metadata(this.store.account(uid))
@@ -517,6 +606,8 @@ export class Manager {
   }
   async restore() {
     for (const account of this.store.accounts()) {
+      const protectedRetryAt = this.protectedRetryAt(account)
+      if (protectedRetryAt !== null) { this.scheduleResume(account.account_uid, protectedRetryAt); continue }
       if (!['active', 'binding'].includes(account.status)) continue
       try {
         const entry = await this.start(account.account_uid)
