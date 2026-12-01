@@ -34,7 +34,6 @@ def _run(db, followup, user):
 
 
 def _attachment(db, followup, user, monkeypatch):
-    monkeypatch.setattr(ai_parse_service.attachment_service, "data_url", lambda att: "data:image/png;base64,AA")
     att = DomesticFollowupAttachment(followup_id=followup.id, uploader_user_id=user.id, seq=1,
                                      file_path="fu/x.png", mime_type="image/png")
     db.add(att)
@@ -87,7 +86,7 @@ def test_injects_enums_and_normalizes_output(db, monkeypatch):
     assert "竞争品牌增加" in user_text and "售后退换" in user_text and "2026-10-30 周五" in user_text
     assert any(message["role"] == "system" and "handled_source" in message["content"] for message in sent["messages"])
     assert "均哥三家店" in user_text  # 未选客户 → 注入候选
-    assert '"detail"' not in json.dumps(sent["messages"], ensure_ascii=False)
+    assert '"image_url"' not in json.dumps(sent["messages"], ensure_ascii=False)
 
     draft = followup.ai_result
     assert followup.ai_status == "done" and followup.ai_log_id == 7
@@ -118,7 +117,10 @@ def test_ai_objection_creates_a_todo_only_if_still_open(db, monkeypatch, kind, s
         ocr_text += "\n客户：还是贵，麻烦再申请一下折扣\n我：我去问问，明天回复你"
     if source and source["kind"] == "raw_text":
         followup.raw_text = f"{objection}。我已解释：{reply}。"
-    _attachment(db, followup, user, monkeypatch)
+    att_id = _attachment(db, followup, user, monkeypatch)
+    att = db.get(DomesticFollowupAttachment, att_id)
+    att.ocr_status, att.ocr_text = "done", ocr_text
+    db.commit()
 
     def fake_chat(**_kwargs):
         return {"content": json.dumps({
@@ -209,17 +211,22 @@ def test_draft_confirmed_while_ai_running_is_not_overwritten(db, monkeypatch):
     assert ocr_calls == [[att_id]]
 
 
-def test_fallback_ocr_runs_even_if_marking_failed_cannot_commit(db, monkeypatch):
+def test_ocr_completes_before_later_failure_cannot_be_committed(db, monkeypatch):
     seed_dicts(db)
     user = make_user(db, "fu_ai_g")
     followup = _draft(db, user, "ai-g")
     att_id = _attachment(db, followup, user, monkeypatch)
-    ocr_calls = _record_ocr(monkeypatch)
-    monkeypatch.setattr(ai_parse_service, "chat", lambda **k: {"content": "not json"})
+    ocr_calls = []
 
     def broken_commit():
         raise RuntimeError("connection lost")
-    monkeypatch.setattr(db, "commit", broken_commit)
+
+    def recognize(ids, **kwargs):
+        ocr_calls.append(ids)
+        monkeypatch.setattr(db, "commit", broken_commit)
+
+    monkeypatch.setattr(ai_parse_service.attachment_service, "run_ocr", recognize)
+    monkeypatch.setattr(ai_parse_service, "chat", lambda **k: {"content": "not json"})
     _run(db, followup, user)
     assert ocr_calls == [[att_id]]
 
@@ -382,7 +389,8 @@ def test_next_steps_verify_sources_dates_and_default_selection(db, monkeypatch):
     steps = followup.ai_result["next_steps"]
     assert steps[0]["default_selected"] is True and steps[0]["source"]["verified"] is True
     assert steps[1]["default_selected"] is False and steps[1]["commitment_advice"] is True
-    assert steps[2]["default_selected"] is False and steps[2]["source"]["label"] == "截图转写·待核"
+    assert steps[2]["default_selected"] is False and steps[2]["source"]["verified"] is False
+    assert steps[2]["basis"] == "ai_suggestion"  # 模型自带的转写不能充当证据
     assert steps[3]["basis"] == "ai_suggestion" and steps[3]["default_selected"] is False
     assert steps[0]["step_key"] and len({step["step_key"] for step in steps}) == 4
 
@@ -408,3 +416,85 @@ def test_ai_facts_default_to_ai_inferred_origin(db, monkeypatch):
     }, ensure_ascii=False)})
     _run(db, followup, user)
     assert followup.ai_result["items"][0]["origin"] == "ai_inferred"
+
+
+def test_pending_ocr_is_completed_before_text_only_ai_and_survives_provider_failure(db, monkeypatch):
+    seed_dicts(db)
+    user = make_user(db, "fu_ai_local_pending")
+    followup = _draft(db, user, "ai-local-pending")
+    att_id = _attachment(db, followup, user, monkeypatch)
+    transcript = "客户确认月底补货，明天回复数量"
+    events = []
+
+    def recognize(ids, **kwargs):
+        events.append("ocr")
+        assert ids == [att_id]
+        att = db.get(DomesticFollowupAttachment, att_id)
+        att.ocr_text, att.ocr_status = transcript, "done"
+        db.commit()
+
+    def unavailable(**kwargs):
+        events.append("ai")
+        payload = json.dumps(kwargs["messages"], ensure_ascii=False)
+        assert transcript in payload
+        assert "image_url" not in payload
+        assert "screenshot_transcripts" in payload
+        raise RuntimeError("text provider unavailable")
+
+    monkeypatch.setattr(ai_parse_service.attachment_service, "run_ocr", recognize)
+    monkeypatch.setattr(ai_parse_service, "chat", unavailable)
+    _run(db, followup, user)
+    assert events == ["ocr", "ai"]
+    assert followup.ai_status == "failed"
+    assert db.get(DomesticFollowupAttachment, att_id).ocr_text == transcript
+
+
+def test_all_screenshots_unreadable_without_notes_does_not_call_ai(db, monkeypatch):
+    seed_dicts(db)
+    user = make_user(db, "fu_ai_local_unreadable")
+    followup = _draft(db, user, "ai-local-unreadable")
+    followup.raw_text = None
+    att_id = _attachment(db, followup, user, monkeypatch)
+
+    def recognize(ids, **kwargs):
+        att = db.get(DomesticFollowupAttachment, att_id)
+        att.ocr_status, att.unreadable_note = "failed", "未识别到文字"
+        db.commit()
+
+    monkeypatch.setattr(ai_parse_service.attachment_service, "run_ocr", recognize)
+    monkeypatch.setattr(ai_parse_service, "chat", lambda **kwargs: pytest.fail("no recognized evidence to organize"))
+    _run(db, followup, user)
+    assert followup.ai_status == "failed"
+    assert followup.ai_error
+
+
+@pytest.mark.parametrize(("side", "customer_fact", "commitment", "record_only"), [
+    ("未确定归属", "to_confirm", "ai_suggestion", False),
+    ("左侧消息", "customer_said", "ai_suggestion", False),
+    ("右侧消息", "to_confirm", "our_commitment", True),
+])
+def test_organize_checks_local_ocr_speaker_before_accepting_attribution(
+    db, monkeypatch, side, customer_fact, commitment, record_only,
+):
+    seed_dicts(db)
+    user = make_user(db, "fu_ai_ocr_attribution")
+    followup = _draft(db, user, "ai-ocr-attribution")
+    att_id = _attachment(db, followup, user, monkeypatch)
+    att = db.get(DomesticFollowupAttachment, att_id)
+    excerpt = "确定周四前发送技术方案"
+    att.ocr_status = "done"
+    att.ocr_text = f"[{side}] {excerpt}"
+    db.commit()
+    source = {"kind": "attachment", "attachment_index": 0, "excerpt": excerpt}
+    monkeypatch.setattr(ai_parse_service, "chat", lambda **kwargs: {"content": json.dumps({
+        "facts": [{"text": excerpt, "nature": "customer_said", "speaker": "客户", "source": source}],
+        "issues": [{"text": "处理疑问", "handled_source": source}],
+        "next_steps": [{"text": "周四前发送方案", "basis": "our_commitment", "source": source}],
+    }, ensure_ascii=False)})
+    _run(db, followup, user)
+    fact, issue = followup.ai_result["items"]
+    assert fact["source"]["verified"] is True
+    assert fact["nature"] == customer_fact
+    assert issue["record_only"] is record_only
+    assert followup.ai_result["next_steps"][0]["basis"] == commitment
+    assert followup.ai_result["next_steps"][0]["default_selected"] is False

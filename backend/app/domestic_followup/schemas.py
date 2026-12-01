@@ -348,11 +348,6 @@ class AiReceiptFeedback(_Lenient):
     has_problem: bool | None = None
 
 
-class AiOcr(_Lenient):
-    attachment_index: int = -1
-    text: str = ""
-
-
 class AiParseOut(_Lenient):
     customer_hint: AiCustomerHint | None = None
     summary: str = ""
@@ -370,4 +365,3 @@ class AiParseOut(_Lenient):
     questions_to_salesperson: list[AiSalesQuestion] = Field(default_factory=list)
     receipt_feedback: AiReceiptFeedback | None = None
     unreadable: list[str] = Field(default_factory=list)
-    ocr: list[AiOcr] = Field(default_factory=list)

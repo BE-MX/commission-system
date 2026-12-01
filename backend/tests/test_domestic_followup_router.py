@@ -1,11 +1,11 @@
-import base64
 import io
 import json
 from datetime import date
+from types import SimpleNamespace
 
 import httpx
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image
 from sqlalchemy.orm import sessionmaker
 
 from app.ai import call_service
@@ -95,99 +95,44 @@ def test_draft_starts_background_parse_and_conflict_maps_409(db, monkeypatch):
         assert good.status_code == 200 and good.json()["data"]["status"] == "confirmed"
 
 
-@pytest.mark.parametrize(("shot_count", "failed_ocr", "parse_failure"), [
-    (6, None, None), (6, 5, None), (6, None, "truncated"),
-    (1, None, None), (1, None, "overloaded"), (1, None, "dense_screenshot"),
-], ids=["all_readable", "last_ocr_failed", "truncated_parse_then_recovered", "long_text_single_image",
-        "long_text_recovers_from_overload", "dense_single_image_recovers_from_truncation"])
-def test_images_produce_a_reviewable_draft(db, monkeypatch, tmp_path, shot_count, failed_ocr, parse_failure):
+@pytest.mark.parametrize("failed_ocr", [None, 1], ids=["all_readable", "mixed_failure"])
+def test_images_produce_a_reviewable_draft(db, monkeypatch, tmp_path, failed_ocr):
     seed_dicts(db)
     user = make_user(db, "fu_rt_screenshots")
     customer = make_customer(db, user, "测试客户")
-    provider = AiProvider(name="Test provider", api_base="https://example.invalid/v1")
+    provider = AiProvider(name="Text provider", api_base="https://example.invalid/v1")
     db.add(provider)
     db.flush()
-    for name, prompt in [
-        ("domestic_followup_parse", seed_ai._DOMESTIC_FOLLOWUP_PARSE_SYSTEM_PROMPT),
-        ("domestic_followup_ocr", seed_ai._DOMESTIC_FOLLOWUP_OCR_SYSTEM_PROMPT),
-    ]:
-        db.add(AiPreset(preset_name=name, provider_id=provider.id, model=name,
-                        parameters={"max_tokens": 4096}, system_prompt=prompt))
+    db.add(AiPreset(preset_name="domestic_followup_parse", provider_id=provider.id, model="text-only-model",
+                    parameters={"max_tokens": 4096}, system_prompt=seed_ai._DOMESTIC_FOLLOWUP_PARSE_SYSTEM_PROMPT))
     db.commit()
     monkeypatch.setattr(file_service, "storage_root", lambda: tmp_path)
     monkeypatch.setattr(file_service.cloud_files, "put_bytes", lambda *args: False)
     monkeypatch.setattr(file_service.cloud_files, "read_path", lambda _ns, rel, root: root / rel)
     jobs_to_run = _record_jobs(monkeypatch)
+    screenshots, transcripts, requests = [], ["客户：想补货，月底确认", "客户：请解释报价规格"], []
 
-    raw_text = ""
-    if shot_count == 1 and parse_failure != "dense_screenshot":
-        raw_text = ("客户在比较多个补货方案，月底前会反馈。\n" * 450).strip()
-    screenshots = []
-    transcripts = [
-        f"客户：第 {index} 张聊天记录\n" + "客户：关于样品发片颜色和长度，我们内部还要再核对一次。\n" * 40
-        for index in range(1, shot_count + 1)
-    ]
-    resolved_quote = "最短规格是20厘米，报价已经按20厘米解释清楚"
-    transcripts[-1] += f"我：{resolved_quote}"
-    requests = []
-    deadlines = []
-    waits = []
-    monkeypatch.setattr(attachment_service, "sleep", waits.append)
+    def inspect(content):
+        index = screenshots.index(content)
+        if index == failed_ocr:
+            raise ValueError("无法识别截图")
+        return SimpleNamespace(text=transcripts[index], unreadable_note=None)
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot", inspect)
 
-    def model_response(_url, *, body, timeout_sec, enforce_total_timeout=False, **_kwargs):
-        pictures = [
-            base64.b64decode(part["image_url"]["url"].split(",", 1)[1])
-            for message in body["messages"] if isinstance(message["content"], list)
-            for part in message["content"] if part["type"] == "image_url"
-        ]
-        requests.append((body["model"], pictures))
-        deadlines.append((timeout_sec, enforce_total_timeout))
-        assert body["max_tokens"] == 4096
-        assert "thinking" not in body and "response_format" not in body
-        if body["model"] == "domestic_followup_ocr":
-            [picture] = pictures
-            index = screenshots.index(picture)
-            if parse_failure == "overloaded" and len(requests) == 3:
-                request = httpx.Request("POST", _url)
-                httpx.Response(503, request=request).raise_for_status()
-            if index == failed_ocr:
-                return {"choices": [{"message": {"content": '{"text": "截断'}, "finish_reason": "length"}]}
-            output = json.dumps({"text": transcripts[index], "unreadable": []})
-        else:
-            instructions = " ".join(msg["content"] for msg in body["messages"] if msg["role"] == "system")
-            assert body["messages"][-1]["content"][0]["text"].endswith(raw_text)
-            if parse_failure == "overloaded" and len(requests) == 1:
-                request = httpx.Request("POST", _url)
-                httpx.Response(503, request=request, headers={"Retry-After": "2"}).raise_for_status()
-            if parse_failure == "truncated" and len(requests) == 1:
-                return {"choices": [{"message": {"content": '{"summary": "未结束'},
-                                     "finish_reason": "length"}], "usage": {"completion_tokens": 4096}}
-            if "ocr 必须是空数组" not in instructions:
-                return {"choices": [{"message": {"content": '{"ocr": [{"attachment_index": 0, "text": "截断'},
-                                     "finish_reason": "length"}], "usage": {"completion_tokens": 4096}}
-            output = json.dumps({
-                "summary": "已解释规格报价",
-                "customer_hint": {"chat_title": "测试客户", "matched_customer_id": customer.id, "confidence": 0.96},
-                "suggestions": [{
-                    "text": "客户认为报价偏高",
-                    "handled_source": {"kind": "attachment", "attachment_index": shot_count - 1, "excerpt": resolved_quote},
-                }],
-                # Even if the model ignores the prompt and repeats a quote in ocr, only the independent OCR is evidence.
-                "ocr": [] if parse_failure == "dense_screenshot" else [
-                    {"attachment_index": shot_count - 1, "text": resolved_quote},
-                ],
-            }, ensure_ascii=False)
-        return {"choices": [{"message": {"content": output}, "finish_reason": "stop"}]}
-
+    def model_response(_url, *, body, **_kwargs):
+        requests.append(body)
+        assert body["model"] == "text-only-model"
+        assert "image_url" not in json.dumps(body)
+        assert transcripts[0] in json.dumps(body, ensure_ascii=False)
+        output = {"summary": "月底确认补货", "customer_hint": {
+            "matched_customer_id": customer.id, "confidence": 0.96},
+            "ocr": [{"attachment_index": 0, "text": "模型编造的转写不得覆盖识别结果"}]}
+        return {"choices": [{"message": {"content": json.dumps(output)}, "finish_reason": "stop"}]}
     monkeypatch.setattr(call_service, "post_json", model_response)
     with followup_client(db, user) as client:
         attachment_ids = []
-        for index in range(1, shot_count + 1):
-            image = Image.new("RGB", (360, 210), "white")
-            draw = ImageDraw.Draw(image)
-            draw.text((10, 10), f"Test customer - chat page {index}", fill="black")
-            draw.text((10, 55), "Customer: Can you explain the quote?", fill="black")
-            draw.text((10, 85), "Sales: The shortest option is 20 cm.", fill="black")
+        for index in range(2):
+            image = Image.new("RGB", (360 + index, 210), "white")
             encoded = io.BytesIO()
             image.save(encoded, format="PNG")
             screenshots.append(encoded.getvalue())
@@ -195,40 +140,28 @@ def test_images_produce_a_reviewable_draft(db, monkeypatch, tmp_path, shot_count
                                    files={"file": (f"chat-{index}.png", screenshots[-1], "image/png")})
             assert response.status_code == 200
             attachment_ids.append(response.json()["data"]["id"])
+        assert jobs_to_run == [(attachment_service.run_ocr, ([ident],)) for ident in attachment_ids]
         response = client.post("/api/domestic-followup/drafts", json={
-            "request_id": "rt-screenshots", "attachment_ids": attachment_ids, "raw_text": raw_text or None,
-        })
+            "request_id": "rt-screenshots", "attachment_ids": attachment_ids})
         assert response.status_code == 200, response.text
         draft = response.json()["data"]
-        assert draft["ai_status"] == "running"
-        [(job, args)] = jobs_to_run
+        # The parse job must finish pending OCR itself even when upload jobs have not run yet.
+        job, args = jobs_to_run[-1]
+        assert job is ai_parse_service.run_parse
         job(*args, session_factory=sessionmaker(bind=db.get_bind()))
         draft = client.get(f"/api/domestic-followup/drafts/{draft['id']}").json()["data"]
-
     assert draft["ai_status"] == "done", draft["ai_error"]
-    assert (draft["raw_text"] or "") == raw_text
-    assert draft["ai_result"]["summary"] == "已解释规格报价"
+    assert draft["ai_result"]["summary"] == "月底确认补货"
     assert draft["ai_result"]["customer_id"] == customer.id
-    assert draft["ai_result"]["items"][0]["record_only"] is (failed_ocr is None)
+    assert len(requests) == 1
     assert [row["ocr_text"] for row in draft["attachments"]] == [
-        text if index != failed_ocr else None for index, text in enumerate(transcripts)
-    ]
+        text if index != failed_ocr else None for index, text in enumerate(transcripts)]
     assert [row["ocr_status"] for row in draft["attachments"]] == [
-        "done" if index != failed_ocr else "failed" for index in range(shot_count)
-    ]
+        "failed" if index == failed_ocr else "done" for index in range(2)]
     assert bool(draft["ai_result"]["unreadable"]) is (failed_ocr is not None)
-    parse_count = 2 if parse_failure else 1
-    assert requests[:parse_count] == [("domestic_followup_parse", screenshots)] * parse_count
-    ocr_requests = [("domestic_followup_ocr", [shot]) for shot in screenshots]
-    if failed_ocr is not None:
-        ocr_requests.insert(failed_ocr, ocr_requests[failed_ocr])
-    if parse_failure == "overloaded":
-        ocr_requests = ocr_requests * 2
-    assert requests[parse_count:] == ocr_requests
-    assert deadlines[0] == (120, True)
-    assert all(0 < seconds <= 120 and total for seconds, total in deadlines[:parse_count])
-    assert all(0 < seconds <= 45 and total for seconds, total in deadlines[parse_count:])
-    assert waits == ([2, 1] if parse_failure == "overloaded" else [])
+    for attachment, content in zip(draft["attachments"], screenshots):
+        row = db.get(DomesticFollowupAttachment, attachment["id"])
+        assert (tmp_path / row.file_path).read_bytes() == content
 
 
 @pytest.mark.parametrize(("thinking", "long_text"), [
@@ -258,7 +191,7 @@ def test_text_only_draft_recovers_from_truncated_json(db, monkeypatch, thinking,
     def model_response(_url, *, body, timeout_sec, **_kwargs):
         requests.append((body, timeout_sec))
         instructions = " ".join(msg["content"] for msg in body["messages"] if msg["role"] == "system")
-        assert "本次只有业务员原文" in instructions
+        assert "screenshot_transcripts" in instructions
         assert ("请通读完整原文" in instructions) is long_text
         assert body["messages"][-1]["content"][0]["text"].endswith(raw_text)
         assert all(part["type"] == "text" for part in body["messages"][-1]["content"])

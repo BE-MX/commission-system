@@ -100,13 +100,15 @@ def timeline(customer_id: int, offset: int = Query(0, ge=0), event_type: str = Q
 
 
 @router.post("/attachments")
-def upload_attachment(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(_require_write)):
+def upload_attachment(background: BackgroundTasks, file: UploadFile = File(...),
+                      db: Session = Depends(get_db), user=Depends(_require_write)):
     content = file.file.read(MAX_UPLOAD + 1)
     if len(content) > MAX_UPLOAD:
         raise HTTPException(status_code=400, detail="截图不能超过 10MB")
     with _errors(db):
         att = attachment_service.upload(db, visibility.uid(user), file.filename or "", file.content_type or "", content)
         db.commit()
+        background.add_task(_submit_job, attachment_service.run_ocr, [att.id])
         return ok(attachment_service.serialize(att))
 
 

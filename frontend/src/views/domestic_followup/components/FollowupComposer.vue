@@ -108,7 +108,7 @@
 
     <!-- AI 整理中 -->
     <section v-else-if="c.step.value === 'parsing'" class="composer-body">
-      <p class="parsing-tip">AI 正在整理。可以先关闭，稍后在「我的草稿」里继续。</p>
+      <p class="parsing-tip">{{ c.attachments.value.length ? '正在识别截图并整理内容。' : 'AI 正在整理。' }}可以先关闭，稍后在「我的草稿」里继续。</p>
       <el-skeleton :rows="8" animated />
     </section>
 
@@ -120,7 +120,7 @@
         <summary>原文</summary>
         <pre>{{ c.form.value.raw_text }}</pre>
       </details>
-      <FollowupAttachmentPreview v-if="c.visible.value && c.attachments.value.length" :attachments="c.attachments.value" />
+      <FollowupAttachmentPreview v-if="c.visible.value && c.attachments.value.length" :attachments="c.attachments.value" show-recognition />
       <FollowupRecordingPanel v-if="c.visible.value && c.recordings.value.length" :recordings="c.recordings.value"
                               @update="rows => c.recordings.value = rows" />
       <el-form label-position="top">
@@ -219,10 +219,6 @@
         <el-alert v-if="c.form.value.unreadable.length" type="warning" :closable="false" title="AI 没读到的内容">
           <ul class="plain-list"><li v-for="u in c.form.value.unreadable" :key="u">{{ u }}</li></ul>
         </el-alert>
-        <details v-if="ocrTexts.length" class="ocr-box">
-          <summary>截图文字（{{ ocrTexts.length }} 张）</summary>
-          <pre v-for="(t, i) in ocrTexts" :key="i">{{ t }}</pre>
-        </details>
       </el-form>
     </section>
 
@@ -281,7 +277,6 @@ const isFuture = d => formatCalendarDate(d) > currentBeijingDate()
 // 下次跟进不能早于本次跟进日期（后端同样校验，这里提前挡住）
 const beforeFollowup = d => Boolean(c.form.value.followup_date) && formatCalendarDate(d) < c.form.value.followup_date
 const basisHint = computed(() => nextBasisHint(c.form.value))
-const ocrTexts = computed(() => c.attachments.value.map(a => a.ocr_text).filter(Boolean))
 const dueLabel = t => taskDueLabel(t, currentBeijingDate())
 const isResolved = item => c.form.value.resolvedItems.some(r => r.item_id === item.id)
 const resolvedRow = item => c.form.value.resolvedItems.find(r => r.item_id === item.id)

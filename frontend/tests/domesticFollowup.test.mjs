@@ -240,7 +240,7 @@ test('pollDecision keeps polling while AI runs and gives up to drafts at the lim
   assert.equal(pollDecision(running, POLL_LIMIT), 'timeout')  // 不进核对步（那里会是空表）
 })
 
-test('pollDecision waits for fallback OCR after AI failure, then applies', () => {
+test('pollDecision waits for pending OCR after AI failure, then applies', () => {
   const ocring = { ai_status: 'failed', attachments: [{ ocr_status: 'pending' }] }
   assert.equal(pollDecision(ocring, 3), 'continue')
   assert.equal(pollDecision(ocring, POLL_LIMIT), 'continue')
@@ -249,7 +249,7 @@ test('pollDecision waits for fallback OCR after AI failure, then applies', () =>
   assert.equal(pollDecision({ ai_status: 'done', attachments: [] }, 0), 'apply')
 })
 
-test('pollDecision allows a long single-image draft to finish separate OCR', () => {
+test('pollDecision allows a long single-image draft to finish pending OCR', () => {
   const running = { ai_status: 'running', attachments: [{ ocr_status: 'pending' }] }
   const seconds165 = Math.ceil(165_000 / POLL_MS)
   assert.equal(pollDecision(running, seconds165), 'continue')

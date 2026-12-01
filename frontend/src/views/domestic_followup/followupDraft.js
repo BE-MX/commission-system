@@ -178,7 +178,7 @@ export function nextBasisHint(form) {
 }
 
 export const POLL_MS = 1500
-// 整理最多 120 秒，另外给轮询和单图降级 OCR 留缓冲。
+// AI 整理最多 120 秒，另给轮询与逐张截图识别留缓冲。
 export const POLL_LIMIT = 100
 const SEPARATE_OCR_MS = 45_000
 
@@ -188,7 +188,7 @@ export function pollDecision(draft, count) {
   const limit = POLL_LIMIT + Math.ceil(attachments.length * SEPARATE_OCR_MS / POLL_MS)
   const more = count < limit
   if (draft.ai_status === 'running') return more ? 'continue' : 'timeout'
-  // AI 失败后后端才开始逐张 OCR：等截图文字出来再停，降级时才有字可抄
+  // AI 整理失败仍等待未完成的截图识别，便于核对原文后手动填写。
   const ocrPending = attachments.some(a => a.ocr_status === 'pending')
   if (draft.ai_status === 'failed' && ocrPending && more) return 'continue'
   return 'apply'
