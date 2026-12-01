@@ -213,9 +213,12 @@ def reports_schedule(db: Session = Depends(get_db), user=Depends(_require_read))
 @router.get("/reports/{report_id}")
 def report_detail(report_id: int, db: Session = Depends(get_db), user=Depends(_require_read)):
     report = _load_report_visible(db, report_id, user)
+    user_names, team_names = _report_names(db, [report])
     deliveries = (db.query(PerfReportDelivery).filter(PerfReportDelivery.report_id == report.id)
                   .order_by(PerfReportDelivery.id).all())
     return ok({"id": report.id, "slot": report.slot.isoformat(), "scope": report.scope,
+               "user_id": report.user_id, "user_name": user_names.get(report.user_id),
+               "department_id": report.department_id, "team_name": team_names.get(report.department_id),
                "content_md": report.content_md, "content_json": report.content_json,
                "status": report.status, "error": report.error,
                "deliveries": [{"channel": row.channel, "destination": row.destination,
@@ -250,7 +253,9 @@ def resend_report(report_id: int, db: Session = Depends(get_db), user=Depends(_r
     if report.scope == "person":
         scope_name = recipient["name"]
     elif report.scope == "leader":
-        scope_name = "战队"
+        _user_names, team_names = _report_names(db, [report])
+        team_name = team_names.get(report.department_id) or "战队"
+        scope_name = f"{team_name}·{recipient['name']}"
     else:
         scope_name = "公司整体"
     for row in rows:

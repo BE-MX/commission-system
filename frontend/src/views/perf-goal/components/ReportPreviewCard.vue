@@ -32,19 +32,20 @@ marked.setOptions({ gfm: true, breaks: true })
 const props = defineProps({
   report: { type: Object, default: null },
 })
-const scopeLabel = computed(() => ({ person: '业务员版', team: '组长版', company: '管理层版' }[props.report?.scope] || props.report?.scope || '报告'))
-const headColor = computed(() => ({ person: 'var(--pg-dd-blue)', team: 'var(--pg-purple)', company: 'var(--pg-teal)' }[props.report?.scope] || 'var(--pg-dd-blue)'))
+const scopeLabel = computed(() => ({ person: '业务员版', leader: '组长版', team: '组长版', company: '管理层版' }[props.report?.scope] || props.report?.scope || '报告'))
+const headColor = computed(() => ({ person: 'var(--pg-dd-blue)', leader: 'var(--pg-purple)', team: 'var(--pg-purple)', company: 'var(--pg-teal)' }[props.report?.scope] || 'var(--pg-dd-blue)'))
 const title = computed(() => {
   const r = props.report
   if (!r) return '绩效战报'
-  return `绩效战报 · ${r.user_name || r.team_name || '公司整体'} · ${r.slot || ''}`
+  const target = r.scope === 'company' ? '公司整体' : r.scope === 'leader' ? [r.team_name, r.user_name].filter(Boolean).join(' · ') || '组长' : r.user_name || r.team_name || '业务员'
+  return `绩效战报 · ${target} · ${r.slot || ''}`
 })
 const html = computed(() => DOMPurify.sanitize(marked.parse(props.report?.content_md || '*暂无内容*')))
 
-const STATUS_TEXT = { sent: '已送达', failed: '失败', pending: '待发送', sending: '发送中', degraded: '降级群@', uncertain: '状态未知' }
+const STATUS_TEXT = { sent: '已送达', failed: '发送失败', pending: '待发送', sending: '发送中', degraded: '群内@提醒', uncertain: '状态待核对' }
 function deliveryText(d) {
   const text = STATUS_TEXT[d.status] || d.status || '未知'
-  const channel = { work_notice: '钉钉工作通知', group: '战报群', webhook: '群机器人' }[d.channel] || d.channel || '通道'
+  const channel = { worknotice: '钉钉工作通知', webhook_at: '战报群@提醒', work_notice: '钉钉工作通知', group: '战报群', webhook: '群机器人' }[d.channel] || d.channel || '通道'
   const at = d.sent_at ? ` ${formatBeijingDateTime(d.sent_at)}` : ''
   const retry = d.attempts > 1 ? `（第 ${d.attempts} 次）` : ''
   return `${d.status === 'sent' ? '✓' : '⚠'} ${channel} · ${text}${retry}${at}`

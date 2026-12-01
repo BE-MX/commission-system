@@ -85,19 +85,25 @@ def _generate(db: Session, report: PerfReport, payload: dict, ai_preset: str) ->
 
 
 def run_push(db, period, slot: date) -> dict:
-    """冻结快照 → 生成三类报告 → 投递；返回统计，失败数由调用方决定是否告警。"""
-    counts = snapshots.refresh_year_snapshots(db, period, as_of=slot)
+    """冻结月度快照 → 生成三类报告 → 投递；返回统计，失败数由调用方决定是否告警。"""
+    period_info = snapshots.report_period_for_slot(slot)
+    effective_period = snapshots.resolve_period_for_year(db, period, period_info["year"])
+    period_id = effective_period.id if effective_period is not None else None
+    counts = snapshots.refresh_month_snapshots(db, effective_period, slot)
     config = load_config(db)
     ai_preset = config.get("ai_preset") or "perf_report_analyst"
-    roster_data = roster(db, period.id)
+    roster_data = roster(db, period_id)
     people = all_people(roster_data)
     from app.perf_goal.trend import _listed_user_ids
-    listed = _listed_user_ids(db, period.id)
+    listed = _listed_user_ids(db, period_id) if period_id is not None else set()
+    captain_ids = {team["captain_user_id"] for team in roster_data["teams"]
+                   if team["captain_user_id"] is not None}
 
-    plan: list[tuple[str, int | None, int | None, str, str]] = []
+    plan: list[tuple[str, int | None, int | None, str, int]] = []
     # (scope, user_id, department_id, snapshot_scope_id, recipient_user_id)
+    # 业务员报告：仅发给非队长的已设目标成员（队长改发含个人+战队的组长报告，不重复打扰）
     for person in people:
-        if person["user_id"] in listed:
+        if person["user_id"] in listed and person["user_id"] not in captain_ids:
             plan.append(("person", person["user_id"], None, str(person["user_id"]), person["user_id"]))
     for team in roster_data["teams"]:
         captain_id = team["captain_user_id"]
@@ -112,25 +118,36 @@ def run_push(db, period, slot: date) -> dict:
     recipients = _recipient_map(db, {entry[4] for entry in plan})
     stats_ = {"snapshots": counts, "reports": 0, "generated": 0, "sent": 0,
               "failed": 0, "uncertain": 0, "degraded": 0}
+    report_year, report_month = period_info["year"], period_info["month"]
     for scope, user_id, department_id, snapshot_scope_id, recipient_id in plan:
         recipient = recipients.get(recipient_id)
         if recipient is None:
             logger.warning("perf report recipient inactive: user=%s", recipient_id)
             continue
-        snapshot = snapshots.get_year_snapshot(db, period.year,
-                                               "team" if scope == "leader" else
-                                               ("company" if scope == "company" else "person"),
-                                               snapshot_scope_id)
+        snap_scope = "team" if scope == "leader" else ("company" if scope == "company" else "person")
+        snapshot = snapshots.get_month_snapshot(db, report_year, report_month, snap_scope, snapshot_scope_id)
         if snapshot is None:
             continue
         report, _created = _get_or_create_report(db, slot, scope, user_id, department_id,
                                                  snapshot.id, ai_preset)
         stats_["reports"] += 1
         payload = dict(snapshot.payload)
+        payload["report_scope"] = scope
+        payload["recipient_name"] = recipient["name"]
         if scope == "leader":
-            payload["scope_name"] = f"{payload.get('scope_name', '')}战队·{recipient['name']}"
+            team_name = payload.get("scope_name", "")
+            payload["team_name"] = team_name
+            payload["scope_name"] = f"{team_name}·{recipient['name']}"
+            self_snap = snapshots.get_month_snapshot(db, report_year, report_month, "person", str(recipient_id))
+            if self_snap is not None:
+                payload["self_metrics"] = self_snap.payload.get("metrics") or {}
+            else:
+                captain_row = next((p for p in (payload.get("people") or []) if p.get("user_id") == recipient_id), None)
+                payload["self_metrics"] = captain_row["metrics"] if captain_row else {}
         elif scope == "person":
             payload["scope_name"] = recipient["name"]
+        else:
+            payload["scope_name"] = "公司整体"
         _generate(db, report, payload, ai_preset)
         if report.status != "generated":
             stats_["failed"] += 1

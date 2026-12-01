@@ -88,7 +88,7 @@ def ensure_delivery(db: Session, report: PerfReport, recipient: dict, config: di
 
 
 def _title(report: PerfReport, scope_name: str) -> str:
-    return f"{scope_name}·绩效报告 {report.slot.isoformat()}"
+    return f"绩效战报·{scope_name} {report.slot.isoformat()}"
 
 
 def _send(row: PerfReportDelivery, report: PerfReport, recipient: dict, title: str,

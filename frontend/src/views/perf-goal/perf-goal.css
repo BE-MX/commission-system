@@ -239,6 +239,10 @@
 .perf-goal-page .pg-dd-body { background: #fff; margin: 10px; border-radius: 8px; padding: 13px 15px; box-shadow: var(--pg-shadow); flex: 1; }
 .perf-goal-page .pg-dd-body h3 { margin: 0 0 8px; font-size: 14.5px; color: var(--pg-ink); }
 .perf-goal-page .pg-dd-md { font-size: 12.5px; color: var(--pg-ink-2); line-height: 1.75; }
+.perf-goal-page .pg-dd-md h3 { margin: 0 0 8px; font-size: 14.5px; color: var(--pg-ink); }
+.perf-goal-page .pg-dd-md h4 { margin: 12px 0 6px; font-size: 13px; color: var(--pg-ink); font-weight: 600; border-bottom: 1px solid var(--pg-line-2); padding-bottom: 3px; }
+.perf-goal-page .pg-dd-md blockquote { margin: 0 0 10px; padding: 6px 10px; border-left: 3px solid var(--pg-primary); background: var(--pg-primary-soft); color: var(--pg-ink-2); border-radius: 4px; }
+.perf-goal-page .pg-dd-md blockquote p { margin: 0; }
 .perf-goal-page .pg-dd-md p { margin: 0 0 7px; }
 .perf-goal-page .pg-dd-md ul, .perf-goal-page .pg-dd-md ol { margin: 0 0 7px; padding-left: 18px; }
 .perf-goal-page .pg-dd-md li { margin-bottom: 3px; }
