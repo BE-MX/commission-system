@@ -13,6 +13,7 @@ import { PRODUCT_RADAR_SELECTION_PERMISSION, PRODUCT_RADAR_TREND_PERMISSION } fr
 import { useAuthStore } from '@/stores/auth'
 import { parseApiDateTime } from '@/utils/datetime'
 import { errorMessage as toErrorMessage } from '@/utils/errors'
+import { useRadarDrilldown } from './useRadarDrilldown'
 
 export const WINDOW_OPTIONS = [30, 60, 90, 180].map(value => ({ value, label: `近 ${value} 天` }))
 export const GRADE_OPTIONS = [
@@ -392,10 +393,15 @@ export function useProductRadar() {
     canReadAll.value = !!value.share_scope?.can_read_all
   })
 
+  const {
+    segment, stockCell, openSegment, changeSegmentDim, openStockCell, resetDrilldowns,
+  } = useRadarDrilldown({ radar, loading, scopeParams })
+
   function switchScope() {
     insightSeq += 1
     Object.assign(insight, { loading: false, error: '' })
     detail.visible = false
+    resetDrilldowns()
   }
 
   function setRoleView(mode) {
@@ -421,6 +427,7 @@ export function useProductRadar() {
     scopes.value = { teams: [], users: [] }
     rankingVisible.value = false
     switchScope()
+    resetDrilldowns({ clearData: true })
     insight.data = null
     detail.data = null
     setRoleView(filters.roleView)
@@ -432,7 +439,8 @@ export function useProductRadar() {
   return {
     filters, roleViews, dims, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
     rankingVisible, table, quickFilterCounts, filteredRows, pagedRows, onSort, resetTableFilters, openRanking,
-    detail, insight, inCooldown, cooldownRemainingSeconds,
-    load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter, explain, switchScope, setRoleView,
+    detail, segment, stockCell, insight, inCooldown, cooldownRemainingSeconds,
+    load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter,
+    openSegment, changeSegmentDim, openStockCell, explain, switchScope, setRoleView,
   }
 }

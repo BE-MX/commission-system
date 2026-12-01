@@ -146,6 +146,43 @@ def radar_cockpit(
     return ok(data)
 
 
+@router.get("/radar/segment")
+def radar_segment(
+    segment_type: str = Query(..., max_length=16),
+    segment_value: str = Query(..., max_length=100),
+    grade: str = Query("ALL", max_length=8),
+    dim: str = Query("color", max_length=16),
+    window: int = Query(90),
+    user_id: str | None = Query(None, max_length=64),
+    team: str | None = Query(None, max_length=100),
+    only_mine: bool = Query(False),
+    db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*RADAR_PERMISSIONS)),
+):
+    user = _current_radar_user(db, user, *RADAR_PERMISSIONS)
+    share = _share(db, user, user_id, team)
+    return ok(cockpit_service.get_segment_detail(
+        db, share, segment_type, segment_value, grade, dim, window, only_mine, service.mapping_version(db),
+    ))
+
+
+@router.get("/radar/stock-cell")
+def radar_stock_cell(
+    cell: str = Query(..., max_length=4),
+    grade: str = Query("ALL", max_length=8),
+    window: int = Query(90),
+    db: Session = Depends(get_db),
+    user=Depends(require_permission(TREND_PERMISSION)),
+    _stock_user=Depends(require_permission("stock:read")),
+):
+    user = _current_radar_user(db, user, TREND_PERMISSION)
+    if "super_admin" not in user["roles"] and "stock:read" not in user["permissions"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "当前账号无权查看备货分层明细")
+    return ok(cockpit_service.get_stock_cell_detail(
+        db, cell, grade, window, service.mapping_version(db),
+    ))
+
+
 @router.get("/radar/item")
 def radar_item(
     grade: str = Query(..., max_length=8),

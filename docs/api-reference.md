@@ -2967,6 +2967,8 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 上述权限统一使用 `perf_goal:` 前缀，响应为 `ok()` 信封；报告调度配置与历史投递结果不等于当前已发送。
 
+个人战报与出库检验通知共用钉钉企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`，默认按收件人的钉钉绑定发送工作通知。`GET /config` 的 `worknotice_enabled` 表示这三项配置是否齐全。历史投递记录保留原通道，切换配置不会自动补发以前的期次。
+
 ### 绩效目标明细范围补充（2026-10-29）
 
 `GET /api/perf-goals/metric-orders` 新增可选 `listed_only: bool = false`。开启时在既有用户/战队/权限数据范围过滤后，再限于当前生效周期设有任意年度目标的人员，用于与公司全员目标汇总对应；不改变指标算法或扩大权限。省略或为 false 时保持原明细查询行为。`date_from` / `date_to` 由看板按所选年/季/月及统计截止传入，未来尚未开始周期的默认明细不发请求。

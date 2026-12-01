@@ -29,7 +29,7 @@ test('radar tabs, deep links and exclusive content respect the available views',
 test('radar list parameters use repeated keys accepted by FastAPI', () => {
   const api = read('../src/api/productSales.js')
   assert.match(api, /paramsSerializer: \{ indexes: null \}/)
-  for (const endpoint of ['/radar', '/radar/cockpit', '/radar/item', '/radar/scopes', '/radar/insight']) {
+  for (const endpoint of ['/radar', '/radar/cockpit', '/radar/segment', '/radar/stock-cell', '/radar/item', '/radar/scopes', '/radar/insight']) {
     assert.ok(api.includes(`'${endpoint}'`), endpoint)
   }
 })
@@ -98,14 +98,22 @@ test('Product Radar 2.0 cockpit, stock action cards, regional/channel and Apple 
     assert.ok(selection.includes(label), label)
   }
   assert.doesNotMatch(selection, /enable_count/)
-  // 国家地域偏好倍数 + 阿里/TM vs 自主开发对比
+  // 国家地域偏好倍数 + 阿里/TM vs 自主开发对比，均支持点击下钻明细
   assert.match(rc, /国家与大区偏好/)
   assert.match(rc, /阿里\/TM vs 自主开发/)
   assert.match(rc, /lf\.lift/)
-  // 主管视角：三大类走势 + ABC-XYZ + 急需备货/高周转/滞销停备
-  for (const label of ['急需提前备货', '高周转优先备货', '滞销建议停备', 'ABC × XYZ']) {
+  assert.match(rc, /\$emit\('open-segment', 'region'/)
+  assert.match(rc, /\$emit\('open-segment', 'country'/)
+  assert.match(rc, /\$emit\('open-segment', 'channel'/)
+  // 主管视角：通俗中文文案（热销集中程度 / 备货分层矩阵）+ 点击格子下钻明细
+  for (const label of ['急需提前备货', '高周转优先备货', '滞销建议停备', '热销集中程度', '备货分层矩阵']) {
     assert.ok(sup.includes(label), label)
   }
+  assert.match(sup, /\$emit\('open-stock-cell', cell\.code\)/)
+  const segDrawer = read('../src/views/product_sales/components/RadarSegmentDrawer.vue')
+  const cellDrawer = read('../src/views/product_sales/components/RadarStockCellDrawer.vue')
+  assert.match(segDrawer, /偏好排行明细/)
+  assert.match(cellDrawer, /STOCK_MATRIX_META/)
   // 抽屉保留 partial 未满月 + GPU scaleY transition + 下钻
   assert.match(drawer, /is-partial/)
   assert.match(drawer, /scaleY\(var\(--ratio, 0\)\)/)

@@ -442,12 +442,15 @@ def _build_channels(scoped_lines: list[dict], current: tuple, previous: tuple, s
     return {"groups": groups, "summary": summary}
 
 
-def _build_inventory_analysis(
+VALID_ABC_XYZ_CELLS = frozenset(f"{a}{x}" for a in "ABC" for x in "XYZ")
+SEGMENT_TYPES = frozenset({"region", "country", "channel"})
+
+
+def _compute_inventory_records(
     all_lines: list[dict], inv_rows: list[dict], grade: str,
     current: tuple, previous: tuple, end: date, window_days: int,
-) -> dict:
-    """ABC-XYZ 稳定性矩阵 + 可售天数 DOS + 估算周转率 + 三类备货行动清单（仅 stock:read 可见）。"""
-    # 1. 按 SKU（grade, spec, color, size）聚合当前与上期销量 + 近 6 个完整月销量（算 XYZ CV）
+) -> list[dict]:
+    """按 SKU 合并销量与库存快照，统一计算 ABC / XYZ / DOS / 年化周转率。"""
     starts = radar_service._month_starts(end, 7)
     full_months = [s.strftime("%Y-%m") for s in starts[:-1]]  # 去掉当月（partial）
     full_month_set = set(full_months)
@@ -476,7 +479,6 @@ def _build_inventory_analysis(
         if m in full_month_set:
             bucket["monthly"][m] += float(l["kg"])
 
-    # 2. 按同一 SKU 键聚合库存快照
     sku_inv: dict[tuple[str, str, str, str], dict] = defaultdict(lambda: {
         "enable_count": 0.0, "real_count": 0.0, "in_transit_qty": 0.0,
         "safety_stock": 0, "lead_time_days": 30, "has_urgent": False, "product_id": "",
@@ -501,7 +503,6 @@ def _build_inventory_analysis(
         if not b["product_id"]:
             b["product_id"] = row["product_id"]
 
-    # 3. 合并有销量或有库存的 SKU，计算 ABC / XYZ / DOS / 周转率
     all_keys = set(sku_sales.keys()) | set(sku_inv.keys())
     records = []
     for sku_id in all_keys:
@@ -518,7 +519,6 @@ def _build_inventory_analysis(
         if cur_qty <= 0 and enable <= 0 and in_transit <= 0:
             continue
 
-        # XYZ 稳定性：基于近 6 个完整月销量变异系数 CV
         series = [s["monthly"].get(m, 0.0) for m in full_months] if s else [0.0] * len(full_months)
         avg_m = mean(series) if series else 0.0
         if avg_m <= 0:
@@ -561,7 +561,6 @@ def _build_inventory_analysis(
             "abc": "C",
         })
 
-    # ABC 分级（按近窗口销量 kg 累计占比 75% / 95% / 100%）
     records.sort(key=lambda r: (-r["sales_kg"], -r["sales_qty"], r["key"]))
     total_kg = sum(r["sales_kg"] for r in records)
     cum = 0.0
@@ -572,6 +571,15 @@ def _build_inventory_analysis(
         prev_ratio = cum / total_kg
         cum += r["sales_kg"]
         r["abc"] = "A" if prev_ratio < 0.75 else ("B" if prev_ratio < 0.95 else "C")
+    return records
+
+
+def _build_inventory_analysis(
+    all_lines: list[dict], inv_rows: list[dict], grade: str,
+    current: tuple, previous: tuple, end: date, window_days: int,
+) -> dict:
+    """ABC-XYZ 稳定性矩阵 + 可售天数 DOS + 估算周转率 + 三类备货行动清单（仅 stock:read 可见）。"""
+    records = _compute_inventory_records(all_lines, inv_rows, grade, current, previous, end, window_days)
 
     # 3×3 ABC-XYZ 矩阵
     matrix = {f"{a}{x}": {"code": f"{a}{x}", "count": 0, "sales_kg": 0.0, "enable_qty": 0.0} for a in "ABC" for x in "XYZ"}
@@ -803,3 +811,143 @@ def get_cockpit(
     if can_view_trend:
         payload.update(macro=macro, inventory=inventory)
     return payload
+
+
+def get_segment_detail(
+    db: Session,
+    share: ShareScope,
+    segment_type: str,
+    segment_value: str,
+    grade: str = "ALL",
+    dim: str = "color",
+    window_days: int = 90,
+    only_mine: bool = False,
+    version: tuple = (0, 0, None),
+    today: date | None = None,
+) -> dict:
+    """按大区 / 国家 / 渠道下钻查看该细分市场的偏好排行明细（含偏好倍数 Lift 与现货灯）。"""
+    if segment_type not in SEGMENT_TYPES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "细分类型只支持 region / country / channel")
+    value = str(segment_value or "").strip()
+    if not value:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "请指定要下钻的大区、国家或渠道")
+    if segment_type == "channel" and value not in metrics.CHANNEL_LABELS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "渠道参数无效")
+
+    grade = _validate_cockpit_grade(grade)
+    dim_key, dims = _validate_dim_preset(dim)
+    current, previous = radar_service.windows(window_days, today)
+    end = current[1]
+    all_lines = radar_service.cached_lines(db, previous[0], end, version)
+
+    effective_only_mine = bool(only_mine and share.mode != "none")
+    working_lines = [l for l in all_lines if share.matches(l)] if effective_only_mine else all_lines
+    scoped = [l for l in working_lines if _grade_match(l, grade)]
+
+    def seg_match(line: dict) -> bool:
+        if segment_type == "region":
+            return (line.get("region") or "其他") == value
+        if segment_type == "country":
+            return (line.get("country") or metrics.UNKNOWN_LABEL) == value
+        return (line.get("channel") or "other") == value
+
+    seg_lines = [l for l in scoped if seg_match(l)]
+    if segment_type == "country" and not effective_only_mine:
+        customers = {l["company_id"] for l in seg_lines if _in(l, current) and l.get("company_id")}
+        if len(customers) < MIN_COUNTRY_CUSTOMERS:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "该国家客户数不足 3 家，按脱敏规则暂不单独下钻")
+
+    rows, excluded = radar_service.aggregate(seg_lines, dims, current, previous, share)
+    # 计算同口径下全盘各组合占比，用于算每行的偏好倍数 Lift
+    global_rows, _ = radar_service.aggregate(scoped, dims, current, previous, share)
+    global_dim_kg = sum(r["kg"] for r in global_rows)
+    global_share_map = {r["key"]: (r["kg"] / global_dim_kg) for r in global_rows} if global_dim_kg > 0 else {}
+    seg_dim_kg = sum(r["kg"] for r in rows)
+
+    inv_rows = inventory_snapshot.cached_inventory_snapshot(db)
+    inv_by_key = _inv_index_for_dims(inv_rows, grade, dims)
+
+    enriched_rows = []
+    for row in rows:
+        seg_share = round(row["kg"] / seg_dim_kg, 4) if (seg_dim_kg > 0 and row["kg"] > 0) else 0.0
+        g_share = global_share_map.get(row["key"], 0.0)
+        lift = round(seg_share / g_share, 2) if (seg_share > 0 and g_share >= 0.005) else None
+        enriched_rows.append({
+            **row,
+            "segment_share": seg_share,
+            "lift": lift,
+            "stock_light": _stock_light(inv_by_key.get(row["key"]), row["quantity"], window_days),
+        })
+
+    seg_kg = float(radar_service._sum(seg_lines, current))
+    seg_prev_kg = float(radar_service._sum(seg_lines, previous))
+    total_scoped_kg = float(radar_service._sum(scoped, current))
+    seg_qty = float(radar_service._sum(seg_lines, current, "quantity"))
+    my_kg = float(radar_service._sum(seg_lines, current, predicate=share.matches)) if share.mode != "none" else None
+
+    cred_cur = radar_service.window_credibility(all_lines, current)
+    cred_prev = radar_service.window_credibility(all_lines, previous)
+    comparable = bool(cred_cur["credible"] and cred_prev["credible"])
+    label = metrics.CHANNEL_LABELS[value] if segment_type == "channel" else value
+
+    return {
+        "segment_type": segment_type,
+        "segment_value": value,
+        "segment_label": label,
+        "grade": grade,
+        "grade_label": "全部三大类" if grade == "ALL" else GRADE_LABELS[grade],
+        "dim": dim_key,
+        "dims": list(dims),
+        "dim_labels": {d: DIMENSIONS[d] for d in dims},
+        "only_mine": effective_only_mine,
+        "window": radar_service._window_payload(window_days, current, previous),
+        "comparable": comparable,
+        "share_scope": {"mode": share.mode, "label": share.label},
+        "summary": {
+            "kg": round(seg_kg, 1),
+            "prev_kg": round(seg_prev_kg, 1),
+            "delta_kg": round(seg_kg - seg_prev_kg, 1),
+            "growth": _growth(seg_kg, seg_prev_kg),
+            "share_of_total": round(seg_kg / total_scoped_kg, 4) if total_scoped_kg > 0 else 0.0,
+            "quantity": seg_qty,
+            "my_kg": round(my_kg, 1) if my_kg is not None else None,
+            "my_share": round(my_kg / seg_kg, 4) if (my_kg is not None and seg_kg > 0) else None,
+            "excluded_quantity": float(excluded),
+            "group_count": sum(1 for r in enriched_rows if r["kg"] > 0),
+        },
+        "rows": enriched_rows,
+    }
+
+
+def get_stock_cell_detail(
+    db: Session,
+    cell: str,
+    grade: str = "ALL",
+    window_days: int = 90,
+    version: tuple = (0, 0, None),
+    today: date | None = None,
+) -> dict:
+    """备货分层矩阵（ABC × XYZ）单格下钻明细（仅 stock:read 可调用）。"""
+    code = str(cell or "").strip().upper()
+    if code not in VALID_ABC_XYZ_CELLS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "分层代号无效（应为 AX~CZ）")
+    grade = _validate_cockpit_grade(grade)
+    current, previous = radar_service.windows(window_days, today)
+    end = current[1]
+    starts = radar_service._month_starts(end, TREND_MONTHS)
+    all_lines = radar_service.cached_lines(db, min(starts[0], previous[0]), end, version)
+    inv_rows = inventory_snapshot.cached_inventory_snapshot(db)
+    records = _compute_inventory_records(all_lines, inv_rows, grade, current, previous, end, window_days)
+    matched = [r for r in records if f"{r['abc']}{r['xyz']}" == code]
+    matched.sort(key=lambda r: (-r["sales_kg"], -r["enable_count"], r["key"]))
+    return {
+        "cell": code,
+        "grade": grade,
+        "grade_label": "全部三大类" if grade == "ALL" else GRADE_LABELS[grade],
+        "window": radar_service._window_payload(window_days, current, previous),
+        "total": len(matched),
+        "total_sales_kg": round(sum(r["sales_kg"] for r in matched), 1),
+        "total_enable_qty": round(sum(r["enable_count"] for r in matched), 0),
+        "total_in_transit_qty": round(sum(r["in_transit_qty"] for r in matched), 0),
+        "items": matched,
+    }

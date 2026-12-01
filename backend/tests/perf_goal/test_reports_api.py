@@ -1,9 +1,12 @@
 """报告生成（AI 降级）、投递状态机与降级通道、台账 API、补发。"""
+from collections import Counter
 from datetime import date
 
 import httpx
 import pytest
 
+from app.core.config import get_settings
+from app.dingtalk.client import DingTalkError
 from app.perf_goal import jobs, report_ai
 from app.perf_goal.delivery import deliver_report
 from app.perf_goal.models import PerfReport, PerfReportDelivery
@@ -50,6 +53,88 @@ def pushed(perf, monkeypatch):
     monkeypatch.setattr("app.perf_goal.jobs.SessionLocal", lambda: _SessionCtx(perf.db))
     monkeypatch.setattr("app.perf_goal.jobs.beijing_today", lambda: date(2026, 10, 1))
     return perf
+
+
+@pytest.fixture
+def shared_worknotice(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "DINGTALK_APP_KEY", "test-key")
+    monkeypatch.setattr(settings, "DINGTALK_APP_SECRET", "test-secret")
+    monkeypatch.setattr(settings, "DINGTALK_AGENT_ID", "123")
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+            self.outcome = {"task_id": 42}
+
+        async def get_access_token(self):
+            return "test-token"
+
+        async def post(self, endpoint, *, json_data):
+            self.calls.append((endpoint, json_data))
+            if isinstance(self.outcome, Exception):
+                raise self.outcome
+            return self.outcome
+
+    client = Client()
+    monkeypatch.setattr("app.dingtalk.work_notify.get_dingtalk_client", lambda: client)
+    return client
+
+
+def test_new_slot_uses_shared_worknotice_without_sending_previous_slot(pushed, shared_worknotice):
+    s = pushed
+    prior = PerfReport(slot=date(2026, 9, 20), scope="person", user_id=s.users[1].id,
+                       status="generated", content_md="历史报告")
+    s.db.add(prior)
+    s.db.flush()
+    prior_delivery = PerfReportDelivery(report_id=prior.id, channel="webhook_at",
+                                        destination="historical", status="failed", attempts=3)
+    s.db.add(prior_delivery)
+    for i, user in enumerate(s.users):
+        user.dingtalk_id = f"dt-u{i}"
+    s.db.commit()
+
+    jobs.perf_report_push_job()
+    assert not FakeSender.calls
+    notified = Counter()
+    for endpoint, payload in shared_worknotice.calls:
+        assert endpoint == "topapi/message/corpconversation/asyncsend_v2"
+        assert str(payload["agent_id"]) == "123"
+        assert payload["msg"]["msgtype"] == "markdown"
+        assert "2026-10-01" in payload["msg"]["markdown"]["title"]
+        notified[payload["userid_list"]] += 1
+    assert notified == {"dt-u0": 1, "dt-u1": 2, "dt-u2": 1, "dt-u3": 2}
+    current = s.db.query(PerfReportDelivery).filter(PerfReportDelivery.id != prior_delivery.id).all()
+    assert len(current) == 6
+    assert {(row.channel, row.status, row.attempts) for row in current} == {("worknotice", "sent", 1)}
+    assert (prior_delivery.channel, prior_delivery.destination, prior_delivery.status,
+            prior_delivery.attempts) == ("webhook_at", "historical", "failed", 3)
+    assert s.client.get(f"{s.url}/config").json()["data"]["worknotice_enabled"] is True
+
+    jobs.perf_report_push_job()
+    assert len(shared_worknotice.calls) == 6 and not FakeSender.calls
+
+
+@pytest.mark.parametrize(("outcome", "expected", "attempts"), [
+    (DingTalkError(60011, "access denied"), "failed", 2),
+    (DingTalkError(130101, "系统繁忙"), "uncertain", 1),
+    (httpx.ConnectError("isolated"), "failed", 2),
+    (httpx.ReadTimeout("isolated"), "uncertain", 1),
+    ({}, "uncertain", 1),
+])
+def test_shared_worknotice_preserves_retry_safety(pushed, shared_worknotice, outcome, expected, attempts):
+    s = pushed
+    shared_worknotice.outcome = outcome
+    report = PerfReport(slot=date(2026, 10, 1), scope="person", user_id=s.users[1].id,
+                        status="generated", content_md="测试报告")
+    s.db.add(report)
+    s.db.commit()
+    recipient = {"ark_user_id": s.users[1].id, "dingtalk_id": "dt-u1"}
+
+    deliver_report(s.db, report, recipient, "测试")
+    row = deliver_report(s.db, report, recipient, "测试")
+    assert (row.channel, row.status, row.attempts) == ("worknotice", expected, attempts)
+    assert len(shared_worknotice.calls) == attempts and not FakeSender.calls
 
 
 def test_run_push_generates_reports_and_degraded_deliveries(pushed):
