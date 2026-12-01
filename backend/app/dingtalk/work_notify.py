@@ -4,9 +4,15 @@ import logging
 
 import httpx
 
+from app.dingtalk import config
 from app.dingtalk.client import get_dingtalk_client, DingTalkError
 
 logger = logging.getLogger("commission.dingtalk")
+
+
+def worknotice_configured(settings=None) -> bool:
+    settings = settings or config.get_dingtalk_settings()
+    return all((settings.DINGTALK_APP_KEY, settings.DINGTALK_APP_SECRET, settings.DINGTALK_AGENT_ID))
 
 
 class WorkNotifier:
@@ -15,8 +21,7 @@ class WorkNotifier:
     async def send_with_receipt(self, user_id: str, title: str, markdown_text: str,
                                 *, retry_definite_failures: bool = False) -> tuple[str, str | None]:
         """One attempt; distinguish explicit rejection from uncertain delivery."""
-        from app.dingtalk.config import get_dingtalk_settings
-        agent_id = get_dingtalk_settings().DINGTALK_AGENT_ID
+        agent_id = config.get_dingtalk_settings().DINGTALK_AGENT_ID
         if not agent_id or not user_id:
             return "unconfigured", None
         client = get_dingtalk_client()
@@ -37,6 +42,10 @@ class WorkNotifier:
                 return "unknown", None
             return "accepted", str(receipt["task_id"])
         except DingTalkError as exc:
+            if str(exc.code) in {"130101", "-1"} and str(exc.message or "").strip() == "系统繁忙":
+                logger.warning("work notification outcome unknown code=%s", exc.code)
+                print(f"[DINGTALK] work notification outcome unknown code={exc.code}", flush=True)
+                return "unknown", None
             logger.warning("work notification rejected code=%s", exc.code)
             print(f"[DINGTALK] work notification rejected code={exc.code}", flush=True)
             return "rejected", None

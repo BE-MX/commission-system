@@ -12,7 +12,7 @@ from app.core.response import ok
 from app.core.time import BEIJING_TIMEZONE, beijing_now_aware
 from app.auth.models import ArkUser
 from app.perf_goal import access, config_store, delivery, targets, teams as teams_service, trend
-from app.perf_goal.dingtalk_worknotice import worknotice_configured
+from app.dingtalk.work_notify import worknotice_configured
 from app.perf_goal.models import PerfReport, PerfReportDelivery
 from app.perf_goal.schemas import (ConfigUpdate, GoalsUpdate, PeriodInput, SplitInput,
                                    TeamGoalsUpdate)

@@ -16,13 +16,18 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.time import beijing_now
 from app.dingtalk.webhook import DingTalkWebhookError, WebhookSender
-from app.perf_goal.dingtalk_worknotice import (PerfWorknoticeClient, WorknoticeError,
-                                               build_client, worknotice_configured)
+from app.dingtalk.work_notify import get_work_notifier, worknotice_configured
 from app.perf_goal.models import PerfReport, PerfReportDelivery
 
 logger = logging.getLogger(__name__)
 _LOCAL_LOCK = Lock()
 MAX_ATTEMPTS = 3
+
+
+class WorknoticeError(RuntimeError):
+    def __init__(self, result: str):
+        self.delivery_uncertain = result not in ("rejected", "unconfigured")
+        super().__init__("钉钉工作通知未确认")
 
 
 @contextmanager
@@ -87,11 +92,13 @@ def _title(report: PerfReport, scope_name: str) -> str:
 
 
 def _send(row: PerfReportDelivery, report: PerfReport, recipient: dict, title: str,
-          worknotice_client: PerfWorknoticeClient | None,
           webhook_sender: WebhookSender | None) -> None:
     if row.channel == "worknotice":
-        client = worknotice_client or build_client()
-        client.send_markdown([row.destination], title, report.content_md or "")
+        result, _ = asyncio.run(get_work_notifier().send_with_receipt(
+            row.destination, title[:128], report.content_md or "", retry_definite_failures=True,
+        ))
+        if result != "accepted":
+            raise WorknoticeError(result)
         return
     sender = webhook_sender
     if sender is None:
@@ -104,7 +111,6 @@ def _send(row: PerfReportDelivery, report: PerfReport, recipient: dict, title: s
 
 
 def deliver_report(db: Session, report: PerfReport, recipient: dict, scope_name: str,
-                   worknotice_client: PerfWorknoticeClient | None = None,
                    webhook_sender: WebhookSender | None = None) -> PerfReportDelivery | None:
     """Deliver one report's ledger row; never raises on send failure."""
     from app.perf_goal.config_store import load_config
@@ -123,7 +129,7 @@ def deliver_report(db: Session, report: PerfReport, recipient: dict, scope_name:
     row.last_error = None
     persist(db)
     try:
-        _send(row, report, recipient, title, worknotice_client, webhook_sender)
+        _send(row, report, recipient, title, webhook_sender)
     except Exception as exc:
         definite = (isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
                     or (isinstance(exc, (WorknoticeError, DingTalkWebhookError)) and not exc.delivery_uncertain)
