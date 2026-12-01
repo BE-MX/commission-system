@@ -198,7 +198,7 @@ GET `/reports/handoff` 仅公开无敏感内容壳。POST `/reports/redeem` 需�
 Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务衔接。精确契约见 [实现说明](requirements/2026-10-13-whatsapp-baileys.md) 和 [Connector README](../services/whatsapp-connector/README.md)。
 ## 客户门户访问复制与收货资料（2026-10-26）
 
-- `POST /api/portal/admin/v1/customers/{access_id}/copy`：当前 `portal_access:admin` 及源、目标客户归属范围；`Idempotency-Key` 必填 UUID。body 为目标 `canonical_customer_id/assignment_id/okki_identity_id/binding_fingerprint`、源 `source_version/source_catalog_version` 和新 `email/password`。只从服务端继承源客户能力及已发布商品授权；一次事务创建并启用目标访问与采购账号。历史订单、收货资料、客户专属价格和型号颜色映射不复制。已下架商品阻断复制；相同 key/body 返回同一结果，改内容返回409；密码不入回执或审计。目标已有授权/邮箱已有账号须使用原管理入口。
+- `POST /api/portal/admin/v1/customers/{access_id}/copy`：当前 `portal_access:admin` 及源、目标客户归属范围；`Idempotency-Key` 必填 UUID。body 为目标 `canonical_customer_id/assignment_id/okki_identity_id/binding_fingerprint`、源 `source_version/source_catalog_version` 和新 `email/password`。从服务端复制源客户能力、已发布商品授权及相应的客户专属单价。未设置专属单价的商品按目标客户的定价规则取价。一次事务创建并启用目标访问与采购账号。历史订单、收货资料和型号颜色映射不复制。已下架商品阻断复制；相同 key/body 返回同一结果，改内容返回409；密码不入回执或审计。目标已有授权/邮箱已有账号须使用原管理入口。
 - `GET /api/portal/v1/delivery-profile`：当前客户会话的账号默认收货资料，返回 `{delivery:null|Delivery,row_version}`；不接受客户端账号ID。
 - `PUT /api/portal/v1/delivery-profile`：body `{delivery:Delivery}`，同源 Origin、客户 CSRF 和 `If-Match: "<row_version>"` 必填；冲突409。保存只更新本人默认资料和记录版本，不改会话授权版本、历史订单或报价快照。超时/未知先GET核对，不自动重发。
 - 商品图片 `GET /api/portal/v1/catalog/{item_id}/image?version=...&size=thumb|full`：新增 `size=thumb`（96px），默认full（最长边1200px）。色卡接口尺寸契约不变。所有图片仍 no-store、前后两次当前授权复查；服务器仅缓存已处理图像，完整性与权限不缓存。

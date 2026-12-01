@@ -101,7 +101,7 @@ onBeforeUnmount(() => { disposed = true; clear(); window.removeEventListener('be
     <p v-if="loading || state === 'sending' || checking" role="status">{{ checking ? '正在查询已有客户授权…' : state === 'sending' ? props.source ? '正在复制客户访问并创建账号，请等待回执…' : '正在创建客户授权草稿，请等待回执…' : '正在读取可开通客户…' }}</p>
     <el-alert v-if="error" ref="errorSummary" id="portal-onboarding-error" tabindex="-1" :title="error" type="error" :closable="false" />
     <el-alert v-if="state === 'uncertain'" title="创建结果未知，原客户、身份和商品内容已冻结。请先查询已有授权；未查到时只重试原内容，不更换客户或商品。" type="warning" :closable="false" />
-    <p v-if="props.source && !denied">复制自 {{ props.source.company_display_name }} · {{ props.source.capabilities.can_order ? '允许查价与下单' : props.source.capabilities.can_view_price ? '仅查价' : '仅查看目录' }} · {{ props.source.catalog_item_ids.length }} 项商品。新客户独立保存订单与资料。</p>
+    <p v-if="props.source && !denied">复制自 {{ props.source.company_display_name }} · {{ props.source.capabilities.can_order ? '允许查价与下单' : props.source.capabilities.can_view_price ? '仅查价' : '仅查看目录' }} · {{ props.source.catalog_item_ids.length }} 项商品，含已设置的专属价格。新客户独立保存订单与资料。</p>
     <template v-if="!selected && !denied">
       <p>只显示当前有效主负责人范围内的客户。开通需要唯一、已验证的方舟外部公司身份；身份缺失或冲突须先在客户档案中复核。</p>
       <div class="candidate-search"><el-input v-model="searchForm.keyword" aria-label="搜索开通客户" placeholder="公司名称或完整方舟客户编码" maxlength="100" @keyup.enter="handleSearch" /><GlassButton :disabled="loading" @click="handleSearch">搜索客户</GlassButton></div>
