@@ -1,6 +1,6 @@
 """User actions on B-track threads. Every action is scoped to the caller's own threads.
 
-Two channels share these actions: TM (the Alibaba pilot) and WhatsApp (numbers whose
+Two channels share these actions: TM (authorized sales staff) and WhatsApp (numbers whose
 holder allowed the unlinked AI pass). Each action re-checks the thread's own channel.
 """
 
@@ -29,10 +29,6 @@ def _require_enabled():
         raise HTTPException(503, "未绑定线索尚未启用")
 
 
-def _pilot_for(db, user, action="read", *, lock=True):
-    return feed.require_actor(db, user, action, unlinked=True, lock=lock)
-
-
 def _scopes(db, user, action="read", *, lock=True):
     """Return (uid, TM source id or None, WhatsApp open) for the caller; raise when no channel is open."""
     _require_enabled()
@@ -40,7 +36,7 @@ def _scopes(db, user, action="read", *, lock=True):
     source_id, tm_error = None, None
     if worker.tm_enabled():
         try:
-            _, source_id = _pilot_for(db, user, action, lock=lock)
+            _, source_id = feed.require_actor(db, user, action, unlinked=True, lock=lock)
         except HTTPException as exc:
             tm_error = exc
     wa_ok = wa.user_enabled(db, uid, action)

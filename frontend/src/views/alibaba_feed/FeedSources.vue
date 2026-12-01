@@ -3,7 +3,7 @@
     <header class="pilot-header">
       <div>
         <h2>店铺采集与资料开放</h2>
-        <p>启用店铺后，业务员可读取自己的 TM 资料。独立试点业务员用于未绑定线索 AI 分析。</p>
+        <p>启用店铺后，业务员可读取自己的 TM 资料。店铺授权分析后，业务员可在私海助理查看本人负责的未绑定线索。</p>
       </div>
       <GlassButton :disabled="loading || !!busy" left-icon="Refresh" @click="load()">刷新配置</GlassButton>
     </header>
@@ -31,7 +31,7 @@
               <GlassButton v-permission="'integration:admin'" variant="link" :disabled="!canIssue" @click="issueCollector">创建 AW 专用凭据</GlassButton>
             </div>
           </el-form-item>
-          <el-form-item label="独立试点业务员" required>
+          <el-form-item label="采集配置业务员" required>
             <el-select v-model="form.user_id" filterable placeholder="选择有 TM 资料读取权限的业务员">
               <el-option v-if="missingUser" disabled :value="form.user_id" label="已选业务员已停用或缺少权限" />
               <el-option v-for="user in pilot.users" :key="user.id" :value="user.id" :label="userLabel(user)" />
@@ -41,7 +41,7 @@
             <el-input v-model="form.owner_alias" maxlength="200" placeholder="输入完整显示名，按原文精确匹配" />
           </el-form-item>
         </div>
-        <p v-if="pilot.enabled" class="pilot-hint">停用店铺后可修改采集与独立试点配置。已接收的批次会保留。</p>
+        <p v-if="pilot.enabled" class="pilot-hint">停用店铺后可修改采集配置。已接收的批次会保留。</p>
         <p v-else-if="dirty && pilot.source" class="pilot-hint">请先保存更改，再启用店铺。</p>
         <div class="pilot-actions">
           <GlassButton v-if="!pilot.enabled" native-type="submit" variant="primary" :disabled="!dirty || !valid || locked" :loading="busy === 'save'">保存配置</GlassButton>
@@ -50,7 +50,7 @@
         </div>
       </el-form>
       <div v-if="pilot.enabled" class="pilot-actions">
-        <span>独立试点业务员的未绑定线索 AI 分析 {{ pilot.unlinked_ai_allowed ? '已授权' : '未授权' }}</span>
+        <span>店铺未绑定线索 AI 分析 {{ pilot.unlinked_ai_allowed ? '已授权' : '未授权' }}</span>
         <GlassButton :disabled="locked" :loading="busy === 'unlinked-ai'" @click="setUnlinkedAi(!pilot.unlinked_ai_allowed)">
           {{ pilot.unlinked_ai_allowed ? '撤回授权' : '授权分析' }}
         </GlassButton>
@@ -88,7 +88,7 @@ const errors = {
   PILOT_COLLECTOR_INVALID: '采集账号不可用。请选择有接收和回执权限的 AW 专用应用。',
   PILOT_USER_INVALID: '所选业务员不可用，请刷新后选择符合条件的在职业务员。',
   PILOT_CONSENT_REQUIRED: '请先保存配置并确认店铺已授权采集和资料共享。',
-  PILOT_MAPPING_REQUIRED: '请保留 AW 负责人与独立试点业务员的精确映射。',
+  PILOT_MAPPING_REQUIRED: '请保留 AW 负责人与采集配置业务员的精确映射。',
 }
 
 const auth = useAuthStore()
@@ -232,7 +232,7 @@ async function setUnlinkedAi(allowed) {
   error.value = ''
   try {
     if (allowed) {
-      await confirmAction('确认该店铺允许将未绑定线索的近期有效消息交给方舟配置的模型分析。',
+      await confirmAction('确认允许将本店铺各业务员负责的未绑定线索近期有效消息交给方舟配置的模型分析。分析结果仅向对应业务员开放。',
         '授权未绑定线索分析', { confirmButtonText: '确认授权', cancelButtonText: '取消', type: 'warning' })
     }
     if (current !== authority) return
@@ -241,7 +241,7 @@ async function setUnlinkedAi(allowed) {
     })
     if (current !== authority) return
     applyState(data)
-    msgSuccessText(allowed ? '已授权未绑定线索分析' : '已撤回未绑定线索分析授权')
+    msgSuccessText(allowed ? '已授权，下次每日扫描将同步符合条件的线索' : '已撤回未绑定线索分析授权')
   } catch (failure) {
     if (current === authority && !isFeedbackCancelled(failure)) reportFailure(failure)
   } finally {

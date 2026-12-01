@@ -66,9 +66,9 @@ def _unlinked_enabled():
 def unlinked_scan_job():
     if not _unlinked_enabled():
         return
-    from app.client_desk.unlinked.worker import scan_for_pilot
+    from app.client_desk.unlinked.worker import scan_tm
 
-    scan_for_pilot(SessionLocal, get_settings().CLIENT_DESK_UNLINKED_DAILY_QUOTA)
+    scan_tm(SessionLocal, get_settings().CLIENT_DESK_UNLINKED_DAILY_QUOTA)
 
 
 def unlinked_wa_scan_job():

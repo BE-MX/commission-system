@@ -21,7 +21,9 @@ from app.alibaba_feed.models import (
     AlibabaFeedItem, AlibabaFeedLink, AlibabaFeedMessage, AlibabaFeedPilot, AlibabaFeedSource,
 )
 from app.alibaba_feed.normalization import safe_messages
-from app.alibaba_feed.pilot_service import active_pilot
+from app.alibaba_feed.pilot_service import active_pilot, eligible_staff
+from app.alibaba_feed.record_list import owner_filter
+from app.auth.models import ArkUser
 from app.client_desk import private_scope
 from app.client_desk.models import ClientDeskUnlinkedReview, ClientDeskUnlinkedRun, ClientDeskUnlinkedThread
 from app.core.config import get_settings
@@ -43,14 +45,18 @@ WEEKLY_ATTEMPTS_PER_WEEK = 2
 
 # ---------- authority ----------
 
-def _pilot_scope(db, action="read"):
-    pilot = active_pilot(db)
-    if pilot is None:
-        return None
+def _tm_scope(db, uid, action="read"):
     try:
-        return require_actor(db, pilot.user_id, action, unlinked=True)
+        return require_actor(db, uid, action, unlinked=True)
     except HTTPException:
         return None
+
+
+def _tm_staff_ids(db):
+    pilot = active_pilot(db, lock=False) if tm_enabled() else None
+    if pilot is None or not pilot.unlinked_ai_allowed:
+        return []
+    return [uid for (uid,) in eligible_staff(db).with_entities(ArkUser.id)]
 
 
 def lock_source(db, source_id):
@@ -212,7 +218,9 @@ def sync_threads(db, uid, source_id):
     db.flush()
     items = (db.query(AlibabaFeedItem.id)
              .filter(AlibabaFeedItem.source_account_uid == source.source_account_uid,
-                     AlibabaFeedItem.is_current.is_(True))
+                     AlibabaFeedItem.collection_generation == source.collection_generation,
+                     AlibabaFeedItem.is_current.is_(True),
+                     owner_filter(db, source, uid))
              .order_by(AlibabaFeedItem.id).all())
     touched = 0
     threads = {}
@@ -467,12 +475,14 @@ def analyze_run(db, run_id, token):
     if not tm_enabled():
         return _finish(db, run, token, "skipped_gate", "not_eligible")
     action = "write" if run.trigger_type == "manual" else "read"
-    scope = _pilot_scope(db, action)
-    if thread is None or scope is None or thread.status not in ACTIVE_STATES or thread.item_id is None:
+    if thread is None or thread.status not in ACTIVE_STATES or thread.item_id is None:
+        return _finish(db, run, token, "skipped_gate", "not_eligible")
+    if thread.user_id != run.user_id:
+        return _finish(db, run, token, "skipped_gate", "owner_changed")
+    scope = _tm_scope(db, run.user_id, action)
+    if scope is None:
         return _finish(db, run, token, "skipped_gate", "not_eligible")
     uid, source_id = scope
-    if uid != thread.user_id:
-        return _finish(db, run, token, "skipped_gate", "owner_changed")
     item = authorized_item(db, uid, source_id, thread)
     if item is None:
         return _finish(db, run, token, "skipped_gate", "authority_revoked")
@@ -519,14 +529,14 @@ def analyze_run(db, run_id, token):
     except core.InvalidResult as exc:
         return _finish(db, run, token, "failed", exc.code)
 
-    # Lock live pilot and actor first, in the same order as scan and user writes.
-    if _pilot_scope(db, action) != (uid, source_id):
+    # Lock live grant and actor first, in the same order as scan and user writes.
+    if _tm_scope(db, uid, action) != (uid, source_id):
         return _finish(db, run, token, "discarded_stale", "authority_revoked")
     # Write-back: re-check the thread, the authority and the lease under lock.
     lock_source(db, source_id)
     thread = (db.query(ClientDeskUnlinkedThread).filter_by(id=run.thread_id)
               .populate_existing().with_for_update().first())
-    if thread is None or thread.status not in ACTIVE_STATES:
+    if thread is None or thread.user_id != uid or thread.status not in ACTIVE_STATES:
         return _finish(db, run, token, "discarded_stale", "thread_changed")
     current_item = authorized_item(db, uid, source_id, thread)
     if current_item is None:
@@ -595,8 +605,8 @@ def weekly_live_threads(db, uid, source_id, run_ids, *, lock=True):
 
 
 def _weekly_scope_or_none(db, uid, action="read"):
-    tm = _pilot_scope(db, action) if tm_enabled() else None
-    source_id = tm[1] if tm is not None and tm[0] == uid else None
+    tm = _tm_scope(db, uid, action) if tm_enabled() else None
+    source_id = tm[1] if tm is not None else None
     wa_ok = wa.user_enabled(db, uid, action)
     return None if source_id is None and not wa_ok else (source_id, wa_ok)
 
@@ -765,13 +775,10 @@ def generate_weekly(db, uid, *, today=None, action="read"):
 # ---------- scheduled entries ----------
 
 def weekly_for_reps(session_factory, today=None):
-    """One weekly review per rep with an open channel (TM pilot and WhatsApp holders). Returns {uid: status}."""
+    """One weekly review per rep with an open channel. Returns {uid: status}."""
     uids = set(wa.owners(session_factory))
-    if tm_enabled():
-        with session_factory() as db:
-            scope = _pilot_scope(db)
-        if scope is not None:
-            uids.add(scope[0])
+    with session_factory() as db:
+        uids.update(_tm_staff_ids(db))
     results = {}
     for uid in sorted(uids):
         with session_factory() as db:
@@ -788,21 +795,23 @@ def weekly_for_reps(session_factory, today=None):
     return results
 
 
-def scan_for_pilot(session_factory, quota):
-    if not tm_enabled():
-        return 0
+def scan_tm(session_factory, quota):
     with session_factory() as db:
-        scope = _pilot_scope(db)
-        if scope is None:
-            return 0
-        uid, source_id = scope
-        try:
-            sync_threads(db, uid, source_id)
-            queued = enqueue_daily(db, uid, source_id, quota=quota)
-            db.commit()
-            return queued
-        except Exception as exc:  # noqa: BLE001
-            db.rollback()
-            logger.warning("Unlinked scan failed: %s", type(exc).__name__)
-            print(f"[CLIENT_DESK_UNLINKED] scan failed: {type(exc).__name__}", flush=True)
-            return 0
+        uids = _tm_staff_ids(db)
+    queued = 0
+    for uid in uids:
+        with session_factory() as db:
+            try:
+                scope = _tm_scope(db, uid)
+                if scope is None:
+                    continue
+                source_id = scope[1]
+                sync_threads(db, uid, source_id)
+                count = enqueue_daily(db, uid, source_id, quota=quota)
+                db.commit()
+                queued += count
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                logger.warning("Unlinked scan failed for user %s: %s", uid, type(exc).__name__)
+                print(f"[CLIENT_DESK_UNLINKED] scan failed for user {uid}: {type(exc).__name__}", flush=True)
+    return queued
