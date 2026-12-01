@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserRole
 from app.auth.service import get_live_user_authorization
-from app.core.config import get_settings
 from app.core.time import beijing_now
 from app.integration.models import IntegrationApp
 
@@ -102,7 +101,7 @@ def _eligible_users(db):
             .order_by(ArkUser.real_name, ArkUser.username))
 
 
-def _eligible_staff(db):
+def eligible_staff(db):
     salespeople = (db.query(ArkUserRole.user_id)
                    .join(ArkRole, ArkRole.id == ArkUserRole.role_id)
                    .filter(ArkRole.name == "salesperson"))
@@ -173,7 +172,7 @@ def _configuration(db, pilot):
         "users": [{"id": user.id, "username": user.username, "real_name": user.real_name}
                   for user in _eligible_users(db)],
         "staff": [{"id": user.id, "username": user.username, "real_name": user.real_name}
-                  for user in _eligible_staff(db)],
+                  for user in eligible_staff(db)],
         "owner_names": _observed_owner_names(db, pilot),
     }
 
@@ -253,7 +252,7 @@ def save_owner_aliases(db, request: PilotOwnerAliases, *, actor_id):
     if pilot_alias and aliases.get(pilot_alias) != pilot.user_id:
         raise FeedError(422, "PILOT_MAPPING_REQUIRED", "owner_aliases")
     changed = {uid for name, uid in aliases.items() if current.get(name) != uid}
-    if changed and {user.id for user in _eligible_staff(db).filter(ArkUser.id.in_(changed))} != changed:
+    if changed and {user.id for user in eligible_staff(db).filter(ArkUser.id.in_(changed))} != changed:
         raise FeedError(422, "PILOT_USER_INVALID", "owner_aliases")
     if _set_owner_aliases(source, aliases, actor_id):
         # Source changes must not invalidate the separate unlinked AI grant epoch.
@@ -261,17 +260,6 @@ def save_owner_aliases(db, request: PilotOwnerAliases, *, actor_id):
     result = _configuration(db, pilot)
     _commit(db)
     return result
-
-
-def _sync_new_unlinked_grant(db, pilot):
-    settings = get_settings()
-    if not (settings.CLIENT_DESK_UNLINKED_ENABLED and settings.CLIENT_DESK_UNLINKED_TM_ENABLED):
-        return
-    from app.client_desk.unlinked.worker import enqueue_daily, sync_threads
-
-    db.flush()
-    sync_threads(db, pilot.user_id, pilot.source_id)
-    enqueue_daily(db, pilot.user_id, pilot.source_id, quota=settings.CLIENT_DESK_UNLINKED_DAILY_QUOTA)
 
 
 def set_activation(db, request: PilotActivation):
@@ -283,12 +271,8 @@ def set_activation(db, request: PilotActivation):
     )
     if pilot.enabled == request.enabled:
         if pilot.unlinked_ai_allowed != unlinked_ai_allowed:
-            if unlinked_ai_allowed:
-                _ensure_user(db, pilot.user_id)
             pilot.unlinked_ai_allowed = unlinked_ai_allowed
             pilot.version += 1
-            if unlinked_ai_allowed:
-                _sync_new_unlinked_grant(db, pilot)
             result = _payload(db, pilot)
             _commit(db)
             return result
@@ -307,8 +291,6 @@ def set_activation(db, request: PilotActivation):
     pilot.enabled = request.enabled
     pilot.unlinked_ai_allowed = unlinked_ai_allowed
     pilot.version += 1
-    if unlinked_ai_allowed:
-        _sync_new_unlinked_grant(db, pilot)
     result = _payload(db, pilot)
     _commit(db)
     return result

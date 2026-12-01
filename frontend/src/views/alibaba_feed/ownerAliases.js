@@ -14,7 +14,7 @@ export function validateAliases(rows, pilot) {
     if (!unchanged && !(pilot.staff || []).some(user => user.id === row.userId)) return '请选择有效的在职业务员。'
   }
   if (pilot.owner_alias && !rows.some(row => row.name === pilot.owner_alias && row.userId === pilot.user_id)) {
-    return '独立试点业务员的负责人映射必须保留，请在店铺配置中调整。'
+    return '采集配置中的负责人映射必须保留，请在店铺配置中调整。'
   }
   return ''
 }

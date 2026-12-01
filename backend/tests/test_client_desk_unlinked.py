@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, true
 from sqlalchemy.orm import sessionmaker
 
 from app.client_desk import private_scope
@@ -62,12 +62,15 @@ def env(tmp_path, monkeypatch):
     cfg = _settings()
     monkeypatch.setattr(wa, "get_settings", lambda: cfg)
     monkeypatch.setattr(worker, "get_settings", lambda: cfg)
-    monkeypatch.setattr(service, "_pilot_for", lambda db, user, action="read", *, lock=True: (private_scope.user_id(user), 1))
+    monkeypatch.setattr(service.feed, "require_actor", lambda db, user, action="read", *, unlinked=False, lock=True: (
+        private_scope.user_id(user), 1,
+    ))
+    monkeypatch.setattr(worker, "owner_filter", lambda db, source, uid: true())
     monkeypatch.setattr(worker, "_current_deps", lambda db, source_id, *, lock=True: DEPS)
     # Authority is authorised by default; tests that revoke it override these.
     monkeypatch.setattr(worker, "unlinked_lead_item", lambda db, uid, sid, iid, *, lock=True: (None, _fake_item()))
     monkeypatch.setattr(worker, "safe_messages", lambda db, item, *, lock=True: _messages())
-    monkeypatch.setattr(worker, "_pilot_scope", lambda db, action="read": (1, 1))
+    monkeypatch.setattr(worker, "_tm_scope", lambda db, uid, action="read": (1, 1) if uid == 1 else None)
     monkeypatch.setattr(private_scope, "list_private_companies", lambda db, user, **kw: [])
     monkeypatch.setattr(worker, "prepare_text_chat", lambda *a, **kw: SimpleNamespace(
         provider=SimpleNamespace(id=7), preset=SimpleNamespace(system_prompt=None)))
@@ -747,7 +750,7 @@ def test_weekly_generation_rejects_a_duplicate_while_in_flight(env):
 
 def test_weekly_review_does_not_publish_after_pilot_authority_is_revoked(env):
     def chat(db, **kwargs):
-        env.monkeypatch.setattr(worker, "_pilot_scope", lambda db, action="read": None)
+        env.monkeypatch.setattr(worker, "_tm_scope", lambda db, uid, action="read": None)
         return {"content": '{"overview_md": "Private overview"}', "finish_reason": "stop"}
 
     env.monkeypatch.setattr(worker, "chat", chat)

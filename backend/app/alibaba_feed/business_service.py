@@ -20,13 +20,16 @@ def require_actor(db, user, action="read", *, unlinked=False, lock=True):
     if pilot is None:
         raise HTTPException(503, "阿里业务资料尚未启用")
     uid = private_scope.user_id(user)
-    if unlinked and (uid != pilot.user_id or not pilot.unlinked_ai_allowed):
-        raise HTTPException(403, "当前账号未加入未关联线索分析试点")
+    if unlinked and not pilot.unlinked_ai_allowed:
+        raise HTTPException(403, "店铺尚未授权 TM 未绑定线索分析")
     active = authority_query(db, ArkUser.id, lock=lock).filter(ArkUser.id == uid, ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None)).first()
     roles = {r[0] for r in authority_query(db, ArkRole.name, lock=lock).join(ArkUserRole, ArkUserRole.role_id == ArkRole.id).filter(ArkUserRole.user_id == uid).all()}
     permissions = {r[0] for r in authority_query(db, ArkPermission.code, lock=lock).join(ArkRolePermission, ArkRolePermission.permission_id == ArkPermission.id).join(ArkUserRole, ArkUserRole.role_id == ArkRolePermission.role_id).filter(ArkUserRole.user_id == uid).all()}
-    if uid != pilot.user_id and "salesperson" not in roles:
-        raise HTTPException(403, "当前账号无 TM 资料访问权限")
+    if "salesperson" not in roles:
+        if unlinked:
+            raise HTTPException(403, "当前账号无 TM 未绑定线索权限")
+        if uid != pilot.user_id:
+            raise HTTPException(403, "当前账号无 TM 资料访问权限")
     required = {f"client_desk:{action}"}
     if unlinked:
         required.add("client_desk:read")
@@ -320,7 +323,7 @@ def unlinked_lead_item(db, uid, source_id, item_id, *, lock=True):
     source, item = _source_item(db, uid, source_id, item_id, lock=lock)
     if _link(db, uid, item, lock=lock) is not None:
         _missing()
-    # The caller must hold the current B-track pilot grant via require_actor.
+    # The caller must hold current TM unlinked access via require_actor.
     if (item.outcome == "quarantined"
             or item.snapshot.get("detail_scraped") is not True
             or item.snapshot.get("scrape_status") != "success"):

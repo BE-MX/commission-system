@@ -14,7 +14,7 @@
 | HTTP 接口，挂载 `/api/client-desk/unlinked` | `backend/app/client_desk/unlinked/router.py`、`backend/app/routers.py` | 导入检查 |
 | 调度任务（默认不注册） | `backend/app/schedulers/client_desk.py`、`registry.py` | 导入检查 |
 | 开关（默认全关，TM 独立于全局 feed 开关，即 U-D5） | `backend/app/core/config.py` | — |
-| 闸门（TM，本人归属 + 无客户关联 + 当前快照） | `backend/app/alibaba_feed/business_service.py::unlinked_lead_item` | 正常试点、真实入库、撤权与角色权限均经真实 Feed 夹具测试 |
+| 闸门（TM，本人归属 + 无客户关联 + 当前快照） | `backend/app/alibaba_feed/business_service.py::unlinked_lead_item` | 业务员授权、真实入库、归属隔离、撤权与角色权限均经真实 Feed 测试数据验证 |
 | 协议文档 | `backend/app/client_desk/protocol/unlinked_{daily,weekly}_v1.md` | — |
 | 前端「未绑定线索」Tab（TM，三子视图） | `frontend/src/views/client_desk/Unlinked*.vue`、`useUnlinkedLeads.js`、`unlinkedLeadsModel.js` | 构建通过，私海测试 32 项通过 |
 | 运行态修复：`state_dto` 返回复核字段（P0-4） | `backend/app/client_desk/service.py` | 相关回归 |
@@ -27,10 +27,10 @@
 
 ## 2026-11-26 Codex 审查修复
 
-- TM 试点启用后，由管理员单独确认未绑定线索的 AI 授权。授权后立即同步已有合格线索并按当日配额排队。非试点用户、撤权或权限失效的业务员无法读取、操作或触发分析。无 OKKI 绑定的试点仍可处理 TM 新客。
+- 店铺启用后，由管理员单独确认 TM 未绑定线索的 AI 授权。每日 06:45 按有效业务员和本人归属同步合格线索，按每人当日配额排队。撤回店铺授权或失去角色权限会阻止读取、操作和分析。未绑定 OKKI 的业务员仍可处理本人负责的 TM 新客。
 - 日分析和周报用消息证据及当前授权验证输出。普通追加消息保留旧证据，修订或撤回使相关旧内容失效。「不是客户」会清空内容，也会拦下在途周报的总览。
 - 绑定与线索状态原子提交。解除后可立即再次绑定同一客户。正常卖家回复不改变「已处理」状态。生成周报后页面重新读取正文，「去处理」可找到待处理线索和未建档潜客。
-- Claude 独立复核指出的即时同步、即时解绑、失效提示、周报写回和锁序问题已纳入修复。周报总览在部分证据失效时隐藏，下方保留依赖仍有效的行动条目。
+- 即时解绑、失效提示、周报写回和锁序问题已纳入修复。周报总览在部分证据失效时隐藏，下方保留依赖仍有效的行动条目。
 - WhatsApp（B3，2026-11-27）：号码持有人在「WhatsApp 连接 → 授权范围」勾选「允许 AI 自动整理还没关联客户的单聊」后，每天 7:15–22:15 每小时扫描昨天和今天有客户来消息的单聊，和 TM 共用卡片、动作、配额规则（每人每渠道每天 20 条）和周报。排除群聊、本人与平台通知、平台内同事号码，以及已关联、已导入、已忽略的会话；授权变化、消息撤回或修订会让旧分析失效。「不是客户」与绑定和未关联会话页互通。公私混用号「单条手动识别」未做。
 - 迁移与 API 细节见 [数据库文档](../../database.md) 和 [API 文档](../../api-reference.md)。
 
@@ -48,5 +48,5 @@
 1. 当前 Codex 工作树基于 `origin/main` 的 `281_followup_recordings`。发布前核对目标版本的迁移头。
 2. 核对线上 `ark_users.id` 的实际列类型，与模型中 `mysql.INTEGER(unsigned=True)` 一致。
 3. 隔离 MySQL 8.4 已核对离线升级 SQL、升降级、仅存周报时拒绝回退和空库重新升级。生产迁移只随部署入口执行。
-4. 配置 AI 预设后，先开 `CLIENT_DESK_UNLINKED_ENABLED` 与 `CLIENT_DESK_UNLINKED_TM_ENABLED`，由管理员授权试点未绑定分析，再以试点账号跑一轮手动分析验收。
+4. 配置 AI 预设后，先开 `CLIENT_DESK_UNLINKED_ENABLED` 与 `CLIENT_DESK_UNLINKED_TM_ENABLED`，由管理员授权店铺的 TM 未绑定分析，再以两名业务员账号验证本人归属与手动分析。
 5. WhatsApp 另开 `CLIENT_DESK_UNLINKED_WA_ENABLED`（须先随部署执行 `283_wa_unlinked_ai`），号码持有人在授权范围里勾选后生效。调度只在 `CLIENT_DESK_ENABLED` 且 Scheduler 单活的那台后端注册。

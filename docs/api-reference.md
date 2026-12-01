@@ -70,11 +70,11 @@ JWT 管理入口 POST `/api/alibaba-feed/sources`、PATCH `/api/alibaba-feed/sou
 ## 私海助理 B 轨（TM 未绑定线索）
 
 TM 资料人工查看和关联开放给启用的外贸业务员角色，并继续校验私海读写权限。列表和详情仅返回本人负责的资料。含外部负责人 ID 的资料仅使用有效且唯一的阿里国际站账号绑定，历史资料缺少外部 ID 时用店铺负责人显示名的精确映射。
-管理入口 `GET /api/alibaba-feed/pilot` 返回可选业务员 `staff` 和现行历史资料中的负责人名称 `owner_names`。`PUT /api/alibaba-feed/pilot/owner-aliases` 带当前 `expected_version` 和 `expected_source_version` 提交完整 `owner_aliases` 映射，要求来源管理权限，可在线更新。新增映射保留已有资料关联。删除或转移旧映射后，相关资料归属和已有依赖以最新配置核验。未关联线索 AI 分析仍沿用原本的试点名额和授权。
+管理入口 `GET /api/alibaba-feed/pilot` 返回可选业务员 `staff` 和现行历史资料中的负责人名称 `owner_names`。`PUT /api/alibaba-feed/pilot/owner-aliases` 带当前 `expected_version` 和 `expected_source_version` 提交完整 `owner_aliases` 映射，要求来源管理权限，可在线更新。新增映射保留已有资料关联。删除或转移旧映射后，相关资料归属和已有依赖以最新配置核验。
 
-阿里来源管理 `POST /api/alibaba-feed/pilot/activation` 接收可选的 `unlinked_ai_allowed`。已启用的试点以当前 `expected_version` 更新，授权时还需 `consent_confirmed: true`。撤权或停用试点立即阻止 B 轨读取和运行。现有 A 轨来源授权独立。
+阿里来源管理 `POST /api/alibaba-feed/pilot/activation` 接收可选的 `unlinked_ai_allowed`，控制店铺是否允许各业务员本人负责的 TM 未绑定线索进入 AI 分析。店铺启用后以当前 `expected_version` 更新，授权时还需 `consent_confirmed: true`。下次每日扫描会为有权限的业务员同步和排队。撤权或停用店铺立即阻止 TM 未绑定线索读取和运行。已绑定客户的分析授权独立。
 
-`/api/client-desk/unlinked` 读取使用 GET `/threads?view=active|prospect` 和 `/weekly-reviews`。写入使用 POST `/threads/{id}/handled`、`ignore`、`restore`、`prospect`、`bind`、`analyze` 及 `/weekly-reviews/generate`。一个列表同时返回 TM（`channel: "tm"`，仅试点本人）和 WhatsApp（`channel: "whatsapp"`，仅号码持有人本人、账号已开 `unlinked_ai_allowed`，`company_hint` 为脱敏号码）的线索，实时校验业务员和来源。WhatsApp 的「不是客户」「绑定」写入同一条私海会话关联（与未关联会话页互通），「恢复」撤销该忽略关联。写入要求当前读写权限，跟进需日期和说明，绑定复用 TM 关联及私海校验。生成周报返回 `id`、`week_start_date`、`status`，报告正文从列表读取。
+`/api/client-desk/unlinked` 读取使用 GET `/threads?view=active|prospect` 和 `/weekly-reviews`。写入使用 POST `/threads/{id}/handled`、`ignore`、`restore`、`prospect`、`bind`、`analyze` 及 `/weekly-reviews/generate`。一个列表同时返回 TM（`channel: "tm"`，有效业务员角色与私海权限，本人负责的线索）和 WhatsApp（`channel: "whatsapp"`，仅号码持有人本人、账号已开 `unlinked_ai_allowed`，`company_hint` 为脱敏号码）的线索，实时校验业务员和来源。WhatsApp 的「不是客户」「绑定」写入同一条私海会话关联（与未关联会话页互通），「恢复」撤销该忽略关联。写入要求当前读写权限，跟进需日期和说明，绑定复用 TM 关联及私海校验。生成周报返回 `id`、`week_start_date`、`status`，报告正文从列表读取。
 
 ## 私海助理（2026-11-04，本地实现，默认关闭）
 
