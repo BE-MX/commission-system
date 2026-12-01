@@ -1,5 +1,5 @@
 {
-  "source_sha256": "32ece4055bcdb8853b9a166c26c7fee2d2da5e078fa0356dd16fa292e364f4ca",
+  "source_sha256": "367afd4b99ab2fb038cdd02f5807afce14ffb50cdde6f66b465da358092a41f6",
   "favorite_access": {
     "CrossBorderReview": [
       {
@@ -677,6 +677,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -704,6 +706,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -729,6 +733,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -758,6 +764,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -772,13 +780,21 @@
     ],
     "ProductRadar": [
       {
-        "permission": "product_sales:read"
-      },
-      {
-        "permission": "product_sales:read"
+        "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read"
+        ]
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read"
+        ]
+      },
+      {
+        "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -804,6 +820,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -829,6 +847,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -854,6 +874,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -881,6 +903,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",
@@ -910,6 +934,8 @@
       },
       {
         "anyPermission": [
+          "product_sales:read",
+          "product_sales_trend:read",
           "customer:read",
           "client_desk:read",
           "alibaba_feed:admin",

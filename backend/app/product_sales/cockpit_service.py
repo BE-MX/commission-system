@@ -633,7 +633,7 @@ def _synthesize_headlines(
     """用规则引擎合成 3~4 条首屏红绿灯总结，3 秒看清重点。"""
     items = []
     # 1. 大盘或选中大类增速与结构
-    if grade == "ALL" and macro["grade_mix"]:
+    if grade == "ALL" and macro.get("grade_mix"):
         top_g = max(macro["grade_mix"], key=lambda x: x["kg"])
         pp = top_g["share_change_pp"]
         pp_txt = f"（{pp:+.1f}pp）" if comparable else ""
@@ -655,7 +655,7 @@ def _synthesize_headlines(
         })
 
     # 2. 爆发新星或主力爆款
-    if selection["rising"]:
+    if selection.get("rising"):
         r0 = selection["rising"][0]
         g_part = "新上榜" if r0["growth"] is None else f"+{round(r0['growth']*100)}%"
         items.append({
@@ -711,6 +711,9 @@ def get_cockpit(
     only_mine: bool = False,
     version: tuple = (0, 0, None),
     today: date | None = None,
+    *,
+    can_view_selection: bool,
+    can_view_trend: bool,
 ) -> dict:
     """产品风向标 2.0 驾驶舱聚合接口。"""
     grade = _validate_cockpit_grade(grade)
@@ -736,13 +739,15 @@ def get_cockpit(
     cred_prev = radar_service.window_credibility(all_lines, previous)
     comparable = bool(cred_cur["credible"] and cred_prev["credible"])
 
-    inv_rows = inventory_snapshot.cached_inventory_snapshot(db)
-    inv_by_key = _inv_index_for_dims(inv_rows, grade, dims)
-    selection = _build_selection_quadrants(
-        rows, inv_by_key, window_days,
-        has_share=share.mode != "none", only_mine=effective_only_mine, comparable=comparable,
-    )
-    macro = _build_macro(working_lines, end, current, previous, grade)
+    inv_rows = inventory_snapshot.cached_inventory_snapshot(db) if can_view_selection or can_view_stock else []
+    selection = {}
+    if can_view_selection:
+        inv_by_key = _inv_index_for_dims(inv_rows, grade, dims)
+        selection = _build_selection_quadrants(
+            rows, inv_by_key, window_days,
+            has_share=share.mode != "none", only_mine=effective_only_mine, comparable=comparable,
+        )
+    macro = _build_macro(working_lines, end, current, previous, grade) if can_view_trend else {}
     regional = _build_regional(scoped, current, previous, share, effective_only_mine)
     channels = _build_channels(scoped, current, previous, share)
     inventory = (
@@ -767,7 +772,7 @@ def get_cockpit(
     )
     tabs_payload = radar_service.grade_tabs(window_lines, current, previous)
 
-    return {
+    payload = {
         "grade": grade,
         "grade_label": "全部三大类" if grade == "ALL" else GRADE_LABELS[grade],
         "dim": dim_key,
@@ -790,9 +795,11 @@ def get_cockpit(
         "summary": summary,
         "headlines": headlines,
         **tabs_payload,
-        "selection": selection,
-        "macro": macro,
         "regional": regional,
         "channels": channels,
-        "inventory": inventory,
     }
+    if can_view_selection:
+        payload["selection"] = selection
+    if can_view_trend:
+        payload.update(macro=macro, inventory=inventory)
+    return payload

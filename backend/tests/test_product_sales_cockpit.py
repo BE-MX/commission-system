@@ -2,8 +2,13 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_current_user
+from app.core.database import get_db
 from app.product_sales import cockpit_service, inventory_snapshot, metrics, radar_service
+from app.product_sales import router as radar_router
 from app.product_sales.radar_service import ShareScope
 
 TODAY = date(2026, 11, 18)
@@ -90,8 +95,12 @@ def test_cockpit_bcg_regional_lift_channel_and_stock_permission(env):
     ])
 
     # 业务员（无 stock:read）：不暴露库存详情，但选品有轻量 stock_light
-    sales_view = cockpit_service.get_cockpit(None, ME, False, "ALL", "sku", 90, False, VERSION, TODAY)
-    assert sales_view["inventory"] == {"authorized": False}
+    sales_view = cockpit_service.get_cockpit(
+        None, ME, False, "ALL", "sku", 90, False, VERSION, TODAY,
+        can_view_selection=True, can_view_trend=False,
+    )
+    assert {"macro", "inventory"}.isdisjoint(sales_view)
+    assert {"结构风向", "备货预警", "周转优先"}.isdisjoint(item["label"] for item in sales_view["headlines"])
     assert sales_view["selection"]["stars"][0]["stock_light"] == "shortage"
     assert any(r["values"]["color"] == "#613" for r in sales_view["selection"]["opportunities"])
     assert any(r["values"]["color"] == "#4" for r in sales_view["selection"]["cooling"])
@@ -100,13 +109,21 @@ def test_cockpit_bcg_regional_lift_channel_and_stock_permission(env):
     assert ch_map["alibaba_tm"]["kg"] > 0 and ch_map["self_dev"]["kg"] > 0
 
     # 仅看我的开关：过滤掉 u2 的 #613
-    mine_view = cockpit_service.get_cockpit(None, ME, False, "ALL", "sku", 90, True, VERSION, TODAY)
+    mine_view = cockpit_service.get_cockpit(
+        None, ME, False, "ALL", "sku", 90, True, VERSION, TODAY,
+        can_view_selection=True, can_view_trend=False,
+    )
     assert mine_view["only_mine"] is True
     assert not any(r["values"]["color"] == "#613" for r in mine_view["selection"]["rows"])
     assert mine_view["selection"]["opportunities"] == []
 
     # 主管（有 stock:read）：完整 ABC-XYZ + 急备 / 高周转 / 滞销
-    sup_view = cockpit_service.get_cockpit(None, ME, True, "ALL", "sku", 90, False, VERSION, TODAY)
+    sup_view = cockpit_service.get_cockpit(
+        None, ME, True, "ALL", "sku", 90, False, VERSION, TODAY,
+        can_view_selection=False, can_view_trend=True,
+    )
+    assert "selection" not in sup_view and sup_view["macro"]["grade_mix"]
+    assert "起势最快" not in {item["label"] for item in sup_view["headlines"]}
     inv_data = sup_view["inventory"]
     assert inv_data["authorized"] is True
     assert any(r["color"] == "#1B" for r in inv_data["urgent_restock"])
@@ -122,3 +139,52 @@ def test_item_detail_supports_all_grades(env):
     detail = radar_service.get_item_detail(None, ME, "ALL", {"color": "#1B"}, 90, VERSION, TODAY)
     assert detail["grade"] == "ALL" and detail["grade_label"] == "全部三大类"
     assert detail["summary"]["kg"] == 9.0
+
+
+@pytest.mark.parametrize(
+    ("permissions", "roles", "expected", "inventory_allowed"),
+    [
+        (["product_sales:read", "stock:read", "product_sales:read_all"], ["staff"], {"selection"}, False),
+        (["product_sales_trend:read"], ["staff"], {"macro", "inventory"}, False),
+        (["product_sales_trend:read", "stock:read"], ["staff"], {"macro", "inventory"}, True),
+        (["product_sales:read", "product_sales_trend:read"], ["staff"], {"selection", "macro", "inventory"}, False),
+        ([], ["super_admin"], {"selection", "macro", "inventory"}, True),
+        (["stock:read", "product_sales:read_all"], ["staff"], None, False),
+    ],
+)
+@pytest.mark.parametrize("stale_token", [False, True])
+def test_radar_endpoints_enforce_independent_live_permissions(
+    monkeypatch, env, db, permissions, roles, expected, inventory_allowed, stale_token,
+):
+    app = FastAPI()
+    app.include_router(radar_router.router, prefix="/api/product-sales")
+    # Use a token minted before both page grants and the supervisor role could have been revoked.
+    app.dependency_overrides[get_current_user] = lambda: {
+        "sub": "1", "roles": ["super_admin"] if stale_token else roles,
+        "permissions": ["product_sales:read", "product_sales_trend:read", "stock:read"] if stale_token else permissions,
+    }
+    app.dependency_overrides[get_db] = lambda: db
+    monkeypatch.setattr(radar_router, "get_live_user_authorization", lambda *_: (roles, permissions))
+    monkeypatch.setattr(radar_router.service, "mapping_version", lambda *_: VERSION)
+    monkeypatch.setattr(radar_router.service, "persistent_mapping_version", lambda *_: "1")
+    monkeypatch.setattr(radar_router.insight_service, "latest_grade_insight", lambda *_: None)
+    monkeypatch.setattr(radar_router.insight_service, "explain_grade", lambda *_: {"content": "summary"})
+    monkeypatch.setattr(radar_service, "get_item_detail", lambda *_: {"grade": "B1"})
+
+    with TestClient(app) as client:
+        url = "/api/product-sales/radar"
+        response = client.get(f"{url}/cockpit", params={"mode": "supervisor"})
+        if expected is None:
+            assert response.status_code == 403
+        else:
+            assert response.status_code == 200
+            data = response.json()["data"]
+            assert {"selection", "macro", "inventory"}.intersection(data) == expected
+            assert data.get("inventory", {}).get("authorized", False) is inventory_allowed
+            assert {"regional", "channels", "summary"}.issubset(data)
+        assert client.get(url).status_code == (200 if expected and "selection" in expected else 403)
+        shared_status = 200 if expected else 403
+        assert client.get(f"{url}/item", params={"grade": "B1", "color": "#1B"}).status_code == shared_status
+        can_read_all = "product_sales:read_all" in permissions or "super_admin" in roles
+        assert client.get(f"{url}/scopes").status_code == (200 if expected and can_read_all else 403)
+        assert client.post(f"{url}/insight", json={"grade": "B1", "window": 90}).status_code == shared_status

@@ -139,7 +139,7 @@
       </template>
       <template v-else-if="detail.data && tooManyModels">
         <span class="footer-hint">涉及 {{ modelCount }} 个型号（上限 {{ maxLinkModels }} 个），可点击上方「主要规格」下钻</span>
-        <GlassButton left-icon="Filter" @click="$emit('pivot-spec')">按规格筛选此项</GlassButton>
+        <GlassButton v-if="canPivotToSpec" left-icon="Filter" @click="$emit('pivot-spec')">按规格筛选此项</GlassButton>
       </template>
     </template>
   </DetailDrawer>
@@ -156,6 +156,7 @@ const props = defineProps({
   title: { type: String, default: '详情' },
   customerLink: { type: Object, default: null },
   canSeeCustomers: { type: Boolean, default: false },
+  canPivotToSpec: { type: Boolean, default: false },
   tooManyModels: { type: Boolean, default: false },
   modelCount: { type: Number, default: 0 },
   maxLinkModels: { type: Number, default: 20 },

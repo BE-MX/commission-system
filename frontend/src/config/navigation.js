@@ -26,6 +26,9 @@ import { DOCUMENT_SCAN_PATH } from '../router/documentScanRoute.js'
 const FESTIVAL_PERMISSION = 'festival:read'
 const FESTIVAL_ORDER_PERMISSION = 'festival_order:read'
 const ORDER_INTELLIGENCE_PERMISSION = 'order_intelligence:read'
+export const PRODUCT_RADAR_SELECTION_PERMISSION = 'product_sales:read'
+export const PRODUCT_RADAR_TREND_PERMISSION = 'product_sales_trend:read'
+const PRODUCT_RADAR_PERMISSIONS = [PRODUCT_RADAR_SELECTION_PERMISSION, PRODUCT_RADAR_TREND_PERMISSION]
 
 /**
  * 菜单分组定义。key 与 NAV_ENTRIES[i].menu.group 对应。
@@ -49,6 +52,7 @@ export const MENU_GROUPS = {
     title: '客户经营',
     icon: Aim,
     anyPermission: [
+      ...PRODUCT_RADAR_PERMISSIONS,
       'customer:read', 'client_desk:read', 'alibaba_feed:admin',
       'sales_automation:read',
       'customer_opportunity:read', 'customer_radar:read',
@@ -431,10 +435,10 @@ export const NAV_ENTRIES = [
     name: 'ProductRadar',
     component: () => import('@/views/product_sales/ProductRadar.vue'),
     title: '产品风向标',
-    permission: 'product_sales:read',
+    anyPermission: PRODUCT_RADAR_PERMISSIONS,
     menu: {
       group: 'customerOperations', title: '产品风向标', icon: TrendCharts, order: 12,
-      permission: 'product_sales:read',
+      anyPermission: PRODUCT_RADAR_PERMISSIONS,
     },
   },
   {
