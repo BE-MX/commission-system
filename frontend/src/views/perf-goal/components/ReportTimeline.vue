@@ -40,7 +40,7 @@ const items = computed(() => {
       kind: 'next',
       title: formatBeijingDateTime(props.schedule.next_run_at),
       text: '下一期 · 待推送',
-      meta: '将按期末快照生成',
+      meta: '10日/20日统计当月，1日统计上月全月',
     })
   }
   return out

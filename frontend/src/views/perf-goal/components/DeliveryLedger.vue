@@ -7,7 +7,7 @@
       <label>范围</label>
       <el-select v-model="scopeFilter" clearable placeholder="全部" class="pg-w-130" @change="search">
         <el-option label="业务员" value="person" />
-        <el-option label="组长/战队" value="team" />
+        <el-option label="组长/战队" value="leader" />
         <el-option label="管理层/整体" value="company" />
       </el-select>
       <span class="pg-sum">共 <b>{{ total }}</b> 条投递记录</span>
@@ -41,7 +41,7 @@
       <button :disabled="page <= 1" @click="changePage(page - 1)">‹</button>
       <button :disabled="page >= pages" @click="changePage(page + 1)">›</button>
     </div>
-    <div class="pg-footnote">状态机：pending → sending → sent / failed（自动重试）→ uncertain；未绑定钉钉ID 的接收人自动降级为战报群 @ 并标记 degraded。</div>
+    <div class="pg-footnote">发送说明：优先通过钉钉工作通知私发给本人；未绑定钉钉账号的人员将自动改为在战报群内 @ 提醒；发送失败的记录会在推送窗口自动重试。</div>
   </div>
 </template>
 
@@ -59,9 +59,9 @@ const slotFilter = ref(''), scopeFilter = ref('')
 const resending = ref(null)
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-const scopeLabel = s => ({ person: '业务员报告', team: '组长报告', company: '管理层报告' }[s] || s || '—')
-const statusText = s => ({ sent: '已送达', failed: '失败', pending: '待发送', sending: '发送中', degraded: '降级群@', uncertain: '状态未知' }[s] || s || '—')
-const statusClass = s => ({ sent: 'pg-green', degraded: 'pg-amber', failed: 'pg-orange', uncertain: 'pg-orange' }[s] || 'pg-gray')
+const scopeLabel = s => ({ person: '业务员报告', leader: '组长报告', team: '组长报告', company: '管理层报告' }[s] || s || '—')
+const statusText = s => ({ generated: '已生成', sent: '已送达', failed: '失败', pending: '待发送', sending: '发送中', degraded: '群内@提醒', uncertain: '状态待核对' }[s] || s || '—')
+const statusClass = s => ({ generated: 'pg-green', sent: 'pg-green', degraded: 'pg-amber', failed: 'pg-orange', uncertain: 'pg-orange' }[s] || 'pg-gray')
 
 async function load() {
   loading.value = true

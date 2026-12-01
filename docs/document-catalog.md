@@ -66,7 +66,7 @@
 | [部署目录约定](<../deploy/AGENTS.md>) | `deploy/AGENTS.md` | 已跟踪 |
 | [统一部署入口](<../deploy/README.md>) | `deploy/README.md` | 已跟踪 |
 | [Agent 服务统一部署到 leshine.cloud](<../deploy/agent-cloud-migration.md>) | `deploy/agent-cloud-migration.md` | 已跟踪 |
-| [38色现货选色工具](<../deploy/color-guide.md>) | `deploy/color-guide.md` | 已跟踪 |
+| [39色现货选色工具](<../deploy/color-guide.md>) | `deploy/color-guide.md` | 已跟踪 |
 | [客户下单门户发布与验收](<../deploy/customer-orders.md>) | `deploy/customer-orders.md` | 已跟踪 |
 | [方舟 Windows 更新中心](<../deploy/desktop/README.md>) | `deploy/desktop/README.md` | 已跟踪 |
 | [北京邮件 Worker](<../deploy/mail-worker.md>) | `deploy/mail-worker.md` | 已跟踪 |

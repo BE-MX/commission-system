@@ -1,4 +1,4 @@
-"""报告生成（AI 降级）、投递状态机与降级通道、台账 API、补发。"""
+"""月度战报周期规则、三类角色分层内容、共享钉钉工作通知、AI 成功/降级、投递状态机、台账 API 与补发。"""
 from collections import Counter
 from datetime import date
 
@@ -7,10 +7,12 @@ import pytest
 
 from app.core.config import get_settings
 from app.dingtalk.client import DingTalkError
-from app.perf_goal import jobs, report_ai
+from app.perf_goal import jobs, report_ai, snapshots
 from app.perf_goal.delivery import deliver_report
-from app.perf_goal.models import PerfReport, PerfReportDelivery
-from tests.perf_goal.conftest import become
+from app.perf_goal.models import PerfGoal, PerfReport, PerfReportDelivery
+from tests.perf_goal.conftest import TODAY, become
+
+FORBIDDEN_JARGON = ("USD", "pp", "delta_pp", "new_sign", "repeat_customers", "repeat_amount", "外推")
 
 
 class FakeSender:
@@ -40,8 +42,39 @@ class _SessionCtx:
         return False
 
 
+def _seed_jan_monthly_targets(perf):
+    """给 2026 年 1 月补齐月度新签与 GMV 目标，便于验证月度目标/完成百分比展示。"""
+    s = perf
+    rows = [
+        (s.users[1].id, "gmv", "2000"),
+        (s.users[1].id, "new_sign", "4"),
+        (s.users[2].id, "gmv", "1000"),
+        (s.users[2].id, "new_sign", "2"),
+        (s.users[3].id, "gmv", "4000"),
+        (s.users[3].id, "new_sign", "5"),
+    ]
+    for user_id, metric, value in rows:
+        s.db.add(PerfGoal(
+            period_id=s.period.id, user_id=user_id, metric=metric,
+            granularity="month", quarter=1, month=1,
+            target_value=value, updated_by=s.users[0].id, updated_at=TODAY,
+        ))
+    s.db.commit()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_dingtalk_settings(monkeypatch):
+    """隔离本地 backend/.env 中的真实钉钉凭据，避免测试受环境影响或触发外网请求。"""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "DINGTALK_APP_KEY", "")
+    monkeypatch.setattr(settings, "DINGTALK_APP_SECRET", "")
+    monkeypatch.setattr(settings, "DINGTALK_AGENT_ID", "")
+    monkeypatch.setattr(settings, "PERF_REPORT_WEBHOOK_URL", "")
+
+
 @pytest.fixture
 def pushed(perf, monkeypatch):
+    _seed_jan_monthly_targets(perf)
     FakeSender.calls = []
     FakeSender.error = None
     monkeypatch.setattr("app.perf_goal.delivery.WebhookSender", FakeSender)
@@ -51,7 +84,7 @@ def pushed(perf, monkeypatch):
 
     monkeypatch.setattr("app.perf_goal.report_ai.chat", _chat_raises)
     monkeypatch.setattr("app.perf_goal.jobs.SessionLocal", lambda: _SessionCtx(perf.db))
-    monkeypatch.setattr("app.perf_goal.jobs.beijing_today", lambda: date(2026, 10, 1))
+    monkeypatch.setattr("app.perf_goal.jobs.beijing_today", lambda: date(2026, 2, 1))
     return perf
 
 
@@ -83,7 +116,7 @@ def shared_worknotice(monkeypatch):
 
 def test_new_slot_uses_shared_worknotice_without_sending_previous_slot(pushed, shared_worknotice):
     s = pushed
-    prior = PerfReport(slot=date(2026, 9, 20), scope="person", user_id=s.users[1].id,
+    prior = PerfReport(slot=date(2026, 1, 20), scope="person", user_id=s.users[1].id,
                        status="generated", content_md="历史报告")
     s.db.add(prior)
     s.db.flush()
@@ -101,18 +134,19 @@ def test_new_slot_uses_shared_worknotice_without_sending_previous_slot(pushed, s
         assert endpoint == "topapi/message/corpconversation/asyncsend_v2"
         assert str(payload["agent_id"]) == "123"
         assert payload["msg"]["msgtype"] == "markdown"
-        assert "2026-10-01" in payload["msg"]["markdown"]["title"]
+        assert "2026-02-01" in payload["msg"]["markdown"]["title"]
         notified[payload["userid_list"]] += 1
-    assert notified == {"dt-u0": 1, "dt-u1": 2, "dt-u2": 1, "dt-u3": 2}
+    # 队长只收一份含个人+战队的 leader 报告，不再重复发 person 报告
+    assert notified == {"dt-u0": 1, "dt-u1": 1, "dt-u2": 1, "dt-u3": 1}
     current = s.db.query(PerfReportDelivery).filter(PerfReportDelivery.id != prior_delivery.id).all()
-    assert len(current) == 6
+    assert len(current) == 4
     assert {(row.channel, row.status, row.attempts) for row in current} == {("worknotice", "sent", 1)}
     assert (prior_delivery.channel, prior_delivery.destination, prior_delivery.status,
             prior_delivery.attempts) == ("webhook_at", "historical", "failed", 3)
     assert s.client.get(f"{s.url}/config").json()["data"]["worknotice_enabled"] is True
 
     jobs.perf_report_push_job()
-    assert len(shared_worknotice.calls) == 6 and not FakeSender.calls
+    assert len(shared_worknotice.calls) == 4 and not FakeSender.calls
 
 
 @pytest.mark.parametrize(("outcome", "expected", "attempts"), [
@@ -125,7 +159,7 @@ def test_new_slot_uses_shared_worknotice_without_sending_previous_slot(pushed, s
 def test_shared_worknotice_preserves_retry_safety(pushed, shared_worknotice, outcome, expected, attempts):
     s = pushed
     shared_worknotice.outcome = outcome
-    report = PerfReport(slot=date(2026, 10, 1), scope="person", user_id=s.users[1].id,
+    report = PerfReport(slot=date(2026, 2, 1), scope="person", user_id=s.users[1].id,
                         status="generated", content_md="测试报告")
     s.db.add(report)
     s.db.commit()
@@ -137,58 +171,158 @@ def test_shared_worknotice_preserves_retry_safety(pushed, shared_worknotice, out
     assert len(shared_worknotice.calls) == attempts and not FakeSender.calls
 
 
-def test_run_push_generates_reports_and_degraded_deliveries(pushed):
+def test_report_period_for_slot_rules():
+    # 10 号、20 号统计当月
+    p10 = snapshots.report_period_for_slot(date(2026, 1, 10))
+    assert (p10["year"], p10["quarter"], p10["month"]) == (2026, 1, 1)
+    assert p10["as_of"] == date(2026, 1, 10) and p10["is_full_month"] is False
+    p20 = snapshots.report_period_for_slot(date(2026, 1, 20))
+    assert (p20["year"], p20["quarter"], p20["month"]) == (2026, 1, 1)
+    assert p20["as_of"] == date(2026, 1, 20) and p20["is_full_month"] is False
+    # 1 号统计前一个月全月（含跨年与闰年 2 月）
+    p1 = snapshots.report_period_for_slot(date(2026, 2, 1))
+    assert (p1["year"], p1["quarter"], p1["month"]) == (2026, 1, 1)
+    assert p1["start"] == date(2026, 1, 1) and p1["end"] == date(2026, 1, 31)
+    assert p1["as_of"] == date(2026, 1, 31) and p1["is_full_month"] is True
+    p_jan1 = snapshots.report_period_for_slot(date(2027, 1, 1))
+    assert (p_jan1["year"], p_jan1["quarter"], p_jan1["month"]) == (2026, 4, 12)
+    assert p_jan1["as_of"] == date(2026, 12, 31) and p_jan1["is_full_month"] is True
+    p_leap = snapshots.report_period_for_slot(date(2028, 3, 1))
+    assert (p_leap["year"], p_leap["month"], p_leap["as_of"]) == (2028, 2, date(2028, 2, 29))
+
+
+def test_run_push_monthly_tiered_content_and_idempotency(pushed):
     s = pushed
-    stats_ = jobs.run_push(s.db, s.period, date(2026, 10, 1))
-    # 3 个 listed 业务员 + 2 个队长 + 1 个管理层 = 6 份报告
-    assert stats_["reports"] == 6 and stats_["generated"] == 6
-    assert stats_["sent"] == 6 and stats_["failed"] == 0
-    # 工作通知未启用 → 全部降级 webhook @
-    assert stats_["degraded"] == 6
-    reports = s.db.query(PerfReport).filter_by(slot=date(2026, 10, 1)).all()
+    # 2026-02-01 推送 → 统计 2026 年 1 月全月（不含 2/3 月订单）
+    stats_ = jobs.run_push(s.db, s.period, date(2026, 2, 1))
+    # 1 个非队长业务员（代晴玉）+ 2 个队长（毕晓珍、尹德魁）+ 1 个管理层 = 4 份报告
+    assert stats_["reports"] == 4 and stats_["generated"] == 4
+    assert stats_["sent"] == 4 and stats_["failed"] == 0
+    assert stats_["degraded"] == 4
+
+    reports = s.db.query(PerfReport).filter_by(slot=date(2026, 2, 1)).all()
     assert {r.scope for r in reports} == {"person", "leader", "company"}
-    person = next(r for r in reports if r.scope == "person" and r.user_id == s.users[1].id)
-    assert person.status == "generated" and person.content_md
-    assert person.content_json["degraded"] is True
-    assert "1500" in person.content_json["summary"] or "1,500" in person.content_json["summary"] \
-        or "完成" in person.content_json["summary"]
-    deliveries = s.db.query(PerfReportDelivery).filter_by(report_id=person.id).all()
-    assert len(deliveries) == 1 and deliveries[0].channel == "webhook_at"
-    assert deliveries[0].status == "sent" and deliveries[0].attempts == 1
-    assert deliveries[0].sent_at is not None
+
+    # 1. 业务员报告（代晴玉：1月仅订单1003=新签1/2 50%，GMV 800/1000 80%，复购0；不含3月订单1004）
+    person = next(r for r in reports if r.scope == "person" and r.user_id == s.users[2].id)
+    assert person.status == "generated" and person.content_json["degraded"] is True
+    md_p = person.content_md
+    assert "2026年1月（全月汇总）" in md_p
+    assert "#### 一、1月目标完成情况" in md_p
+    assert "新签客户" in md_p and "1个" in md_p and "2个" in md_p and "50%" in md_p
+    assert "GMV" in md_p and "800美元" in md_p and "1,000美元" in md_p and "80%" in md_p
+    assert "复购客户" in md_p and "复购金额" in md_p
+    assert "#### 二、AI 评估与建议" in md_p
+    assert "1,100" not in md_p  # 3月订单 300 不计入 1 月
+    for bad in FORBIDDEN_JARGON:
+        assert bad not in md_p
+
+    # 2. 组长报告（毕晓珍 - 阿尔法队：不另发 person 报告；包含个人+战队+成员明细+AI 四部分）
+    assert not any(r.scope == "person" and r.user_id == s.users[1].id for r in reports)
+    leader = next(r for r in reports if r.scope == "leader" and r.department_id == 101)
+    md_l = leader.content_md
+    assert "#### 一、个人1月目标完成情况" in md_l
+    assert "#### 二、阿尔法队整体完成情况" in md_l
+    assert "#### 三、战队成员完成明细" in md_l
+    assert "#### 四、AI 评估与建议" in md_l
+    # 毕晓珍 1 月仅 1001（1000美元，新签1个），不含 2 月复购 1002（500美元）
+    assert "1,000美元" in md_l and "2,000美元" in md_l
+    # 阿尔法队 1 月合计：GMV 1,800 / 3,000（60%），新签 2 / 6（33.3%）
+    assert "1,800美元" in md_l and "3,000美元" in md_l and "60%" in md_l
+    assert "毕晓珍" in md_l and "代晴玉" in md_l and "尹德魁" not in md_l
+    for bad in FORBIDDEN_JARGON:
+        assert bad not in md_l
+
+    # 3. 管理层报告（公司整体 + 各战队 + 全员个人明细 + AI 四部分）
+    company = next(r for r in reports if r.scope == "company" and r.user_id == s.users[0].id)
+    md_c = company.content_md
+    assert "#### 一、公司整体1月完成情况" in md_c
+    assert "#### 二、各战队完成情况" in md_c
+    assert "#### 三、全员个人完成明细" in md_c
+    assert "#### 四、AI 评估与建议" in md_c
+    # 1月公司 listed 合计 GMV: 1000+800+2000 = 3800 / 7000; 复购客户 1个 / 复购金额 2,000美元（1005）
+    assert "3,800美元" in md_c and "7,000美元" in md_c
+    assert "阿尔法队" in md_c and "贝塔队" in md_c
+    assert "毕晓珍" in md_c and "代晴玉" in md_c and "尹德魁" in md_c and "罗馨瑜" in md_c
+    for bad in FORBIDDEN_JARGON:
+        assert bad not in md_c
+
     # 幂等：同 slot 重跑不新增报告，已 sent 不重发
-    again = jobs.run_push(s.db, s.period, date(2026, 10, 1))
-    assert again["reports"] == 6 and again["sent"] == 6
-    assert s.db.query(PerfReport).filter_by(slot=date(2026, 10, 1)).count() == 6
+    again = jobs.run_push(s.db, s.period, date(2026, 2, 1))
+    assert again["reports"] == 4 and again["sent"] == 4
+    assert s.db.query(PerfReport).filter_by(slot=date(2026, 2, 1)).count() == 4
     person_delivery = s.db.query(PerfReportDelivery).filter_by(report_id=person.id).one()
     assert person_delivery.attempts == 1
 
 
+def test_run_push_mid_month_cutoff_on_10th_and_20th(pushed):
+    s = pushed
+    # 2026-01-10 推送：只统计 1月1日~1月10日（毕晓珍 1001 在 1月10日计入；代晴玉 1003 在 1月20日尚未发生）
+    jobs.run_push(s.db, s.period, date(2026, 1, 10))
+    person_10 = s.db.query(PerfReport).filter_by(
+        slot=date(2026, 1, 10), scope="person", user_id=s.users[2].id
+    ).one()
+    assert "2026年1月（截至1月10日" in person_10.content_md
+    assert "#### 一、本月目标完成情况" in person_10.content_md
+    assert "已完成 **0美元**" in person_10.content_md
+
+    # 2026-01-20 推送：统计 1月1日~1月20日（代晴玉 1003 在 1月20日计入；尹德魁 1005 在 1月25日尚未发生）
+    jobs.run_push(s.db, s.period, date(2026, 1, 20))
+    person_20 = s.db.query(PerfReport).filter_by(
+        slot=date(2026, 1, 20), scope="person", user_id=s.users[2].id
+    ).one()
+    assert "2026年1月（截至1月20日" in person_20.content_md
+    assert "已完成 **800美元**" in person_20.content_md
+    company_20 = s.db.query(PerfReport).filter_by(
+        slot=date(2026, 1, 20), scope="company", user_id=s.users[0].id
+    ).one()
+    assert "1,800美元" in company_20.content_md  # 1000 + 800，不含 1月25日 2000
+
+
 def test_ai_success_and_parse_paths(db, perf, monkeypatch):
-    payload = {"scope_name": "测试", "period_label": "2026 年度", "as_of": "2026-06-30",
-               "time_progress": 0.5, "metrics": {m: {"target": 100, "achieved": 50, "rate": 0.5,
-               "delta_pp": 0.0, "unit": "USD"} for m in
-               ("gmv", "new_sign", "repeat_customers", "repeat_amount")},
-               "people": [], "warnings": []}
+    payload = {
+        "report_scope": "person",
+        "scope": "person",
+        "scope_name": "测试业务员",
+        "period_label": "2026年6月",
+        "month": 6,
+        "as_of": "2026-06-20",
+        "is_full_month": False,
+        "time_progress": 0.65,
+        "metrics": {
+            "new_sign": {"target": 10, "achieved": 6, "rate": 0.6, "delta_pp": -5.0, "unit": "个"},
+            "gmv": {"target": 10000, "achieved": 7000, "rate": 0.7, "delta_pp": 5.0, "unit": "USD"},
+            "repeat_customers": {"target": None, "achieved": 2, "rate": None, "delta_pp": None, "unit": "个"},
+            "repeat_amount": {"target": None, "achieved": 3000, "rate": None, "delta_pp": None, "unit": "USD"},
+        },
+        "people": [],
+        "warnings": [],
+    }
     monkeypatch.setattr(report_ai, "chat", lambda *a, **k: {
-        "content": '```json\n{"summary": "总体向好", "highlights": ["GMV 达标"], '
-                   '"risks": ["新签偏慢"], "suggestions": ["跟进报价"]}\n```'})
+        "content": '```json\n{"summary": "本月整体推进顺利", "highlights": ["GMV 进度领先"], '
+                   '"risks": ["新签还差 4 个"], "suggestions": ["重点跟进意向新客"]}\n```'})
     content_md, content_json = report_ai.generate_content(db, payload, "perf_report_analyst")
-    assert "degraded" not in content_json and content_json["summary"] == "总体向好"
-    assert "总体向好" in content_md and "新签偏慢" in content_md
+    assert "degraded" not in content_json and content_json["summary"] == "本月整体推进顺利"
+    assert "#### 一、本月目标完成情况" in content_md
+    assert "#### 二、AI 评估与建议" in content_md
+    assert "本月整体推进顺利" in content_md and "新签还差 4 个" in content_md
     for bad in ("not json at all", '{"summary": 1}', '{"summary": "x"}',
                 '{"summary": "x", "highlights": [], "risks": ["r"], "suggestions": ["s"]}'):
         monkeypatch.setattr(report_ai, "chat", lambda *a, **k: {"content": bad})
-        _md, degraded = report_ai.generate_content(db, payload, "perf_report_analyst")
+        md_fallback, degraded = report_ai.generate_content(db, payload, "perf_report_analyst")
         assert degraded["degraded"] is True
+        assert "#### 一、本月目标完成情况" in md_fallback
+        assert "#### 二、AI 评估与建议" in md_fallback
+        for jargon in FORBIDDEN_JARGON:
+            assert jargon not in md_fallback
 
 
 def test_delivery_failure_then_resend(pushed):
     s = pushed
     FakeSender.error = httpx.ConnectError("boom")
-    stats_ = jobs.run_push(s.db, s.period, date(2026, 10, 1))
-    assert stats_["failed"] == 6 and stats_["sent"] == 0
-    report = s.db.query(PerfReport).filter_by(slot=date(2026, 10, 1), scope="person",
+    stats_ = jobs.run_push(s.db, s.period, date(2026, 2, 1))
+    assert stats_["failed"] == 4 and stats_["sent"] == 0
+    report = s.db.query(PerfReport).filter_by(slot=date(2026, 2, 1), scope="leader",
                                               user_id=s.users[1].id).one()
     row = s.db.query(PerfReportDelivery).filter_by(report_id=report.id).one()
     assert row.status == "failed" and row.attempts == 1
@@ -204,21 +338,22 @@ def test_delivery_failure_then_resend(pushed):
     s.db.commit()
     recipient = {"ark_user_id": s.users[1].id, "name": "毕晓珍",
                  "dingtalk_id": "dt-u1", "phone": "13800000001"}
-    updated = deliver_report(s.db, report, recipient, "毕晓珍")
+    updated = deliver_report(s.db, report, recipient, "阿尔法队·毕晓珍")
     assert updated.status == "uncertain" and "中断" in updated.last_error
 
 
 def test_reports_api_access_and_schedule(pushed):
     s = pushed
-    jobs.run_push(s.db, s.period, date(2026, 10, 1))
+    jobs.run_push(s.db, s.period, date(2026, 2, 1))
     rows = s.client.get(f"{s.url}/reports").json()["data"]
-    assert rows["total"] == 6 and len(rows["rows"]) == 6
+    assert rows["total"] == 4 and len(rows["rows"]) == 4
     first = rows["rows"][0]
     assert {"id", "slot", "scope", "user_id", "user_name", "department_id",
             "team_name", "status", "created_at"} <= set(first)
     person = next(r for r in rows["rows"] if r["scope"] == "person" and r["user_id"] == s.users[2].id)
     detail = s.client.get(f"{s.url}/reports/{person['id']}").json()["data"]
     assert detail["content_md"] and detail["content_json"]["degraded"] is True
+    assert detail["user_name"] == "代晴玉"
     assert detail["deliveries"][0]["channel"] == "webhook_at"
     become(s, 2)
     mine = s.client.get(f"{s.url}/reports").json()["data"]
@@ -226,26 +361,27 @@ def test_reports_api_access_and_schedule(pushed):
     assert s.client.get(f"{s.url}/reports/{person['id']}").status_code == 200
     leader_other = next(r for r in rows["rows"] if r["scope"] == "leader" and r["department_id"] == 101)
     assert s.client.get(f"{s.url}/reports/{leader_other['id']}").status_code == 403
-    become(s, 3)  # 102 队长：本人 person + 本队 leader 报告
+    become(s, 3)  # 102 队长：仅收到一份含个人+战队的 leader 报告
     mine = s.client.get(f"{s.url}/reports").json()["data"]
-    assert mine["total"] == 2
+    assert mine["total"] == 1 and mine["rows"][0]["scope"] == "leader"
     leader_own = next(r for r in rows["rows"] if r["scope"] == "leader" and r["department_id"] == 102)
-    assert s.client.get(f"{s.url}/reports/{leader_own['id']}").status_code == 200
+    leader_detail = s.client.get(f"{s.url}/reports/{leader_own['id']}").json()["data"]
+    assert leader_detail["team_name"] == "贝塔队" and leader_detail["user_name"] == "尹德魁"
     assert s.client.post(f"{s.url}/reports/{leader_own['id']}/resend").status_code == 403
     become(s, 0)
     schedule = s.client.get(f"{s.url}/reports-schedule").json()["data"]
     assert schedule["cron"] == "0 9 1,10,20 * *" and schedule["next_run_at"]
-    slot = next(item for item in schedule["recent_slots"] if item["slot"] == "2026-10-01")
-    assert slot == {"slot": "2026-10-01", "total": 6, "sent": 6, "failed": 0, "degraded": 6}
+    slot = next(item for item in schedule["recent_slots"] if item["slot"] == "2026-02-01")
+    assert slot == {"slot": "2026-02-01", "total": 4, "sent": 4, "failed": 0, "degraded": 4}
 
 
 def test_push_job_wrapper_and_failure_alert(pushed, monkeypatch):
     s = pushed
     jobs.perf_report_push_job()  # 全成功不抛错
-    assert s.db.query(PerfReport).filter_by(slot=date(2026, 10, 1)).count() == 6
+    assert s.db.query(PerfReport).filter_by(slot=date(2026, 2, 1)).count() == 4
     # 新 slot 全部失败时 job 抛 RuntimeError 供 registry 告警监听
     FakeSender.error = httpx.ConnectError("boom")
-    monkeypatch.setattr(jobs, "beijing_today", lambda: date(2026, 10, 10))
+    monkeypatch.setattr(jobs, "beijing_today", lambda: date(2026, 2, 10))
     with pytest.raises(RuntimeError, match="绩效报告存在未完成"):
         jobs.perf_report_push_job()
 
