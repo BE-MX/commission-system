@@ -43,6 +43,10 @@ from app.customer.projection_okki_order import (
 )
 
 
+# Company identities from the business mirror share one source namespace.
+OKKI_MIRROR_ACCOUNT_KEY = "leshine-okki"
+
+
 def project_okki_customer(
     db: Session,
     *,
@@ -336,4 +340,4 @@ def _stale_contact_move(
     return False
 
 
-__all__ = ["project_okki_contact", "project_okki_customer", "project_okki_order"]
+__all__ = ["OKKI_MIRROR_ACCOUNT_KEY", "project_okki_contact", "project_okki_customer", "project_okki_order"]
