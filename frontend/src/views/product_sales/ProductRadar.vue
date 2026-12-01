@@ -16,9 +16,10 @@
     <header class="radar-head">
       <div class="head-left">
         <SegmentedControl
+          v-if="roleViews.length"
           :model-value="filters.roleView"
-          :options="ROLE_VIEW_OPTIONS"
-          aria-label="角色视角"
+          :options="roleViews"
+          aria-label="产品风向标视角"
           @change="setRoleView"
         />
         <div class="grade-pills" role="group" aria-label="产品大类范围">
@@ -75,7 +76,7 @@
             <p v-if="radar"><strong>统计周期：</strong>{{ shortDate(radar.window.current[0]) }} ~ {{ shortDate(radar.window.current[1]) }}（对比前 {{ radar.window.days }} 天）</p>
             <p><strong>渠道归并：</strong>阿里/TM（TM咨询+阿里询盘+信保）、自主开发（社媒开发+转介绍）、其他渠道。</p>
             <p><strong>地域偏好倍数：</strong>某地区该属性占比 ÷ 全公司占比，≥1.2× 标为明显偏好（单国客户数 &lt;3 自动隐藏）。</p>
-            <p><strong>备货与周转：</strong>有效可售天数 = (可用+在途) ÷ 日均销量；ABC 按销量累计 75%/95%，XYZ 按近 6 个完整月波动率。</p>
+            <p v-if="radar?.inventory?.authorized"><strong>备货与周转：</strong>有效可售天数 = (可用+在途) ÷ 日均销量；ABC 按销量累计 75%/95%，XYZ 按近 6 个完整月波动率。</p>
             <p v-if="radar?.unclassified?.kg"><strong>未归类：</strong>本期另有 {{ kg(radar.unclassified.kg) }}（配件/费用等）未计入三大类。</p>
           </div>
         </el-popover>
@@ -133,7 +134,7 @@
       </section>
 
       <!-- 按角色视角呈现核心决策驾驶舱 -->
-      <template v-if="filters.roleView === 'sales'">
+      <template v-if="filters.roleView === 'sales' && radar.selection">
         <RadarSelectionView
           :selection="radar.selection"
           :view="filters.view"
@@ -148,18 +149,9 @@
           @open-item="openItem"
           @open-ranking="openRanking"
         />
-        <RadarRegionalChannel
-          :regional="radar.regional"
-          :channels="radar.channels"
-          :comparable="comparable"
-          :has-share="radar.share_scope.mode !== 'none'"
-          :only-mine="radar.only_mine"
-          :share-label="shareLabel"
-          @open-attr="openAttr"
-        />
       </template>
 
-      <template v-else>
+      <template v-else-if="filters.roleView === 'supervisor' && radar.macro">
         <RadarSupervisorView
           :macro="radar.macro"
           :inventory="radar.inventory"
@@ -170,16 +162,17 @@
           @open-attr="openAttr"
           @go-stock="goStockOverview"
         />
-        <RadarRegionalChannel
-          :regional="radar.regional"
-          :channels="radar.channels"
-          :comparable="comparable"
-          :has-share="radar.share_scope.mode !== 'none'"
-          :only-mine="radar.only_mine"
-          :share-label="shareLabel"
-          @open-attr="openAttr"
-        />
       </template>
+
+      <RadarRegionalChannel
+        :regional="radar.regional"
+        :channels="radar.channels"
+        :comparable="comparable"
+        :has-share="radar.share_scope.mode !== 'none'"
+        :only-mine="radar.only_mine"
+        :share-label="shareLabel"
+        @open-attr="openAttr"
+      />
 
       <!-- AI 深度分析：具体大类下按需展开，不抢首屏 -->
       <RadarInsightCard
@@ -206,6 +199,7 @@
     </div>
 
     <RadarRankingDrawer
+      v-if="radar?.selection"
       :visible="rankingVisible"
       :dim-title="dimTitle"
       :dims="radar?.dims || []"
@@ -229,6 +223,7 @@
       :title="detailTitle"
       :customer-link="customerLink"
       :can-see-customers="canSeeCustomers"
+      :can-pivot-to-spec="Boolean(radar?.selection)"
       :too-many-models="tooManyModels"
       :model-count="linkModels.length"
       :max-link-models="MAX_LINK_MODELS"
@@ -260,11 +255,11 @@ import RadarSelectionView from './components/RadarSelectionView.vue'
 import RadarSupervisorView from './components/RadarSupervisorView.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import {
-  GRADE_OPTIONS, ROLE_VIEW_OPTIONS, VIEW_OPTIONS, WINDOW_OPTIONS, isNewAppearance, useProductRadar,
+  GRADE_OPTIONS, VIEW_OPTIONS, WINDOW_OPTIONS, isNewAppearance, useProductRadar,
 } from './composables/useProductRadar'
 
 const {
-  filters, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
+  filters, roleViews, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
   rankingVisible, table, quickFilterCounts, filteredRows, pagedRows, onSort, resetTableFilters, openRanking,
   detail, insight, inCooldown, cooldownRemainingSeconds,
   load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter, explain, switchScope, setRoleView,

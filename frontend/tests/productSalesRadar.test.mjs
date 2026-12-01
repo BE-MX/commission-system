@@ -2,12 +2,28 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 test('product radar and mapping pages are registered with their permissions', () => {
   const nav = read('../src/config/navigation.js')
-  assert.match(nav, /path: '\/customer-hub\/product-radar'[\s\S]*?permission: 'product_sales:read'/)
+  assert.match(nav, /PRODUCT_RADAR_SELECTION_PERMISSION = 'product_sales:read'/)
+  assert.match(nav, /PRODUCT_RADAR_TREND_PERMISSION = 'product_sales_trend:read'/)
+  assert.match(nav, /customerOperations: \{[\s\S]*?anyPermission: \[\s*\.\.\.PRODUCT_RADAR_PERMISSIONS/)
+  const radarEntry = nav.split("path: '/customer-hub/product-radar'")[1].split("path:")[0]
+  assert.equal(radarEntry.match(/anyPermission: PRODUCT_RADAR_PERMISSIONS/g)?.length, 2)
   assert.match(nav, /path: '\/stock\/product-name-mappings'[\s\S]*?permission: 'product_sales:admin'/)
+})
+
+test('radar tabs, deep links and exclusive content respect the available views', () => {
+  const state = read('../src/views/product_sales/composables/useProductRadar.js')
+  const page = read('../src/views/product_sales/ProductRadar.vue')
+  assert.match(state, /ROLE_VIEW_OPTIONS\.filter\(option => auth\.hasPermission\(option\.permission\)\)/)
+  assert.match(state, /permittedRoleView\(route\?\.query\?\.mode\)/)
+  assert.match(state, /filters\.roleView = permittedRoleView\(mode\)/)
+  assert.match(page, /:options="roleViews"/)
+  assert.match(page, /filters\.roleView === 'sales' && radar\.selection/)
+  assert.match(page, /filters\.roleView === 'supervisor' && radar\.macro/)
+  assert.match(page, /<RadarRankingDrawer\s+v-if="radar\?\.selection"/)
 })
 
 test('radar list parameters use repeated keys accepted by FastAPI', () => {

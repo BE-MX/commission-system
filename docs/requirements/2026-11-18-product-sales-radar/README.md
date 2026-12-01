@@ -109,7 +109,9 @@ B 版的做法：新做一个以产品为主体的页面（产品风向标），
   - 同步调用，用 `enforce_total_timeout=True` 保证 30 秒内结束。
   - 结果存表 `ark_product_sales_ai_insights`，按「范围 + 款 + 窗口 + 映射版本」做键，24 小时内直接复用。存表而不放内存，是为了多实例共享、重启不丢、能审计。
 - **权限**（宪法 8 三步）：
-  - `product_sales:read`（page）：公司级产品汇总对所有业务员可见。
+  - `product_sales:read`（page）：查看「选品风向」。既有授权继续有效。
+  - `product_sales_trend:read`（page）：查看「趋势与备货」，由角色管理单独分配。详细库存还需 `stock:read`。
+  - 任一标签页权限可进入产品风向标并使用共用的产品详情与分析；两个权限都拥有时可切换标签页。
   - `product_sales:read_all`（data）：把「我的份额」扩展为团队和个人筛选。
   - `product_sales:admin`：映射确认。
 
