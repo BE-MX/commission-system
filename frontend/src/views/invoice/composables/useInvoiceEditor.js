@@ -82,12 +82,12 @@ export function useInvoiceEditor({ onSaved } = {}) {
   const validationErrors = reactive({})
   watch(() => [form.local_customer_id, form.customer_id, form.customer_grade,
     form.contact_name, form.contact_phone, form.contact_email, form.delivery_address, form.express_channel,
-    form.internal_payment_method, form.alibaba_order_no], () => {
+    form.internal_payment_method, form.alibaba_order_no, form.paypal_invoice_no], () => {
     const remaining = new Set(invoiceRequiredIssues(form).map(issue => issue.field))
     for (const field of Object.keys(validationErrors)) if (!remaining.has(field)) delete validationErrors[field]
   }, { flush: 'sync' })
-  function validateRequiredFields(onlyField) {
-    const issues = invoiceRequiredIssues(form).filter(issue => !onlyField || issue.field === onlyField)
+  function validateRequiredFields(...onlyFields) {
+    const issues = invoiceRequiredIssues(form).filter(issue => !onlyFields.length || onlyFields.includes(issue.field))
     for (const field of Object.keys(validationErrors)) delete validationErrors[field]
     for (const issue of issues) validationErrors[issue.field] = issue.message
     if (!issues.length) return true
@@ -857,7 +857,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
     const groupOnly = hasOnlyGroupChanges()
     lastSaveType.value = groupOnly ? 'groups' : 'business'
     if (groupOnly) {
-      if (!validateRequiredFields('alibaba_order_no')) return null
+      if (!validateRequiredFields('alibaba_order_no', 'paypal_invoice_no')) return null
       const payload = buildInvoicePayload(form, formLineDiscountTotal.value)
       const submittedSignature = currentSignature()
       const submittedReceiptStatus = form.receipt_draft?.status
@@ -1000,7 +1000,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
     try {
       const groupOnly = hasOnlyGroupChanges()
       const needsSave = !form.id || hasUnsavedChanges.value
-      if (!needsSave && !validateRequiredFields('alibaba_order_no')) return
+      if (!needsSave && !validateRequiredFields('alibaba_order_no', 'paypal_invoice_no')) return
       if (!needsSave && form.sync_status === 'synced') {
         msgSuccessText(form.delegate_portal_followup ? '订单已同步且没有未保存修改' : '订单已同步且没有未保存修改，可直接补登记回款')
         return

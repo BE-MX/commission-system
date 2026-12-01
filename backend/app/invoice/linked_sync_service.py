@@ -36,6 +36,9 @@ def edit_version(invoice, *, include_inspection=True):
     fields = {*service._HEADER_FIELDS, *service._SOURCE_FIELDS, "invoice_no", "sales_user_id", "customer_grade"}
     if include_inspection:
         fields.add("inspection_requirement")
+    # Keep the saved version of orders without a PayPal bill number stable.
+    if getattr(invoice, "paypal_invoice_no", None) is None:
+        fields.discard("paypal_invoice_no")
     values = {k: getattr(invoice, k) for k in sorted(fields)}
     values["items"] = [{c.name: getattr(i, c.name) for c in i.__table__.columns
         if c.name not in {"id", "invoice_id", "group_id", "xiaoman_unique_id", "created_at", "updated_at"}} for i in invoice.items]
@@ -100,8 +103,8 @@ def current(db, invoice):
 
 def replay(db, invoice, body, actor):
     """Validate the durable original command before reading new external evidence."""
-    # Preserve pre-9610 hashes when the optional identifier is absent.
-    omitted = {"alibaba_order_no"} if body.invoice.alibaba_order_no is None else set()
+    # Preserve existing hashes when optional payment identifiers are absent.
+    omitted = {field for field in ("alibaba_order_no", "paypal_invoice_no") if getattr(body.invoice, field, None) is None}
     digest = hashlib.sha256(body.model_dump_json(exclude={"invoice": omitted}).encode()).hexdigest()
     existing = db.query(InvoiceLinkedSync).filter_by(request_key=body.request_key).with_for_update().first()
     if existing:

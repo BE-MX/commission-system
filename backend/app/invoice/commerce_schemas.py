@@ -8,7 +8,7 @@ from pydantic import BeforeValidator, BaseModel, ConfigDict, Field, model_valida
 
 from app.invoice.shipping_policy import normalize_alibaba_order_no
 from app.trade.schemas import DepartmentShares
-from app.invoice.schemas import InvoiceItemGroupPayload
+from app.invoice.schemas import InvoiceItemGroupPayload, PayPalInvoiceNo
 
 
 class LocalItem(BaseModel):
@@ -43,6 +43,7 @@ class LocalInvoiceDraft(DepartmentShares):
     express_channel: str | None = Field(None, max_length=64)
     internal_payment_method: str | None = Field(None, max_length=64)
     alibaba_order_no: Annotated[str | None, BeforeValidator(normalize_alibaba_order_no)] = None
+    paypal_invoice_no: PayPalInvoiceNo = None
     shipping_fee: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
     surcharge_name: str | None = Field(None, max_length=128)
     surcharge_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)

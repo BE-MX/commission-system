@@ -19,7 +19,7 @@ export const PAYMENT_METHOD_RATES = {
   TT: 0,
 }
 // 快递渠道（2026-09-23 必填单选；2026-11-24 按付款方式分组）。
-// 付款方式 → 可选渠道。后端 app/invoice/shipping_policy.py 有同一张表，测试锁定两边一致。
+// 付款方式 → 可选渠道，与后端 app/invoice/shipping_policy.py 保持一致。
 export const ANY_EXPRESS_CHANNEL = '其他快递'
 export const PAYMENT_CHANNEL_GROUPS = [
   { key: 'normal', label: '普通付款', short: '普货',
@@ -32,6 +32,7 @@ export const PAYMENT_CHANNEL_GROUPS = [
     methods: ['大莱莎信保（报关）', '小莱莎信保（报关）', '新莱莎信保（报关）', '对公转账（莱莎）', '对公转账（旭和）'],
     channels: ['DHL报关', 'FEDEX报关'] },
 ]
+const EXTRA_CHANNELS_BY_PAYMENT = new Map([['PayPal', ['DHL9610']]])
 export const EXPRESS_CHANNEL_OPTIONS = [...PAYMENT_CHANNEL_GROUPS.flatMap(group => group.channels), ANY_EXPRESS_CHANNEL]
 
 // 存量订单使用旧文本存值，打开编辑时回显到新的普货选项。
@@ -61,21 +62,28 @@ export function channelGroupOf(channel, { keywords = true } = {}) {
 // 当前付款方式可选的渠道；未选付款方式返回 null（显示全部）
 export function channelsForPayment(method) {
   const group = paymentGroupOf(method)
-  return group ? [...group.channels, ANY_EXPRESS_CHANNEL] : null
+  const extra = EXTRA_CHANNELS_BY_PAYMENT.get(String(method || '').trim()) || []
+  return group ? [...group.channels, ...extra, ANY_EXPRESS_CHANNEL] : null
 }
 
 export function paymentChannelError(method, channel) {
   const value = String(channel || '').trim()
   const methodGroup = paymentGroupOf(method)
-  const allowed = group => [...group.channels, ANY_EXPRESS_CHANNEL].join('、')
-  if (!value) return methodGroup === CONVENIENT ? `付款方式「${method}」须选择快递渠道：${allowed(methodGroup)}` : ''
+  if (!value) return methodGroup === CONVENIENT ? `付款方式「${method}」须选择快递渠道：${channelsForPayment(method).join('、')}` : ''
   if (value === ANY_EXPRESS_CHANNEL) return ''
   const channelGroup = channelGroupOf(value, { keywords: Boolean(methodGroup) })
   if (methodGroup) {
-    return channelGroup === methodGroup ? '' : `付款方式「${method}」只能选择快递渠道：${allowed(methodGroup)}，请修改快递渠道`
+    const allowed = channelsForPayment(method)
+    return channelGroup === methodGroup || allowed.includes(value)
+      ? ''
+      : `付款方式「${method}」只能选择快递渠道：${allowed.join('、')}，请修改快递渠道`
   }
   if (channelGroup && channelGroup.key !== 'normal') {
-    return `快递渠道「${value}」须配合付款方式「${channelGroup.label}」，请选择对应付款方式`
+    const labels = [channelGroup.label]
+    for (const [method, channels] of EXTRA_CHANNELS_BY_PAYMENT) {
+      if (channels.includes(value)) labels.push(method)
+    }
+    return `快递渠道「${value}」须配合付款方式${labels.map(label => `「${label}」`).join('或')}，请选择对应付款方式`
   }
   return ''
 }
@@ -94,11 +102,17 @@ export function reconcileChannelForPayment(method, channel) {
 export function paymentMethodGroupsFor(channel) {
   const value = String(channel || '').trim()
   const fit = value && value !== ANY_EXPRESS_CHANNEL ? channelGroupOf(value) : null
-  const ordered = fit ? [fit, ...PAYMENT_CHANNEL_GROUPS.filter(group => group !== fit)] : PAYMENT_CHANNEL_GROUPS
-  return ordered.map(group => ({
-    label: fit ? `${group.label}${group === fit ? `（适用「${value}」）` : '（选了会改渠道）'}` : group.label,
-    methods: group.methods,
-  }))
+  if (!fit) return PAYMENT_CHANNEL_GROUPS.map(({ label, methods }) => ({ label, methods }))
+  const compatible = []
+  const requiresChange = []
+  const ordered = [fit, ...PAYMENT_CHANNEL_GROUPS.filter(group => group !== fit)]
+  for (const group of ordered) {
+    const matching = group.methods.filter(method => !paymentChannelError(method, value))
+    const changing = group.methods.filter(method => !matching.includes(method))
+    if (matching.length) compatible.push({ label: `${group.label}（适用「${value}」）`, methods: matching })
+    if (changing.length) requiresChange.push({ label: `${group.label}（选了会改渠道）`, methods: changing })
+  }
+  return [...compatible, ...requiresChange]
 }
 
 // 命中返回费率（含 0），未登记返回 null（手填，不自动算）。
@@ -233,5 +247,17 @@ export function alibabaOrderError(form) {
   const value = String(form.alibaba_order_no || '').replace(/\s+/g, '')
   if (value && !/^[0-9]{15,20}$/.test(value)) return '阿里信保订单号须为15~20位数字'
   if (!value && alibabaOrderRequired(form)) return '便捷发货必须填写阿里信保订单号'
+  return ''
+}
+
+export function paypalInvoiceRequired(form) {
+  return form.internal_payment_method?.trim() === 'PayPal' && form.express_channel?.trim() === 'DHL9610'
+}
+
+export function paypalInvoiceError(form) {
+  if (!paypalInvoiceRequired(form)) return ''
+  const value = (form.paypal_invoice_no || '').trim()
+  if (!value) return '请填写PayPal账单号'
+  if (value.length > 64) return 'PayPal账单号最多64个字符'
   return ''
 }

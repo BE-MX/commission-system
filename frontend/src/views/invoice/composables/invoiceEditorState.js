@@ -1,4 +1,4 @@
-import { alibabaOrderError, alibabaOrderRequired, normalizeDiscount, paymentChannelError } from './invoiceSettlement.js'
+import { alibabaOrderError, alibabaOrderRequired, normalizeDiscount, paymentChannelError, paypalInvoiceError } from './invoiceSettlement.js'
 import { currentBeijingDate } from '../../../utils/datetime.js'
 
 export const INVOICE_NO_MAX_LENGTH = 64
@@ -28,6 +28,8 @@ export function invoiceRequiredIssues(form) {
     const error = alibabaOrderError(form)
     if (error) add('alibaba_order_no', '阿里信保订单号', error)
   }
+  const paypalError = paypalInvoiceError(form)
+  if (paypalError) add('paypal_invoice_no', 'PayPal账单号', paypalError)
   return issues
 }
 
@@ -59,6 +61,7 @@ export function emptyInvoiceForm() {
     merchandiser_id: null, merchandiser_name: '',
     shipping_fee: 0, surcharge_name: '', surcharge_amount: 0, payment_term: '',
     alibaba_order_no: '',
+    paypal_invoice_no: '',
     internal_payment_method: '', internal_discount: 0, packaging_quantity: 0,
     internal_accessory: 0, internal_received: null, internal_balance: null,
     internal_shipping_type: '', okki_new_deal: 1, okki_free_shipping: 1,
@@ -170,6 +173,7 @@ export function buildInvoicePayload(form, hairDiscount = 0) {
     surcharge_amount: Number(form.surcharge_amount || 0), payment_term: form.payment_term || null,
     alibaba_order_no: !alibabaOrderRequired(form) && alibabaOrderError(form)
       ? null : String(form.alibaba_order_no || '').replace(/\s+/g, '') || null,
+    paypal_invoice_no: (form.paypal_invoice_no || '').trim() || null,
     internal_payment_method: form.internal_payment_method || null, internal_discount: hairDiscount,
     packaging_quantity: Number(form.packaging_quantity || 0),
     internal_accessory: Number(form.internal_accessory || 0), internal_received: form.order_type === 'presale' ? null : form.internal_received,

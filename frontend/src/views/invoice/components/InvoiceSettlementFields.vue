@@ -13,6 +13,10 @@
         data-invoice-field="alibaba_order_no" :error="validationErrors.alibaba_order_no">
         <el-input v-model="form.alibaba_order_no" inputmode="numeric" placeholder="15~20位数字" />
       </el-form-item>
+      <el-form-item v-else-if="paypalInvoiceRequired(form)" label="PayPal账单号" class="c2" required
+        data-invoice-field="paypal_invoice_no" :error="validationErrors.paypal_invoice_no">
+        <el-input v-model.trim="form.paypal_invoice_no" :maxlength="64" />
+      </el-form-item>
       <el-form-item v-if="!form.delegate_portal_followup && form.order_type !== 'presale'" label="预付款" :error="settlementError">
         <el-input-number v-model="form.internal_received" :min="0" :max="total" :precision="2" controls-position="right" />
         <div class="field-hint">订单约定金额；实际到账请在回款区登记</div>
@@ -62,7 +66,7 @@
 <script setup>
 import InvoiceHandlingFeeHint from './InvoiceHandlingFeeHint.vue'
 import { computed, watch } from 'vue'
-import { alibabaOrderRequired, paymentMethodGroupsFor } from '../composables/invoiceSettlement'
+import { alibabaOrderRequired, paymentMethodGroupsFor, paypalInvoiceRequired } from '../composables/invoiceSettlement'
 
 const props = defineProps({
   form: { type: Object, required: true },

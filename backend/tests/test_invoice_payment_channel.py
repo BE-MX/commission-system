@@ -2,6 +2,7 @@
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 
 from app.invoice import product_service, service
 from app.invoice.models import Invoice
@@ -19,7 +20,9 @@ def payload(method=None, channel=None):
     ("小莱莎信保（便捷发货）", "FEDEX", "只能选择快递渠道"),
     ("新莱莎信保（便捷发货）", None, "须选择快递渠道"),
     ("新莱莎信保（便捷发货）", "DHL报关", "只能选择快递渠道"),
-    ("PayPal", "DHL9610", "只能选择快递渠道：DHL普货、FEDEX普货、顺丰、自提、货代/海运、其他快递"),
+    ("PayPal", "FEDEX9610", "只能选择快递渠道：DHL普货、FEDEX普货、顺丰、自提、货代/海运、DHL9610、其他快递"),
+    ("PayPal", "自定义9610渠道", "只能选择快递渠道"),
+    ("TT", "DHL9610", "只能选择快递渠道"),
     ("TT", "DHL报关", "只能选择快递渠道"),
     ("微信", "FEDEX报关", "只能选择快递渠道"),
     ("大莱莎信保（报关）", "FEDEX9610", "只能选择快递渠道：DHL报关、FEDEX报关、其他快递"),
@@ -28,6 +31,7 @@ def payload(method=None, channel=None):
     ("对公转账（旭和）", "自提", "只能选择快递渠道"),
     ("小莱莎信保（报关）", "货代/海运", "只能选择快递渠道"),
     (None, "FEDEX9610", "须配合付款方式「信保便捷发货」"),
+    (None, "DHL9610", "须配合付款方式「信保便捷发货」或「PayPal」"),
     (None, "DHL报关", "须配合付款方式「信保报关 / 对公转账」"),
     ("自定义方式", "FEDEX报关", "须配合付款方式"),
 ])
@@ -73,6 +77,60 @@ def test_matching_pair_can_create_and_edit(db, monkeypatch, method, channel):
     db.refresh(invoice)
     assert invoice.express_channel == "FEDEX9610"
     assert "便捷发货" in invoice.internal_payment_method
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_paypal_dhl9610_persists_bill_number_without_alibaba_order(db, monkeypatch, operation):
+    monkeypatch.setattr(product_service, "valid_okki_product_skus", lambda db, pairs: pairs)
+    body = InvoiceCreate(**{**payload("PayPal", "DHL9610").model_dump(),
+                            "alibaba_order_no": None, "paypal_invoice_no": " INV2-0007-ABCD "})
+    if operation == "create":
+        invoice = service.create_invoice(db, body, 1)
+    else:
+        invoice = service.create_invoice(db, payload("TT", "DHL普货"), 1)
+        db.commit()
+        service.update_invoice(db, invoice, InvoiceUpdate(**body.model_dump()), 1)
+    db.commit()
+    db.refresh(invoice)
+    assert (invoice.internal_payment_method, invoice.express_channel, invoice.alibaba_order_no) == ("PayPal", "DHL9610", None)
+    assert service.serialize_detail(invoice)["paypal_invoice_no"] == "INV2-0007-ABCD"
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "local"])
+def test_paypal_dhl9610_requires_its_own_bill_number(operation):
+    from app.invoice import commerce_service
+
+    db = Mock()
+    body = payload("PayPal", "DHL9610")
+    with pytest.raises(ValueError, match="请填写PayPal账单号"):
+        if operation == "create":
+            service.create_invoice(db, body, 1)
+        elif operation == "update":
+            service.update_invoice(db, Invoice(id=1), InvoiceUpdate(**body.model_dump()), 1)
+        else:
+            commerce_service._apply_draft(db, Invoice(), body, {"sub": "1"})
+    assert db.mock_calls == []
+
+
+def test_paypal_bill_number_validation_preserves_text():
+    fields = payload("PayPal", "DHL9610").model_dump()
+    for invalid in [12345, "a" * 65]:
+        with pytest.raises(ValidationError, match="PayPal账单号"):
+            InvoiceCreate(**{**fields, "paypal_invoice_no": invalid})
+    assert InvoiceCreate(**{**fields, "paypal_invoice_no": " 0007 "}).paypal_invoice_no == "0007"
+
+
+def test_paypal_bill_number_participates_in_version_only_when_recorded(monkeypatch):
+    from app.invoice import linked_sync_service
+
+    invoice = Invoice(internal_payment_method="PayPal", express_channel="DHL9610")
+    with monkeypatch.context() as previous:
+        previous.setattr(service, "_HEADER_FIELDS", tuple(
+            field for field in service._HEADER_FIELDS if field != "paypal_invoice_no"))
+        historical_version = linked_sync_service.edit_version(invoice)
+    assert linked_sync_service.edit_version(invoice) == historical_version
+    invoice.paypal_invoice_no = "INV2-0007-ABCD"
+    assert linked_sync_service.edit_version(invoice) != historical_version
 
 
 def test_invalid_edit_preserves_saved_order(db, monkeypatch):

@@ -82,11 +82,29 @@ def test_local_editor_translation_keeps_payment_method(stock, buyer):
     customer, user = buyer
     body = InvoiceCreate(invoice_date=date(2026, 11, 4), customer_id=f"ark:{customer.id}", customer_name=customer.display_name,
         local_customer_id=customer.id, request_key="editor-9610", express_channel="DHL9610",
-        internal_payment_method="小莱莎信保（便捷发货）", items=[InvoiceItemPayload(
+        internal_payment_method="PayPal", paypal_invoice_no="INV2-0007-ABCD", items=[InvoiceItemPayload(
             local_sku_id=sku.id, product_display="Local SKU", color="#1", quantity=1, price_per_piece=1)])
     translated = local_body(body, int(user["sub"]))
     assert translated.internal_payment_method == body.internal_payment_method
     assert translated.express_channel == "DHL9610"
+    assert translated.paypal_invoice_no == body.paypal_invoice_no
+
+
+def test_local_paypal_bill_number_survives_create_and_edit(db, stock, buyer):
+    sku, _ = stock
+    customer, user = buyer
+    body = draft(customer, user, sku, internal_payment_method="PayPal",
+                 express_channel="DHL9610", paypal_invoice_no="INV2-0007-ABCD")
+    invoice = create_draft(db, body, user)
+    db.commit()
+    db.refresh(invoice)
+    assert (invoice.paypal_invoice_no, invoice.alibaba_order_no) == ("INV2-0007-ABCD", None)
+    edit = body.model_copy(update={"request_key": "edit-paypal", "expected_version": 1,
+                                  "expected_authority_epoch": 1, "paypal_invoice_no": "INV2-0008-ABCD"})
+    update_draft(db, invoice.id, edit, user)
+    db.commit()
+    db.refresh(invoice)
+    assert invoice.paypal_invoice_no == "INV2-0008-ABCD"
 
 
 def test_pre_payment_field_command_replays_but_new_payment_is_distinct(db, stock, buyer):
@@ -101,6 +119,7 @@ def test_pre_payment_field_command_replays_but_new_payment_is_distinct(db, stock
     historical_body = body.model_dump(mode="json")
     historical_body.pop("internal_payment_method")
     historical_body.pop("alibaba_order_no")
+    historical_body.pop("paypal_invoice_no")
     historical = {"action": "create", "invoice_id": None, "actor_id": int(user["sub"]), "body": historical_body}
     historical_hash = hashlib.sha256(json.dumps(historical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
     assert event.request_hash == historical_hash
