@@ -205,7 +205,7 @@ EVENT_REGISTRY: Mapping[str, EventRegistration] = MappingProxyType({
         references=("customer", "qualification_review", "order"),
     ),
     "assignment.changed": _event_registration(
-        ("manual", "assignment"), {"assignment_status": str},
+        ("manual", "assignment", "okki"), {"assignment_status": str},
         required=("assignment_status",), reference="assignment", human=True,
     ),
     "qualification.reviewed": _event_registration(
@@ -2293,6 +2293,8 @@ def _validate_event_reference_semantics(
         row = db.get(CustomerAssignment, object_id)
         if row is None or payload.get("assignment_status") != row.assignment_status:
             raise CustomerDomainError("EVENT_REFERENCE_INVALID")
+        if event_source == "okki" and (actor_user_id is not None or row.operated_by is not None):
+            raise CustomerDomainError("EVENT_REFERENCE_INVALID")
     elif source_ref_type == "qualification_review":
         row = db.get(CustomerQualificationReview, object_id)
         if event_type == "relationship.stage_changed":
@@ -2537,11 +2539,13 @@ def append_customer_event(
         event_type == "relationship.stage_changed"
         and event_source in {"manual", "qualification"}
     )
-    if (registration.human_actor_required or relationship_human_actor) and (
+    automated_assignment = event_type == "assignment.changed" and event_source == "okki"
+    human_actor_required = (registration.human_actor_required and not automated_assignment) or relationship_human_actor
+    if human_actor_required and (
         type(actor_user_id) is not int or actor_user_id <= 0
     ):
         raise CustomerDomainError("EVENT_ACTOR_REQUIRED")
-    if registration.human_actor_required or relationship_human_actor:
+    if human_actor_required:
         _require_active_human(db, actor_user_id, "EVENT_ACTOR_UNAUTHORIZED")
     if not event_title:
         raise CustomerDomainError("EVENT_INPUT_INVALID")

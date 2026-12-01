@@ -66,6 +66,48 @@ def session_factory(engine):
 
 # ── 注册测试 ─────────────────────────────────────────
 
+def test_okki_private_sync_registration(monkeypatch):
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+    from apscheduler.util import iscoroutinefunction_partial
+    from app.schedulers import registry
+
+    settings = registry.get_settings()
+    monkeypatch.setattr(settings, "OKKI_PRIVATE_CUSTOMER_SYNC_ENABLED", False)
+    disabled_scheduler = AsyncIOScheduler()
+    registry._register_jobs(disabled_scheduler, outbound_mode="legacy")
+    assert disabled_scheduler.get_job(registry.JOB_OKKI_PRIVATE_CUSTOMER_SYNC) is None
+    monkeypatch.setattr(settings, "OKKI_PRIVATE_CUSTOMER_SYNC_ENABLED", True)
+    scheduler = AsyncIOScheduler()
+    registry._register_jobs(scheduler, outbound_mode="legacy")
+    job = scheduler.get_job(registry.JOB_OKKI_PRIVATE_CUSTOMER_SYNC)
+    assert job.trigger.interval.total_seconds() == 300
+    assert job.max_instances == 1
+    assert job.coalesce is True
+    assert job.misfire_grace_time == 300
+    assert not iscoroutinefunction_partial(job.func)
+
+
+def test_okki_private_sync_calls_service_and_reports_counts(monkeypatch, capsys):
+    from app.schedulers import okki_private_sync
+
+    counts = {"created": 2, "updated": 1, "conflicts": 3}
+    service = MagicMock(return_value=counts)
+    factory = object()
+    monkeypatch.setattr(okki_private_sync, "SessionLocal", factory)
+    monkeypatch.setattr(okki_private_sync, "sync_private_customers", service)
+    assert okki_private_sync.sync_okki_private_customers() == counts
+    service.assert_called_once_with(factory)
+    assert "'conflicts': 3" in capsys.readouterr().out
+
+
+def test_okki_private_sync_propagates_failure(monkeypatch):
+    from app.schedulers import okki_private_sync
+
+    monkeypatch.setattr(okki_private_sync, "sync_private_customers", MagicMock(side_effect=RuntimeError("sync failed")))
+    with pytest.raises(RuntimeError, match="sync failed"):
+        okki_private_sync.sync_okki_private_customers()
+
+
 class TestSchedulerRegistration:
     def test_runtime_heartbeat_monitor_uses_scheduler_worker(self):
         from apscheduler.schedulers.asyncio import AsyncIOScheduler

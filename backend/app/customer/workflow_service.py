@@ -47,6 +47,8 @@ from app.customer.models import (
 )
 
 
+OKKI_MIRROR_ASSIGNMENT_SOURCE = "okki_mirror_sync"
+OKKI_LEGACY_ASSIGNMENT_REASON = "OKKI私海归属回填"
 OPEN_OPPORTUNITY_STATUSES = ("pending", "contacted", "replied", "quoted")
 PROPOSAL_OPEN_STATUSES = ("draft", "pending", "approved")
 OPPORTUNITY_EVENT_TYPES = {
@@ -903,14 +905,17 @@ def assign_customer(
     user_id: int,
     assignment_role: str,
     assignment_source: str,
-    operated_by: int,
+    operated_by: int | None,
     change_reason: str | None = None,
     _expected_previous_owner_user_id: int | None = None,
 ) -> CustomerAssignment:
     lock_authority(db)
     account = _account_for_update(db, customer_id)
     _active_user(db, user_id)
-    _active_user(db, operated_by)
+    if operated_by is not None:
+        _active_user(db, operated_by)
+    elif assignment_source != OKKI_MIRROR_ASSIGNMENT_SOURCE:
+        raise CustomerWorkflowError("ASSIGNMENT_ACTOR_REQUIRED")
     if assignment_role not in {"primary", "collaborator"}:
         raise CustomerWorkflowError("ASSIGNMENT_ROLE_INVALID")
     existing = db.query(CustomerAssignment).filter(
@@ -939,7 +944,9 @@ def assign_customer(
         ).first()
         if conflicting_opportunity is not None:
             raise CustomerWorkflowConflict("OPPORTUNITY_OWNER_CONFLICT")
-    now = beijing_now()
+    # MySQL stores these timestamps to the second. Truncate before writing
+    # so a new primary cannot round into the future and disappear from search.
+    now = beijing_now().replace(microsecond=0)
     row = CustomerAssignment(
         customer_id=customer_id,
         user_id=user_id,
@@ -976,7 +983,7 @@ def assign_customer(
         db,
         customer_id=customer_id,
         event_type="assignment.changed",
-        event_source="assignment",
+        event_source="okki" if operated_by is None else "assignment",
         event_title="客户归属已更新",
         event_summary=change_reason,
         event_payload={"assignment_status": "active"},
@@ -1029,33 +1036,14 @@ def assign_customer(
     return row
 
 
-def transfer_primary_owner(
+def _end_primary_assignment(
     db: Session,
+    current: CustomerAssignment,
     *,
-    customer_id: int,
-    new_user_id: int,
-    operated_by: int,
+    operated_by: int | None,
     change_reason: str,
-) -> CustomerAssignment:
-    lock_authority(db)
-    account = _account_for_update(db, customer_id)
-    _active_user(db, new_user_id)
-    _active_user(db, operated_by)
-    current = _current_primary(db, customer_id)
-    if current is None:
-        return assign_customer(
-            db,
-            customer_id=customer_id,
-            user_id=new_user_id,
-            assignment_role="primary",
-            assignment_source="transfer",
-            operated_by=operated_by,
-            change_reason=change_reason,
-        )
-    if current.user_id == new_user_id:
-        return current
-    now = beijing_now()
-    old_user_id = current.user_id
+    now: datetime,
+) -> None:
     current.assignment_status = "ended"
     current.effective_to = now
     current.change_reason = change_reason
@@ -1064,9 +1052,9 @@ def transfer_primary_owner(
     db.flush()
     append_customer_event(
         db,
-        customer_id=customer_id,
+        customer_id=current.customer_id,
         event_type="assignment.changed",
-        event_source="assignment",
+        event_source="okki" if operated_by is None else "assignment",
         event_title="原主负责人归属结束",
         event_summary=change_reason,
         event_payload={"assignment_status": "ended"},
@@ -1076,12 +1064,71 @@ def transfer_primary_owner(
         source_ref_id=str(current.id),
         actor_user_id=operated_by,
     )
+
+
+def is_okki_mirror_assignment(assignment: CustomerAssignment | None) -> bool:
+    return assignment is not None and (
+        assignment.assignment_source == OKKI_MIRROR_ASSIGNMENT_SOURCE
+        or (assignment.assignment_source == "import" and assignment.change_reason == OKKI_LEGACY_ASSIGNMENT_REASON)
+    )
+
+
+def end_okki_mirror_primary_assignment(
+    db: Session, *, customer_id: int, expected_assignment_id: int, change_reason: str
+) -> None:
+    """End the known mirror assignment after an explicit source release."""
+    lock_authority(db)
+    account = _account_for_update(db, customer_id)
+    current = _current_primary(db, customer_id)
+    if not is_okki_mirror_assignment(current) or current.id != expected_assignment_id:
+        raise CustomerWorkflowConflict("PRIMARY_OWNER_CONFLICT")
+    now = beijing_now().replace(microsecond=0)
+    _end_primary_assignment(db, current, operated_by=None, change_reason=change_reason, now=now)
+    account.updated_at = now
+    suspend_customer_access(db, {customer_id})
+    db.flush()
+
+
+def transfer_primary_owner(
+    db: Session,
+    *,
+    customer_id: int,
+    new_user_id: int,
+    operated_by: int | None,
+    change_reason: str,
+    assignment_source: str = "transfer",
+) -> CustomerAssignment:
+    lock_authority(db)
+    account = _account_for_update(db, customer_id)
+    _active_user(db, new_user_id)
+    if operated_by is not None:
+        _active_user(db, operated_by)
+    elif assignment_source != OKKI_MIRROR_ASSIGNMENT_SOURCE:
+        raise CustomerWorkflowError("ASSIGNMENT_ACTOR_REQUIRED")
+    current = _current_primary(db, customer_id)
+    if current is None:
+        return assign_customer(
+            db,
+            customer_id=customer_id,
+            user_id=new_user_id,
+            assignment_role="primary",
+            assignment_source=assignment_source,
+            operated_by=operated_by,
+            change_reason=change_reason,
+        )
+    if current.user_id == new_user_id:
+        return current
+    if operated_by is None and not is_okki_mirror_assignment(current):
+        raise CustomerWorkflowConflict("PRIMARY_OWNER_CONFLICT")
+    now = beijing_now().replace(microsecond=0)
+    old_user_id = current.user_id
+    _end_primary_assignment(db, current, operated_by=operated_by, change_reason=change_reason, now=now)
     replacement = assign_customer(
         db,
         customer_id=customer_id,
         user_id=new_user_id,
         assignment_role="primary",
-        assignment_source="transfer",
+        assignment_source=assignment_source,
         operated_by=operated_by,
         change_reason=change_reason,
         _expected_previous_owner_user_id=old_user_id,
