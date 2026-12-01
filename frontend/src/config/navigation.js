@@ -1940,9 +1940,9 @@ export const NAV_ENTRIES = [
   {
     path: 'https://color-guide.leshine.cloud/',
     external: true,
-    title: '38色现货选色工具',
+    title: '39色现货选色工具',
     menu: {
-      group: 'colorwork', title: '38色现货选色工具', icon: Brush, order: 40,
+      group: 'colorwork', title: '39色现货选色工具', icon: Brush, order: 40,
     },
   },
 
