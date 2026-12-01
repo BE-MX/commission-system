@@ -1,4 +1,5 @@
 """Independent customer copy, atomic recovery and template authority boundaries."""
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -22,6 +23,9 @@ def body(ctx, **patch):
 def test_copy_grants_to_independent_customer_and_replay_after_template_change(onboarding, catalog):
     ctx, items = catalog
     ctx.account.delivery_json = {'contact_name': 'Private old buyer'}
+    source_grant = ctx.db.scalar(select(CatalogGrant).where(
+        CatalogGrant.access_id == ctx.access.id, CatalogGrant.catalog_item_id == items[0].id))
+    source_grant.unit_price = Decimal('12.3456')
     ctx.db.commit()
     key, request = uuid4(), body(ctx)
     result = service.copy(ctx.db, 1, ctx.access.public_id, key, request, 'test-hash')
@@ -29,16 +33,21 @@ def test_copy_grants_to_independent_customer_and_replay_after_template_change(on
     assert result['status'] == 'enabled' and result['canonical_customer_id'] == '2'
     target = ctx.db.scalar(select(CustomerAccess).where(CustomerAccess.public_id == result['id']))
     assert target.id != ctx.access.id and target.can_order == ctx.access.can_order
-    assert set(ctx.db.scalars(select(CatalogGrant.catalog_item_id).where(CatalogGrant.access_id == target.id))) == {item.id for item in items}
+    target_prices = select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price).where(CatalogGrant.access_id == target.id)
+    copied_prices = {items[0].id: Decimal('12.3456'), items[1].id: None}
+    assert dict(ctx.db.execute(target_prices).all()) == copied_prices
     account = ctx.db.scalar(select(Account).where(Account.public_id == result['account_id']))
     assert account.status == 'active' and account.password_hash == 'test-hash' and account.delivery_json is None
     assert ctx.db.scalar(select(Membership.access_id).where(Membership.account_id == account.id)) == target.id
     assert ctx.db.scalar(select(func.count()).select_from(OutboxEvent)) == 0
     audit = str([row.safe_diff_json for row in ctx.db.scalars(select(AuditEvent))])
     assert request.password.get_secret_value() not in audit
-    ctx.access.row_version += 1; ctx.db.commit()
+    source_grant.unit_price = Decimal('20.0000')
+    ctx.access.row_version += 1
+    ctx.db.commit()
     replay = service.copy(ctx.db, 1, ctx.access.public_id, key, request, 'another-hash')
     assert replay['id'] == result['id'] and replay['replayed']
+    assert dict(ctx.db.execute(target_prices).all()) == copied_prices
     assert ctx.db.scalar(select(func.count()).select_from(CustomerAccess)) == 2
     with pytest.raises(PortalError, match='同一操作标识'):
         service.copy(ctx.db, 1, ctx.access.public_id, key, body(ctx, email='other@example.com'), 'x')
@@ -64,12 +73,18 @@ def test_copy_rechecks_source_and_never_creates_on_failure(onboarding, catalog, 
 
 
 def test_existing_email_failure_rolls_back_new_customer_and_grants(onboarding, catalog):
-    ctx, _ = catalog
+    ctx, items = catalog
+    source_grant = ctx.db.scalar(select(CatalogGrant).where(
+        CatalogGrant.access_id == ctx.access.id, CatalogGrant.catalog_item_id == items[0].id))
+    source_grant.unit_price = Decimal('12.3456')
+    ctx.db.commit()
     with pytest.raises(PortalError) as caught:
         service.copy(ctx.db, 1, ctx.access.public_id, uuid4(), body(ctx, email=ctx.account.email_normalized), 'x')
     ctx.db.rollback()
     assert caught.value.code == 'ACCOUNT_ALREADY_EXISTS'
     assert ctx.db.scalar(select(func.count()).select_from(CustomerAccess)) == 1
+    assert ctx.db.scalar(select(func.count()).select_from(CatalogGrant)) == len(items)
+    assert source_grant.unit_price == Decimal('12.3456')
 
 
 def test_copy_target_cannot_be_another_salespersons_customer(onboarding, portal_metadata):
