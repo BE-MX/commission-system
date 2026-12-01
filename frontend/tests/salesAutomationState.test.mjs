@@ -8,7 +8,7 @@ const clients = read('../src/api/clients.js')
 const api = read('../src/api/salesAutomation.js')
 const jobs = read('../src/views/sales_automation/SearchJobs.vue')
 const publicPool = read('../src/views/sales_automation/PublicPoolResearch.vue')
-const matrix = read('../src/views/system/composables/usePermissionMatrix.js')
+const matrix = read('../src/views/system/composables/permissionCatalog.js')
 const publicPoolBatchState = await import('../src/views/sales_automation/publicPoolBatchState.js')
 
 test('intelligent acquisition is consolidated into customer operations navigation', () => {

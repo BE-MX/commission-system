@@ -3,7 +3,7 @@
 import logging
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -806,14 +806,18 @@ def get_xiaoman_enums(
 
 # ── invoices ─────────────────────────────────────────────────
 
+InvoiceOrderIdFilter = Annotated[str | None, Query(pattern=r"^[1-9][0-9]*$", max_length=64)]
+InvoiceOrderTypeFilter = Annotated[str | None, Query(pattern="^(stock|production|presale)$")]
+
+
 @router.get("/invoices", summary="Invoice list")
 def list_invoices(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     keyword: str | None = Query(None),
-    order_id: str | None = Query(None, pattern=r"^[1-9][0-9]*$", max_length=64),
+    order_id: InvoiceOrderIdFilter = None,
     status: str | None = Query(None),
-    order_type: str | None = Query(None, pattern="^(stock|production|presale)$"),
+    order_type: InvoiceOrderTypeFilter = None,
     date_from: date | None = Query(None),
     date_to: date | None = Query(None),
     overview_metric: service.OverviewMetric | None = Query(None),
@@ -850,6 +854,11 @@ def list_invoices(
 def invoice_summary(
     date_from: date = Query(...),
     date_to: date = Query(...),
+    keyword: str | None = Query(None),
+    order_id: InvoiceOrderIdFilter = None,
+    status: str | None = Query(None),
+    order_type: InvoiceOrderTypeFilter = None,
+    overview_metric: service.OverviewMetric | None = Query(None),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -862,6 +871,7 @@ def invoice_summary(
         raise HTTPException(403, "无法确认用户身份，禁止访问发票统计")
     return ok(service.summarize_invoices(
         db, date_from=date_from, date_to=date_to, viewer_user_id=viewer_user_id, user=current_user,
+        keyword=keyword, order_id=order_id, status=status, order_type=order_type, overview_metric=overview_metric,
     ))
 
 

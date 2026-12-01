@@ -5,7 +5,7 @@ import test from 'node:test'
 const navigation = fs.readFileSync(new URL('../src/config/navigation.js', import.meta.url), 'utf8')
 const frame = fs.readFileSync(new URL('../src/views/colorwork/ColorworkFrame.vue', import.meta.url), 'utf8')
 const api = fs.readFileSync(new URL('../src/api/colorwork.js', import.meta.url), 'utf8')
-const matrix = fs.readFileSync(new URL('../src/views/system/composables/usePermissionMatrix.js', import.meta.url), 'utf8')
+const matrix = fs.readFileSync(new URL('../src/views/system/composables/permissionCatalog.js', import.meta.url), 'utf8')
 
 test('colorwork group gates three page permissions', () => {
   assert.match(navigation, /colorwork: \{[\s\S]*?title: '库存色块图'/)
@@ -36,8 +36,8 @@ test('iframe wrapper resolves view from route name and fetches sso link', () => 
 })
 
 test('permission matrix labels the three colorwork pages in Chinese', () => {
-  assert.match(matrix, /colorwork_download: '库存图直接下载'/)
-  assert.match(matrix, /colorwork_edit: '实时库存图修改'/)
-  assert.match(matrix, /colorwork_master: '原始库存图文件'/)
+  assert.match(matrix, /colorwork_download: '库存色块图 · 直接下载'/)
+  assert.match(matrix, /colorwork_edit: '库存色块图 · 实时修改'/)
+  assert.match(matrix, /colorwork_master: '库存色块图 · 原始文件'/)
   assert.match(matrix, /colorwork_download: 'colorwork'/)
 })

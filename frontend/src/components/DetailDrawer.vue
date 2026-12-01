@@ -3,7 +3,7 @@
     :model-value="modelValue"
     :title="title"
     :size="width"
-    class="detail-drawer"
+    :class="['detail-drawer', { 'detail-drawer--flush': flush }]"
     append-to-body
     destroy-on-close
     @update:model-value="v => $emit('update:modelValue', v)"
@@ -29,6 +29,7 @@ defineProps({
   title: { type: String, default: '详情' },
   width: { type: [String, Number], default: 640 },
   loading: { type: Boolean, default: false },
+  flush: { type: Boolean, default: false },
 })
 defineEmits(['update:modelValue', 'closed'])
 </script>
@@ -43,6 +44,9 @@ defineEmits(['update:modelValue', 'closed'])
 .el-drawer.detail-drawer {
   max-width: calc(100vw - 24px);
   transition: transform var(--motion-sheet) var(--ease-drawer), opacity var(--motion-fast) ease;
+}
+.el-drawer.detail-drawer--flush .el-drawer__body {
+  padding: 0;
 }
 .el-drawer-fade-leave-active .el-drawer.detail-drawer {
   transition: transform 240ms var(--ease-out-strong), opacity var(--motion-fast) ease;

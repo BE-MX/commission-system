@@ -15,7 +15,10 @@ function harness(t, overrides = {}) {
         calls.list.push(structuredClone(params))
         return overrides.listInvoices?.(params, options) ?? { items: [{ id: 1 }], total: 100 }
       },
-      getInvoiceSummary: async params => { calls.summary.push(params); return { order_count: 1 } },
+      getInvoiceSummary: async (params, options) => {
+        calls.summary.push(structuredClone(params))
+        return overrides.getInvoiceSummary?.(params, options) ?? { order_count: 1 }
+      },
     },
   })
   return { page: vm.page, calls }
@@ -26,7 +29,7 @@ test('initial list and summary use the same complete Beijing calendar month', as
   await page.loadInvoices()
   assert.equal(calls.list[0].date_from, '2026-11-01')
   assert.equal(calls.list[0].date_to, '2026-11-30')
-  assert.deepEqual(calls.summary[0], { date_from: '2026-11-01', date_to: '2026-11-30' })
+  assert.deepEqual(calls.summary[0], { keyword: '', status: '', date_from: '2026-11-01', date_to: '2026-11-30' })
 })
 
 test('invoice status filter offers cancellation in progress and omits archived states', t => {
@@ -55,8 +58,15 @@ test('date changes reset pagination, preserve applied filters and keep draft edi
   const { page, calls } = harness(t)
   Object.assign(page.filters, { keyword: 'Customer', order_type: 'stock', status: 'ready', order_id: ' 123 ' })
   await page.handleSearch()
+  assert.deepEqual(calls.summary.at(-1), {
+    keyword: 'Customer', order_type: 'stock', status: 'ready', order_id: '123',
+    date_from: '2026-11-01', date_to: '2026-11-30',
+  })
   await page.handleTableSort({ prop: 'invoice_no', order: 'ascending' })
   await page.handlePageChange(4)
+  await page.handleSizeChange(50)
+  assert.equal(calls.summary.length, 1)
+  await page.handleSizeChange(20)
   page.filters.keyword = 'not submitted'
   page.summaryDateRange.value = ['2026-09-01', '2026-09-30']
   await page.handleDateRangeChange()
@@ -65,7 +75,10 @@ test('date changes reset pagination, preserve applied filters and keep draft edi
     date_from: '2026-09-01', date_to: '2026-09-30', page: 1, page_size: 20,
     sort_field: 'invoice_no', sort_order: 'asc',
   })
-  assert.deepEqual(calls.summary.at(-1), { date_from: '2026-09-01', date_to: '2026-09-30' })
+  assert.deepEqual(calls.summary.at(-1), {
+    keyword: 'Customer', order_type: 'stock', status: 'ready', order_id: '123',
+    date_from: '2026-09-01', date_to: '2026-09-30',
+  })
   assert.equal(page.hasPendingSearch.value, true)
   for (const action of [() => page.handlePageChange(2), () => page.handleSizeChange(50),
     () => page.handleSaved(), () => page.loadInvoices(), () => page.resetFilters()]) {
@@ -74,6 +87,7 @@ test('date changes reset pagination, preserve applied filters and keep draft edi
     assert.equal(calls.list.at(-1).date_to, '2026-09-30')
   }
   assert.equal(calls.list.at(-1).keyword, '')
+  assert.deepEqual(calls.summary.at(-1), { keyword: '', status: '', date_from: '2026-09-01', date_to: '2026-09-30' })
 })
 
 test('slow previous date response cannot replace the latest date rows or total', async t => {
@@ -91,7 +105,7 @@ test('slow previous date response cannot replace the latest date rows or total',
   assert.equal(page.total.value, 1)
 })
 
-test('overview cards filter the current list without submitting unrelated draft edits', async t => {
+test('overview cards filter both the list and overview without submitting draft edits', async t => {
   const { page, calls } = harness(t)
   page.filters.keyword = 'Customer'
   await page.handleSearch()
@@ -106,9 +120,13 @@ test('overview cards filter the current list without submitting unrelated draft 
   })
   assert.equal(page.summaryMetric.value, 'new_sign')
   assert.equal(page.hasPendingSearch.value, true)
-  assert.equal(calls.summary.length, 0)
+  assert.deepEqual(calls.summary.at(-1), {
+    keyword: 'Customer', status: '', overview_metric: 'new_sign',
+    date_from: '2026-11-01', date_to: '2026-11-30',
+  })
 
   await page.toggleSummaryMetric('first_return')
+  assert.equal(calls.summary.at(-1).overview_metric, 'first_return')
   await page.handlePageChange(2)
   assert.equal(calls.list.at(-1).overview_metric, 'first_return')
   page.summaryDateRange.value = ['2026-10-01', '2026-10-31']
@@ -119,10 +137,28 @@ test('overview cards filter the current list without submitting unrelated draft 
 
   await page.toggleSummaryMetric('first_return')
   assert.ok(!('overview_metric' in calls.list.at(-1)))
+  assert.ok(!('overview_metric' in calls.summary.at(-1)))
   assert.equal(calls.list.at(-1).keyword, 'Customer')
   await page.toggleSummaryMetric('new_sign')
   await page.resetFilters()
   assert.equal(page.summaryMetric.value, '')
   assert.ok(!('overview_metric' in calls.list.at(-1)))
   assert.equal(calls.list.at(-1).keyword, '')
+  assert.deepEqual(calls.summary.at(-1), { keyword: '', status: '', date_from: '2026-10-01', date_to: '2026-10-31' })
+})
+
+test('a stale overview response cannot overwrite a newer search', async t => {
+  const requests = []
+  const { page } = harness(t, {
+    getInvoiceSummary: (_, { signal }) => new Promise(resolve => requests.push({ resolve, signal })),
+  })
+  const old = page.loadInvoices()
+  page.filters.keyword = 'Recent'
+  const latest = page.handleSearch()
+  assert.equal(requests[0].signal.aborted, true)
+  requests[1].resolve({ order_count: 2 })
+  await latest
+  requests[0].resolve({ order_count: 99 })
+  await old
+  assert.equal(page.summary.value.order_count, 2)
 })
