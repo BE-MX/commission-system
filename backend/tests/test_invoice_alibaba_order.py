@@ -113,11 +113,15 @@ def test_linked_sync_old_command_hash_and_changed_identifier():
         invoice: InvoiceUpdate
     body = Command(request_key="old", invoice=InvoiceUpdate(invoice_date=date(2026,11,23),
         customer_id="C", customer_name="Test", inspection_requirement="single", items=[]))
-    digest = hashlib.sha256(body.model_dump_json(exclude={"invoice": {"alibaba_order_no"}}).encode()).hexdigest()
+    digest = hashlib.sha256(body.model_dump_json(exclude={"invoice": {"alibaba_order_no", "paypal_invoice_no"}}).encode()).hexdigest()
     row = SimpleNamespace(request_hash=digest, invoice_id=1, created_by=1, after={"inspection_requirement":"single"})
     db = Mock()
     db.query.return_value.filter_by.return_value.with_for_update.return_value.first.return_value = row
     assert replay(db, SimpleNamespace(id=1), body, 1) == (row, digest)
+    body.invoice.paypal_invoice_no = "INV2-0007-ABCD"
+    with pytest.raises(ValueError, match="提交标识"):
+        replay(db, SimpleNamespace(id=1), body, 1)
+    body.invoice.paypal_invoice_no = None
     body.invoice.alibaba_order_no = NUMBER
     with pytest.raises(ValueError, match="提交标识"):
         replay(db, SimpleNamespace(id=1), body, 1)

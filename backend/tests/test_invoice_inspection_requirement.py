@@ -151,7 +151,7 @@ def test_pre_migration_command_replays_only_identical_original_request(db):
     invoice = service.create_invoice(db, InvoiceCreate(**payload()))
     body = LinkedSavePayload(invoice=InvoiceUpdate(**payload()), request_key="legacy-request-key",
                              expected_version="a" * 64)
-    old_json = body.model_dump_json(exclude={"invoice": {"inspection_requirement"}})
+    old_json = body.model_dump_json(exclude={"invoice": {"inspection_requirement", "alibaba_order_no", "paypal_invoice_no"}})
     old_saved = {k: v for k, v in linked.snapshot(invoice).items() if k != "inspection_requirement"}
     row = InvoiceLinkedSync(id="old-task", invoice_id=invoice.id, created_by=7,
         request_key=body.request_key, request_hash=hashlib.sha256(old_json.encode()).hexdigest(),

@@ -3,6 +3,7 @@
     <h3>订单信息</h3>
     <ResponsiveDescriptions :column="3" border>
       <el-descriptions-item v-for="field in fields" :key="field[0]" :label="field[1]">{{ field[0] === 'source_type' ? sourceLabel(order[field[0]]) : order[field[0]] || '—' }}</el-descriptions-item>
+      <el-descriptions-item v-if="paypalInvoiceRequired(order)" label="PayPal账单号">{{ order.paypal_invoice_no || '—' }}</el-descriptions-item>
     </ResponsiveDescriptions>
     <h3>{{ order.order_type === 'presale' ? '当前批次商品明细' : '商品明细' }} <small>{{ order.items?.length || 0 }} 行</small></h3>
     <el-table v-sticky-scrollbar :data="order.items || []" class="list-table" border>
@@ -31,6 +32,7 @@
 import ResponsiveDescriptions from '@/components/ResponsiveDescriptions.vue'
 import DocumentRemarkEditor from '@/components/DocumentRemarkEditor.vue'
 import { formatMoney } from '@/utils/money'
+import { paypalInvoiceRequired } from '../composables/invoiceSettlement'
 const sourceLabel = value => ({manual:'手工录入',okki_screenshot:'小满截图导入',external_api:'外部站点接入'}[value] || value || '—')
 defineProps({ order: { type: Object, required: true }, shipped: { type: Object, default: null }, disabled: Boolean })
 defineEmits(['updated'])
