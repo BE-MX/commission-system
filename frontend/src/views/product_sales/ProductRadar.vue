@@ -76,7 +76,7 @@
             <p v-if="radar"><strong>统计周期：</strong>{{ shortDate(radar.window.current[0]) }} ~ {{ shortDate(radar.window.current[1]) }}（对比前 {{ radar.window.days }} 天）</p>
             <p><strong>渠道归并：</strong>阿里/TM（TM咨询+阿里询盘+信保）、自主开发（社媒开发+转介绍）、其他渠道。</p>
             <p><strong>地域偏好倍数：</strong>某地区该属性占比 ÷ 全公司占比，≥1.2× 标为明显偏好（单国客户数 &lt;3 自动隐藏）。</p>
-            <p v-if="radar?.inventory?.authorized"><strong>备货与周转：</strong>有效可售天数 = (可用+在途) ÷ 日均销量；ABC 按销量累计 75%/95%，XYZ 按近 6 个完整月波动率。</p>
+            <p v-if="radar?.inventory?.authorized"><strong>备货与周转：</strong>有效可售天数 = (可用+在途) ÷ 日均销量；备货分层按销量（主力/腰部/长尾）× 近 6 个完整月稳定度（稳单/波动/偶发）自动归类。</p>
             <p v-if="radar?.unclassified?.kg"><strong>未归类：</strong>本期另有 {{ kg(radar.unclassified.kg) }}（配件/费用等）未计入三大类。</p>
           </div>
         </el-popover>
@@ -160,6 +160,7 @@
           @select-grade="selectGrade"
           @open-item="openItem"
           @open-attr="openAttr"
+          @open-stock-cell="openStockCell"
           @go-stock="goStockOverview"
         />
       </template>
@@ -172,6 +173,7 @@
         :only-mine="radar.only_mine"
         :share-label="shareLabel"
         @open-attr="openAttr"
+        @open-segment="openSegment"
       />
 
       <!-- AI 深度分析：具体大类下按需展开，不抢首屏 -->
@@ -218,6 +220,23 @@
       @open-item="openItem"
     />
 
+    <RadarSegmentDrawer
+      :segment="segment"
+      @update:visible="segment.visible = $event"
+      @change-dim="changeSegmentDim"
+      @retry="openSegment(segment.type, segment.value, segment.label, segment.dim)"
+      @open-item="openItem"
+    />
+
+    <RadarStockCellDrawer
+      v-if="radar?.inventory?.authorized"
+      :stock-cell="stockCell"
+      @update:visible="stockCell.visible = $event"
+      @retry="openStockCell(stockCell.cell)"
+      @open-item="openItem"
+      @go-stock="goStockOverview"
+    />
+
     <RadarDetailDrawer
       :detail="detail"
       :title="detailTitle"
@@ -251,7 +270,9 @@ import RadarDetailDrawer from './components/RadarDetailDrawer.vue'
 import RadarInsightCard from './components/RadarInsightCard.vue'
 import RadarRankingDrawer from './components/RadarRankingDrawer.vue'
 import RadarRegionalChannel from './components/RadarRegionalChannel.vue'
+import RadarSegmentDrawer from './components/RadarSegmentDrawer.vue'
 import RadarSelectionView from './components/RadarSelectionView.vue'
+import RadarStockCellDrawer from './components/RadarStockCellDrawer.vue'
 import RadarSupervisorView from './components/RadarSupervisorView.vue'
 import SegmentedControl from './components/SegmentedControl.vue'
 import {
@@ -261,8 +282,9 @@ import {
 const {
   filters, roleViews, radar, tabs, canReadAll, loading, scopeLoading, viewLoading, error, scopes, comparable,
   rankingVisible, table, quickFilterCounts, filteredRows, pagedRows, onSort, resetTableFilters, openRanking,
-  detail, insight, inCooldown, cooldownRemainingSeconds,
-  load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter, explain, switchScope, setRoleView,
+  detail, segment, stockCell, insight, inCooldown, cooldownRemainingSeconds,
+  load, loadScopes, openItem, drillDown, drillBack, stepDetail, pivotToSpecFilter,
+  openSegment, changeSegmentDim, openStockCell, explain, switchScope, setRoleView,
 } = useProductRadar()
 const router = useRouter()
 const auth = useAuthStore()

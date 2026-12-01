@@ -1,6 +1,6 @@
 <!--
   国家地域趋势（Regional Lift 偏好倍数）+ 渠道风向（阿里/TM vs 自主开发）：
-  直接输出地域偏爱色号/规格、增长对比以及个人占比对照，点击偏好徽标可直接查看该属性走势。
+  点击大区名、国家名或渠道名均可下钻查看该细分市场的偏好排行明细；点击偏好徽标直看该属性走势。
 -->
 <template>
   <section class="rc-grid">
@@ -11,7 +11,7 @@
           <span class="rc-icon rc-icon--info"><el-icon><Location /></el-icon></span>
           <div>
             <h3>国家与大区偏好</h3>
-            <p>偏好倍数 = 该区属性占比 ÷ 全盘占比，突出当地偏爱款</p>
+            <p>点击地区或国家查看该市场偏好排行；倍数越高代表当地越偏爱</p>
           </div>
         </div>
         <button v-if="regional.countries?.length" type="button" class="toggle-btn" @click="showCountries = !showCountries">
@@ -21,14 +21,14 @@
 
       <div v-if="!showCountries" class="region-list">
         <div v-for="reg in regional.regions" :key="reg.region" class="region-item">
-          <div class="region-top">
-            <strong class="region-name">{{ reg.region }}</strong>
+          <button type="button" class="seg-head-btn" @click="$emit('open-segment', 'region', reg.region, reg.region)">
+            <span class="region-name">{{ reg.region }}<el-icon class="seg-arrow"><ArrowRight /></el-icon></span>
             <span class="region-nums">
               <b>{{ kg(reg.kg) }}</b>
               <span class="share-badge">占 {{ pct(reg.share) }}</span>
               <span v-if="reg.growth !== null" :class="deltaClass(reg.growth)">{{ pctSigned(reg.growth) }}</span>
             </span>
-          </div>
+          </button>
           <div class="meter-track"><i class="meter-fill meter-fill--info" :style="{ transform: `scaleX(${Math.max(0.03, reg.share)})` }" /></div>
           <div v-if="hasShare && !onlyMine" class="mine-line">
             <template v-if="reg.my_kg > 0">{{ shareLabel }}在该区占个人销量 <b>{{ pct(reg.my_share_of_mine) }}</b>（{{ kg(reg.my_kg) }}）</template>
@@ -40,7 +40,7 @@
               :key="`${reg.region}-${lf.dim}-${lf.name}`"
               type="button"
               class="lift-chip"
-              @click="$emit('open-attr', lf.dim, lf.name)"
+              @click.stop="$emit('open-attr', lf.dim, lf.name)"
             >
               <span>{{ lf.name }}</span>
               <em>{{ lf.lift }}×</em>
@@ -51,7 +51,7 @@
                 :key="`${reg.region}-c-${c.name}`"
                 type="button"
                 class="lift-chip is-plain"
-                @click="$emit('open-attr', 'color', c.name)"
+                @click.stop="$emit('open-attr', 'color', c.name)"
               >
                 {{ c.name }} · {{ pct(c.share) }}
               </button>
@@ -64,9 +64,12 @@
       <ol v-else class="country-list">
         <li v-for="c in regional.countries" :key="c.country" class="country-row">
           <div class="country-main">
-            <strong>{{ c.country }}</strong>
+            <button type="button" class="country-name-btn" @click="$emit('open-segment', 'country', c.country, c.country)">
+              <strong>{{ c.country }}</strong>
+              <el-icon class="seg-arrow"><ArrowRight /></el-icon>
+            </button>
             <small class="region-tag">{{ c.region }}</small>
-            <span v-if="c.lift" class="mini-lift" @click="$emit('open-attr', c.lift.dim, c.lift.name)">偏 {{ c.lift.name }} {{ c.lift.lift }}×</span>
+            <button v-if="c.lift" type="button" class="mini-lift" @click.stop="$emit('open-attr', c.lift.dim, c.lift.name)">偏 {{ c.lift.name }} {{ c.lift.lift }}×</button>
             <span v-else-if="c.top_color" class="mini-sub">主色 {{ c.top_color }}</span>
           </div>
           <div class="country-nums">
@@ -86,7 +89,7 @@
           <span class="rc-icon rc-icon--gold"><el-icon><Compass /></el-icon></span>
           <div>
             <h3>渠道风向 · 阿里/TM vs 自主开发</h3>
-            <p>{{ channels.summary || '对比不同获客渠道的增长节奏与偏爱产品结构' }}</p>
+            <p>{{ channels.summary || '点击任一渠道查看该渠道的热销与偏好排行明细' }}</p>
           </div>
         </div>
       </header>
@@ -104,14 +107,14 @@
 
       <div class="channel-cards">
         <div v-for="g in channels.groups" :key="g.code" class="ch-box" :class="`ch-box--${g.code}`">
-          <div class="ch-head">
-            <span class="ch-name"><i class="ch-dot" :class="`ch-dot--${g.code}`" />{{ g.label }}</span>
+          <button type="button" class="seg-head-btn" @click="$emit('open-segment', 'channel', g.code, g.label)">
+            <span class="ch-name"><i class="ch-dot" :class="`ch-dot--${g.code}`" />{{ g.label }}<el-icon class="seg-arrow"><ArrowRight /></el-icon></span>
             <span class="ch-stat">
               <b>{{ pct(g.share) }}</b>
               <small>{{ kg(g.kg) }} · {{ g.orders }} 单</small>
               <span v-if="g.growth !== null" :class="deltaClass(g.growth)">{{ pctSigned(g.growth) }}</span>
             </span>
-          </div>
+          </button>
 
           <div v-if="hasShare && !onlyMine" class="mine-line">
             <template v-if="g.my_kg > 0">{{ shareLabel }}个人占比 <b>{{ pct(g.my_share_of_mine) }}</b>（{{ kg(g.my_kg) }}）</template>
@@ -128,7 +131,7 @@
               :key="`${g.code}-${lf.dim}-${lf.name}`"
               type="button"
               class="lift-chip"
-              @click="$emit('open-attr', lf.dim, lf.name)"
+              @click.stop="$emit('open-attr', lf.dim, lf.name)"
             >
               <span>{{ lf.name }}</span>
               <em>{{ lf.lift }}×</em>
@@ -139,7 +142,7 @@
                 :key="`${g.code}-c-${c.name}`"
                 type="button"
                 class="lift-chip is-plain"
-                @click="$emit('open-attr', 'color', c.name)"
+                @click.stop="$emit('open-attr', 'color', c.name)"
               >
                 {{ c.name }} · {{ pct(c.share) }}
               </button>
@@ -152,7 +155,7 @@
 </template>
 
 <script setup>
-import { Compass, Location } from '@element-plus/icons-vue'
+import { ArrowRight, Compass, Location } from '@element-plus/icons-vue'
 import { computed, ref } from 'vue'
 
 import { formatMoney } from '@/utils/money'
@@ -165,7 +168,7 @@ const props = defineProps({
   onlyMine: { type: Boolean, default: false },
   shareLabel: { type: String, default: '我' },
 })
-defineEmits(['open-attr'])
+defineEmits(['open-attr', 'open-segment'])
 
 const showCountries = ref(false)
 const kg = v => `${formatMoney(v, 1)} kg`
@@ -189,8 +192,21 @@ const channelTotalKg = computed(() => (props.channels.groups || []).reduce((acc,
 @media (hover: hover) and (pointer: fine) { .toggle-btn:hover { border-color: var(--color-primary); color: var(--color-primary-text); } }
 
 .region-list, .channel-cards { display: flex; flex-direction: column; gap: 10px; }
-.region-item, .ch-box { padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 10px; background: rgba(255, 255, 255, 0.55); font-variant-numeric: tabular-nums; }
-.region-top, .ch-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.region-item, .ch-box { padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 10px; background: rgba(255, 255, 255, 0.55); font-variant-numeric: tabular-nums; transition: border-color var(--motion-fast) ease; }
+@media (hover: hover) and (pointer: fine) {
+  .region-item:hover, .ch-box:hover { border-color: var(--color-primary-glow); }
+}
+
+.seg-head-btn { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; width: 100%; padding: 2px 4px; margin: -2px -4px 2px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--motion-fast) ease; }
+.country-name-btn { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px 2px 2px; border: 0; border-radius: 6px; background: transparent; color: var(--text-primary); font: inherit; cursor: pointer; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+@media (hover: hover) and (pointer: fine) {
+  .seg-head-btn:hover, .country-name-btn:hover { background: var(--color-gold-soft); color: var(--color-primary-text); }
+  .seg-head-btn:hover .seg-arrow, .country-name-btn:hover .seg-arrow { color: var(--color-primary-text); transform: translateX(2px); }
+}
+.seg-head-btn:active, .country-name-btn:active { background: var(--color-warning-bg); }
+.seg-head-btn:focus-visible, .country-name-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.seg-arrow { font-size: 12px; color: var(--text-muted); transition: transform var(--motion-press) var(--ease-out-strong), color var(--motion-fast) ease; }
+
 .region-name, .ch-name { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-display); font-size: 14px; font-weight: 700; }
 .region-nums, .ch-stat { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
 .region-nums b, .ch-stat b { font-size: 13px; color: var(--text-primary); }
@@ -214,7 +230,7 @@ const channelTotalKg = computed(() => (props.channels.groups || []).reduce((acc,
 .country-row:last-child { border-bottom-color: transparent; }
 .country-main, .country-nums { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .region-tag { padding: 1px 6px; border-radius: 4px; background: var(--tag-neutral-bg); color: var(--text-muted); font-size: 11px; }
-.mini-lift { padding: 1px 7px; border-radius: 999px; background: var(--tag-gold-bg); color: var(--tag-gold-text); font-size: 11px; font-weight: 600; cursor: pointer; }
+.mini-lift { padding: 2px 7px; border: 0; border-radius: 999px; background: var(--tag-gold-bg); color: var(--tag-gold-text); font-size: 11px; font-weight: 600; cursor: pointer; }
 .mini-sub, .country-mine { color: var(--text-muted); font-size: 11px; }
 
 .split-bar { display: flex; gap: 3px; height: 10px; margin-bottom: 12px; border-radius: 99px; overflow: hidden; }

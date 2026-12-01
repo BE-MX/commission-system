@@ -185,6 +185,43 @@ def test_radar_endpoints_enforce_independent_live_permissions(
         assert client.get(url).status_code == (200 if expected and "selection" in expected else 403)
         shared_status = 200 if expected else 403
         assert client.get(f"{url}/item", params={"grade": "B1", "color": "#1B"}).status_code == shared_status
+        assert client.get(f"{url}/segment", params={"segment_type": "region", "segment_value": "欧洲"}).status_code == shared_status
+        assert client.get(f"{url}/stock-cell", params={"cell": "AX"}).status_code == (200 if inventory_allowed else 403)
         can_read_all = "product_sales:read_all" in permissions or "super_admin" in roles
         assert client.get(f"{url}/scopes").status_code == (200 if expected and can_read_all else 403)
         assert client.post(f"{url}/insight", json={"grade": "B1", "window": 90}).status_code == shared_status
+
+
+def test_segment_detail_for_region_country_channel_and_privacy(env):
+    lines, inv = env
+    for idx in range(3):
+        lines.append(make_line(date(2026, 10, 5), 10, qty=50, color="#1B", country="美国", channel="alibaba_tm", user="u1", company=f"us{idx}", product_id="p1"))
+        lines.append(make_line(date(2026, 10, 6), 8, qty=40, color="#613", country="英国", channel="self_dev", user="u2", company=f"uk{idx}", product_id="p2"))
+    lines.append(make_line(date(2026, 10, 7), 4, qty=20, color="#4", country="新西兰", channel="self_dev", user="u2", company="nz_solo", product_id="p3"))
+    inv.append(make_inv("p1", color="#1B", enable=500, lead=30))
+
+    reg = cockpit_service.get_segment_detail(None, ME, "region", "欧洲", "ALL", "color", 90, False, VERSION, TODAY)
+    assert reg["segment_label"] == "欧洲" and reg["rows"][0]["key"] == "#613" and reg["rows"][0]["lift"] > 1.5
+
+    ch = cockpit_service.get_segment_detail(None, ME, "channel", "alibaba_tm", "ALL", "color", 90, False, VERSION, TODAY)
+    assert ch["segment_label"] == "阿里 / TM" and ch["rows"][0]["key"] == "#1B" and ch["rows"][0]["stock_light"] == "ok"
+
+    # 单客户国家在全公司口径下拒绝下钻，防止反推单客采购量
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as err:
+        cockpit_service.get_segment_detail(None, ME, "country", "新西兰", "ALL", "color", 90, False, VERSION, TODAY)
+    assert err.value.status_code == 404
+
+
+def test_stock_cell_detail_matches_abc_xyz_matrix(env):
+    lines, inv = env
+    for month in range(5, 11):
+        lines.append(make_line(date(2026, month, 10), 10, qty=50, color="#1B", product_id="p1"))
+    inv.extend([
+        make_inv("p1", color="#1B", enable=30, in_transit=10, lead=30),
+        make_inv("p2", color="#99", enable=60, in_transit=0, lead=30),
+    ])
+    ax = cockpit_service.get_stock_cell_detail(None, "AX", "ALL", 90, VERSION, TODAY)
+    assert ax["cell"] == "AX" and ax["total"] == 1 and ax["items"][0]["color"] == "#1B"
+    cz = cockpit_service.get_stock_cell_detail(None, "CZ", "ALL", 90, VERSION, TODAY)
+    assert cz["cell"] == "CZ" and cz["total"] == 1 and cz["items"][0]["color"] == "#99"
