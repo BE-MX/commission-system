@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.perf_goal import jobs, report_ai, report_board, snapshots
-from app.perf_goal.models import PerfReport
+from app.perf_goal.models import PerfGoal, PerfReport
 from tests.perf_goal.conftest import become
 
 
@@ -30,8 +30,59 @@ def test_daily_details_dedupe_across_days_and_keep_negative_returns():
     assert sum(x["achieved"] for x in rows["new_sign"]) == 1
 
 
+def test_attainment_uses_independent_goals_and_each_frozen_scope():
+    def metrics(gmv, new_sign):
+        return {key: {"achieved": value, "target": target}
+                for key, (value, target) in zip(("gmv", "new_sign"), (gmv, new_sign))}
+
+    on_goal = metrics((100, 100), (0, 3))
+    short = metrics((0, 100), (5, 3))
+    goal_missing = metrics((100, None), (6, 0))
+    data_missing = metrics((None, 100), (None, 3))
+    personal = {"scope": "person", "metrics": on_goal}
+    team = {"scope": "team", "people": [{"metrics": short}], "children": [personal]}
+    root = {"scope": "company", "people": [{"metrics": cell} for cell in
+                                           (on_goal, short, goal_missing, data_missing)], "children": [team]}
+    report_board.add_board_summaries(root)
+    half = {"achieved": 1, "total": 2, "percentage": 50.0}
+    none = {"achieved": 0, "total": 1, "percentage": 0.0}
+    all_met = {"achieved": 1, "total": 1, "percentage": 100.0}
+    empty = {"achieved": 0, "total": 0, "percentage": None}
+    assert root["attainment"] == {"gmv": half, "new_sign": half}
+    assert team["attainment"] == {"gmv": none, "new_sign": all_met}
+    assert personal["attainment"] == {"gmv": all_met, "new_sign": none}
+    legacy_team = {"scope": "team", "metrics": on_goal}
+    report_board.add_board_summaries(legacy_team)
+    assert legacy_team["attainment"] == {"gmv": empty, "new_sign": empty}
+    rounded = {"scope": "company", "people": [{"metrics": on_goal}] + [{"metrics": short}] * 15}
+    report_board.add_board_summaries(rounded)
+    assert rounded["attainment"]["gmv"]["percentage"] == 6.3
+
+
+def test_highlight_requires_a_positive_met_target_and_follows_priority():
+    root = {"scope": "company", "metrics": {
+        "gmv": {"achieved": 100, "target": 101},
+        "new_sign": {"achieved": 0, "target": 0},
+        "repeat_amount": {"achieved": 123.31, "target": 120.1},
+        "repeat_customers": {"achieved": 15, "target": 12},
+    }}
+    report_board.add_board_summaries(root)
+    assert root["highlight"]["metric"] == "repeat_amount"
+    assert root["highlight"]["gap"] == 3.21
+    root["metrics"]["gmv"]["target"] = 100
+    report_board.add_board_summaries(root)
+    assert root["highlight"] == {"metric": "gmv", "achieved": 100, "target": 100, "rate": 1.0, "gap": 0.0}
+    root["metrics"] = {"gmv": {"achieved": 0, "target": 1}}
+    report_board.add_board_summaries(root)
+    assert root["highlight"] is None
+
+
 def test_generated_board_survives_monthly_snapshot_refresh(perf, monkeypatch):
     s = perf
+    s.db.add(PerfGoal(period_id=s.period.id, user_id=s.users[1].id, metric="gmv",
+                      granularity="month", quarter=1, month=1, target_value=1000,
+                      updated_by=s.users[0].id))
+    s.db.commit()
     snapshots.refresh_month_snapshots(s.db, s.period, date(2026, 1, 20))
     snap = snapshots.get_month_snapshot(s.db, 2026, 1, "company", "company")
     report = make_report(s)
@@ -41,6 +92,8 @@ def test_generated_board_survives_monthly_snapshot_refresh(perf, monkeypatch):
     root = first["root"]
     assert root["as_of"] == "2026-01-20"
     assert root["metrics"]["gmv"]["achieved"] == 1800
+    assert root["attainment"]["gmv"] == {"achieved": 1, "total": 1, "percentage": 100.0}
+    assert "attainment" not in report.content_json["board"]["root"]
     assert len(root["children"]) == 2
     members = [p for t in root["children"] for p in t["children"]]
     assert {p["scope_id"] for p in members} == {str(u.id) for u in s.users[1:4]}
@@ -101,6 +154,7 @@ def test_historical_text_uses_original_values_never_current_snapshot(perf):
     assert result["source"] == "frozen_text"
     assert result["root"]["metrics"]["gmv"]["achieved"] == 1800
     assert result["root"]["metric_details"] == {}
+    assert result["root"]["attainment"]["gmv"]["total"] == 0
     report.content_md = "old unknown report without verifiable numbers"
     assert report_board.board_for_report(s.db, report)["source"] == "unavailable"
 

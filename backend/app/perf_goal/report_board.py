@@ -1,6 +1,7 @@
 """Immutable report data and privacy-safe daily contributions, never live drill-downs."""
 from copy import deepcopy
 from decimal import Decimal
+from math import isfinite
 import re
 
 from app.perf_goal.models import METRICS, PerfSnapshot
@@ -172,6 +173,44 @@ def _text_node(report):
             "metrics": metrics, "children": [], "metric_details": {}, "teams": [], "people": []}
 
 
+def _finite_number(value) -> bool:
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _highlight(metrics: dict) -> dict | None:
+    for metric in ("gmv", "new_sign", "repeat_amount", "repeat_customers"):
+        cell = metrics.get(metric) or {}
+        achieved, target = cell.get("achieved"), cell.get("target")
+        if not (_finite_number(achieved) and _finite_number(target) and achieved >= target > 0):
+            continue
+        return {"metric": metric, "achieved": achieved, "target": target,
+                "rate": achieved / target, "gap": float(Decimal(str(achieved)) - Decimal(str(target)))}
+    return None
+
+
+def add_board_summaries(node: dict) -> None:
+    """Summarize only the people and metric values from the report's own scope."""
+    people = [node] if node.get("scope") == "person" else node.get("people") or []
+    attainment = {}
+    for metric in ("gmv", "new_sign"):
+        total = achieved = 0
+        for person in people:
+            cell = (person.get("metrics") or {}).get(metric) or {}
+            value, target = cell.get("achieved"), cell.get("target")
+            if not (_finite_number(value) and _finite_number(target)):
+                continue
+            if target > 0:
+                total += 1
+                achieved += value >= target
+        # Round half up to one decimal place for the label in both output formats.
+        percentage = (achieved * 2000 + total) // (2 * total) / 10 if total else None
+        attainment[metric] = {"achieved": achieved, "total": total, "percentage": percentage}
+    node["attainment"] = attainment
+    node["highlight"] = _highlight(node.get("metrics") or {})
+    for child in node.get("children") or []:
+        add_board_summaries(child)
+
+
 def board_for_report(db, report) -> dict:
     """Caller must authorize this report; delivery uses the same frozen representation."""
     frozen = (report.content_json or {}).get("board") or {}
@@ -185,6 +224,8 @@ def board_for_report(db, report) -> dict:
     if root is None:
         root = _text_node(report)
         source = "frozen_text" if root is not None else "unavailable"
-        notice = "数据取自原战报正文，未保存按日明细。" if root else "该历史战报未保存可核对的明细，请查看原战报正文。"
+        notice = "数据取自原战报正文，缺少人员明细时仅显示汇总。" if root else "该历史战报未保存可核对的明细，请查看原战报正文。"
+    if root is not None:
+        add_board_summaries(root)
     return {"report_id": report.id, "slot": report.slot.isoformat(), "source": source,
             "notice": notice, "root": root, "schema_version": 1}
