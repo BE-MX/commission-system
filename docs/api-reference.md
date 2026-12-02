@@ -2986,6 +2986,8 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 看板 JSON 的 `root` 对应该报告的公司、战队或个人范围。`children` 是可进入的下一级，`metric_details` 保存按日贡献。各范围的 `attainment` 按 GMV 和新签客户分别返回达标人数 `achieved`、参与统计人数 `total` 和百分数 `percentage`。只统计当期有正数目标且有完成值的人员，分母为零时百分数为 `null`。金额按美元计，指标完成率为比值。新报告保留生成时的统计范围、截止日和明细。旧报告仅显示能与当时快照或正文核对的数据，未留存的明细会提示缺失。
 
+`highlight` 为本期首个达到有效目标的指标，优先顺序为 GMV、新签客户、复购金额、复购客户。它返回 `metric`、`achieved`、`target`、`rate` 和超出目标的数值 `gap`。无符合条件的指标时为 `null`。
+
 列表各行、预览和补发接口返回的 `deliveries` 包含通道、投递状态和原因。工作通知的 `sent` 表示钉钉已受理。已有成功记录、正在发送或结果无法确认时，手工补发接口返回 409 和具体原因。
 
 ### 绩效分析人员范围

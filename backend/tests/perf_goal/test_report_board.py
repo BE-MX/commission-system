@@ -43,7 +43,7 @@ def test_attainment_uses_independent_goals_and_each_frozen_scope():
     team = {"scope": "team", "people": [{"metrics": short}], "children": [personal]}
     root = {"scope": "company", "people": [{"metrics": cell} for cell in
                                            (on_goal, short, goal_missing, data_missing)], "children": [team]}
-    report_board.add_attainment(root)
+    report_board.add_board_summaries(root)
     half = {"achieved": 1, "total": 2, "percentage": 50.0}
     none = {"achieved": 0, "total": 1, "percentage": 0.0}
     all_met = {"achieved": 1, "total": 1, "percentage": 100.0}
@@ -52,11 +52,29 @@ def test_attainment_uses_independent_goals_and_each_frozen_scope():
     assert team["attainment"] == {"gmv": none, "new_sign": all_met}
     assert personal["attainment"] == {"gmv": all_met, "new_sign": none}
     legacy_team = {"scope": "team", "metrics": on_goal}
-    report_board.add_attainment(legacy_team)
+    report_board.add_board_summaries(legacy_team)
     assert legacy_team["attainment"] == {"gmv": empty, "new_sign": empty}
     rounded = {"scope": "company", "people": [{"metrics": on_goal}] + [{"metrics": short}] * 15}
-    report_board.add_attainment(rounded)
+    report_board.add_board_summaries(rounded)
     assert rounded["attainment"]["gmv"]["percentage"] == 6.3
+
+
+def test_highlight_requires_a_positive_met_target_and_follows_priority():
+    root = {"scope": "company", "metrics": {
+        "gmv": {"achieved": 100, "target": 101},
+        "new_sign": {"achieved": 0, "target": 0},
+        "repeat_amount": {"achieved": 123.31, "target": 120.1},
+        "repeat_customers": {"achieved": 15, "target": 12},
+    }}
+    report_board.add_board_summaries(root)
+    assert root["highlight"]["metric"] == "repeat_amount"
+    assert root["highlight"]["gap"] == 3.21
+    root["metrics"]["gmv"]["target"] = 100
+    report_board.add_board_summaries(root)
+    assert root["highlight"] == {"metric": "gmv", "achieved": 100, "target": 100, "rate": 1.0, "gap": 0.0}
+    root["metrics"] = {"gmv": {"achieved": 0, "target": 1}}
+    report_board.add_board_summaries(root)
+    assert root["highlight"] is None
 
 
 def test_generated_board_survives_monthly_snapshot_refresh(perf, monkeypatch):

@@ -11,6 +11,12 @@ from app.core.config import get_settings
 from app.perf_goal.report_ai import METRIC_NAMES, _fmt_compact_number, _fmt_pct
 
 _RENDER_SLOTS = BoundedSemaphore(1)
+_LOGO_PATH = Path(__file__).resolve().parents[3] / "frontend" / "src" / "assets" / "leshine-logo-gold.png"
+
+
+@lru_cache(maxsize=1)
+def _logo_src() -> str:
+    return "data:image/png;base64," + base64.b64encode(_LOGO_PATH.read_bytes()).decode("ascii")
 
 
 @lru_cache(maxsize=2)
@@ -41,6 +47,21 @@ def _attainment_html(summary: dict) -> str:
         return '<div class="attainment">暂无可统计人员</div>'
     return (f'<div class="attainment"><i style="--attainment-share:{achieved / total:.8%}"></i>'
             f'<span>达标 {achieved} / {total} 人<strong>{summary["percentage"]:.1f}%</strong></span></div>')
+
+
+def _highlight_html(highlight: dict | None) -> str:
+    if not highlight:
+        return ""
+    metric = highlight["metric"]
+    gap, gap_unit = _display_value(metric, highlight["gap"])
+    target, target_unit = _display_value(metric, highlight["target"])
+    rate = _fmt_pct(highlight["rate"])
+    has_gap = highlight["gap"] > 0
+    title = METRIC_NAMES[metric] + ("超额达标" if has_gap else "已达标")
+    result = f"+{gap}<small>{gap_unit}</small>" if has_gap else rate
+    return (f'<section class="highlight"><div><span>本期成果</span><h2>{title}</h2>'
+            f'<p>完成率 {rate} · 目标 {target}{target_unit}</p></div>'
+            f'<strong>{result}</strong></section>')
 
 
 def render_html(board: dict, historical_markdown: str = "") -> str:
@@ -81,14 +102,15 @@ def render_html(board: dict, historical_markdown: str = "") -> str:
         content = '<section class="historical"><h2>原战报摘要</h2><p>' + escape(excerpt or "该报告没有可显示的正文。") + '</p></section>'
     notice = board.get("notice") or ""
     css = (Path(__file__).parent / "report_image.css").read_text(encoding="utf-8")
+    scope_name = escape(str(root.get("scope_name") or "历史战报"))
+    title = escape(str(root["period_label"])) + "业绩战报" if root.get("period_label") else "绩效战报"
     return (f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>{_font_css()}{css}</style>'
-            '<body><main><header><span>莱莎方舟 · 绩效战报</span>'
+            f'<body><main><header><span class="logo"><img src="{_logo_src()}" alt="LeShine"></span>'
             f'<span>{escape(str(board.get("slot") or ""))}</span></header>'
-            f'<h1>{escape(str(root.get("scope_name") or "历史战报"))}</h1>'
-            f'<div class="period">{escape(str(root.get("period_label") or ""))}'
-            f' · 截至 {escape(str(root.get("as_of") or board.get("slot") or ""))}</div>'
-            f'{content}<p class="notice">{escape(str(notice))}</p>'
-            '<footer>点击通知查看完整看板与分析</footer></main></body></html>')
+            f'<div class="scope">{scope_name}</div><h1>{title}</h1>'
+            f'<div class="period">统计截至 {escape(str(root.get("as_of") or board.get("slot") or ""))}</div>'
+            f'{content}{_highlight_html(root.get("highlight"))}<p class="notice">{escape(str(notice))}</p>'
+            '<footer>点按通知查看业务员明细</footer></main></body></html>')
 
 
 def render_image(board: dict, historical_markdown: str = "") -> bytes:
@@ -104,7 +126,7 @@ def render_image(board: dict, historical_markdown: str = "") -> bytes:
                 page.set_default_timeout(30000)
                 page.route("**/*", lambda route: route.abort())
                 page.set_content(render_html(board, historical_markdown), wait_until="load")
-                page.evaluate("async () => { await document.fonts.ready; if (!(await document.fonts.load(\"20px ReportCJK\")).length) throw new Error(\"Report font unavailable\"); }")
+                page.evaluate("async () => { await document.fonts.ready; if (!(await document.fonts.load(\"20px ReportCJK\")).length) throw new Error(\"Report font unavailable\"); await document.querySelector(\"img\").decode(); }")
                 return page.locator("main").screenshot(type="png", timeout=60000)
             finally:
                 browser.close()

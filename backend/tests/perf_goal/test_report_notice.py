@@ -79,6 +79,7 @@ def test_screenshot_escapes_names_and_historical_content(monkeypatch):
 def test_screenshot_shows_zero_negative_and_over_target_without_fabricating_targets(monkeypatch):
     from app.perf_goal import report_image
     monkeypatch.setattr(report_image, "_font_css", lambda: "")
+    monkeypatch.setattr(report_image, "_logo_src", lambda: "data:image/png;base64,")
     html = report_image.render_html({"root": {"metrics": {
         "gmv": {"achieved": -10, "target": 100, "rate": -.1},
         "new_sign": {"achieved": 0, "target": None, "rate": None},
@@ -113,6 +114,20 @@ def test_screenshot_adds_attainment_only_to_gmv_and_new_sign(monkeypatch):
     assert "达标 1 / 3 人<strong>33.3%</strong>" in html
     assert "--attainment-share:33.33333333%" in html
     assert "暂无可统计人员" in html
+
+
+def test_screenshot_uses_packaged_logo_and_report_highlight(monkeypatch):
+    from app.perf_goal import report_image
+    monkeypatch.setattr(report_image, "_font_css", lambda: "")
+    html = report_image.render_html({"root": {
+        "period_label": "2026年11月", "scope_name": "公司整体",
+        "metrics": {"new_sign": {"achieved": 31, "target": 30, "rate": 31 / 30}},
+        "highlight": {"metric": "new_sign", "achieved": 31, "target": 30, "rate": 31 / 30, "gap": 1},
+    }})
+    assert '<img src="data:image/png;base64,iVBORw' in html and 'alt="LeShine"' in html
+    assert '2026年11月业绩战报' in html
+    assert '<h2>新签客户超额达标</h2>' in html and '<strong>+1<small>个</small></strong>' in html
+    assert 'class="highlight"' not in report_image.render_html({})
 
 
 def test_screenshot_preserves_missing_values_and_compacts_large_money(monkeypatch):
