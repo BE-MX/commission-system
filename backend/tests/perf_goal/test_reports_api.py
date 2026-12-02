@@ -1,10 +1,11 @@
 """月度战报周期规则、三类角色分层内容、共享钉钉工作通知、AI 成功/降级、投递状态机、台账 API 与补发。"""
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 
 import httpx
 import pytest
 
+from app.auth.models import ArkRole, ArkUserRole
 from app.core.config import get_settings
 from app.dingtalk.client import DingTalkError
 from app.perf_goal import jobs, report_ai, snapshots
@@ -169,6 +170,26 @@ def test_shared_worknotice_preserves_retry_safety(pushed, shared_worknotice, out
     row = deliver_report(s.db, report, recipient, "测试")
     assert (row.channel, row.status, row.attempts) == ("worknotice", expected, attempts)
     assert len(shared_worknotice.calls) == attempts and not FakeSender.calls
+
+
+def test_company_report_includes_active_hr_and_deduplicates_overlapping_roles(pushed):
+    s = pushed
+    supervisor, hr_only, inactive, deleted = (s.users[i] for i in (0, 4, 5, 2))
+    hr = ArkRole(name="hr", label="人资行政")
+    s.db.add(hr)
+    s.db.flush()
+    for user in (supervisor, hr_only, inactive, deleted):
+        s.db.add(ArkUserRole(user_id=user.id, role_id=hr.id))
+    inactive.is_active = False
+    deleted.deleted_at = datetime(2026, 1, 31)
+    s.db.commit()
+
+    slot = date(2026, 2, 1)
+    jobs.run_push(s.db, s.period, slot)
+
+    reports = s.db.query(PerfReport).filter_by(slot=slot, scope="company").all()
+    assert Counter(report.user_id for report in reports) == {supervisor.id: 1, hr_only.id: 1}
+    assert all("公司整体" in report.content_md for report in reports)
 
 
 def test_report_period_for_slot_rules():

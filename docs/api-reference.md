@@ -2977,6 +2977,8 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 看板与新生成的战报只分析统计年度目标批次中已设置至少一项个人年度目标的人员。此范围适用于完成金额、客户数、排名、趋势、订单明细、战队成员、预警和报告点评。管理层和组长的查看及收件权限仍按角色和战队归属判断。
 
+公司战报面向拥有管理员（`admin`）、主管（`supervisor`）或人资行政（`hr`）角色的启用账号。已删除的账号排除，同一账号兼任多个角色时，每期只生成一份公司战报。
+
 `GET /api/perf-goals/roster?analysis_only=true` 返回分析用的成员与战队，以及当前用户原有主管战队的 `captain_department_id`。可传 `year` 查询相应年度。目标设置使用默认名册，包含待设置目标的人员。
 
 `GET /api/perf-goals/metric-orders` 在既有权限内，按订单或退货的业务日期对应年度筛选人员。自选日期跨年时，各段使用各自年度的名单，再统一排序和分页。看板通过 `date_from` 与 `date_to` 传入所选周期及统计截止日期。
