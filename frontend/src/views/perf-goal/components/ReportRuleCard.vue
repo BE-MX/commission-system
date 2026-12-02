@@ -12,15 +12,15 @@
     <div class="pg-role-cards">
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-primary)">员</span>业务员</h4>
-        <p>① 本人月度目标完成情况（新签、GMV、复购客户、复购金额）；② AI 评估与建议。</p>
+        <p>① 已设置年度目标人员的本人月度目标完成情况（新签、GMV、复购客户、复购金额）；② AI 评估与建议。</p>
       </div>
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-purple)">组</span>组长（队长）</h4>
-        <p>① 本人完成情况；② 所属战队整体汇总；③ 战队成员明细；④ AI 评估与建议。</p>
+        <p>① 已设置年度目标时展示本人完成情况；② 所属战队整体汇总；③ 已设置年度目标的战队成员明细；④ AI 评估与建议。</p>
       </div>
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-teal)">管</span>管理层</h4>
-        <p>① 公司整体完成情况；② 各战队完成情况；③ 全员个人明细；④ AI 评估与建议。</p>
+        <p>① 公司整体完成情况；② 各战队完成情况；③ 已设置年度目标人员的个人明细；④ AI 评估与建议。</p>
       </div>
     </div>
   </div>

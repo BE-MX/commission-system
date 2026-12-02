@@ -4,7 +4,7 @@
       <h2>指标明细</h2>
       <span class="pg-note">默认沿用当前分析范围；可在此调整明细条件</span>
     </div>
-    <p class="pg-context-note">{{ detailsAdjusted ? '已调整明细范围' : analysisLabel }}{{ detailsAdjusted && filters.listedOnly ? ' · 有年度目标人员' : '' }} · {{ filters.range?.join(' 至 ') || '请选择日期' }} <GlassButton v-if="detailsAdjusted" variant="link" @click="applyDefaults">恢复当前分析条件</GlassButton></p>
+    <p class="pg-context-note">{{ detailsAdjusted ? '已调整明细范围' : analysisLabel }} · {{ filters.range?.join(' 至 ') || '请选择日期' }} <GlassButton v-if="detailsAdjusted" variant="link" @click="applyDefaults">恢复当前分析条件</GlassButton></p>
     <div class="pg-detail-tabs" role="group" aria-label="明细指标">
       <button v-for="t in tabs" :key="t.key" :aria-pressed="tab === t.key" :class="{ 'pg-active': tab === t.key }" @click="changeTab(t.key)">{{ t.name }}</button>
     </div>
@@ -84,7 +84,6 @@ const props = defineProps({
   presetDepartmentId: { type: [String, Number], default: null },
   periodRange: { type: Array, required: true },
   periodNotStarted: Boolean,
-  presetListedOnly: Boolean,
   analysisLabel: { type: String, default: '' },
 })
 
@@ -95,9 +94,9 @@ const tabs = [
   { key: 'repeat_amount', name: '复购金额' },
 ]
 const tab = ref('gmv')
-const filters = reactive({ userId: props.presetUserId, departmentId: props.presetDepartmentId, range: [...props.periodRange], listedOnly: props.presetListedOnly })
+const filters = reactive({ userId: props.presetUserId, departmentId: props.presetDepartmentId, range: [...props.periodRange] })
 const loadError = ref('')
-const detailsAdjusted = computed(() => String(filters.userId || '') !== String(props.presetUserId || '') || String(filters.departmentId || '') !== String(props.presetDepartmentId || '') || JSON.stringify(filters.range) !== JSON.stringify(props.periodRange) || filters.listedOnly !== props.presetListedOnly)
+const detailsAdjusted = computed(() => String(filters.userId || '') !== String(props.presetUserId || '') || String(filters.departmentId || '') !== String(props.presetDepartmentId || '') || JSON.stringify(filters.range) !== JSON.stringify(props.periodRange))
 const waitingPeriod = computed(() => props.periodNotStarted && JSON.stringify(filters.range) === JSON.stringify(props.periodRange))
 const items = ref([]), summary = ref(null), total = ref(0)
 const page = ref(1), pageSize = 15, loading = ref(false)
@@ -124,7 +123,6 @@ async function load() {
   try {
     const res = await perfGoalApi.metricOrders({
       metric: tab.value,
-      listed_only: filters.listedOnly || undefined,
       user_id: filters.userId || undefined,
       department_id: filters.departmentId || undefined,
       date_from: filters.range?.[0] || undefined,
@@ -145,15 +143,15 @@ async function load() {
 function changeTab(key) { tab.value = key; page.value = 1; load() }
 function setFilter(key, value) {
   filters[key] = value
-  if (key === 'userId') { filters.listedOnly = false; if (value) filters.departmentId = null }
-  if (key === 'departmentId') { filters.listedOnly = false; if (value) filters.userId = null }
+  if (key === 'userId') { if (value) filters.departmentId = null }
+  if (key === 'departmentId') { if (value) filters.userId = null }
   page.value = 1; load()
 }
 function changePage(p) { if (p >= 1 && p <= pages.value) { page.value = p; load() } }
 
 function applyDefaults() {
   filters.userId = props.presetUserId; filters.departmentId = props.presetDepartmentId
-  filters.range = [...props.periodRange]; filters.listedOnly = props.presetListedOnly; page.value = 1; load()
+  filters.range = [...props.periodRange]; page.value = 1; load()
 }
-watch(() => [props.presetUserId, props.presetDepartmentId, props.periodRange.join('|'), props.periodNotStarted, props.presetListedOnly], applyDefaults, { immediate: true })
+watch(() => [props.presetUserId, props.presetDepartmentId, props.periodRange.join('|'), props.periodNotStarted], applyDefaults, { immediate: true })
 </script>

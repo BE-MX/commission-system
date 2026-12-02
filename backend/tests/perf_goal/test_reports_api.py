@@ -238,12 +238,12 @@ def test_run_push_monthly_tiered_content_and_idempotency(pushed):
     md_c = company.content_md
     assert "#### 一、公司整体1月完成情况" in md_c
     assert "#### 二、各战队完成情况" in md_c
-    assert "#### 三、全员个人完成明细" in md_c
+    assert "#### 三、有目标人员完成明细" in md_c
     assert "#### 四、AI 评估与建议" in md_c
     # 1月公司 listed 合计 GMV: 1000+800+2000 = 3800 / 7000; 复购客户 1个 / 复购金额 2,000美元（1005）
     assert "3,800美元" in md_c and "7,000美元" in md_c
     assert "阿尔法队" in md_c and "贝塔队" in md_c
-    assert "毕晓珍" in md_c and "代晴玉" in md_c and "尹德魁" in md_c and "罗馨瑜" in md_c
+    assert "毕晓珍" in md_c and "代晴玉" in md_c and "尹德魁" in md_c and "罗馨瑜" not in md_c
     for bad in FORBIDDEN_JARGON:
         assert bad not in md_c
 
@@ -414,3 +414,134 @@ def test_config_roundtrip(perf):
     assert overview["metrics"]["repeat_amount"]["achieved"] == 300.0
     become(s, 1)
     assert s.client.put(f"{s.url}/config", json={"default_factor": "1.2"}).status_code == 403
+
+
+def test_snapshots_exclude_unlisted_members_and_empty_teams(perf):
+    s = perf
+    # Leave monthly targets behind: participation requires an annual target row.
+    _seed_jan_monthly_targets(s)
+    s.db.query(PerfGoal).filter(
+        PerfGoal.period_id == s.period.id, PerfGoal.user_id == s.users[3].id,
+        PerfGoal.granularity == "year",
+    ).delete()
+    s.db.commit()
+    for period_type, kwargs in [("year", {}), ("month", {"month": 2})]:
+        payload = snapshots.build_payload(s.db, s.period, "company", "company", TODAY,
+                                          period_type=period_type, **kwargs)
+        assert {p["user_id"] for p in payload["people"]} == {s.users[1].id, s.users[2].id}
+        assert [t["department_id"] for t in payload["teams"]] == [101]
+        assert payload["teams"][0]["member_count"] == 2
+        assert "罗馨瑜" not in str(report_ai._numbers(payload))
+        assert "尹德魁" not in str(report_ai._numbers(payload))
+        assert "included_unlisted" not in payload
+    year = snapshots.refresh_year_snapshots(s.db, s.period, TODAY)
+    month = snapshots.refresh_month_snapshots(s.db, s.period, date(2026, 3, 1))
+    assert year == month == {"company": 1, "team": 1, "person": 2}
+    assert snapshots.get_month_snapshot(s.db, 2026, 2, "person", str(s.users[3].id)) is None
+    company = snapshots.get_year_snapshot(s.db, 2026, "company", "company")
+    assert company.payload["metrics"]["gmv"]["achieved"] == 2600
+
+
+def test_unlisted_captain_receives_team_only_and_management_still_receives(pushed, monkeypatch):
+    s = pushed
+    # A captain without an annual goal still manages the other participating member.
+    s.db.query(PerfGoal).filter(
+        PerfGoal.period_id == s.period.id, PerfGoal.user_id == s.users[1].id,
+        PerfGoal.granularity == "year",
+    ).delete()
+    s.db.commit()
+    inputs = []
+    def capture_chat(db, preset, messages, **kwargs):
+        inputs.append(messages[0]["content"])
+        raise ValueError("isolated fallback")
+    monkeypatch.setattr(report_ai, "chat", capture_chat)
+    result = jobs.run_push(s.db, s.period, date(2026, 2, 1))
+    assert result["sent"] == 4
+    leader = s.db.query(PerfReport).filter_by(scope="leader", user_id=s.users[1].id).one()
+    assert "#### 一、阿尔法队整体完成情况" in leader.content_md
+    assert "毕晓珍" not in leader.content_md
+    assert "已完成 **1,000美元**" not in leader.content_md
+    assert "个人1月目标完成情况" not in leader.content_md
+    assert "代晴玉" in leader.content_md
+    assert all("毕晓珍" not in value and "罗馨瑜" not in value for value in inputs)
+    assert s.db.query(PerfReport).filter_by(scope="person", user_id=s.users[1].id).count() == 0
+    assert snapshots.get_month_snapshot(s.db, 2026, 1, "person", str(s.users[1].id)) is None
+    company = s.db.query(PerfReport).filter_by(scope="company", user_id=s.users[0].id).one()
+    assert "2,800美元" in company.content_md
+    assert "毕晓珍" not in company.content_md
+    assert s.db.query(PerfReportDelivery).filter_by(report_id=company.id, status="sent").count() == 1
+
+
+def test_generated_report_stays_frozen_when_snapshot_refreshes(pushed):
+    s = pushed
+    slot = date(2026, 2, 1)
+    jobs.run_push(s.db, s.period, slot)
+    report = s.db.query(PerfReport).filter_by(scope="company", slot=slot).one()
+    original = report.content_md
+    deliveries = [(d.id, d.attempts, d.status) for d in s.db.query(PerfReportDelivery).all()]
+    s.db.query(PerfGoal).filter(PerfGoal.user_id == s.users[2].id,
+                               PerfGoal.granularity == "year").delete()
+    s.db.commit()
+    jobs.run_push(s.db, s.period, slot)
+    assert report.content_md == original
+    assert [(d.id, d.attempts, d.status) for d in s.db.query(PerfReportDelivery).all()] == deliveries
+    refreshed = snapshots.get_month_snapshot(s.db, 2026, 1, "company", "company")
+    assert s.users[2].id not in {p["user_id"] for p in refreshed.payload["people"]}
+
+
+def test_no_annual_participants_only_generates_management_report(pushed):
+    s = pushed
+    s.db.query(PerfGoal).filter(PerfGoal.period_id == s.period.id,
+                               PerfGoal.granularity == "year").delete()
+    s.db.commit()
+    result = jobs.run_push(s.db, s.period, date(2026, 2, 1))
+    assert result["snapshots"] == {"company": 1, "team": 0, "person": 0}
+    assert result["reports"] == result["sent"] == 1
+    report = s.db.query(PerfReport).one()
+    assert (report.scope, report.user_id) == ("company", s.users[0].id)
+    payload = snapshots.get_month_snapshot(s.db, 2026, 1, "company", "company").payload
+    assert payload["people"] == payload["teams"] == payload["warnings"] == []
+    assert payload["metrics"]["gmv"]["achieved"] == 0
+
+
+def test_historical_refund_only_team_keeps_reports_without_transferred_person_details(pushed, monkeypatch):
+    import json
+    from app.system.models import SysDict
+    from app.sales_return.models import ReturnEffect
+    s = pushed
+    s.db.query(PerfGoal).filter(PerfGoal.user_id == s.users[1].id,
+                               PerfGoal.granularity == "year").delete()
+    member = s.db.query(SysDict).filter_by(type="dingtalk_gmv_member", code="90002").one()
+    member.remark = json.dumps({"department_id": 102})
+    s.db.add(ReturnEffect(return_id=9301, effect_kind="activate", order_id="old-9301",
+        owner_okki_user_id="90002", customer_id="old", currency="USD", amount=-200,
+        amount_usd=-200, effective_date=date(2026, 2, 1), gmv_eligible=1, order_role="repeat",
+        departments=[{"department_id": 101, "rate": 100}], snapshot={"order_no": "OLD-9301"}))
+    s.db.commit()
+    counts = snapshots.refresh_year_snapshots(s.db, s.period, TODAY)
+    assert counts == {"company": 1, "team": 2, "person": 2}
+    yearly = snapshots.get_year_snapshot(s.db, 2026, "company", "company").payload
+    assert yearly["metrics"]["gmv"]["achieved"] == 2900
+    assert sum(t["metrics"]["gmv"]["achieved"] for t in yearly["teams"]) == 2900
+    old_team = snapshots.get_year_snapshot(s.db, 2026, "team", "101").payload
+    assert old_team["metrics"]["gmv"]["achieved"] == -200
+    assert old_team["people"] == old_team["warnings"] == []
+    captured = []
+    def capture_chat(db, preset, messages, **kwargs):
+        captured.append(messages[0]["content"])
+        raise ValueError("isolated fallback")
+    monkeypatch.setattr(report_ai, "chat", capture_chat)
+    result = jobs.run_push(s.db, s.period, date(2026, 3, 1))
+    assert result["snapshots"] == {"company": 1, "team": 2, "person": 2}
+    assert result["sent"] == 4
+    leader = s.db.query(PerfReport).filter_by(scope="leader", department_id=101).one()
+    assert "-200美元" in leader.content_md and "历史退货扣减" in leader.content_md
+    assert "毕晓珍" not in leader.content_md and "代晴玉" not in leader.content_md
+    leader_prompt = next(p for p in captured if '"所属战队名称": "阿尔法队"' in p)
+    assert "代晴玉" not in leader_prompt and "历史退货扣减" in leader_prompt
+    monthly = snapshots.get_month_snapshot(s.db, 2026, 2, "company", "company").payload
+    assert monthly["metrics"]["gmv"]["achieved"] == -200
+    assert sum(t["metrics"]["gmv"]["achieved"] for t in monthly["teams"]) == -200
+    # Outside the refund month, the empty team has no analysis/report audience.
+    next_counts = snapshots.refresh_month_snapshots(s.db, s.period, date(2026, 4, 1))
+    assert next_counts["team"] == 1

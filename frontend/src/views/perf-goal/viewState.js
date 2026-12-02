@@ -13,10 +13,11 @@ export function perfRosterPeople(roster = {}) {
 export function perfViewAccess(user, roster = {}) {
   if (!user) return { company: false, compare: false, teams: [], people: [], defaultScope: 'person', defaultId: null }
   const all = (user.roles || []).some(role => ['super_admin', 'admin', 'supervisor'].includes(role)) || (user.permissions || []).includes('perf_goal:admin')
-  const ownTeams = (roster.teams || []).filter(team => team.captain_user_id != null && String(team.captain_user_id) === String(user.id)).slice(0, 1)
+  const captainDepartmentId = roster.captain_department_id
+  const ownTeams = (roster.teams || []).filter(team => captainDepartmentId != null && String(team.department_id) === String(captainDepartmentId))
   const teams = all ? roster.teams || [] : ownTeams
-  const people = perfRosterPeople(roster).filter(person => all || String(person.user_id) === String(user.id) || ownTeams.some(team => String(team.department_id) === String(person.department_id)))
-  return { company: all, compare: all || !!ownTeams.length, teams, people, defaultScope: all ? 'company' : ownTeams.length ? 'team' : 'person', defaultId: all ? null : ownTeams[0]?.department_id ?? people.find(person => String(person.user_id) === String(user.id))?.user_id ?? null }
+  const people = perfRosterPeople(roster).filter(person => person.listed === true).filter(person => all || String(person.user_id) === String(user.id) || captainDepartmentId != null && String(captainDepartmentId) === String(person.department_id))
+  return { company: all, compare: all || captainDepartmentId != null, teams, people, defaultScope: all ? 'company' : teams.length ? 'team' : 'person', defaultId: all ? null : teams[0]?.department_id ?? people.find(person => String(person.user_id) === String(user.id))?.user_id ?? null }
 }
 export function selectedPerfRange({ year, period_type = 'year', quarter = 1, month = 1 }, asOf) {
   const first = period_type === 'month' ? month : period_type === 'quarter' ? (quarter - 1) * 3 + 1 : 1
