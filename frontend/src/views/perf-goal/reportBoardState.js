@@ -39,8 +39,19 @@ export function boardTargetText(key, cell) {
 export function boardGapText(key, cell) {
   if (!hasBoardNumber(cell?.achieved) || !hasBoardNumber(cell?.target) || cell.target <= 0) return ''
   const gap = cell.target - cell.achieved
-  if (gap === 0) return '已达目标'
-  return `${gap > 0 ? '距目标还差' : '超出目标'} ${boardMetricValue(key, Math.abs(gap), { compact: true })}`
+  if (gap === 0) return '刚好达标'
+  return `${gap > 0 ? '还差' : '超出'} ${boardMetricValue(key, Math.abs(gap), { compact: true })}`
+}
+
+// Pace compares completion with elapsed working time while the period is open.
+export function boardPace(node, rate) {
+  const time = node?.time_progress
+  if (!hasBoardNumber(time) || time >= 1 || node.as_of === node.end) return null
+  if (!hasBoardNumber(rate)) return { time, text: '' }
+  if (rate >= 1) return { time, ahead: true, text: '已提前达成目标' }
+  const points = Math.abs(rate - time) * 100
+  if (points < .05) return { time, ahead: true, text: '与时间进度持平' }
+  return { time, ahead: rate > time, text: `比时间进度${rate > time ? '快' : '慢'} ${points.toFixed(1)} 个百分点` }
 }
 
 function descendingValue(a, b) {
@@ -55,11 +66,13 @@ export function boardTeamRanking(node, key) {
   const values = rows.map(row => row.value).filter(hasBoardNumber)
   const min = Math.min(0, ...values), max = Math.max(0, ...values)
   const span = max - min || 1
+  let rank = 0
   return {
     zero: -min / span * 100,
-    rows: rows.map(row => {
+    rows: rows.map((row, index) => {
       const known = hasBoardNumber(row.value)
-      return { ...row, known, left: known ? (Math.min(0, row.value) - min) / span * 100 : 0,
+      if (known && (index === 0 || row.value !== rows[index - 1].value)) rank = index + 1
+      return { ...row, known, rank: known ? rank : null, left: known ? (Math.min(0, row.value) - min) / span * 100 : 0,
         width: known ? Math.abs(row.value) / span * 100 : 0 }
     }),
   }
