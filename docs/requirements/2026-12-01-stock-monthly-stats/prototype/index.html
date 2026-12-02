@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>库存单月度统计 · 原型</title>
+<link rel="stylesheet" href="../../../../frontend/src/styles/tokens.css">
+<link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+<!-- 原型控制条：不属于产品界面 -->
+<div class="proto-bar" role="group" aria-label="原型演示设置">
+  <span>原型演示</span>
+  <label><input type="radio" name="role" value="all" checked> 业务部负责人（看全部）</label>
+  <label><input type="radio" name="role" value="self"> 业务员潘康衡（只看自己）</label>
+</div>
+
+<div class="app">
+  <aside class="sidebar" aria-hidden="true"><div class="logo">LeShine Ark</div></aside>
+  <main class="content">
+    <header class="page-head">
+      <div>
+        <h1>订单发票</h1>
+        <p>库存单、生产单与预售单</p>
+      </div>
+      <div class="page-actions">
+        <button type="button" class="btn btn-secondary" id="openReport">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+          库存月报
+        </button>
+        <button type="button" class="btn btn-primary" tabindex="-1">新建订单</button>
+      </div>
+    </header>
+    <section class="ghost-overview" aria-hidden="true">
+      <div></div><div></div><div></div><div></div><div></div>
+    </section>
+    <section class="ghost-list" aria-hidden="true">
+      <div class="ghost-filter"></div>
+      <div class="ghost-row"></div><div class="ghost-row"></div><div class="ghost-row"></div><div class="ghost-row"></div><div class="ghost-row"></div><div class="ghost-row"></div>
+    </section>
+  </main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" hidden>
+  <header class="drawer-head">
+    <div>
+      <h2 id="drawerTitle">库存单月度统计</h2>
+      <p>按下单日期 · 只算库存单 · 已同步且不含取消 · USD</p>
+    </div>
+    <button type="button" class="icon-btn" id="closeReport" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+    </button>
+  </header>
+
+  <div class="drawer-controls">
+    <div class="month-picker" role="group" aria-label="统计月份">
+      <button type="button" class="icon-btn small" id="prevMonth" aria-label="上个月"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg></button>
+      <input type="month" id="month" aria-label="统计月份" />
+      <button type="button" class="icon-btn small" id="nextMonth" aria-label="下个月"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>
+    </div>
+    <select id="team" aria-label="团队"></select>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-primary" id="exportBtn">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+      导出 Excel
+    </button>
+  </div>
+
+  <div class="drawer-body" id="body"></div>
+  <footer class="grand" id="grand"></footer>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="prototype.js"></script>
+</body>
+</html>

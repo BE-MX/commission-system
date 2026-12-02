@@ -14,7 +14,7 @@ from app.perf_goal import report_ai, snapshots, targets
 from app.perf_goal.config_store import load_config
 from app.perf_goal.delivery import deliver_report, push_lock
 from app.perf_goal.models import PerfReport
-from app.perf_goal.teams import all_people, roster
+from app.perf_goal.teams import all_people
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +41,8 @@ def _recipient_map(db: Session, user_ids: set[int]) -> dict[int, dict]:
 
 
 def _management_user_ids(db: Session) -> set[int]:
-    rows = (db.query(ArkUser).join(ArkUser.roles)
-            .filter(ArkRole.name.in_(("admin", "supervisor")),
+    rows = (db.query(ArkUser.id).join(ArkUser.roles)
+            .filter(ArkRole.name.in_(("admin", "supervisor", "hr")),
                     ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None)).all())
     return {row.id for row in rows}
 
@@ -92,7 +92,7 @@ def run_push(db, period, slot: date) -> dict:
     counts = snapshots.refresh_month_snapshots(db, effective_period, slot)
     config = load_config(db)
     ai_preset = config.get("ai_preset") or "perf_report_analyst"
-    roster_data = roster(db, period_id)
+    roster_data = snapshots.period_roster(db, period_id, period_info["start"], period_info["as_of"])
     people = all_people(roster_data)
     from app.perf_goal.trend import _listed_user_ids
     listed = _listed_user_ids(db, period_id) if period_id is not None else set()
@@ -137,8 +137,10 @@ def run_push(db, period, slot: date) -> dict:
         if scope == "leader":
             team_name = payload.get("scope_name", "")
             payload["team_name"] = team_name
-            payload["scope_name"] = f"{team_name}·{recipient['name']}"
-            self_snap = snapshots.get_month_snapshot(db, report_year, report_month, "person", str(recipient_id))
+            payload["self_listed"] = recipient_id in listed
+            payload["scope_name"] = (f"{team_name}·{recipient['name']}" if payload["self_listed"] else team_name)
+            self_snap = (snapshots.get_month_snapshot(db, report_year, report_month, "person", str(recipient_id))
+                         if payload["self_listed"] else None)
             if self_snap is not None:
                 payload["self_metrics"] = self_snap.payload.get("metrics") or {}
             else:
@@ -153,7 +155,7 @@ def run_push(db, period, slot: date) -> dict:
             stats_["failed"] += 1
             continue
         stats_["generated"] += 1
-        row = deliver_report(db, report, recipient, payload.get("scope_name", ""))
+        row = deliver_report(db, report, payload.get("scope_name", ""))
         if row is None:
             continue
         stats_[row.status if row.status in ("sent", "failed", "uncertain") else "failed"] += 1
@@ -173,6 +175,7 @@ def perf_report_push_job() -> None:
             if not acquired:
                 logger.info("perf report push skipped: another run holds the lock")
                 return
+            db.rollback()
             db.expire_all()
             stats_ = run_push(db, period, slot)
     logger.info("perf report push finished: %s", stats_)

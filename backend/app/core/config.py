@@ -408,10 +408,6 @@ class Settings(BaseSettings):
     BATTLE_REPORT_PUBLIC_BASE_URL: str = ""
     BATTLE_REPORT_BROWSER_PATH: str = ""  # 空值使用 Playwright 安装的 Chromium
 
-    # ── 绩效报告的群机器人通道（个人工作通知使用共用钉钉应用）───
-    PERF_REPORT_WEBHOOK_URL: str = Field(default="", repr=False)
-    PERF_REPORT_WEBHOOK_SECRET: str = Field(default="", repr=False)
-
     # ── 钉钉企业内部应用（工作通知、审批）────────────────
     DINGTALK_APP_KEY: str = ""
     DINGTALK_APP_SECRET: str = ""

@@ -23,14 +23,14 @@ const props = defineProps({
 })
 const items = computed(() => {
   const out = (props.schedule?.recent_slots || []).map(s => {
-    const failed = (s.failed || 0) + (s.degraded || 0)
+    const failed = s.failed || 0
     return {
       kind: failed ? 'warn' : 'done',
       title: s.slot,
-      text: failed ? `部分未送达（成功 ${s.sent ?? '—'} / 共 ${s.total ?? '—'}）` : `全部送达（${s.sent ?? s.total ?? '—'} 条）`,
+      text: failed ? `存在失败或待核对（已发送 ${s.sent ?? '—'} / 共 ${s.total ?? '—'}）` : `已发送 ${s.sent ?? '—'} / 共 ${s.total ?? '—'} 条`,
       meta: [
-        s.failed ? `失败 ${s.failed}` : null,
-        s.degraded ? `降级群@ ${s.degraded}` : null,
+        s.failed ? `失败或待核对 ${s.failed}` : null,
+        s.degraded ? `历史群提醒 ${s.degraded}` : null,
         `共 ${s.total ?? '—'} 条`,
       ].filter(Boolean).join(' · '),
     }

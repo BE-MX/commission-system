@@ -854,6 +854,10 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
     - `new_sign_count` 按 `okki_new_deal=1` 的客户去重，`first_return_count` 按 `okki_first_return=1` 的客户去重，`order_count` 统计订单张数。非 USD 发票参与数量统计。`unknown_new_sign_count` 报告新成交标记为 NULL 的单据数，`non_usd_count` 报告非 USD 单据数。API 仍返回 `average_order_amount`，分母为 USD 发票数。
     - 列表与概览均接受 `overview_metric=new_sign|first_return`，按同一统计范围和相应标记与其他条件取交集。下钻可显示同一客户的多张对应订单。列表返回 `order_amount`，支持 `sort_field=order_amount`，`total_amount` 为含手续费的应付合计。
     - 列表与概览以 JWT 识别员工，并在查询前从数据库读取当前账号状态、角色、操作及数据范围权限。权限撤销和授予即时生效。缺少读取权限返回 403，授权数据库不可用返回 503，借用已有事务返回 409。普通读取不会锁定权限或召回在途响应。
+  - `GET /invoices/stock-monthly?month=YYYY-MM` 库存单月度统计（2026-12-02）。下单日期落在该月的库存单，已同步小满或本地交易模式已确认，排除删除、取消中、已取消；按业务员汇总头发明细行小计、配件明细行小计、运费、手续费（只汇总 USD，`non_usd_count` 计张数），业务员按当前小满业绩部门 `okki_department_id` 归组（无部门归「未分组」，`key=none`）。读取范围与列表、概览一致（本人及有效授权业务员；`invoice:read_all`/超管全量），与列表、概览一样需要 `invoice:read`。月份格式不对返回 422。
+    - 返回 `teams[]`（`key`、`name`、`members[]`、`totals`），成员含 `orders[]` 明细；`totals` 为全部合计；`screenshot_import_count` 为小满截图导入单张数。
+    - `reconciliation` 只读核对小满订单镜像（订单类型字段 `691123983470=规格品`；只看有效订单：已结束，或已终止且已结清，非个人单）：`missing` 小满里有、月报没算的库存单（`reason` 为「只在小满里」或方舟侧原因如已取消、改动后未重新推送，后者带 `invoice_id/invoice_no`）；`amount_mismatch` 方舟与小满金额不一致（方舟取 `total_amount - surcharge_amount`）；`type_mismatch` 计入月报但小满里不是规格品或已失效（`reason`）；`amount_gap` 差额合计。只列当前可见业务员的单；小满业务员按有效绑定映射，缺绑定时仅在全量范围用本月已关联订单推断；方舟有单时只按方舟业务员归属，个人范围看不到的方舟单整条不报；预售运费单不进核对。镜像读不到时 `available=false`，月报照常返回。
+  - `GET /invoices/stock-monthly/export?month=YYYY-MM[&team=<部门ID|none>]` 导出同口径、同范围的 Excel（一张表按团队分块，附核对清单），文件名 `库存单月度统计_YYYY-MM.xlsx`。
   - `POST /invoices` — 创建普通发票；请求显式提交 `sales_user_id`，后端校验本人/代办授权并从该用户生成姓名、电话、邮箱快照，忽略客户端伪造文本；保存 `created_by=实际录入人`。截图来源发票必须走 `/import/screenshot/create`；同来源订单或同图唯一约束防并发重复创建。
   - `GET /invoices/{id}` — 发票详情；详情、同步日志和Excel/HTML/PDF导出均在首次发票查询前重新读取当前数据库active/deleted/角色/读取动作和数据范围。撤读取动作或停用员工403；撤全量范围后的他人订单404，本人及当前有效授权业务员名下的全部订单可读，包含门户来源且不要求由本人创建；现有独立客户权限限制继续适用。当前新grant无需重签JWT；拒绝发生在序列化、日志读取或文件生成之前。授权数据库不可用503，借用已有事务409；普通读取不获取写屏障、不召回已在途响应。
   - `PUT /invoices/{id}` — 更新发票（`sales_user_id` 与 order_type 创建后不可改；金额与折扣由服务端重算）
@@ -2971,11 +2975,21 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 上述权限统一使用 `perf_goal:` 前缀，响应为 `ok()` 信封；报告调度配置与历史投递结果不等于当前已发送。
 
-个人战报与出库检验通知共用钉钉企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`，默认按收件人的钉钉绑定发送工作通知。`GET /config` 的 `worknotice_enabled` 表示这三项配置是否齐全。历史投递记录保留原通道，切换配置不会自动补发以前的期次。
+绩效战报的自动推送、定时重试和手工补发均通过钉钉个人工作通知发送。每次发送前核对原收件人的当前钉钉绑定。未绑定时台账显示未绑定原因，补齐绑定后可重试。工作通知与出库检验共用企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`。`GET /config` 的 `worknotice_enabled` 表示配置是否齐全。
 
-### 绩效目标明细范围补充（2026-10-29）
+定时任务只重试本期报告。手工补发只处理指定报告，要求原收件人账号有效且只有一条明确失败或从未尝试的投递记录。历史群机器人记录仍可查看；重新投递时使用个人工作通知。
 
-`GET /api/perf-goals/metric-orders` 新增可选 `listed_only: bool = false`。开启时在既有用户/战队/权限数据范围过滤后，再限于当前生效周期设有任意年度目标的人员，用于与公司全员目标汇总对应；不改变指标算法或扩大权限。省略或为 false 时保持原明细查询行为。`date_from` / `date_to` 由看板按所选年/季/月及统计截止传入，未来尚未开始周期的默认明细不发请求。
+列表各行、预览和补发接口返回的 `deliveries` 包含通道、投递状态和原因。工作通知的 `sent` 表示钉钉已受理。已有成功记录、正在发送或结果无法确认时，手工补发接口返回 409 和具体原因。
+
+### 绩效分析人员范围
+
+看板与新生成的战报只分析统计年度目标批次中已设置至少一项个人年度目标的人员。此范围适用于完成金额、客户数、排名、趋势、订单明细、战队成员、预警和报告点评。管理层和组长的查看及收件权限仍按角色和战队归属判断。
+
+公司战报面向拥有管理员（`admin`）、主管（`supervisor`）或人资行政（`hr`）角色的启用账号。已删除的账号排除，同一账号兼任多个角色时，每期只生成一份公司战报。
+
+`GET /api/perf-goals/roster?analysis_only=true` 返回分析用的成员与战队，以及当前用户原有主管战队的 `captain_department_id`。可传 `year` 查询相应年度。目标设置使用默认名册，包含待设置目标的人员。
+
+`GET /api/perf-goals/metric-orders` 在既有权限内，按订单或退货的业务日期对应年度筛选人员。自选日期跨年时，各段使用各自年度的名单，再统一排序和分页。看板通过 `date_from` 与 `date_to` 传入所选周期及统计截止日期。
 
 服务端 `rate` / `prev_rate` / `overall_rate` / `gmv_rate` / `projected_rate` / `time_progress` 继续使用比例（如 `0.5`）；`delta_pp` 继续是百分点。主站 API 适配层仅把比例转成现有展示组件使用的百分数（如 `50`），不修改金额、人数、百分点或趋势数据。
 

@@ -14,6 +14,13 @@ class UiGateTests(unittest.TestCase):
         self.assertEqual(_js_metrics('const pageSize = ref(100)')['bad_page_default'], 1)
         self.assertEqual(_js_metrics('const pageSize = ref(20); useListPage(fetch, { pageSize: 20 })')['bad_page_default'], 0)
 
+    def test_value_format_allows_year_month_only_for_month_pickers(self):
+        self.assertEqual(_vue_metrics('<el-date-picker value-format="YYYY-MM-DD" />')['bad_value_format'], 0)
+        self.assertEqual(_vue_metrics('<el-date-picker type="month" value-format="YYYY-MM" />')['bad_value_format'], 0)
+        for bad in ('<el-date-picker value-format="YYYY-MM" />', '<el-date-picker type="date" value-format="YYYY-MM" />',
+                    '<el-date-picker type="month" value-format="YYYY/MM" />'):
+            self.assertEqual(_vue_metrics(bad)['bad_value_format'], 1)
+
     def test_form_labels_and_glass_button_sizes(self):
         self.assertEqual(_vue_metrics('<el-form label-position="top" />')['form_label_position'], 0)
         for tag in ('<el-form />', '<el-form label-position="right" />'):

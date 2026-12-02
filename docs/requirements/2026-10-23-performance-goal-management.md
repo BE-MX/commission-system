@@ -15,9 +15,9 @@
 3. 可视化看板：业务员个人目标完成情况、与时间进度的匹配情况；个人目标与团队目标的当前完成情况 + **过去各时间段（月度/季度）的累积完成情况**。
 4. 看板下方 4 个标签页，分别展示四个指标对应的**明细订单**。
 5. 每月 **1 号、10 号、20 号**由 AI 生成分析报告，经钉钉按角色推送：
-   - 业务员：仅自己的报告；
-   - 组长：自己 + 本战队的报告；
-   - 管理层：整体（全部人员/全部战队）报告。
+   - 有年度目标的业务员收到个人报告。
+   - 组长收到本战队有目标成员的报告。组长本人有年度目标时，报告也包含其个人完成情况。
+   - 管理员、主管和人资行政收到公司整体报告，覆盖有年度目标的人员及其战队。同一账号兼任多个收件角色时，每期只生成一份公司报告。
 6. 形态对齐现有「临时战报」：复用战报的快照、海报渲染、钉钉投递管线，做成**常态化（周期自动续跑）的战报**。
 
 ## 2. 现状盘点（可复用资产）
@@ -53,8 +53,8 @@
 
 | 角色 | 目标设置 | 看板可见范围 | AI 报告接收 |
 | --- | --- | --- | --- |
-| 业务员 salesperson | 无（可查看自己的目标） | 自己 | 自己的报告 |
-| 组长（战队 captain，来自战队配置） | 本队成员目标的**建议权**（提交待 admin 确认） | 自己 + 本战队 | 自己 + 本战队报告 |
+| 业务员 salesperson | 无（可查看自己的目标） | 有年度目标时查看本人绩效 | 有年度目标时接收个人报告 |
+| 组长（战队 captain，来自战队配置） | 本队成员目标的**建议权**（提交待 admin 确认） | 本战队有目标人员 | 本战队报告，组长有目标时包含其个人表现 |
 | 管理层（supervisor/admin） | 全部目标的设置与调整（留痕） | 全部 | 整体报告 |
 | admin | 指标配置、推送配置、AI preset 配置 | 全部 | 整体报告 |
 
@@ -65,7 +65,7 @@
 ### 5.1 组织架构与战队
 
 - 战队、队长、成员归属直接复用现有战队配置（sys_dict，GMV 日报共用一份名单），不在本模块重复维护。
-- 未入队人员（如刘也、张心茹、凯丽比努尔在 Excel 中单列的场景）以「未编组」虚拟组展示，不计入任何战队汇总，但个人目标/看板/报告正常。
+- 目标设置保留完整人员名册，方便给新成员设置目标。绩效看板与战报分析仅纳入统计年度目标批次中已设置至少一项个人年度目标的人员。未编组的有目标人员参与个人与公司分析。
 
 ### 5.2 目标设置（新页面「目标设置」）
 
@@ -96,13 +96,12 @@
 - **AI 文案**：调用 `app/ai/call_service.py` 的 `chat()`，新增 AiPreset `perf_report_analyst`（prompt 模板内置口径说明与输出 JSON Schema：摘要、亮点、风险、冲刺建议、下期焦点）。AI 只产出文案，数字全部由后端计算注入，禁止模型编造数字（prompt 中数字占位符 + 输出校验，校验失败降级为模板文案）。
 - **三类报告**：
   1. 业务员报告：本人四指标完成、pace 差、距目标缺口与日均冲刺量、名下亮点/风险订单、下阶段建议。
-  2. 组长报告：本人内容 + 战队汇总、队内成员排名与掉队预警、战队缺口分解到人。
+  2. 组长报告：战队汇总、有年度目标的队员排名与预警、战队缺口分解到人。组长本人有年度目标时另列个人表现。
   3. 管理层报告：公司整体四指标、各战队对比、TOP/末位人员、缺口与预测（按当前速率外推期末完成率）、需关注名单。
-- **推送通道（钉钉）**：
-  - 群海报：复用战报海报管线渲染「绩效战报」长图（整体版/战队版），推送到现有战报群（webhook）。
-  - 个人定向：复用出库检验通知的钉钉企业应用，按 `ark_users.dingtalk_id` 发送**工作通知**。未绑定钉钉 ID 的人员按原规则走群机器人，并在台账标记降级。
+- 自动推送、定时重试和手工补发均通过钉钉个人工作通知发送。使用出库检验通知共用的钉钉企业应用，按原收件人当前的 `ark_users.dingtalk_id` 私发。未绑定时跳过发送并在台账提示未绑定。
 - **台账**：每次生成与投递落库（报告版本、接收人、通道、状态、失败原因），页面可查、可手工补发。每月 1/10/20 号每个角色各一份 = 台账一行/接收人。
 - 「战报推送」页：推送计划、历史报告列表（可预览 AI 文案与海报）、补发操作、接收人绑定状态检查。
+- 已成功、发送中和结果不确定的记录禁止重复投递。列表和预览显示实际通道、是否受理及失败或需核对的原因。
 
 ### 5.5 与「临时战报」的关系
 
@@ -119,7 +118,7 @@
 - `ark_perf_goal_audits`：目标变更留痕 — id、目标行引用、old/new、operator、reason。
 - `ark_perf_snapshots`：统计快照 — id、period 标识、as_of、scope(person/team/company)、scope_id、payload(JSON：四指标完成/pace/排名/明细引用)、created_at；每日定时刷新 + 报告生成前强制刷新。
 - `ark_perf_reports`：AI 报告 — id、slot(2026-10-23 等触发日)、role_scope(person/leader/admin)、user_id/department_id、snapshot_id、ai_preset、content_md、poster_path、status、created_at。
-- `ark_perf_report_deliveries`：投递台账 — id、report_id、channel(dingtalk_worknotice/webhook_at)、destination、status、attempts、last_error、sent_at（复用战报 delivery 状态机 pending/sending/sent/failed/uncertain + GET_LOCK 防并发）。
+- `ark_perf_report_deliveries`：投递台账 — id、report_id、channel（当前为 worknotice，旧群机器人值保留供查询）、destination、status、attempts、last_error、sent_at（复用战报 delivery 状态机 pending/sending/sent/failed/uncertain + GET_LOCK 防并发）。
 
 均沿用 `ark_` 前缀与现有审计字段约定。
 
@@ -127,12 +126,12 @@
 
 - 目标：`GET/POST /periods`、`GET /periods/{id}/goals?user_id=&granularity=`、`PUT /periods/{id}/goals`（批量保存，生成版本）、`POST /periods/{id}/split`（年→季→月拆分）、`GET/PUT /periods/{id}/team-goals`、`POST /periods/{id}/team-goals/recalc`、`GET /periods/{id}/audits`、`POST /periods/{id}/import`（Excel）。
 - 看板：`GET /overview?scope=&scope_id=&period=`（汇总卡+pace）、`GET /trend?...`（累积趋势）、`GET /teams?...`、`GET /ranking?...`、`GET /metric-orders?metric=&...`（4 标签页明细分页）。
-- 报告：`GET /reports?slot=&scope=`、`GET /reports/{id}`（预览）、`POST /reports/{id}/resend`、`GET /reports/schedule`（推送计划）、`GET/PUT /config`（指标开关、推送通道、AI preset、加权系数）。
+- 报告：`GET /reports?slot=&scope=`、`GET /reports/{id}`（预览）、`POST /reports/{id}/resend`、`GET /reports-schedule`（推送计划）、`GET/PUT /config`（指标开关、AI preset、加权系数）。
 
 ## 8. 定时任务（注册进 `backend/app/schedulers/registry.py`）
 
-- `perf_snapshot_daily`：每日 06:30 刷新全员快照（看板数据时效）。
-- `perf_report_push`：cron `0 9 1,10,20 * *`（+09:05/09:15 补发）→ 冻结快照 → AI 文案 → 渲染海报 → 按角色分发（工作通知/webhook）→ 台账。
+- `perf_snapshot_daily`：每日 06:30 刷新有目标人员、相应战队和公司的绩效快照。
+- `perf_report_push`：cron `0 9 1,10,20 * *`（+09:05/09:15 补发）→ 冻结快照 → AI 文案 → 通过工作通知发送给各报告的收件人 → 台账。
 - 失败沿用现有监听：落库 + 钉钉告警。
 
 ## 9. 前端设计
@@ -146,7 +145,7 @@
 
 1. **M1 数据与目标**：迁移建表、战队复用接入、目标设置页 + Excel 导入（先迁移附件 2026 数据）、统计口径服务 + 快照日更。
 2. **M2 看板**：绩效看板全量（汇总卡、pace、累积趋势、战队板、排名、4 标签明细）。
-3. **M3 AI 报告**：快照冻结 + AI preset + 三类报告 + 钉钉工作通知接入 + 海报 + 台账与补发；灰度一期（先发管理层群）后全量。
+3. **M3 AI 报告**：快照冻结 + AI preset + 三类报告 + 钉钉个人工作通知接入 + 海报 + 台账与补发。
 
 ## 11. 验收标准
 
@@ -154,7 +153,7 @@
 - 任意人员/战队/周期切换，汇总卡 = 明细页合计；战队值 = 成员之和（除手工 override 且页面有标识）。
 - 时间进度标线与 pace 差值计算正确（抽 3 人手工核算）。
 - 模拟触发推送：三类角色收到对应范围报告，越权不可见他人报告；台账状态完整；AI 文案中数字与快照一致（校验脚本）。
-- 未绑定钉钉 ID 人员走降级通道且台账标记。
+- 未绑定钉钉 ID 时，台账显示未绑定，外部发送次数为零。绑定后重试，通知只发给该报告的原收件人。
 
 ## 12. 附：高仿真 UI 原型
 

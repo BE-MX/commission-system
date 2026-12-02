@@ -25,3 +25,13 @@ test('team and ranking adapters preserve IDs and amounts and normalize all ratio
   assert.equal(teams.rows[0].members[0].gmv_rate, 80); assert.equal(teams.rows[0].metrics.gmv.achieved, 99)
   assert.equal(ranking.rows[0].gmv.rate, 120); assert.equal(ranking.rows[0].delta_pp, 20); assert.equal(ranking.rows[0].user_id, 2)
 })
+
+
+test('analysis roster sends its explicit query while the target editor keeps the default full roster', async () => {
+  let source = fs.readFileSync(new URL('../src/api/perfGoal.js', import.meta.url), 'utf8')
+  source = source.replace("import { perfGoalClient as client } from './clients'", "const client = { get: async (url, config) => ({ code: 200, data: { url, config } }) }")
+  source = source.replace("from './perfGoalPayload.js'", `from '${new URL('../src/api/perfGoalPayload.js', import.meta.url).href}'`)
+  const api = (await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).perfGoalApi
+  assert.deepEqual((await api.roster({}, { analysis_only: true })).config.params, { analysis_only: true })
+  assert.equal((await api.roster()).config.params, undefined)
+})

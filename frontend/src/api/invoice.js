@@ -127,6 +127,19 @@ export function getInvoiceSummary(params, config = {}) {
   return unwrap(request.get('/invoices/summary', { ...config, params, showLoading: false }))
 }
 
+export function getStockMonthlyReport(month, config = {}) {
+  return unwrap(request.get('/invoices/stock-monthly', { ...config, params: { month }, showLoading: false }))
+}
+
+export function downloadStockMonthlyExcel(month, team = '', config = {}) {
+  return request.get('/invoices/stock-monthly/export', {
+    params: team ? { month, team } : { month },
+    responseType: 'blob',
+    loadingText: '正在导出库存月报...',
+    ...config,
+  })
+}
+
 export function getInvoice(id) {
   return unwrap(request.get(`/invoices/${id}`))
 }

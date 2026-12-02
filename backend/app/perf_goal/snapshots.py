@@ -6,7 +6,15 @@ from sqlalchemy.orm import Session
 from app.core.time import beijing_now, beijing_today
 from app.perf_goal import statistics as stats, trend
 from app.perf_goal.models import METRICS, PerfGoalPeriod, PerfSnapshot
-from app.perf_goal.teams import all_people, roster
+from app.perf_goal.teams import all_people, analysis_roster, roster
+
+
+def period_roster(db: Session, period_id: int | None, start: date, end: date) -> dict:
+    """Annual participants plus original teams carrying their returns in this period."""
+    raw = roster(db, period_id)
+    selected = analysis_roster(raw)
+    selected["teams"] = trend.analysis_teams(db, raw, start, end)
+    return selected
 
 
 def report_period_for_slot(slot: date) -> dict:
@@ -68,7 +76,7 @@ def _scope_name(roster_data: dict, scope: str, scope_id: str) -> str:
 
 def _person_rows(people: list[dict], totals: dict[str, dict], goals: dict[tuple, object],
                  granularity: str, quarter: int | None, month: int | None,
-                 listed: set[int], time_progress: float) -> list[dict]:
+                 time_progress: float) -> list[dict]:
     rows = []
     for person in people:
         achieved = stats.owner_total(totals, person["okki_user_id"])
@@ -83,19 +91,16 @@ def _person_rows(people: list[dict], totals: dict[str, dict], goals: dict[tuple,
             }
         gmv_rate = person_metrics["gmv"]["rate"]
         delta = stats.delta_pp(gmv_rate, time_progress)
-        is_listed = person["user_id"] in listed if person["user_id"] is not None else False
         rows.append({
             "user_id": person["user_id"],
             "name": person["name"],
             "team_name": person["team_name"],
             "is_captain": person["is_captain"],
-            "listed": is_listed,
             "metrics": person_metrics,
             "delta_pp": delta,
             "status": stats.status_for(gmv_rate, delta),
         })
     rows.sort(key=lambda row: (
-        not row["listed"],
         row["metrics"]["gmv"]["rate"] is None,
         -(row["metrics"]["gmv"]["rate"] or 0),
         -(row["metrics"]["gmv"]["achieved"] or 0),
@@ -122,19 +127,15 @@ def _company_teams(db: Session, roster_data: dict, team_targets: dict[tuple, obj
                 "achieved": trend._num(metric, achieved),
                 "rate": stats.rate_of(achieved, target),
             }
-        unlisted = [m for m in members if m["user_id"] not in listed]
-        included_unlisted = any(
-            stats.owner_total(totals, m["okki_user_id"])["gmv"] != 0
-            for m in unlisted if m["okki_user_id"]
-        )
         rows.append({
             "department_id": department_id,
             "team_name": team["name"],
             "captain_user_id": team["captain_user_id"],
-            "captain_name": team["captain_name"],
+            "captain_name": (team["captain_name"] if team["captain_user_id"] in listed else None),
             "member_count": len(team["members"]),
+            "historical_return_note": ("含按原部门归属确认的历史退货扣减"
+                                       if any(m.get("historical_return_owner") for m in members) else ""),
             "metrics": metrics,
-            "included_unlisted": included_unlisted,
         })
     rows.sort(key=lambda row: (
         row["metrics"]["gmv"]["rate"] is None,
@@ -167,7 +168,7 @@ def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,
         label = stats.period_label("year", target_year, None, None)
 
     capped = end if is_full_month else min(as_of, end)
-    roster_data = roster(db, period_id)
+    roster_data = period_roster(db, period_id, start, capped)
     listed = trend._listed_user_ids(db, period_id) if period_id is not None else set()
     goals = trend._goals_index(db, period_id) if period_id is not None else {}
     team_targets = (trend._team_target_index(db, period_id, roster_data)
@@ -202,25 +203,20 @@ def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,
         all_facts, _ = trend._facts(db, roster_all, start, capped)
         all_totals = stats.aggregate(all_facts)
         people_rows = _person_rows(roster_all, all_totals, goals, granularity,
-                                   slot_quarter, slot_month, listed, time_progress)
+                                   slot_quarter, slot_month, time_progress)
         teams_rows = _company_teams(db, roster_data, team_targets, granularity,
                                     slot_quarter, slot_month, listed, start, capped)
         warnings = trend._warnings(people, goals, granularity, slot_quarter, slot_month,
                                    totals, start, end, capped)
     else:
         people_rows = _person_rows(people, totals, goals, granularity,
-                                   slot_quarter, slot_month, listed, time_progress)
+                                   slot_quarter, slot_month, time_progress)
         teams_rows = []
         warnings = trend._warnings(people, goals, granularity, slot_quarter, slot_month,
                                    totals, start, end, capped)
 
     elapsed = stats.workdays_between(start, capped)
     remaining = stats.workdays_between(start, end) - elapsed
-    unlisted = [p for p in people if p["user_id"] not in listed]
-    included_unlisted = scope == "team" and any(
-        stats.owner_total(totals, p["okki_user_id"])["gmv"] != 0
-        for p in unlisted if p["okki_user_id"]
-    )
     return {
         "period_type": period_type,
         "year": target_year,
@@ -240,8 +236,9 @@ def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,
         "metrics": metrics,
         "teams": teams_rows,
         "people": people_rows,
+        "historical_return_note": ("含按原部门归属确认的历史退货扣减；成员明细仅列当前有目标成员。"
+                                   if scope == "team" and any(p.get("historical_return_owner") for p in facts_people) else ""),
         "warnings": warnings,
-        "included_unlisted": included_unlisted,
         "issue_count": len(issues),
         "frozen_at": beijing_now().isoformat(),
     }
@@ -281,7 +278,8 @@ def upsert_snapshot(db: Session, period, scope: str, scope_id: str, as_of: date,
 def refresh_year_snapshots(db: Session, period, as_of: date | None = None) -> dict[str, int]:
     """刷新 company/team/person 三级 year 口径快照；返回各级数量。"""
     as_of = as_of or beijing_today()
-    roster_data = roster(db, period.id)
+    roster_data = period_roster(db, period.id, date(period.year, 1, 1),
+                                min(as_of, date(period.year, 12, 31)))
     listed = trend._listed_user_ids(db, period.id)
     counts = {"company": 0, "team": 0, "person": 0}
     upsert_snapshot(db, period, "company", "company", as_of)
@@ -302,10 +300,8 @@ def refresh_month_snapshots(db: Session, period, slot: date) -> dict[str, int]:
     info = report_period_for_slot(slot)
     effective_period = resolve_period_for_year(db, period, info["year"])
     period_id = effective_period.id if effective_period is not None else None
-    roster_data = roster(db, period_id)
+    roster_data = period_roster(db, period_id, info["start"], info["as_of"])
     listed = trend._listed_user_ids(db, period_id) if period_id is not None else set()
-    captain_ids = {t["captain_user_id"] for t in roster_data["teams"] if t["captain_user_id"] is not None}
-    person_targets = listed | captain_ids
 
     counts = {"company": 0, "team": 0, "person": 0}
     kwargs = {
@@ -321,7 +317,7 @@ def refresh_month_snapshots(db: Session, period, slot: date) -> dict[str, int]:
         upsert_snapshot(db, effective_period, "team", str(team["department_id"]), info["as_of"], **kwargs)
         counts["team"] += 1
     for person in all_people(roster_data):
-        if person["user_id"] in person_targets:
+        if person["user_id"] in listed:
             upsert_snapshot(db, effective_period, "person", str(person["user_id"]), info["as_of"], **kwargs)
             counts["person"] += 1
     db.commit()
