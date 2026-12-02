@@ -183,6 +183,7 @@ function onCanvasClick(event) {
 function tipFor(item) {
   const row = item.row
   const title = `${row.shop_name} · ${row.level || '未定级'}`
+  if (row.balance_protected) return { title, lines: [{ text: '可用余额大于 0，暂不回收至公海', strong: true }] }
   if (item.tier === 'fallen') return { title, lines: [{ text: `已落海 ${Math.max(0, Math.round(-item.remaining))} 天` }] }
   return { title, lines: [
     { text: `距释放 ${Math.ceil(item.remaining)} 天 · ${row.clock === 'follow' ? '跟进钟' : '订单钟'}`, strong: true },
@@ -195,7 +196,8 @@ async function claim(item) {
   claiming.value = true
   try {
     const res = await claimCustomer(item.id)
-    ;(res?.data?.order_expired ? msgWarning : msgSuccessText)(res?.message || '已认领')
+    const notify = res?.data?.order_expired ? msgWarning : msgSuccessText
+    notify(res?.message || '已认领')
     await ship.load()
   } catch (error) {
     msgError(apiError(error, '认领失败'), error)

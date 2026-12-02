@@ -25,7 +25,7 @@
       </el-form-item>
       <el-form-item label="「1 个月未跟进入公海」生效日（空 = 未启用，只在流失态势图上预演）">
         <el-date-picker v-model="form.public_sea_follow_launch_date" type="date" value-format="YYYY-MM-DD" clearable class="cfg-full" placeholder="未启用" />
-        <p class="cfg-hint">生效后所有客户的跟进钟从这一天起算，满 1 个自然月才开始释放；3 个月未下单的规则不受影响。</p>
+        <p class="cfg-hint">生效后所有客户的跟进钟从这一天起算，满 1 个自然月才开始释放；3 个月未下单的规则不受影响。每日 00:10（北京时间）统一回收，可用余额大于 0 的客户暂不回收。</p>
       </el-form-item>
       <el-form-item label="跟进统计名单">
         <el-select v-model="form.stats_user_ids" multiple filterable remote :remote-method="searchUsers" class="cfg-full"

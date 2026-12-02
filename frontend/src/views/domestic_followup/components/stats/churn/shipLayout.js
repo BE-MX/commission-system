@@ -47,7 +47,7 @@ export function buildModel(data) {
     region.items.push(item)
     items.push(item)
   }
-  for (const row of data?.customers || []) push(row, row.remaining_days, false)
+  for (const row of data?.customers || []) push(row, row.balance_protected ? Infinity : row.remaining_days, false)
   for (const row of data?.fallen || []) push(row, -row.fallen_days_ago, true)
   for (const region of regions) {
     const listedStable = region.items.filter(item => !item.fallen && item.rem0 > WARNING_DAYS).length

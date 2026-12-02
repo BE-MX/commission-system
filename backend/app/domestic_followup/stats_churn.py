@@ -97,8 +97,8 @@ def churn_map(db: Session, current_user: dict, *, user_id: int | None = None) ->
     customers = []
     for customer in owned:
         due, reason = clocks[customer.id].display()
-        remaining = (due - today).days
-        tier = _tier(remaining)
+        remaining = (due - today).days if due else None
+        tier = _tier(remaining) if remaining is not None else "stable"
         region = regions[region_of(customer.province)]
         region["owned"] += 1
         region[tier] += 1
@@ -108,7 +108,8 @@ def churn_map(db: Session, current_user: dict, *, user_id: int | None = None) ->
         customers.append({
             "id": customer.id, "shop_name": customer.shop_name, "level": customer.customer_level or "",
             "province": customer.province or "", "region": region["key"], "tier": tier,
-            "release_date": due.isoformat(), "remaining_days": remaining, "clock": reason,
+            "release_date": _iso(due), "remaining_days": remaining, "clock": reason,
+            "balance_protected": clocks[customer.id].balance_protected,
             "last_followup_date": _iso(clocks[customer.id].last_followup_date),
             "last_order_date": _iso(clocks[customer.id].last_order_date),
             "frequency_overdue_days": overdue.get(customer.id, 0),
@@ -120,7 +121,7 @@ def churn_map(db: Session, current_user: dict, *, user_id: int | None = None) ->
         })
         if read_all:
             names.update(dict.fromkeys(filter(None, (customer.owner_user_id, follow_owner))))
-    customers.sort(key=lambda row: (row["remaining_days"], row["shop_name"]))
+    customers.sort(key=lambda row: (row["remaining_days"] is None, row["remaining_days"] or 0, row["shop_name"]))
 
     fallen = _fallen(db, regions, today, read_all, names, target)
     if names:
