@@ -28,6 +28,7 @@ CANONICAL_PAGINATION_LAYOUT = "total,sizes,prev,pager,next"
 DIALOG_WIDTH_WHITELIST = {"480", "640", "760"}
 DRAWER_SIZE_WHITELIST = {"640", "760"}
 VALUE_FORMAT_WHITELIST = {"YYYY-MM-DD", "YYYY-MM-DD HH:mm:ss"}
+MONTH_VALUE_FORMAT = "YYYY-MM"
 FOOTER_ALIAS = re.compile(r'\bclass\s*=\s*(["\'])[^"\']*\b(?:form-actions|drawer-actions)\b')
 MESSAGE_CALLS = re.compile(r"\bElMessage(?:Box)?\b|\bElNotification\b")
 MONEY_FORMAT = re.compile(r"\btoLocaleString\s*\(|\bIntl\.NumberFormat\b|\btoFixed\s*\(\s*2\s*\)")
@@ -101,7 +102,10 @@ def _dimension_ok(tag: str, name: str, whitelist: set[str]) -> bool:
 
 def _value_format_ok(tag: str) -> bool:
     value = _attr(tag, "value-format")
-    return value is None or value.strip() in VALUE_FORMAT_WHITELIST
+    if value is None or value.strip() in VALUE_FORMAT_WHITELIST:
+        return True
+    # A month picker's model is a calendar month; YYYY-MM is its only correct value.
+    return (_attr(tag, "type") or "").strip() == "month" and value.strip() == MONTH_VALUE_FORMAT
 
 
 def _vue_metrics(text: str) -> dict[str, int]:
