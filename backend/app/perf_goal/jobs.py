@@ -155,7 +155,7 @@ def run_push(db, period, slot: date) -> dict:
             stats_["failed"] += 1
             continue
         stats_["generated"] += 1
-        row = deliver_report(db, report, recipient, payload.get("scope_name", ""))
+        row = deliver_report(db, report, payload.get("scope_name", ""))
         if row is None:
             continue
         stats_[row.status if row.status in ("sent", "failed", "uncertain") else "failed"] += 1
@@ -175,6 +175,7 @@ def perf_report_push_job() -> None:
             if not acquired:
                 logger.info("perf report push skipped: another run holds the lock")
                 return
+            db.rollback()
             db.expire_all()
             stats_ = run_push(db, period, slot)
     logger.info("perf report push finished: %s", stats_)

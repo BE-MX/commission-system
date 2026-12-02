@@ -1,9 +1,18 @@
-const CHANNELS = { worknotice: '钉钉工作通知', work_notice: '钉钉工作通知', webhook_at: '战报群@提醒', group: '战报群', webhook: '群机器人' }
-const STATUSES = { failed: '发送失败', pending: '待发送', sending: '发送中', degraded: '群内@提醒', uncertain: '状态待核对' }
+const CHANNELS = {
+  worknotice: '钉钉个人工作通知',
+  work_notice: '钉钉个人工作通知',
+  webhook_at: '战报群@提醒（历史）',
+  webhook_group: '战报群（历史）',
+  group: '战报群（历史）',
+  webhook: '群机器人（历史）',
+}
+const STATUSES = { failed: '发送失败', pending: '待发送', sending: '发送中', degraded: '已群内提醒', uncertain: '状态待核对' }
+
+export const isPersonalDelivery = delivery => ['worknotice', 'work_notice'].includes(delivery.channel)
 
 export function deliveryStatusText(delivery) {
   if (delivery.status === 'sent') {
-    return ['worknotice', 'work_notice'].includes(delivery.channel) ? '钉钉已受理' : '已发送'
+    return isPersonalDelivery(delivery) ? '钉钉已受理' : '已发送'
   }
   return STATUSES[delivery.status] || '状态待核对'
 }
@@ -17,8 +26,9 @@ export function deliverySummary(delivery) {
 export function reportResendFeedback(report) {
   const deliveries = report?.deliveries || []
   if (!deliveries.length) return { type: 'warning', text: '暂无投递记录，补发结果待核对，请刷新查看' }
-  const type = deliveries.some(d => d.status === 'failed') ? 'error'
-    : deliveries.every(d => d.status === 'sent') ? 'success' : 'warning'
+  const personal = deliveries.filter(isPersonalDelivery)
+  const type = personal.some(d => d.status === 'failed') ? 'error'
+    : personal.length && personal.every(d => d.status === 'sent') ? 'success' : 'warning'
   return { type, text: `补发结果：${deliveries.map(deliverySummary).join('；')}` }
 }
 

@@ -181,7 +181,7 @@ def _render_teams_list(teams: list[dict]) -> list[str]:
 
 
 def render_report_markdown(payload: dict, content: dict) -> str:
-    """按角色层级渲染最终战报 Markdown（钉钉工作通知 / 群机器人 / Web 预览通用）。"""
+    """按角色层级渲染钉钉个人工作通知及页面预览共用的战报 Markdown。"""
     scope = _report_scope(payload)
     month_word = _month_word(payload)
     scope_name = payload.get("scope_name") or ("公司整体" if scope == "company" else "")

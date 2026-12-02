@@ -1,4 +1,5 @@
 """绩效目标管理 API（/api/perf-goals）。"""
+from collections import defaultdict
 from datetime import date, datetime
 from typing import Literal
 
@@ -158,12 +159,16 @@ def _report_names(db: Session, reports: list[PerfReport]) -> tuple[dict, dict]:
     return user_names, team_names
 
 
-def _report_row(report: PerfReport, user_names: dict, team_names: dict) -> dict:
+def _delivery_summary(row: PerfReportDelivery) -> dict:
+    return {"channel": row.channel, "status": row.status, "last_error": delivery.delivery_error_text(row)}
+
+
+def _report_row(report: PerfReport, user_names: dict, team_names: dict, deliveries: list) -> dict:
     return {"id": report.id, "slot": report.slot.isoformat(), "scope": report.scope,
             "user_id": report.user_id, "user_name": user_names.get(report.user_id),
             "department_id": report.department_id,
             "team_name": team_names.get(report.department_id),
-            "status": report.status,
+            "status": report.status, "deliveries": deliveries,
             "created_at": report.created_at.isoformat() if report.created_at else None}
 
 
@@ -182,7 +187,15 @@ def list_reports(slot: date | None = None, scope: Literal["person", "leader", "c
     rows = (query.order_by(PerfReport.slot.desc(), PerfReport.id.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
     user_names, team_names = _report_names(db, rows)
-    return ok({"rows": [_report_row(row, user_names, team_names) for row in rows], "total": total})
+    by_report = defaultdict(list)
+    if rows:
+        page_deliveries = (db.query(PerfReportDelivery)
+                           .filter(PerfReportDelivery.report_id.in_([report.id for report in rows]))
+                           .order_by(PerfReportDelivery.report_id, PerfReportDelivery.id).all())
+        for item in page_deliveries:
+            by_report[item.report_id].append(_delivery_summary(item))
+    return ok({"rows": [_report_row(row, user_names, team_names, by_report[row.id]) for row in rows],
+               "total": total})
 
 
 def _load_report_visible(db: Session, report_id: int, user: dict) -> PerfReport:
@@ -225,9 +238,7 @@ def report_detail(report_id: int, db: Session = Depends(get_db), user=Depends(_r
                "department_id": report.department_id, "team_name": team_names.get(report.department_id),
                "content_md": report.content_md, "content_json": report.content_json,
                "status": report.status, "error": report.error,
-               "deliveries": [{"channel": row.channel, "destination": row.destination,
-                               "status": row.status, "attempts": row.attempts,
-                               "last_error": delivery.delivery_error_text(row),
+               "deliveries": [{**_delivery_summary(row), "destination": row.destination, "attempts": row.attempts,
                                "sent_at": row.sent_at.isoformat() if row.sent_at else None}
                               for row in deliveries]})
 
@@ -255,7 +266,7 @@ def resend_report(report_id: int, db: Session = Depends(get_db), user=Depends(_r
             scope_name = f"{team_name}·{recipient['name']}"
         else:
             scope_name = "公司整体"
-        delivery.deliver_report(db, report, recipient, scope_name)
+        delivery.deliver_report(db, report, scope_name)
         return report_detail(report_id, db, user)
 
 
@@ -265,7 +276,6 @@ def get_config(db: Session = Depends(get_db), user=Depends(_require_admin)):
     settings = get_settings()
     config = config_store.load_config(db)
     config["worknotice_enabled"] = worknotice_configured(settings)
-    config["webhook_configured"] = bool(settings.PERF_REPORT_WEBHOOK_URL)
     return ok(config)
 
 
@@ -274,5 +284,4 @@ def save_config(payload: ConfigUpdate, db: Session = Depends(get_db), user=Depen
     config = config_store.save_config(db, payload, access.actor_id(user))
     settings = get_settings()
     config["worknotice_enabled"] = worknotice_configured(settings)
-    config["webhook_configured"] = bool(settings.PERF_REPORT_WEBHOOK_URL)
     return ok(config)

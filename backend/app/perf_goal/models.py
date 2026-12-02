@@ -138,7 +138,7 @@ class PerfReportDelivery(Base):
 
 
 class PerfGoalConfig(Base):
-    """单行 JSON 配置：指标开关、投递通道、AI preset、默认系数与人工订单裁定。"""
+    """单行 JSON 配置：指标开关、AI preset、默认系数与人工订单裁定。"""
 
     __tablename__ = "ark_perf_goal_configs"
 

@@ -151,6 +151,7 @@
 .perf-goal-page .pg-tbl tbody tr:hover { background: var(--pg-primary-soft); }
 .perf-goal-page .pg-tbl td.pg-r, .perf-goal-page .pg-tbl th.pg-r { text-align: right; }
 .perf-goal-page .pg-tbl td.pg-c, .perf-goal-page .pg-tbl th.pg-c { text-align: center; }
+.perf-goal-page .pg-tbl td.pg-delivery-status { min-width: 15em; white-space: normal; }
 .perf-goal-page .pg-tbl th.pg-sortable { cursor: pointer; user-select: none; }
 .perf-goal-page .pg-tbl th.pg-sortable:hover { color: var(--pg-primary); }
 .perf-goal-page .pg-tbl th .pg-arrow { font-size: 10px; margin-left: 3px; color: var(--pg-primary); }

@@ -2,7 +2,7 @@
   <div class="pg-dd-card">
     <div class="pg-dd-head" :style="{ background: headColor }">
       <span class="pg-dd-robot">🤖</span>
-      <div class="pg-dd-app">绩效战报<small>工作通知 · {{ scopeLabel }}</small></div>
+      <div class="pg-dd-app">绩效战报<small>个人工作通知 · {{ scopeLabel }}</small></div>
       <span class="pg-dd-time">{{ report?.slot || '' }}</span>
     </div>
     <div class="pg-dd-body">

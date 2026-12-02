@@ -14,7 +14,6 @@ CONFIG_KEY = "main"
 
 DEFAULT_CONFIG = {
     "metrics_enabled": {metric: True for metric in METRICS},
-    "delivery_channel_mode": "worknotice_first",
     "ai_preset": "perf_report_analyst",
     "default_factor": "1.0",
     "order_decisions": [],
@@ -40,6 +39,7 @@ def save_config(db: Session, update, operator_id: int) -> dict:
         db.add(row)
         db.flush()
     payload = deepcopy(row.payload) if isinstance(row.payload, dict) else deepcopy(DEFAULT_CONFIG)
+    payload.pop("delivery_channel_mode", None)
     # JSON 模式序列化：Decimal→字符串、date→ISO、嵌套模型→dict，保证落库即为 JSON 安全结构
     changes = json.loads(update.model_dump_json(exclude_unset=True))
     for key, value in changes.items():

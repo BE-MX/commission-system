@@ -8,16 +8,17 @@ test('successful work notices mean DingTalk acceptance, while webhook success me
   assert.equal(result.type, 'success')
   assert.match(result.text, /钉钉已受理/)
   assert.doesNotMatch(result.text, /已送达|已收到/)
-  assert.equal(deliverySummary({ channel: 'webhook', status: 'sent' }), '群机器人 · 已发送')
+  assert.equal(deliverySummary({ channel: 'webhook', status: 'sent' }), '群机器人（历史） · 已发送')
 })
 
 test('delivery failure includes the actual channel and reason, even alongside success', () => {
   const result = reportResendFeedback({ deliveries: [
-    { channel: 'worknotice', status: 'sent' },
-    { channel: 'webhook', status: 'failed', last_error: '机器人未配置' },
+    { channel: 'worknotice', status: 'failed', last_error: '未绑定钉钉账号' },
+    { channel: 'webhook', status: 'sent' },
   ] })
   assert.equal(result.type, 'error')
-  assert.match(result.text, /群机器人 · 发送失败：机器人未配置/)
+  assert.match(result.text, /钉钉个人工作通知 · 发送失败：未绑定钉钉账号/)
+  assert.match(result.text, /群机器人（历史） · 已发送/)
 })
 
 test('uncertain, sending, pending, missing records and unknown states never imply success', () => {
@@ -29,6 +30,34 @@ test('uncertain, sending, pending, missing records and unknown states never impl
     assert.match(reportResendFeedback(report).text, /暂无投递记录.*待核对/)
     assert.equal(reportResendFeedback(report).type, 'warning')
   }
+})
+
+test('historical group records remain truthful and cannot imply a currently available send channel', () => {
+  for (const channel of ['webhook_at', 'webhook_group', 'webhook', 'group']) {
+    const old = { channel, status: 'sent' }
+    assert.match(deliverySummary(old), /（历史） · 已发送/)
+    assert.equal(reportResendFeedback({ deliveries: [old] }).type, 'warning')
+    const current = { channel: 'worknotice', status: 'sent' }
+    assert.equal(reportResendFeedback({ deliveries: [current, { channel, status: 'failed' }] }).type, 'success')
+  }
+})
+
+test('ledger shows delivery summary separately from generation status, with binding errors directly visible', () => {
+  const source = fs.readFileSync(new URL('../src/views/perf-goal/components/DeliveryLedger.vue', import.meta.url), 'utf8')
+  assert.match(source, /<th>生成状态<\/th><th>投递状态<\/th>/)
+  assert.match(source, /v-for="\(d, index\) in r.deliveries \|\| \[\]"[^>]*[^]*?\{\{ deliverySummary\(d\) \}\}/)
+  assert.equal(deliverySummary({ channel: 'worknotice', status: 'failed', last_error: '未绑定钉钉账号，请先绑定' }), '钉钉个人工作通知 · 发送失败：未绑定钉钉账号，请先绑定')
+  assert.match(source, /暂无投递记录/)
+  assert.match(source, /未绑定钉钉账号时不发送/)
+})
+
+test('report push UI describes personal notifications and labels group history without fallback promises', () => {
+  const rule = fs.readFileSync(new URL('../src/views/perf-goal/components/ReportRuleCard.vue', import.meta.url), 'utf8')
+  const timeline = fs.readFileSync(new URL('../src/views/perf-goal/components/ReportTimeline.vue', import.meta.url), 'utf8')
+  assert.match(rule, /仅通过钉钉个人工作通知发送/)
+  assert.match(rule, /未绑定钉钉账号时不发送/)
+  assert.match(timeline, /历史群提醒/)
+  assert.doesNotMatch(timeline, /全部送达|降级群@|\(s.failed \|\| 0\) \+ \(s.degraded/)
 })
 
 test('409 history refusal and network ambiguity show exactly one warning and no success', async () => {
@@ -76,7 +105,7 @@ for (const file of ['ReportCenter.vue', 'components/DeliveryLedger.vue']) {
       component.ledger.value = { reload: async () => calls.push('list') }
     }
     await component.resend({ id: 12 })
-    assert.deepEqual(notices, [['error', '补发结果：钉钉工作通知 · 发送失败：接收人未绑定']])
+    assert.deepEqual(notices, [['error', '补发结果：钉钉个人工作通知 · 发送失败：接收人未绑定']])
     assert.ok(calls.includes('list'))
     if (component.preview) {
       assert.ok(calls.includes('preview'))

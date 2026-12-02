@@ -799,9 +799,9 @@
   function renderPushRules() {
     $('#push-countdown').innerHTML = `下次推送：<b>2026-11-01 09:00</b>（距今 9 天） · 触发后 09:05 / 09:15 自动补发失败项 · 时区 Asia/Shanghai`;
     const items = [
-      { date: '2026-10-01 09:00', status: 'done', text: '10 月第 1 期 · 全部送达', meta: '业务员 23 + 组长 8 + 管理层 3 · 海报 2 张 · 平均耗时 3.4s' },
-      { date: '2026-10-10 09:00', status: 'done', text: '10 月第 2 期 · 全部送达', meta: '业务员 23 + 组长 8 + 管理层 3 · 海报 2 张 · 平均耗时 3.1s' },
-      { date: '2026-10-20 09:00', status: 'warn', text: '10 月第 3 期 · 部分降级', meta: '1 人未绑定钉钉ID 降级群@（张心茹） · 1 条失败后 09:15 重试成功' },
+      { date: '2026-10-01 09:00', status: 'done', text: '10 月第 1 期 · 钉钉已受理', meta: '业务员 23 + 组长 8 + 管理层 3 · 海报 2 张 · 平均耗时 3.4s' },
+      { date: '2026-10-10 09:00', status: 'done', text: '10 月第 2 期 · 钉钉已受理', meta: '业务员 23 + 组长 8 + 管理层 3 · 海报 2 张 · 平均耗时 3.1s' },
+      { date: '2026-10-20 09:00', status: 'warn', text: '10 月第 3 期 · 有未发送记录', meta: '张心茹未绑定钉钉，本次未发送 · 1 条失败后 09:15 重试成功' },
       { date: '2026-11-01 09:00', status: 'next', text: '11 月第 1 期 · 待推送', meta: '将按 10 月末快照生成（数据截至 10-31）' },
     ];
     $('#push-timeline').innerHTML = items.map(i => `<div class="tl-item">
@@ -867,7 +867,7 @@
         </div>
         <a class="dd-btn" href="javascript:void(0)" data-preview>查看详情 ›</a>
       </div>
-      <div class="dd-foot"><span class="ok">✓ 钉钉工作通知 · 已送达 09:00:12</span></div>
+      <div class="dd-foot"><span class="ok">✓ 钉钉工作通知 · 钉钉已受理 09:00:12</span></div>
     </div>`;
     // —— 组长版（毕晓珍 / 专治不服）——
     const rankRows = N.tMembers.filter(m => !m.ungrouped)
@@ -889,7 +889,7 @@
         </div>
         <a class="dd-btn" href="javascript:void(0)" data-preview>查看详情 ›</a>
       </div>
-      <div class="dd-foot"><span class="ok">✓ 钉钉工作通知 · 已送达 09:00:15</span> · <span>战报群 @毕晓珍 · 已送达</span></div>
+      <div class="dd-foot"><span class="ok">✓ 钉钉工作通知 · 钉钉已受理 09:00:15</span></div>
     </div>`;
     // —— 管理层版 ——
     const top = N.teamRates[0], last = N.teamRates[N.teamRates.length - 1];
@@ -912,37 +912,35 @@
         </div>
         <a class="dd-btn" href="javascript:void(0)" data-preview>查看详情 ›</a>
       </div>
-      <div class="dd-foot"><span class="ok">✓ 钉钉工作通知 · 已送达 09:00:18</span> · <span>战报群海报 · 已送达</span></div>
+      <div class="dd-foot"><span class="ok">✓ 钉钉工作通知 · 钉钉已受理 09:00:18</span></div>
     </div>`;
     $('#dd-cards').innerHTML = card1 + card2 + card3;
   }
 
   function renderLedger() {
     const rows = [
-      ['2026-10-20', '业务员报告', '翟佳盟', '工作通知', '已送达', '3.2s'],
-      ['2026-10-20', '业务员报告', '代晴玉', '工作通知', '已送达', '3.5s'],
-      ['2026-10-20', '业务员报告', '张心茹', '群@（降级）', '降级群@ · 未绑定钉钉ID', '2.8s'],
+      ['2026-10-20', '业务员报告', '翟佳盟', '工作通知', '钉钉已受理', '3.2s'],
+      ['2026-10-20', '业务员报告', '代晴玉', '工作通知', '钉钉已受理', '3.5s'],
+      ['2026-10-20', '业务员报告', '张心茹', '工作通知', '未绑定钉钉，本次未发送', '—'],
       ['2026-10-20', '业务员报告', '刘行行', '工作通知', '失败重试成功（09:15 补发）', '3.9s'],
-      ['2026-10-20', '组长报告', '毕晓珍', '工作通知', '已送达', '4.1s'],
-      ['2026-10-20', '组长报告', '刘琳琳', '工作通知', '已送达', '3.7s'],
-      ['2026-10-20', '管理层报告', '亮哥', '工作通知', '已送达', '4.4s'],
-      ['2026-10-20', '整体海报', '战报群', '群机器人', '已送达', '6.2s'],
-      ['2026-10-10', '业务员报告', '李宝珠', '工作通知', '已送达', '3.3s'],
-      ['2026-10-10', '组长报告', '田雯', '工作通知', '已送达', '3.6s'],
-      ['2026-10-10', '管理层报告', '亮哥', '工作通知', '已送达', '4.0s'],
-      ['2026-10-01', '业务员报告', '尹德魁', '工作通知', '已送达', '3.1s'],
-      ['2026-10-01', '整体海报', '战报群', '群机器人', '已送达', '5.8s'],
-      ['2026-10-01', '组长报告', '夏新月', '工作通知', '已送达', '3.4s'],
+      ['2026-10-20', '组长报告', '毕晓珍', '工作通知', '钉钉已受理', '4.1s'],
+      ['2026-10-20', '组长报告', '刘琳琳', '工作通知', '钉钉已受理', '3.7s'],
+      ['2026-10-20', '管理层报告', '亮哥', '工作通知', '钉钉已受理', '4.4s'],
+      ['2026-10-10', '业务员报告', '李宝珠', '工作通知', '钉钉已受理', '3.3s'],
+      ['2026-10-10', '组长报告', '田雯', '工作通知', '钉钉已受理', '3.6s'],
+      ['2026-10-10', '管理层报告', '亮哥', '工作通知', '钉钉已受理', '4.0s'],
+      ['2026-10-01', '业务员报告', '尹德魁', '工作通知', '钉钉已受理', '3.1s'],
+      ['2026-10-01', '组长报告', '夏新月', '工作通知', '钉钉已受理', '3.4s'],
     ];
-    const stTag = s => s.startsWith('已送达') ? 'green' : s.startsWith('降级') ? 'amber' : 'orange';
+    const stTag = s => s.startsWith('钉钉已受理') ? 'green' : s.startsWith('未绑定') ? 'amber' : 'orange';
     $('#ledger-table').innerHTML = `<table class="tbl"><thead><tr>
       <th>期次</th><th>报告类型</th><th>接收人</th><th>通道</th><th>状态</th><th class="r">耗时</th><th>操作</th></tr></thead>
       <tbody>${rows.map(r => `<tr>
         <td>${r[0]} 09:00</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td>
         <td><span class="tag ${stTag(r[4])}">${r[4]}</span></td><td class="r">${r[5]}</td>
-        <td><button class="btn small" data-preview>预览</button> <button class="btn small" data-resend="${r[2]}">补发</button></td>
+        <td><button class="btn small" data-preview>预览</button> <button class="btn small" data-resend="${r[2]}" data-unbound="${r[4].startsWith('未绑定')}">补发</button></td>
       </tr>`).join('')}</tbody></table>
-      <div class="footnote">状态机：pending → sending → sent / failed（5/15 分钟重试）→ uncertain；未绑定钉钉ID 的接收人自动降级为战报群 @ 并标记。绑定检查：22/23 已绑定，张心茹 未绑定。</div>`;
+      <div class="footnote">状态机：pending → sending → sent / failed（5/15 分钟重试）→ uncertain；自动推送、定时重试和手工补发均通过钉钉个人工作通知发送。未绑定时显示原因。绑定检查：22/23 已绑定，张心茹 未绑定。</div>`;
   }
 
   /* ==================== 事件绑定 ==================== */
@@ -1028,7 +1026,7 @@
       // 预览/补发（演示）
       if (e.target.closest('[data-preview]')) { toast('报告预览（演示）：此处打开完整报告弹窗'); return; }
       const rs = e.target.closest('[data-resend]');
-      if (rs) { toast(`已向 ${rs.dataset.resend} 重新推送（演示）`); return; }
+      if (rs) { toast(rs.dataset.unbound === 'true' ? '未绑定钉钉，本次未发送（演示）' : '已有发送记录，本次未重复发送（演示）'); return; }
     });
     // 明细过滤器
     document.addEventListener('change', e => {
