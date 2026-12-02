@@ -17,6 +17,7 @@
         aria-label="订单概览与列表日期范围"
         @change="$emit('range-change')"
       />
+      <GlassButton left-icon="DataAnalysis" @click="$emit('open-stock-monthly')">库存月报</GlassButton>
       <div class="summary-view-options" role="group" aria-label="订单概览显示方式">
         <button v-for="option in viewOptions" :key="option.value" type="button" :aria-pressed="viewMode === option.value" @click="viewMode = option.value">{{ option.label }}</button>
       </div>
@@ -84,6 +85,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { Check, Money, Refresh, Tickets, TrendCharts, UserFilled } from '@element-plus/icons-vue'
+import GlassButton from '@/components/GlassButton.vue'
 
 defineProps({
   summary: { type: Object, default: null },
@@ -92,7 +94,7 @@ defineProps({
   money: { type: Function, required: true },
   activeMetric: { type: String, default: '' },
 })
-defineEmits(['range-change', 'toggle-metric'])
+defineEmits(['range-change', 'toggle-metric', 'open-stock-monthly'])
 const viewOptions = [{ value: 'compact', label: '紧凑' }, { value: 'expanded', label: '展开' }, { value: 'collapsed', label: '收起' }]
 const viewMode = ref('compact')
 try {

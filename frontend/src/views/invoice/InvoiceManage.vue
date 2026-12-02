@@ -23,7 +23,9 @@
       :active-metric="summaryMetric"
       @range-change="handleDateRangeChange"
       @toggle-metric="toggleSummaryMetric"
+      @open-stock-monthly="stockMonthlyVisible = true"
     />
+    <StockMonthlyDrawer v-model="stockMonthlyVisible" @open-invoice="id => invoiceDetailRef.open({ id })" />
 
     <section ref="panelRef" class="table-card invoice-panel">
       <FilterBar label="发票筛选" :loading="loading" :pending="hasPendingSearch" @search="handleSearch" @reset="resetFilters">
@@ -497,6 +499,7 @@ import InvoiceExpressChannelPicker from './components/InvoiceExpressChannelPicke
 import InvoiceSummaryCard from './components/InvoiceSummaryCard.vue'
 import InvoiceTotalsFooter from './components/InvoiceTotalsFooter.vue'
 import InvoiceOverview from './components/InvoiceOverview.vue'
+import StockMonthlyDrawer from './components/StockMonthlyDrawer.vue'
 import LocalInvoiceLines from '@/views/commerce-transition/LocalInvoiceLines.vue'
 import InvoiceRouteField from '@/views/commerce-transition/InvoiceRouteField.vue'
 import { invoiceIsLocal, businessLabel } from '@/views/commerce-transition/routeState'
@@ -509,6 +512,7 @@ import ListPageStatus from '@/components/ListPageStatus.vue'
 const { shipmentInvoice, shipmentCapabilities } = useInvoiceShipments()
 const listPage = useInvoiceManagePage()
 const invoiceDetailRef = ref(null)
+const stockMonthlyVisible = ref(false)
 // 结算栏收起状态按用户记忆：明细列多的人长期要宽表格，不必每次手动收
 const SIDE_COLLAPSE_KEY = 'invoice-drawer-side-collapsed'
 const sideCollapsed = ref(localStorage.getItem(SIDE_COLLAPSE_KEY) === '1')

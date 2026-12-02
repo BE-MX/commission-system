@@ -34,6 +34,8 @@ from app.invoice import (
     receipt_repair_service,
     screenshot_import_service,
     service,
+    stock_monthly_export,
+    stock_monthly_service,
     xiaoman_service,
 )
 from app.invoice.schemas import (
@@ -873,6 +875,43 @@ def invoice_summary(
         db, date_from=date_from, date_to=date_to, viewer_user_id=viewer_user_id, user=current_user,
         keyword=keyword, order_id=order_id, status=status, order_type=order_type, overview_metric=overview_metric,
     ))
+
+
+StockMonth = Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+
+
+def _stock_monthly_report(db: Session, current_user, month: str) -> dict:
+    current_user = read_authority.current_user(db, current_user)  # 与订单列表、概览同一读取权限
+    viewer_user_id = None if _can_read_all(current_user) else _user_id(current_user)
+    if viewer_user_id is None and not _can_read_all(current_user):
+        raise HTTPException(403, "无法确认用户身份，禁止访问库存月报")
+    return stock_monthly_service.build_report(db, month=month, user=current_user, viewer_user_id=viewer_user_id)
+
+
+@router.get("/invoices/stock-monthly", summary="Monthly stock-order statistics by salesperson and team")
+def get_stock_monthly(
+    month: StockMonth,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return ok(_stock_monthly_report(db, current_user, month))
+
+
+@router.get("/invoices/stock-monthly/export", summary="Export monthly stock-order statistics as Excel")
+def export_stock_monthly(
+    month: StockMonth,
+    team: Annotated[str | None, Query(max_length=32, pattern=r"^(none|\d+)$")] = None,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    report = _stock_monthly_report(db, current_user, month)
+    stream = stock_monthly_export.build_workbook(report, team_key=team)
+    filename = quote(f"库存单月度统计_{month}.xlsx")
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}", **read_authority.PRIVATE_HEADERS},
+    )
 
 
 @router.get("/invoices/suggest-no", summary="Suggested invoice number for a new invoice")
