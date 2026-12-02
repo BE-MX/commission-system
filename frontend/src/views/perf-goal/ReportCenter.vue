@@ -5,7 +5,7 @@
       <ReportTimeline :schedule="schedule" />
     </div>
 
-    <DeliveryLedger ref="ledger" @preview="openPreview" />
+    <DeliveryLedger ref="ledger" @preview="openPreview" @resent="refreshPreview" />
 
     <el-drawer v-model="previewVisible" title="报告预览" size="640px">
       <div v-loading="previewLoading">
@@ -21,8 +21,9 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { msgSuccessText } from '@/utils/feedback'
+import { notifyFeedback } from '@/utils/feedback'
 import { perfGoalApi } from '@/api/perfGoal'
+import { resendReportWithFeedback } from './reportDelivery.js'
 import ReportRuleCard from './components/ReportRuleCard.vue'
 import ReportTimeline from './components/ReportTimeline.vue'
 import ReportPreviewCard from './components/ReportPreviewCard.vue'
@@ -54,12 +55,15 @@ async function resend() {
   if (!preview.value?.id) return
   resending.value = true
   try {
-    await perfGoalApi.resendReport(preview.value.id)
-    msgSuccessText('已重新推送')
-    ledger.value?.reload()
+    const id = preview.value.id
+    await resendReportWithFeedback(id, perfGoalApi, notifyFeedback)
+    await Promise.all([ledger.value?.reload(), refreshPreview(id)])
   } finally {
     resending.value = false
   }
+}
+async function refreshPreview(id) {
+  if (previewVisible.value && preview.value?.id === id) await openPreview({ id })
 }
 onMounted(loadSchedule)
 </script>

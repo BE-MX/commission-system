@@ -2975,7 +2975,11 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 上述权限统一使用 `perf_goal:` 前缀，响应为 `ok()` 信封；报告调度配置与历史投递结果不等于当前已发送。
 
-个人战报与出库检验通知共用钉钉企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`，默认按收件人的钉钉绑定发送工作通知。`GET /config` 的 `worknotice_enabled` 表示这三项配置是否齐全。历史投递记录保留原通道，切换配置不会自动补发以前的期次。
+绩效战报的自动推送、定时重试和手工补发均通过钉钉个人工作通知发送。每次发送前核对原收件人的当前钉钉绑定。未绑定时台账显示未绑定原因，补齐绑定后可重试。工作通知与出库检验共用企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`。`GET /config` 的 `worknotice_enabled` 表示配置是否齐全。
+
+定时任务只重试本期报告。手工补发只处理指定报告，要求原收件人账号有效且只有一条明确失败或从未尝试的投递记录。历史群机器人记录仍可查看；重新投递时使用个人工作通知。
+
+列表各行、预览和补发接口返回的 `deliveries` 包含通道、投递状态和原因。工作通知的 `sent` 表示钉钉已受理。已有成功记录、正在发送或结果无法确认时，手工补发接口返回 409 和具体原因。
 
 ### 绩效分析人员范围
 

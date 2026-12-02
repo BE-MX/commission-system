@@ -114,7 +114,6 @@ class TeamGoalsUpdate(Command):
 
 class ConfigUpdate(Command):
     metrics_enabled: dict[Metric, bool] | None = None
-    delivery_channel_mode: Literal["worknotice_first", "webhook_only"] | None = None
     ai_preset: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     default_factor: Annotated[Decimal, Field(gt=0, le=10, max_digits=8, decimal_places=4)] | None = None
     order_decisions: list[OrderDecision] | None = Field(default=None, max_length=200)
