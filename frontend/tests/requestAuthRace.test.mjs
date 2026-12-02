@@ -129,6 +129,15 @@ test('old auth failure after refresh preserves fresh token', async () => {
   assert.deepEqual(h.effects.redirects, []); assert.deepEqual(h.effects.messages, []); assert.equal(h.effects.loading, 0)
 })
 
+test('a DingTalk report link returns to the same report after session expiry', async () => {
+  const path = '/invoice/perf-goals/reports/42/board'
+  const h = await harness({ path })
+  await h.login()
+  const pending = await h.client().start()
+  await pending.reject()
+  assert.deepEqual(h.effects.redirects, ['/login?redirect=' + encodeURIComponent(path)])
+})
+
 test('old auth failure after actual store logout has no second redirect', async () => {
   const h = await harness(); await h.login(); const pending = await h.client().start()
   await h.store.logout(); await pending.reject()

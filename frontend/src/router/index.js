@@ -40,6 +40,12 @@ const fullscreenRoutes = configuredRoutes.filter(route => route.meta.fullscreen)
 
 const routes = [
   {
+    path: '/invoice/perf-goals/reports/:id(\\d+)/board',
+    name: 'PerfReportBoard',
+    component: () => import('@/views/perf-goal/ReportBoard.vue'),
+    meta: { title: '绩效战报看板' },
+  },
+  {
     path: '/client-desk/handoff', name: 'ClientDeskHandoff',
     component: () => import('@/views/client_desk/ReportHandoff.vue'),
     meta: { title: '私海助理', public: true },

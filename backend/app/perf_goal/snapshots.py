@@ -1,6 +1,8 @@
 """统计快照：看板日更（年度）与战报推送（月度）的冻结点。"""
 from datetime import date
 
+from app.perf_goal.report_board import daily_metric_details
+
 from sqlalchemy.orm import Session
 
 from app.core.time import beijing_now, beijing_today
@@ -218,6 +220,10 @@ def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,
     elapsed = stats.workdays_between(start, capped)
     remaining = stats.workdays_between(start, end) - elapsed
     return {
+        **({"goal_period_id": period_id, "metric_details": daily_metric_details(facts),
+            "person_metric_details": {str(person["user_id"]): daily_metric_details(
+                [fact for fact in facts if fact["owner"] == str(person["okki_user_id"])])
+                for person in people} if scope == "team" else {}} if period_type == "month" else {}),
         "period_type": period_type,
         "year": target_year,
         "quarter": target_quarter,

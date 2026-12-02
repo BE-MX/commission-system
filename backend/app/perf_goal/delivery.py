@@ -7,6 +7,7 @@
 import asyncio
 import logging
 from contextlib import contextmanager
+from copy import deepcopy
 from threading import Lock
 
 import httpx
@@ -18,6 +19,7 @@ from app.core.config import get_settings
 from app.core.time import beijing_now
 from app.dingtalk.work_notify import get_work_notifier, worknotice_configured
 from app.perf_goal.models import PerfReport, PerfReportDelivery
+from app.perf_goal.report_notice import ReportNotice, prepare_notice
 
 logger = logging.getLogger(__name__)
 _LOCAL_LOCK = Lock()
@@ -112,12 +114,57 @@ def _title(report: PerfReport, scope_name: str) -> str:
     return f"绩效战报·{scope_name} {report.slot.isoformat()}"
 
 
-def _send(row: PerfReportDelivery, report: PerfReport, title: str) -> None:
-    result, _ = asyncio.run(get_work_notifier().send_with_receipt(
-        row.destination, title[:128], report.content_md or "", retry_definite_failures=True,
+def _send(row: PerfReportDelivery, report: PerfReport, title: str, notice: ReportNotice) -> None:
+    result, _ = asyncio.run(get_work_notifier().send_image_notice_with_receipt(
+        row.destination, title[:128], notice.media_id, notice.detail_url, notice.summary,
     ))
     if result != "accepted":
         raise WorknoticeError(result)
+
+
+def _report_send_identity(report: PerfReport) -> tuple:
+    return (report.user_id, report.scope, report.department_id, report.slot,
+            report.snapshot_id, report.content_md, deepcopy(report.content_json))
+
+
+def _recheck_prepared_notice(db: Session, report_id: int, expected: tuple):
+    """Drop the pre-render read snapshot before resolving the final recipient."""
+    db.rollback()
+    db.expire_all()
+    report = db.query(PerfReport).filter(PerfReport.id == report_id).populate_existing().first()
+    rows = (db.query(PerfReportDelivery).filter(PerfReportDelivery.report_id == report_id)
+            .populate_existing().order_by(PerfReportDelivery.id).all())
+    if report is None or not rows:
+        return None, rows[0] if rows else None, False
+    row = rows[0]
+    if any(item.status == "sent" or item.sent_at is not None for item in rows):
+        return report, row, False
+    if row.status == "sending":
+        row.status = "uncertain"
+        row.last_error = "上次发送中断，送达结果不确定；请人工核对，系统不会自动重发"
+        persist(db)
+        return report, row, False
+    if (len(rows) != 1 or row.status not in ("pending", "failed")
+            or (row.status == "pending" and row.attempts != 0) or row.attempts >= MAX_ATTEMPTS):
+        return report, row, False
+    try:
+        if report.status != "generated" or _report_send_identity(report) != expected:
+            raise ValueError("报告内容已变更，本次未发送；请刷新后重新补发")
+        recipient = current_recipient(db, report)
+        # Do not retain an old binding on a stopped attempt.
+        row.destination = recipient["dingtalk_id"]
+        if not row.destination:
+            raise ValueError("原接收人未绑定钉钉，本次未发送；请先绑定钉钉后重试")
+        if not worknotice_configured(get_settings()):
+            raise ValueError("钉钉工作通知未配置，本次未发送；请联系管理员完善配置后重试")
+    except ValueError as exc:
+        row.destination = ""
+        row.status = "failed"
+        row.last_error = str(exc)
+        persist(db)
+        return report, row, False
+    row.channel = "worknotice"
+    return report, row, True
 
 
 def deliver_report(db: Session, report: PerfReport, scope_name: str) -> PerfReportDelivery | None:
@@ -161,12 +208,31 @@ def deliver_report(db: Session, report: PerfReport, scope_name: str) -> PerfRepo
         persist(db)
         return row
     title = _title(report, scope_name)
+    report_id, expected = report.id, _report_send_identity(report)
+    # Manual resend resets the failed ledger before entering here. Persist that
+    # authorized reset before dropping the read transaction after rendering.
+    persist(db)
+    # Rendering and uploading do not send a user message. Keep them outside the
+    # sending state, so even a timeout here remains a definite, retryable failure.
+    try:
+        notice = prepare_notice(db, report)
+    except Exception as exc:
+        row.status = "failed"
+        row.attempts += 1
+        row.last_error = "战报图片准备失败，本次未发送；请联系管理员检查后补发"
+        logger.warning("Perf report image preparation failed: report=%s type=%s", report.id, type(exc).__name__)
+        print(f"Perf report image preparation failed: report={report.id} type={type(exc).__name__}", flush=True)
+        persist(db)
+        return row
+    report, row, ready = _recheck_prepared_notice(db, report_id, expected)
+    if not ready:
+        return row
     row.status = "sending"
     row.attempts += 1
     row.last_error = None
     persist(db)
     try:
-        _send(row, report, title)
+        _send(row, report, title, notice)
     except Exception as exc:
         definite = (isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
                     or (isinstance(exc, WorknoticeError) and not exc.delivery_uncertain))

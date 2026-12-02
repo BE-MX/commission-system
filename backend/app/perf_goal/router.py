@@ -1,23 +1,25 @@
 """绩效目标管理 API（/api/perf-goals）。"""
 from collections import defaultdict
+import logging
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import require_any_permission, require_permission
+from app.auth.dependencies import get_current_user, require_any_permission, require_permission
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.response import ok
 from app.core.time import BEIJING_TIMEZONE, beijing_now_aware
 from app.auth.models import ArkUser
-from app.perf_goal import access, config_store, delivery, targets, teams as teams_service, trend
+from app.perf_goal import access, config_store, delivery, report_board, targets, teams as teams_service, trend
 from app.dingtalk.work_notify import worknotice_configured
 from app.perf_goal.models import PerfReport, PerfReportDelivery
 from app.perf_goal.schemas import (ConfigUpdate, GoalsUpdate, PeriodInput, SplitInput,
                                    TeamGoalsUpdate)
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 _require_read = require_any_permission("perf_goal:read", "perf_goal:admin")
 _require_roster = require_any_permission("perf_goal:read", "perf_goal:write", "perf_goal:admin")
@@ -227,6 +229,43 @@ def reports_schedule(db: Session = Depends(get_db), user=Depends(_require_read))
                "recent_slots": delivery.slot_counts(db)})
 
 
+def _load_board_visible(report_id: int, db: Session = Depends(get_db),
+                        user=Depends(get_current_user)) -> PerfReport:
+    # Object permission: original recipients need no menu grant; all others need
+    # the existing module permission AND management data scope.
+    report = db.get(PerfReport, report_id)
+    if report is None:
+        raise HTTPException(404, "报告不存在")
+    if report.user_id == access.actor_id(user):
+        return report
+    _require_read(user)
+    if not access.can_read_all(user):
+        raise HTTPException(403, "无权查看该报告")
+    return report
+
+
+@router.get("/reports/{report_id}/board")
+def report_board_detail(response: Response, report=Depends(_load_board_visible),
+                        db: Session = Depends(get_db)):
+    # Permission is enforced by _load_board_visible, including per-report recipients.
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok({**report_board.board_for_report(db, report), "content_md": report.content_md})
+
+
+@router.get("/reports/{report_id}/board/image")
+def report_board_image(report=Depends(_load_board_visible), db: Session = Depends(get_db)):
+    # Same object permission and renderer as the private work notification.
+    try:
+        from app.perf_goal.report_image import render_image
+        image = render_image(report_board.board_for_report(db, report), report.content_md or "")
+    except Exception as exc:
+        logger.warning("Report board image failed: report=%s type=%s", report.id, type(exc).__name__)
+        print(f"[PERF-REPORT] board image failed: report={report.id} type={type(exc).__name__}", flush=True)
+        raise HTTPException(503, "战报图片暂时无法生成，请查看战报详情",
+                            headers={"Cache-Control": "private, no-store"}) from None
+    return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/reports/{report_id}")
 def report_detail(report_id: int, db: Session = Depends(get_db), user=Depends(_require_read)):
     report = _load_report_visible(db, report_id, user)
@@ -236,7 +275,9 @@ def report_detail(report_id: int, db: Session = Depends(get_db), user=Depends(_r
     return ok({"id": report.id, "slot": report.slot.isoformat(), "scope": report.scope,
                "user_id": report.user_id, "user_name": user_names.get(report.user_id),
                "department_id": report.department_id, "team_name": team_names.get(report.department_id),
-               "content_md": report.content_md, "content_json": report.content_json,
+               "content_md": report.content_md, "content_json": {
+                   key: value for key, value in (report.content_json or {}).items()
+                   if key not in {"board", "generation_payload"}},
                "status": report.status, "error": report.error,
                "deliveries": [{**_delivery_summary(row), "destination": row.destination, "attempts": row.attempts,
                                "sent_at": row.sent_at.isoformat() if row.sent_at else None}

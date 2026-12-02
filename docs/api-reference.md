@@ -2973,6 +2973,7 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 | 目标审计与调度元数据 | `GET /periods/{period_id}/audits`、`/reports-schedule` | read/admin；分别按周期读取审计、返回调度与汇总计数，不套用个人报告范围 |
 | 经营看板 | `GET /overview`、`/trend`、`/teams`、`/ranking`、`/metric-orders` | read/admin，并执行各接口的数据范围规则 |
 | 分析报告 | `GET /reports`、`/reports/{report_id}` | read/admin，并校验各自报告可见范围 |
+| 单份战报的手机看板与截图 | `GET /reports/{report_id}/board`、`/reports/{report_id}/board/image` | 需登录。原收件人可直接打开自己的链接。其他账号同时需要绩效读取权限和管理层数据范围。 |
 | 重发与配置 | `POST /reports/{report_id}/resend`；`GET/PUT /config` | admin；重发属于实际通知动作 |
 
 上述权限统一使用 `perf_goal:` 前缀，响应为 `ok()` 信封；报告调度配置与历史投递结果不等于当前已发送。
@@ -2980,6 +2981,10 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 绩效战报的自动推送、定时重试和手工补发均通过钉钉个人工作通知发送。每次发送前核对原收件人的当前钉钉绑定。未绑定时台账显示未绑定原因，补齐绑定后可重试。工作通知与出库检验共用企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`。`GET /config` 的 `worknotice_enabled` 表示配置是否齐全。
 
 定时任务只重试本期报告。手工补发只处理指定报告，要求原收件人账号有效且只有一条明确失败或从未尝试的投递记录。历史群机器人记录仍可查看；重新投递时使用个人工作通知。
+
+每份个人工作通知内含四项关键指标的截图，点击后打开 `/invoice/perf-goals/reports/{report_id}/board`。未登录时先登录方舟，再回到同一份报告。截图使用钉钉企业应用的临时图片。台账通过鉴权的 PNG 接口预览同一张图。
+
+看板 JSON 的 `root` 对应该报告的公司、战队或个人范围。`children` 是可进入的下一级，`metric_details` 保存按日贡献。金额按美元计，完成率为比值。新报告保留生成时的统计范围、截止日和明细。旧报告仅显示能与当时快照或正文核对的数据，未留存的明细会提示缺失。
 
 列表各行、预览和补发接口返回的 `deliveries` 包含通道、投递状态和原因。工作通知的 `sent` 表示钉钉已受理。已有成功记录、正在发送或结果无法确认时，手工补发接口返回 409 和具体原因。
 
