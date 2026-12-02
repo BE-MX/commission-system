@@ -43,11 +43,11 @@ def total_adjustment(db, start, end, owners=None):
     return sum((fact["amount"] for fact in adjustments(db, start, end, owners)), Decimal(0))
 
 
-def department_adjustments(db, start, end, department_id):
+def department_adjustments(db, start, end, department_id, owners=None):
     """Respect frozen department rates even after the owner transfers teams."""
     from app.dingtalk.gmv_daily_service import _parse_allocations
     facts, issues = [], []
-    for fact in adjustments(db, start, end):
+    for fact in adjustments(db, start, end, owners=owners):
         allocations, anomalies, _ = _parse_allocations(fact["amount"], fact["departments"], fact["order_no"])
         issues.extend(anomalies)
         for allocation in allocations:

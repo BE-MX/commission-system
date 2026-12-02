@@ -11,7 +11,7 @@ const options = params => ({ params, showLoading: false })
  * overview / trend / teams / ranking / metric-orders / reports(+resend) / reports-schedule / config
  */
 export const perfGoalApi = {
-  roster: (config = {}) => unwrap(client.get('/roster', { ...config, ...options() })),
+  roster: (config = {}, params) => unwrap(client.get('/roster', { ...config, ...options(params) })),
 
   periods: (config = {}) => unwrap(client.get('/periods', { ...config, ...options() })),
   createPeriod: payload => unwrap(client.post('/periods', payload)),

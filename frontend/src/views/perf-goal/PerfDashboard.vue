@@ -28,6 +28,7 @@
       <p>尚未设置绩效目标周期</p><p>创建并设为看板生效周期后，可查看目标完成情况。</p>
       <GlassButton v-permission="'perf_goal:write'" variant="primary" @click="$router.push('/invoice/perf-goals/targets')">前往目标设置</GlassButton>
     </div>
+    <div v-else-if="ready && noAnalysisPeople" class="pg-card pg-empty"><p>当前范围暂无已设置年度目标的人员</p></div>
     <template v-else-if="ready">
       <details class="pg-metric-guide">
         <summary>指标口径与时间进度说明</summary>
@@ -51,7 +52,7 @@
         <ListPageStatus v-if="rankingError" :error="rankingError" :has-data="false" @retry="loadRanking(viewVersion, { ...periodParams })" />
         <RankingTable v-else :rows="ranking" :loading="loadingRanking" :time-progress="overview?.time_progress" :period-label="fullPeriodLabel" :total-label="access.company ? '全员有目标成员合计' : '本队有目标成员合计'" :highlight-user-id="scope === 'person' ? scopeId : null" :sort="rankSort" :order="rankOrder" @sort-change="changeRankSort" />
       </section>
-      <MetricOrderTabs :users="personOptions" :teams="teamOptions" :preset-user-id="scope === 'person' ? scopeId : null" :preset-department-id="scope === 'team' ? scopeId : null" :period-range="detailPeriod.range" :period-not-started="detailPeriod.notStarted" :analysis-label="analysisLabel" :preset-listed-only="scope === 'company'" />
+      <MetricOrderTabs :users="personOptions" :teams="teamOptions" :preset-user-id="scope === 'person' ? scopeId : null" :preset-department-id="scope === 'team' ? scopeId : null" :period-range="detailPeriod.range" :period-not-started="detailPeriod.notStarted" :analysis-label="analysisLabel" />
     </template>
   </div>
 </template>
@@ -83,7 +84,12 @@ const rankSort = ref('gmv_rate'), rankOrder = ref('desc')
 const access = computed(() => perfViewAccess(auth.user, roster.value))
 const scopes = computed(() => [...(access.value.company ? [{ key: 'company', name: '全员总览' }] : []), ...(access.value.teams.length ? [{ key: 'team', name: '按战队' }] : []), { key: 'person', name: '按个人' }])
 const teamOptions = computed(() => access.value.teams)
-const personOptions = computed(() => access.value.people.map(person => ({ ...person, label: `${person.name}${person.listed === false ? '（未设目标）' : ''}` })))
+const personOptions = computed(() => access.value.people.map(person => ({ ...person, label: person.name })))
+const noAnalysisPeople = computed(() => {
+  if (scope.value === 'company') return !personOptions.value.length && !teamOptions.value.length
+  if (scope.value === 'team') return !teamOptions.value.some(team => String(team.department_id) === String(scopeId.value))
+  return !personOptions.value.some(person => String(person.user_id) === String(scopeId.value))
+})
 const periodParams = computed(() => ({ period_type: periodType.value, year: year.value, quarter: periodType.value === 'quarter' ? quarter.value : undefined, month: periodType.value === 'month' ? month.value : undefined }))
 const scopeParams = computed(() => ({ scope: scope.value, scope_id: scope.value === 'company' ? undefined : scopeId.value ?? undefined, ...periodParams.value }))
 const fullPeriodLabel = computed(() => periodType.value === 'month' ? `${year.value}年${month.value}月` : periodType.value === 'quarter' ? `${year.value}年Q${quarter.value}` : `${year.value}年度`)
@@ -101,7 +107,7 @@ async function initialize() {
   ready.value = false; loadingBase.value = true; baseError.value = ''; noPeriod.value = false; clearViews()
   if (!auth.user || !auth.hasPermission('perf_goal:read')) { baseError.value = '当前账号无权查看绩效看板'; loadingBase.value = false; return }
   try {
-    const [active, people] = await Promise.all([perfGoalApi.activePeriod({ suppressToast: true }), perfGoalApi.roster({ suppressToast: true })])
+    const [active, people] = await Promise.all([perfGoalApi.activePeriod({ suppressToast: true }), perfGoalApi.roster({ suppressToast: true }, { analysis_only: true })])
     if (version !== baseVersion || disposed) return
     period.value = active; roster.value = people; noPeriod.value = !active
     if (active?.year) year.value = active.year
@@ -136,7 +142,7 @@ async function loadRanking(version, params) {
 }
 function reload() {
   const version = ++viewVersion; clearViews(); overviewError.value = ''; trendError.value = ''; teamsError.value = ''; rankingError.value = ''
-  if (!ready.value || noPeriod.value) return
+  if (!ready.value || noPeriod.value || noAnalysisPeople.value) return
   if (scope.value !== 'company' && scopeId.value == null) { overviewError.value = '当前账号或所选对象不在绩效名单，请核对账号绑定'; return }
   loadOverview(version, { ...scopeParams.value }); loadTrend(version, { ...scopeParams.value })
   if (access.value.compare) { loadTeams(version, { ...periodParams.value }); loadRanking(version, { ...periodParams.value }) }
@@ -149,7 +155,7 @@ function changeScope(key) {
 }
 function changePeriodType(key) { if (periodType.value !== key) { periodType.value = key; reload() } }
 function changeRankSort({ sort, order }) { rankSort.value = sort; rankOrder.value = order; ranking.value = []; loadRanking(viewVersion, { ...periodParams.value }) }
-watch(trendMetric, () => { if (ready.value && !noPeriod.value) loadTrend() })
+watch(trendMetric, () => { if (ready.value && !noPeriod.value && !noAnalysisPeople.value) loadTrend() })
 watch(() => JSON.stringify([auth.user?.id, auth.user?.roles, auth.user?.permissions]), initialize, { immediate: true })
 onBeforeUnmount(() => { disposed = true; ++baseVersion; ++viewVersion; ++trendVersion; ++rankingVersion; ++teamsVersion; ++overviewVersion })
 </script>

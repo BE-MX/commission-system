@@ -65,6 +65,19 @@ def roster(db: Session, period_id: int | None = None) -> dict:
     return {"teams": teams, "unassigned": unassigned}
 
 
+def analysis_roster(roster_data: dict) -> dict:
+    """Copy the selected period's annual-target participants, preserving captain metadata."""
+    teams = []
+    for team in roster_data["teams"]:
+        members = [dict(member) for member in team["members"] if member.get("listed")]
+        if members:
+            teams.append({**team, "members": members,
+                          "captain_name": team["captain_name"] if any(
+                              m["user_id"] == team["captain_user_id"] for m in members) else ""})
+    return {**roster_data, "teams": teams,
+            "unassigned": [dict(member) for member in roster_data["unassigned"] if member.get("listed")]}
+
+
 def all_people(roster_data: dict) -> list[dict]:
     """Flat member list: teams first, then unassigned."""
     people = []

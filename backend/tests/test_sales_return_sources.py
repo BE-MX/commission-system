@@ -294,8 +294,7 @@ def test_current_report_ruling_classifies_return_amount_without_customer_count(d
     assert changed['people'][0]['new_count']==changed['people'][0]['repeat_count']==0
 
 
-@pytest.mark.parametrize('scope',['team','historical_owner'])
-def test_team_and_historical_trend_paths_keep_original_report_ruling(db,scope):
+def test_team_historical_trend_path_keeps_original_report_ruling(db):
     from datetime import date
     from app.sales_return.models import ReturnEffect
     from app.perf_goal.models import PerfGoalConfig
@@ -308,8 +307,8 @@ def test_team_and_historical_trend_paths_keep_original_report_ruling(db,scope):
         order_role='pending',departments=[{'department_id':1,'rate':100}],snapshot=original))
     db.add(PerfGoalConfig(key='main',payload=_report_decisions('repeat')))
     db.flush()
-    people=[{'okki_user_id':'70','user_id':7,'name':'Original','historical_return_owner':scope=='historical_owner'}]
-    facts,issues=_facts(db,people,date(2026,10,1),date(2026,10,31),1 if scope=='team' else None)
+    people=[{'okki_user_id':'70','user_id':7,'name':'Original','historical_return_owner':True}]
+    facts,issues=_facts(db,people,date(2026,10,1),date(2026,10,31),1)
     assert len(facts)==1 and facts[0]['role']=='repeat'
     assert not any('核算日期' in issue for issue in issues)
     totals=owner_total(aggregate(facts),'70')

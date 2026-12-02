@@ -160,12 +160,8 @@ def _render_people_list(people: list[dict], *, include_team: bool) -> list[str]:
             tags.append(person.get("team_name") or "未编组")
         elif person.get("is_captain"):
             tags.append("队长")
-        if person.get("listed") is False:
-            tags.append("未设目标")
         suffix = f"（{'·'.join(tags)}）" if tags else ""
-        metrics_line = _fmt_compact_metrics(
-            person.get("metrics"), show_unset_hint=person.get("listed") is not False
-        )
+        metrics_line = _fmt_compact_metrics(person.get("metrics"), show_unset_hint=True)
         lines.append(f"{index}. **{person.get('name', '')}**{suffix}  \n   {metrics_line}")
     return lines
 
@@ -179,6 +175,8 @@ def _render_teams_list(teams: list[dict]) -> list[str]:
         suffix = f"（队长：{captain}）" if captain else ""
         metrics_line = _fmt_compact_metrics(team.get("metrics"), show_unset_hint=True)
         lines.append(f"{index}. **{team.get('team_name', '')}**{suffix}  \n   {metrics_line}")
+        if team.get("historical_return_note"):
+            lines.append(f"   {team['historical_return_note']}")
     return lines
 
 
@@ -199,16 +197,20 @@ def render_report_markdown(payload: dict, content: dict) -> str:
     if scope == "leader":
         self_metrics = payload.get("self_metrics") or {}
         team_name = payload.get("team_name") or "所属战队"
-        lines.append(f"#### 一、个人{month_word}目标完成情况")
-        lines += [_fmt_metric_bullet(m, self_metrics.get(m)) for m in REPORT_METRICS]
+        self_listed = payload.get("self_listed", True)
+        if self_listed:
+            lines.append(f"#### 一、个人{month_word}目标完成情况")
+            lines += [_fmt_metric_bullet(m, self_metrics.get(m)) for m in REPORT_METRICS]
         lines.append("")
-        lines.append(f"#### 二、{team_name}整体完成情况")
+        lines.append(f"#### {'二' if self_listed else '一'}、{team_name}整体完成情况")
         lines += [_fmt_metric_bullet(m, (payload.get("metrics") or {}).get(m)) for m in REPORT_METRICS]
         lines.append("")
-        lines.append("#### 三、战队成员完成明细")
+        if payload.get("historical_return_note"):
+            lines += [payload["historical_return_note"], ""]
+        lines.append(f"#### {'三' if self_listed else '二'}、战队成员完成明细")
         lines += _render_people_list(payload.get("people") or [], include_team=False)
         lines.append("")
-        lines += _render_ai_section("四、AI 评估与建议", content)
+        lines += _render_ai_section(f"{'四' if self_listed else '三'}、AI 评估与建议", content)
         return "\n".join(lines)
 
     lines.append(f"#### 一、公司整体{month_word}完成情况")
@@ -217,7 +219,7 @@ def render_report_markdown(payload: dict, content: dict) -> str:
     lines.append("#### 二、各战队完成情况")
     lines += _render_teams_list(payload.get("teams") or [])
     lines.append("")
-    lines.append("#### 三、全员个人完成明细")
+    lines.append("#### 三、有目标人员完成明细")
     lines += _render_people_list(payload.get("people") or [], include_team=True)
     lines.append("")
     lines += _render_ai_section("四、AI 评估与建议", content)
@@ -257,8 +259,13 @@ def _numbers(payload: dict) -> dict:
         "主要指标": _metric_digest(payload.get("metrics")),
     }
     if scope == "leader":
-        data["个人指标"] = _metric_digest(payload.get("self_metrics"))
+        if payload.get("self_listed", True):
+            data["个人指标"] = _metric_digest(payload.get("self_metrics"))
+        else:
+            data["报告范围"] = "仅分析已设置年度目标的战队成员，不评价收件队长的个人业绩"
         data["所属战队名称"] = payload.get("team_name") or ""
+        if payload.get("historical_return_note"):
+            data["退货说明"] = payload["historical_return_note"]
     if scope in ("leader", "company"):
         people = payload.get("people") or []
         data["成员明细"] = [
@@ -283,6 +290,7 @@ def _numbers(payload: dict) -> dict:
                 "战队": t.get("team_name", ""),
                 "队长": t.get("captain_name", ""),
                 "指标": _metric_digest(t.get("metrics")),
+                "退货说明": t.get("historical_return_note") or "",
             }
             for t in (payload.get("teams") or [])
         ]
@@ -298,6 +306,8 @@ def _prompt(numbers: dict) -> list[dict]:
         "组长": "面向战队组长，兼顾其个人表现和本战队整体与成员差异，给出具体带队和辅导建议。",
         "管理层": "面向公司管理层，简明点评公司整体、各战队冷热分化及重点关注人员，给出管理抓手。",
     }.get(role, "")
+    if role == "组长" and "个人指标" not in numbers:
+        role_tip = "面向战队组长，仅点评战队整体与有目标成员，给出带队和辅导建议；不要评价组长个人业绩。"
     instruction = (
         "你是外贸销售团队的绩效顾问。下面是由系统计算并冻结的真实月度绩效数据（JSON）。"
         f"{period_tip}{role_tip}"
@@ -390,7 +400,10 @@ def _fallback(payload: dict, reason: str) -> dict:
     highlights, risks, suggestions = [], [], []
 
     if scope == "leader":
-        p_h, p_r, p_s = _evaluate_metrics_plain(payload.get("self_metrics") or {}, time_progress, is_full, "个人")
+        p_h, p_r, p_s = (
+            _evaluate_metrics_plain(payload.get("self_metrics") or {}, time_progress, is_full, "个人")
+            if payload.get("self_listed", True) else ([], [], [])
+        )
         t_h, t_r, t_s = _evaluate_metrics_plain(metrics, time_progress, is_full, "战队")
         highlights.extend(p_h + t_h)
         risks.extend(p_r + t_r)

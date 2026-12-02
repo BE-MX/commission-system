@@ -24,11 +24,11 @@ test('displayed month/quarter/year range uses Beijing date strings, clips at cut
   assert.deepEqual(selectedPerfRange({ year: 2026 }, '2026-01-01').range, ['2026-01-01', '2026-01-01'])
 })
 test('salespeople start at self and team leaders retain only their allowed objects; unassigned bound users remain selectable', () => {
-  const roster = { teams: [{ department_id: 10, captain_user_id: 1, name: 'A', members: [{ user_id: 1 }, { user_id: 2 }, { user_id: null }] }, { department_id: 20, captain_user_id: 3, name: 'B', members: [{ user_id: 3 }] }], unassigned: [{ user_id: 4 }] }
+  const roster = { teams: [{ department_id: 10, captain_user_id: 1, name: 'A', members: [{ user_id: 1, listed: true }, { user_id: 2, listed: true }, { user_id: null }] }, { department_id: 20, captain_user_id: 3, name: 'B', members: [{ user_id: 3, listed: true }] }], unassigned: [{ user_id: 4, listed: true }] }
   const sales = perfViewAccess({ id: 2, roles: ['salesperson'] }, roster)
   assert.equal(sales.defaultScope, 'person'); assert.equal(sales.defaultId, 2); assert.equal(sales.compare, false)
   assert.deepEqual(sales.people.map(person => person.user_id), [2])
-  const leader = perfViewAccess({ id: 1 }, roster)
+  const leader = perfViewAccess({ id: 1 }, { ...roster, captain_department_id: 10 })
   assert.equal(leader.defaultScope, 'team'); assert.deepEqual(leader.people.map(person => person.user_id), [1, 2])
   assert.deepEqual(leader.teams.map(team => team.department_id), [10])
   const admin = perfViewAccess({ id: 9, roles: ['supervisor'] }, roster)
@@ -60,7 +60,25 @@ test('quarter split preview merges one person across source quarters and aligns 
   assert.deepEqual(splitPreviewByPerson([], 'month'), [])
 })
 test('a multi-team captain never receives a second team beyond the backend first-team rule', () => {
-  const roster = { teams: [{ department_id: 1, captain_user_id: 9, members: [{ user_id: 9 }] }, { department_id: 2, captain_user_id: 9, members: [{ user_id: 10 }] }] }
-  const result = perfViewAccess({ id: 9 }, roster)
+  const roster = { teams: [{ department_id: 1, captain_user_id: 9, members: [{ user_id: 9, listed: true }] }, { department_id: 2, captain_user_id: 9, members: [{ user_id: 10, listed: true }] }] }
+  const result = perfViewAccess({ id: 9 }, { ...roster, captain_department_id: 1 })
   assert.deepEqual(result.teams.map(team => team.department_id), [1]); assert.deepEqual(result.people.map(person => person.user_id), [9])
+})
+
+
+test('analysis excludes unlisted people without changing captain or management access', () => {
+  const roster = { teams: [{ department_id: 1, captain_user_id: 9, members: [{ user_id: 9, listed: false }, { user_id: 10, listed: true, gmv: { target: null } }, { user_id: 11, listed: false }] }, { department_id: 2, captain_user_id: 12, members: [{ user_id: 12, listed: true }] }], unassigned: [{ user_id: 13, listed: true }, { user_id: 14, listed: false }] }
+  const leader = perfViewAccess({ id: 9 }, { ...roster, captain_department_id: 1 })
+  assert.equal(leader.compare, true)
+  assert.equal(leader.defaultScope, 'team')
+  assert.equal(leader.defaultId, 1)
+  assert.deepEqual(leader.people.map(person => person.user_id), [10])
+  assert.deepEqual(leader.teams.map(team => team.department_id), [1])
+  const manager = perfViewAccess({ id: 14, roles: ['supervisor'] }, roster)
+  assert.equal(manager.company, true)
+  assert.deepEqual(manager.people.map(person => person.user_id), [10, 12, 13])
+  const self = perfViewAccess({ id: 14 }, roster)
+  assert.equal(self.defaultId, null)
+  assert.equal(self.compare, false)
+  assert.deepEqual(self.people, [])
 })

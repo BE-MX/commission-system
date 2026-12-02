@@ -94,7 +94,9 @@ def test_performance_team_refund_uses_original_department_after_owner_transfer(d
     effect(db, 1, owner="transferred")
     start, end = date(2026, 10, 1), date(2026, 10, 31)
     old_team_people = [{"okki_user_id": "remaining", "user_id": 1, "name": "Remaining"}]
-    old_team_people = _historical_people(db, old_team_people, {}, "team", start, end, 1)
+    roster_data = {"teams": [], "unassigned": [
+        {"okki_user_id": "transferred", "user_id": 2, "name": "Transferred", "listed": True}]}
+    old_team_people = _historical_people(db, old_team_people, roster_data, "team", start, end, 1)
     assert old_team_people[-1]["historical_return_owner"]
     old_facts, _ = _facts(db, old_team_people, start, end, 1)
     assert sum_totals(aggregate(old_facts), [p["okki_user_id"] for p in old_team_people])["gmv"] == -200

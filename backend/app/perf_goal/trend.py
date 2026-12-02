@@ -10,7 +10,7 @@ from app.core.time import beijing_today
 from app.perf_goal import access, statistics as stats, targets
 from app.perf_goal.config_store import load_config, order_decision_rules
 from app.perf_goal.models import METRICS, PerfGoal, PerfGoalPeriod, PerfGoalTeamOverride
-from app.perf_goal.teams import all_people, roster
+from app.perf_goal.teams import all_people, analysis_roster, roster
 
 ZERO = Decimal(0)
 logger = logging.getLogger(__name__)
@@ -47,6 +47,15 @@ def _period_params(period_type: str, year: int | None, quarter: int | None, mont
     return year, quarter, month
 
 
+def analysis_period(db: Session, year: int | None = None):
+    """Use the active batch by default; explicit years never borrow another year's targets."""
+    active = targets.get_active_period(db)
+    if year is None or (active is not None and active.year == year):
+        return active
+    return (db.query(PerfGoalPeriod).filter(PerfGoalPeriod.year == year)
+            .order_by((PerfGoalPeriod.status == "active").desc(), PerfGoalPeriod.id.desc()).first())
+
+
 def _slot(period_type: str, quarter: int | None, month: int | None):
     if period_type == "year":
         return "year", None, None
@@ -69,16 +78,20 @@ def _listed_user_ids(db: Session, period_id: int) -> set[int]:
 def _team_target_index(db: Session, period_id: int, roster_data: dict) -> dict[tuple, Decimal]:
     config = load_config(db)
     default_factor = Decimal(str(config.get("default_factor") or "1"))
-    auto_index = targets._team_auto_index(db, period_id, roster_data)
+    participants = analysis_roster(roster_data)
+    team_ids = {team["department_id"] for team in participants["teams"]}
+    auto_index = targets._team_auto_index(db, period_id, participants)
     stored = {(r.department_id, r.metric, r.granularity, r.quarter, r.month): r
               for r in db.query(PerfGoalTeamOverride).filter(PerfGoalTeamOverride.period_id == period_id).all()}
     index: dict[tuple, Decimal] = {}
     for key in set(auto_index) | set(stored):
+        if key[0] not in team_ids:
+            continue
         row = stored.get(key)
         if row is not None and row.override_value is not None:
             index[key] = Decimal(row.override_value)
         elif row is not None:
-            index[key] = Decimal(row.auto_value or 0) * Decimal(row.factor)
+            index[key] = auto_index.get(key, ZERO) * Decimal(row.factor)
         else:
             index[key] = auto_index[key] * default_factor
     return index
@@ -89,8 +102,8 @@ def _person_entry(roster_data: dict, user_id: int) -> dict | None:
 
 
 def _scope_people(user: dict, roster_data: dict, scope: str, scope_id: int | None,
-                  listed: set[int]) -> list[dict]:
-    people = all_people(roster_data)
+                  listed: set[int], allow_unlisted: bool = False) -> list[dict]:
+    people = all_people(analysis_roster(roster_data))
     if scope == "company":
         access.require_company_visible(user, roster_data)
         return [p for p in people if p["user_id"] in listed]
@@ -109,6 +122,10 @@ def _scope_people(user: dict, roster_data: dict, scope: str, scope_id: int | Non
         person = _person_entry(roster_data, scope_id)
         if person is None:
             raise HTTPException(404, "该业务员不在绩效名单（未绑定 OKKI 账号）")
+        if not person.get("listed"):
+            if allow_unlisted:
+                return []
+            raise HTTPException(404, "该业务员未设置本年度目标")
         return [person]
     raise HTTPException(422, "scope 必须是 company/team/person")
 
@@ -134,32 +151,38 @@ def _facts(db: Session, people: list[dict], start: date, end: date, department_i
                     issues.append(issue)
         return rows
 
-    historical = [p["okki_user_id"] for p in people if p.get("historical_return_owner")]
     if department_id is not None:
         from app.sales_return.gmv import department_adjustments
         facts = [f for f in facts if f.get("source_type") != "sales_return"]
-        department_facts, department_issues = department_adjustments(db, start, end, department_id)
+        allowed = {p["okki_user_id"] for p in people}
+        department_facts, department_issues = department_adjustments(db, start, end, department_id, owners=allowed)
         facts.extend(resolved_returns(department_facts))
         issues.extend(department_issues)
-    elif historical:
-        from app.sales_return.gmv import adjustments
-        facts.extend(resolved_returns(adjustments(db, start, end, historical)))
-        issues.append("历史归属待分配：退货调整已保留在公司净 GMV；请核对原团队与人员映射")
     return facts, issues
 
 
 def _historical_people(db, people, roster_data, scope, start, end, scope_id=None):
-    if scope not in {"company", "team"}:
+    if scope != "team":
         return people
-    from app.sales_return.gmv import adjustments, department_adjustments
+    from app.sales_return.gmv import department_adjustments
     known = {p["okki_user_id"] for p in people}
-    if scope == "company":
-        returns = adjustments(db, start, end)
-    else:
-        returns, _ = department_adjustments(db, start, end, scope_id)
-    owners = {f["owner"] for f in returns} - known
-    return people + [{"okki_user_id": uid, "user_id": None, "department_id": None,
-                      "name": f"历史归属待分配 ({uid})", "historical_return_owner": True} for uid in sorted(owners)]
+    eligible = {p["okki_user_id"]: p for p in all_people(analysis_roster(roster_data))}
+    returns, _ = department_adjustments(db, start, end, scope_id, owners=eligible)
+    owners = ({f["owner"] for f in returns} & eligible.keys()) - known
+    return people + [{**eligible[uid], "historical_return_owner": True} for uid in sorted(owners)]
+
+
+def analysis_teams(db: Session, roster_data: dict, start: date, end: date) -> list[dict]:
+    """Keep participating teams and original teams with eligible historical returns."""
+    current = {t["department_id"]: t for t in analysis_roster(roster_data)["teams"]}
+    teams = []
+    for team in roster_data["teams"]:
+        selected = current.get(team["department_id"])
+        if selected is not None:
+            teams.append(selected)
+        elif _historical_people(db, [], roster_data, "team", start, end, team["department_id"]):
+            teams.append({**team, "members": [], "captain_name": ""})
+    return teams
 
 
 def _num(metric: str, value) -> float | int:
@@ -175,7 +198,7 @@ def _target_for(db: Session, period, goals: dict[tuple, Decimal], team_targets: 
     if period is None:
         return None
     if scope == "person":
-        return goals.get((scope_id, metric, granularity, quarter, month))
+        return goals.get((scope_id, metric, granularity, quarter, month)) if scope_id in listed else None
     if scope == "team":
         return team_targets.get((scope_id, metric, granularity, quarter, month))
     values = [goals[(p["user_id"], metric, granularity, quarter, month)]
@@ -236,7 +259,7 @@ def _warnings(people: list[dict], goals: dict[tuple, Decimal], granularity: str,
     end_word = PERIOD_END_WORDS.get(granularity, "期末")
     rows = []
     for person in people:
-        if person["user_id"] is None:
+        if person["user_id"] is None or person.get("historical_return_owner"):
             continue
         achieved = stats.owner_total(totals, person["okki_user_id"])
         for metric in METRICS:
@@ -278,7 +301,7 @@ def _warnings(people: list[dict], goals: dict[tuple, Decimal], granularity: str,
 
 def overview(db: Session, user: dict, scope: str, scope_id: int | None,
              period_type: str, year: int | None, quarter: int | None, month: int | None) -> dict:
-    period = targets.get_active_period(db)
+    period = analysis_period(db, year)
     year, quarter, month = _period_params(period_type, year, quarter, month, period)
     roster_data = roster(db, period.id if period else None)
     listed = _listed_user_ids(db, period.id) if period else set()
@@ -294,16 +317,20 @@ def overview(db: Session, user: dict, scope: str, scope_id: int | None,
     team_targets = _team_target_index(db, period.id, roster_data) if period and scope == "team" else {}
     prev_year, prev_quarter, prev_month = stats.prev_period(period_type, year, quarter, month)
     prev_start, prev_end = stats.period_bounds(period_type, prev_year, prev_quarter, prev_month)
-    people = _historical_people(db, people, roster_data, scope, prev_start, prev_end, scope_id)
-    prev_facts, _ = _facts(db, people, prev_start, prev_end, scope_id if scope == "team" else None)
+    prev_period = analysis_period(db, prev_year)
+    prev_roster = roster(db, prev_period.id if prev_period else None)
+    prev_listed = _listed_user_ids(db, prev_period.id) if prev_period else set()
+    prev_people = _scope_people(user, prev_roster, scope, scope_id, prev_listed, allow_unlisted=True)
+    prev_people = _historical_people(db, prev_people, prev_roster, scope, prev_start, prev_end, scope_id)
+    prev_facts, _ = _facts(db, prev_people, prev_start, prev_end, scope_id if scope == "team" else None)
     prev_totals = stats.aggregate(prev_facts)
     prev_granularity, pq, pm = _slot(period_type, prev_quarter, prev_month)
     prev_target_map = _prev_targets(db, period, scope, scope_id, period_type,
-                                    prev_year, prev_quarter, prev_month, people, roster_data)
+                                    prev_year, prev_quarter, prev_month, prev_people, prev_roster)
     metrics = {}
     for metric in METRICS:
         achieved = stats.sum_totals(totals, [p["okki_user_id"] for p in people])[metric]
-        prev_achieved = stats.sum_totals(prev_totals, [p["okki_user_id"] for p in people])[metric]
+        prev_achieved = stats.sum_totals(prev_totals, [p["okki_user_id"] for p in prev_people])[metric]
         target = _target_for(db, period, goals, team_targets, scope, scope_id, metric,
                              granularity, slot_quarter, slot_month, people, listed)
         metrics[metric] = _metric_view(metric, target, achieved, time_progress,
@@ -363,7 +390,7 @@ def trend(db: Session, user: dict, scope: str, scope_id: int | None, metric: str
           period_type: str, year: int | None, quarter: int | None, month: int | None) -> dict:
     if metric not in METRICS:
         raise HTTPException(422, f"metric 必须是 {'/'.join(METRICS)}")
-    period = targets.get_active_period(db)
+    period = analysis_period(db, year)
     year, quarter, month = _period_params(period_type, year, quarter, month, period)
     roster_data = roster(db, period.id if period else None)
     listed = _listed_user_ids(db, period.id) if period else set()
@@ -430,7 +457,7 @@ def trend(db: Session, user: dict, scope: str, scope_id: int | None, metric: str
 
 def teams_board(db: Session, user: dict, period_type: str, year: int | None,
                 quarter: int | None, month: int | None) -> dict:
-    period = targets.get_active_period(db)
+    period = analysis_period(db, year)
     year, quarter, month = _period_params(period_type, year, quarter, month, period)
     roster_data = roster(db, period.id if period else None)
     access.require_board_visible(user, roster_data)
@@ -442,7 +469,7 @@ def teams_board(db: Session, user: dict, period_type: str, year: int | None,
     goals = _goals_index(db, period.id) if period else {}
     team_targets = _team_target_index(db, period.id, roster_data) if period else {}
     rows = []
-    for team in roster_data["teams"]:
+    for team in analysis_teams(db, roster_data, start, as_of):
         if kind == "team" and team["department_id"] != scope_department:
             continue
         members = _historical_people(db, team["members"], roster_data, "team", start, as_of, team["department_id"])
@@ -456,11 +483,8 @@ def teams_board(db: Session, user: dict, period_type: str, year: int | None,
             metrics[metric] = {"target": None if target is None else _num(metric, target),
                                "achieved": _num(metric, achieved),
                                "rate": stats.rate_of(achieved, target)}
-        unlisted = [m for m in members if m["user_id"] not in listed]
-        included_unlisted = any(
-            stats.owner_total(totals, m["okki_user_id"])["gmv"] != 0 for m in unlisted if m["okki_user_id"])
         member_rows = []
-        for member in members:
+        for member in team["members"]:
             achieved_gmv = stats.owner_total(totals, member["okki_user_id"])["gmv"]
             member_target = (goals.get((member["user_id"], "gmv", granularity, slot_quarter, slot_month))
                              if member["user_id"] is not None else None)
@@ -472,7 +496,7 @@ def teams_board(db: Session, user: dict, period_type: str, year: int | None,
         rows.append({"department_id": team["department_id"], "team_name": team["name"],
                      "captain_name": team["captain_name"], "member_count": len(team["members"]),
                      "metrics": metrics, "overall_rate": metrics["gmv"]["rate"],
-                     "included_unlisted": included_unlisted, "members": member_rows})
+                     "members": member_rows})
     return {"rows": rows}
 
 
@@ -482,13 +506,13 @@ def ranking(db: Session, user: dict, period_type: str, year: int | None, quarter
         raise HTTPException(422, f"sort 必须是 {'/'.join(sorted(SORT_FIELDS))}")
     if order not in ("asc", "desc"):
         raise HTTPException(422, "order 必须是 asc/desc")
-    period = targets.get_active_period(db)
+    period = analysis_period(db, year)
     year, quarter, month = _period_params(period_type, year, quarter, month, period)
     roster_data = roster(db, period.id if period else None)
     access.require_board_visible(user, roster_data)
     kind, scope_department = access.visible_scope(user, roster_data)
     listed = _listed_user_ids(db, period.id) if period else set()
-    people = all_people(roster_data)
+    people = all_people(analysis_roster(roster_data))
     if kind == "team":
         people = [p for p in people if p["department_id"] == scope_department]
     start, end = stats.period_bounds(period_type, year, quarter, month)
@@ -533,48 +557,65 @@ def ranking(db: Session, user: dict, period_type: str, year: int | None, quarter
 
 def metric_orders(db: Session, user: dict, metric: str, user_id: int | None,
                   department_id: int | None, date_from: date | None, date_to: date | None,
-                  page: int, page_size: int, listed_only: bool = False) -> dict:
+                  page: int, page_size: int) -> dict:
     if metric not in METRICS:
         raise HTTPException(422, f"metric 必须是 {'/'.join(METRICS)}")
-    period = targets.get_active_period(db)
-    roster_data = roster(db, period.id if period else None)
-    people = all_people(roster_data)
-    detail_scope, detail_department = "person", None
-    if user_id is not None:
-        access.require_person_visible(user, roster_data, user_id)
-        people = [p for p in people if p["user_id"] == user_id]
-        if not people:
-            raise HTTPException(404, "该业务员不在绩效名单（未绑定 OKKI 账号）")
-    elif department_id is not None:
-        detail_scope, detail_department = "team", department_id
-        access.require_team_visible(user, roster_data, department_id)
-        people = [p for p in people if p["department_id"] == department_id]
-        if not people:
-            raise HTTPException(404, "战队不存在")
-    else:
-        kind, scope_id = access.visible_scope(user, roster_data)
-        if kind == "self":
-            people = [p for p in people if p["user_id"] == scope_id]
-        elif kind == "team":
-            people = [p for p in people if p["department_id"] == scope_id]
-            detail_scope, detail_department = "team", scope_id
-        elif kind == "all":
-            detail_scope = "company"
-    if listed_only:
-        listed = _listed_user_ids(db, period.id) if period else set()
-        people = [person for person in people if person["user_id"] in listed]
+    period = analysis_period(db)
     year = period.year if period else _as_of().year
     start = date_from or date(year, 1, 1)
     end = date_to or min(_as_of(), date(year, 12, 31))
     if end < start:
         raise HTTPException(422, "date_to 不得早于 date_from")
-    people = _historical_people(db, people, roster_data, detail_scope, start, end, detail_department)
-    facts, _ = _facts(db, people, start, end, detail_department)
+    raw_roster = roster(db, period.id if period else None)
+    if user_id is not None:
+        access.require_person_visible(user, raw_roster, user_id)
+        if _person_entry(raw_roster, user_id) is None:
+            raise HTTPException(404, "该业务员不在绩效名单（未绑定 OKKI 账号）")
+    elif department_id is not None:
+        access.require_team_visible(user, raw_roster, department_id)
+        if not any(t["department_id"] == department_id for t in raw_roster["teams"]):
+            raise HTTPException(404, "战队不存在")
+    else:
+        access.visible_scope(user, raw_roster)
+    years = [row[0] for row in db.query(PerfGoalPeriod.year)
+             .filter(PerfGoalPeriod.year >= start.year, PerfGoalPeriod.year <= end.year)
+             .distinct().order_by(PerfGoalPeriod.year).all()]
+    facts, names = [], {}
+    for segment_year in years:
+        segment_start = max(start, date(segment_year, 1, 1))
+        segment_end = min(end, date(segment_year, 12, 31))
+        period = analysis_period(db, segment_year)
+        roster_data = roster(db, period.id if period else None)
+        people = all_people(roster_data)
+        detail_scope, detail_department = "person", None
+        if user_id is not None:
+            access.require_person_visible(user, roster_data, user_id)
+            people = [p for p in people if p["user_id"] == user_id]
+            if not people:
+                raise HTTPException(404, "该业务员不在绩效名单（未绑定 OKKI 账号）")
+        elif department_id is not None:
+            detail_scope, detail_department = "team", department_id
+            access.require_team_visible(user, roster_data, department_id)
+            people = [p for p in people if p["department_id"] == department_id]
+        else:
+            kind, scope_id = access.visible_scope(user, roster_data)
+            if kind == "self":
+                people = [p for p in people if p["user_id"] == scope_id]
+            elif kind == "team":
+                people = [p for p in people if p["department_id"] == scope_id]
+                detail_scope, detail_department = "team", scope_id
+            elif kind == "all":
+                detail_scope = "company"
+        people = [person for person in people if person.get("listed")]
+        people = _historical_people(db, people, roster_data, detail_scope,
+                                    segment_start, segment_end, detail_department)
+        segment_facts, _ = _facts(db, people, segment_start, segment_end, detail_department)
+        facts.extend(segment_facts)
+        names.update({p["okki_user_id"]: p for p in people})
     if metric == "new_sign":
         facts = [f for f in facts if f["role"] == "new_sign"]
     elif metric in ("repeat_customers", "repeat_amount"):
         facts = [f for f in facts if f["role"] == "repeat"]
-    names = {p["okki_user_id"]: p for p in people}
     facts.sort(key=lambda f: (f["day"], f["order_id"]), reverse=True)
     total = len(facts)
     window = facts[(page - 1) * page_size: page * page_size]

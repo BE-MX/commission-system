@@ -13,7 +13,7 @@
       <div v-for="t in rows" :key="t.department_id" class="pg-team-card" :class="{ 'pg-hl': t.team_name === highlightTeam }">
         <div class="pg-t-head">
           <b>{{ t.team_name }}</b>
-          <span>队长 {{ t.captain_name }} · {{ t.member_count }}人</span>
+          <span><template v-if="t.captain_name">队长 {{ t.captain_name }} · </template>{{ t.member_count }}人</span>
           <span class="pg-t-rate" :style="{ color: (t.overall_rate ?? 0) >= 100 ? 'var(--pg-green)' : 'var(--pg-primary)' }">{{ fmtRate(t.overall_rate) }}</span>
         </div>
         <div class="pg-t-metrics">
@@ -24,14 +24,13 @@
           </div>
         </div>
         <div class="pg-t-members">
-          <div v-for="p in t.members || []" :key="p.user_id" class="pg-t-member">
-            <span class="pg-tm-name">{{ p.name }}{{ p.listed === false ? '*' : '' }}</span>
+          <div v-for="p in (t.members || []).filter(member => member.listed === true)" :key="p.user_id" class="pg-t-member">
+            <span class="pg-tm-name">{{ p.name }}</span>
             <span class="pg-tm-bar"><i :class="memberBarClass(p)" :style="{ width: `${Math.min(p.gmv_rate ?? 0, 100)}%` }"></i></span>
-            <span class="pg-tm-val">{{ p.listed === false || p.gmv_rate == null ? '未设目标' : fmtRate(p.gmv_rate) }}</span>
+            <span class="pg-tm-val">{{ fmtRate(p.gmv_rate) }}</span>
           </div>
         </div>
       </div>
-      <div class="pg-footnote" style="grid-column:1/-1;margin-top:0">* 未设目标成员：展示完成值、不参与个人完成率计算；战队目标以生效目标为准。</div>
     </div>
     </details>
   </div>
@@ -58,7 +57,7 @@ const barClass = rate => {
   const tp = props.timeProgress ?? 100
   return rate >= 100 ? 'pg-over' : rate >= tp ? '' : 'pg-lag'
 }
-const memberBarClass = p => (p.listed === false || p.gmv_rate == null ? 'pg-none' : barClass(p.gmv_rate))
+const memberBarClass = p => barClass(p.gmv_rate)
 
 const chartEl = ref(null)
 let chart, observer
@@ -79,7 +78,7 @@ function render() {
       formatter: ps => {
         const t = stats[ps[0].dataIndex]
         const c = t.metrics?.[k] || {}
-        return `${t.team_name}（队长 ${t.captain_name}）<br/>${meta.name}：${fmtVal(c.achieved)} / ${fmtVal(c.target)} · <b>${fmtRate(c.rate)}</b>`
+        return `${t.team_name}${t.captain_name ? `（队长 ${t.captain_name}）` : ''}<br/>${meta.name}：${fmtVal(c.achieved)} / ${fmtVal(c.target)} · <b>${fmtRate(c.rate)}</b>`
       },
     },
     grid: { left: 16, right: 130, top: 10, bottom: 10, containLabel: true },

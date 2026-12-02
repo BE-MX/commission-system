@@ -2973,9 +2973,13 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 个人战报与出库检验通知共用钉钉企业应用配置 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`，默认按收件人的钉钉绑定发送工作通知。`GET /config` 的 `worknotice_enabled` 表示这三项配置是否齐全。历史投递记录保留原通道，切换配置不会自动补发以前的期次。
 
-### 绩效目标明细范围补充（2026-10-29）
+### 绩效分析人员范围
 
-`GET /api/perf-goals/metric-orders` 新增可选 `listed_only: bool = false`。开启时在既有用户/战队/权限数据范围过滤后，再限于当前生效周期设有任意年度目标的人员，用于与公司全员目标汇总对应；不改变指标算法或扩大权限。省略或为 false 时保持原明细查询行为。`date_from` / `date_to` 由看板按所选年/季/月及统计截止传入，未来尚未开始周期的默认明细不发请求。
+看板与新生成的战报只分析统计年度目标批次中已设置至少一项个人年度目标的人员。此范围适用于完成金额、客户数、排名、趋势、订单明细、战队成员、预警和报告点评。管理层和组长的查看及收件权限仍按角色和战队归属判断。
+
+`GET /api/perf-goals/roster?analysis_only=true` 返回分析用的成员与战队，以及当前用户原有主管战队的 `captain_department_id`。可传 `year` 查询相应年度。目标设置使用默认名册，包含待设置目标的人员。
+
+`GET /api/perf-goals/metric-orders` 在既有权限内，按订单或退货的业务日期对应年度筛选人员。自选日期跨年时，各段使用各自年度的名单，再统一排序和分页。看板通过 `date_from` 与 `date_to` 传入所选周期及统计截止日期。
 
 服务端 `rate` / `prev_rate` / `overall_rate` / `gmv_rate` / `projected_rate` / `time_progress` 继续使用比例（如 `0.5`）；`delta_pp` 继续是百分点。主站 API 适配层仅把比例转成现有展示组件使用的百分数（如 `50`），不修改金额、人数、百分点或趋势数据。
 

@@ -29,15 +29,20 @@ Metric = Literal["gmv", "new_sign", "repeat_customers", "repeat_amount"]
 REPORT_CRON = "0 9 1,10,20 * *"
 
 
-def _active_period_id(db: Session) -> int | None:
-    period = targets.get_active_period(db)
-    return period.id if period else None
-
-
 # ── 名单与批次 ──────────────────────────────────────────────
 @router.get("/roster")
-def get_roster(db: Session = Depends(get_db), user=Depends(_require_roster)):
-    return ok(teams_service.roster(db, _active_period_id(db)))
+def get_roster(year: int | None = None, analysis_only: bool = False,
+               db: Session = Depends(get_db), user=Depends(_require_roster)):
+    period = trend.analysis_period(db, year)
+    data = teams_service.roster(db, period.id if period else None)
+    if analysis_only:
+        selected_year = year or (period.year if period else trend._as_of().year)
+        analysis_data = teams_service.analysis_roster(data)
+        analysis_data["teams"] = trend.analysis_teams(
+            db, data, date(selected_year, 1, 1), min(trend._as_of(), date(selected_year, 12, 31)))
+        return ok({**analysis_data,
+                   "captain_department_id": access.captain_department(data, access.actor_id(user))})
+    return ok(data)
 
 
 @router.get("/periods")
@@ -136,10 +141,9 @@ def ranking(period_type: Granularity = "year", year: int | None = None,
 def metric_orders(metric: Metric, user_id: int | None = None, department_id: int | None = None,
                   date_from: date | None = None, date_to: date | None = None,
                   page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
-                  listed_only: bool = False,
                   db: Session = Depends(get_db), user=Depends(_require_read)):
     return ok(trend.metric_orders(db, user, metric, user_id, department_id,
-                                  date_from, date_to, page, page_size, listed_only=listed_only))
+                                  date_from, date_to, page, page_size))
 
 
 # ── 报告与推送 ─────────────────────────────────────────────

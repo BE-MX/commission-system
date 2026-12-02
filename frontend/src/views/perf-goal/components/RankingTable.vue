@@ -49,27 +49,13 @@
             </td>
             <td><span class="pg-tag" :class="`pg-${normalizeStatus(row.status).tag}`">{{ normalizeStatus(row.status).text }}</span></td>
           </tr>
-          <tr v-for="row in unlisted" :key="`x-${row.user_id}`" class="pg-row-dim">
-            <td class="pg-c">—</td>
-            <td>{{ row.name }} <span class="pg-tag pg-gray">未设目标</span></td>
-            <td>{{ row.team_name }}</td>
-            <td class="pg-r">—</td>
-            <td class="pg-r">{{ fmtUsd(row.gmv?.achieved) }}</td>
-            <td class="pg-r">—</td>
-            <td v-for="k in ['new_sign', 'repeat_customers', 'repeat_amount']" :key="k" class="pg-c">
-              <div>{{ fmtMetric(k, row[k]?.achieved) }} / —</div>
-              <div style="font-size:11.5px">—</div>
-            </td>
-            <td class="pg-r">—</td>
-            <td><span class="pg-tag pg-gray">未设目标</span></td>
-          </tr>
-          <tr v-if="!listed.length && !unlisted.length && !loading">
+          <tr v-if="!listed.length && !loading">
             <td colspan="11" class="pg-empty">暂无排名数据</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <div class="pg-footnote">周期：{{ periodLabel }} · 时间进度 {{ timeProgress ?? '—' }}%；未设目标人员置灰列于表尾，不计入合计。</div>
+    <div class="pg-footnote">周期：{{ periodLabel }} · 时间进度 {{ timeProgress ?? '—' }}%</div>
   </div>
 </template>
 
@@ -108,8 +94,7 @@ function toggleSort(key) {
   emit('sort-change', { sort: sortKey.value, order: order.value })
 }
 
-const listed = computed(() => props.rows.filter(r => r.listed !== false))
-const unlisted = computed(() => props.rows.filter(r => r.listed === false))
+const listed = computed(() => props.rows.filter(r => r.listed === true))
 const totals = computed(() => sumMetricCells(listed.value))
 const totalDelta = computed(() => deltaPp(totals.value.gmv.rate, props.timeProgress))
 
