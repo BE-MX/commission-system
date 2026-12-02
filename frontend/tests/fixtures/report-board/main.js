@@ -23,6 +23,10 @@ perfGoalApi.reportBoard = async id => {
   if (id === 'unavailable') return { source: 'unavailable', root: null, notice: '此报告无法匹配冻结数据。' }
   if (id === 'person') return { source: 'frozen_report', root: person }
   if (id === 'slow') await new Promise(resolve => setTimeout(resolve, 400))
+  if (id === 'live') {
+    const live = { ...base, as_of: '2026-11-20', time_progress: .6, remaining_workdays: 8, metrics: { ...metrics, gmv: { achieved: 1000000, target: 2000000, rate: .5 } } }
+    return { source: 'frozen_report', root: { ...live, scope: 'company', scope_id: 'all', scope_name: '示例公司', people: [teamMember, secondSeller], children: [team] } }
+  }
   const attainment = { ...base.attainment, gmv: { achieved: 1, total: 2, percentage: 50 } }
   const highlight = { metric: 'repeat_customers', achieved: 86, target: 80, rate: 1.075, gap: 6 }
   return { source: 'frozen_report', notice: '示例数据 · 自动验证', root: { ...base, attainment, highlight, scope: 'company', scope_id: 'all', scope_name: '示例公司', people: [teamMember, secondSeller, missingSeller], children: [team, { ...team, scope_id: '2', scope_name: '负值战队', metrics: { ...metrics, gmv: { achieved: -20000, target: 100000, rate: -.2 } } }, { ...team, scope_id: '3', scope_name: '缺项战队', metrics: { ...metrics, gmv: { achieved: null, target: null, rate: null } } }] } }

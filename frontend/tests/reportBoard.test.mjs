@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boardNodeAt, boardNodeKey, boardMetricValue, boardRate, boardProgress, boardTargetText, boardGapText, boardTeamRanking, boardSalesRows } from '../src/views/perf-goal/reportBoardState.js'
+import { boardNodeAt, boardNodeKey, boardMetricValue, boardRate, boardProgress, boardTargetText, boardGapText, boardPace, boardTeamRanking, boardSalesRows } from '../src/views/perf-goal/reportBoardState.js'
 
 test('report navigation follows frozen children and supports direct unassigned people', () => {
   const person = { scope: 'person', scope_id: '7', children: [] }
@@ -36,6 +36,9 @@ test('rank bars share a signed scale within their comparison group and never tur
   assert.equal(teams.zero, 50)
   assert.deepEqual(teams.rows.map(row => row.value), [100, 0, -100, null])
   assert.deepEqual(teams.rows.map(row => [row.left, row.width]), [[50, 50], [50, 0], [0, 50], [0, 0]])
+  assert.deepEqual(teams.rows.map(row => row.rank), [1, 2, 3, null])
+  const tied = boardTeamRanking({ children: [row('team', 5), row('team', 5), row('team', 1)] }, 'gmv')
+  assert.deepEqual(tied.rows.map(row => row.rank), [1, 1, 3])
   assert.deepEqual(boardTeamRanking(null, 'gmv').rows, [])
 })
 
@@ -57,8 +60,18 @@ test('sales ranking uses the selected frozen roster, keeps ties, and excludes mi
 })
 
 test('target differences require both frozen numbers and a positive target', () => {
-  assert.equal(boardGapText('new_sign', { achieved: 32, target: 40 }), '距目标还差 8 个')
-  assert.equal(boardGapText('new_sign', { achieved: 86, target: 80 }), '超出目标 6 个')
+  assert.equal(boardGapText('new_sign', { achieved: 32, target: 40 }), '还差 8 个')
+  assert.equal(boardGapText('new_sign', { achieved: 86, target: 80 }), '超出 6 个')
   assert.equal(boardGapText('new_sign', { achieved: 0, target: 0 }), '')
   assert.equal(boardGapText('gmv', { achieved: null, target: 100 }), '')
+})
+
+test('pace only applies while the period is open and compares completion with elapsed time', () => {
+  const open = { as_of: '2026-11-20', end: '2026-11-30', time_progress: .6 }
+  assert.equal(boardPace({ ...open, as_of: '2026-11-30' }, .5), null)
+  assert.equal(boardPace({ ...open, time_progress: null }, .5), null)
+  assert.deepEqual(boardPace(open, .5), { time: .6, ahead: false, text: '比时间进度慢 10.0 个百分点' })
+  assert.equal(boardPace(open, .7).text, '比时间进度快 10.0 个百分点')
+  assert.equal(boardPace(open, 1.2).text, '已提前达成目标')
+  assert.equal(boardPace(open, null).text, '')
 })
