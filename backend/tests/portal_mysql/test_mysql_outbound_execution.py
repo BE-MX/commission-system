@@ -19,6 +19,7 @@ from app.portal.authority import lock_authority
 from app.shipping_inspection import outbound_service, outbound_sync_service as sync, outbound_sync_state as state
 from app.shipping_inspection.models import ShippingOperationEvent, ShippingInspection, ShippingInspectionPhoto
 from test_mysql_outbound_prepare import setup, preview, snapshot
+from mysql_current_fixture import current_queue_schema  # noqa: F401
 from test_mysql_invoice_cancellation_refresh import demote_admin
 from app.shipping_inspection import outbound_facts as facts, outbound_execution as execution
 from app.core.time import beijing_now
@@ -47,6 +48,31 @@ def event(c):
         row=db.scalar(select(ShippingOperationEvent).where(ShippingOperationEvent.scope==state.SCOPE,
                        ShippingOperationEvent.request_id==c.record['outbound_record_id']))
         return row.action, deepcopy(row.payload), deepcopy(row.result)
+
+
+def test_old_outbound_history_releases_inventory_until_actual_send(editor, monkeypatch, tmp_path):
+    c = setup(editor, monkeypatch, tmp_path)
+    first = preview(c)
+    assert first.status_code == 200
+    owners = []
+
+    def lock_owner():
+        with editor.ctx.engine.connect() as conn:
+            return conn.scalar(text("SELECT IS_USED_LOCK('ark-okki-outbound-poller')"))
+
+    def during_read(stage):
+        if stage == 'related':
+            owners.append(lock_owner())
+            assert not rows(c, facts.START), 'A long history scan must not consume the send lease'
+
+    c.gate = during_read
+    def during_post():
+        assert lock_owner() is not None
+    install_post(c, monkeypatch, during_post)
+    result = send(c, first.json()['data']['version'])
+    assert result.status_code == 200, result.text
+    assert owners and all(owner is None for owner in owners)
+    assert len(c.posts) == 1
 
 
 @pytest.mark.parametrize('drift', [None, 'serial', 'invoice'])
@@ -170,7 +196,7 @@ def test_current_authority_and_complete_photo_binding_at_writer_windows(editor,m
     if window in ('presend','readback'):
         def gate(stage):
             if window=='readback' and c.posts and stage.startswith('outbound:'):mutate()
-            if window=='presend' and stage=='related' and event(c)[0]=='sync_pending':mutate()
+            if window=='presend' and stage.startswith('outbound:') and event(c)[0]=='sync_pending':mutate()
         c.gate=gate
     install_post(c,monkeypatch,mutate if window=='post' else None)
     response=send(c,first.json()['data']['version'],confirm_recheck=True)
@@ -214,8 +240,12 @@ def test_actual_post_classification_no_blind_replay_and_current_verified_result(
         return httpx.Response(200,json={'code':200,'data':{'outbound_invoice_id':701}})
     monkeypatch.setattr(sync.okki_client.httpx,'post',post)
     response=send(c,first.json()['data']['version'])
-    assert response.status_code==200,response.text
-    assert response.json()['data']['status']==('sync_done' if result_class=='accepted' else 'sync_uncertain')
+    if result_class=='auth_rejected':
+        assert response.status_code==409 and '凭证已失效' in response.text,response.text
+        assert event(c)[0]=='sync_failed' and rows(c,facts.FINISH)[0][2]['auth_rejected'] is True
+    else:
+        assert response.status_code==200,response.text
+        assert response.json()['data']['status']==('sync_done' if result_class=='accepted' else 'sync_uncertain')
     assert rows(c,facts.FACT)[0][2]['result_class']==result_class
     again=send(c,first.json()['data']['version'],check_only=True)
     assert again.status_code==200,again.text
@@ -443,8 +473,9 @@ def test_expired_sender_without_terminal_fact_does_not_authorize_new_repair_post
             assert recovery.json()['data']['repairable'] is False and c.posts==[]
             release.set();response=old.result(timeout=10)
         finally:release.set()
-    assert response.status_code==409 and len(c.posts)==1,response.text
-    assert len(rows(c,facts.START))==len(rows(c,facts.SEND))==len(rows(c,facts.FACT))==1
+    # The displaced sender checks the current task again before invoking the supplier.
+    assert response.status_code==409 and not c.posts,response.text
+    assert len(rows(c,facts.START))==len(rows(c,facts.SEND))==1 and not rows(c,facts.FACT)
 
 
 def test_fact_arriving_during_get_invalidates_old_evidence_then_original_recovery_succeeds(editor,monkeypatch,tmp_path):

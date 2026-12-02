@@ -25,6 +25,7 @@ def deleted(db, sync_case, monkeypatch):
     db.commit()
     monkeypatch.setattr(facts, 'expired', lambda _: True)
     monkeypatch.setattr(recovery.outbound_delete_client, 'observe', lambda *_: {'detail': deepcopy(fake['outbound']), 'active': False})
+    monkeypatch.setattr(recovery, 'final_exact_observation', lambda *_: {'detail': deepcopy(fake['outbound']), 'active': False})
     monkeypatch.setattr(recovery.linked_outbound_service, 'find_related', lambda *_: [])
     monkeypatch.setattr(recovery.okki_client, 'ensure_access_token', lambda *_: 'fake-token')
     db.rollback()
@@ -98,6 +99,7 @@ def test_done_task_without_sync_attempt_can_recover_changed_invoice(db, sync_cas
     db.execute(text('ALTER TABLE lsordertest.okki_outbound_records ADD COLUMN status INTEGER DEFAULT 1'))
     db.commit(); outbound_service._columns_cache.clear()
     monkeypatch.setattr(recovery.outbound_delete_client, 'observe', lambda *_: {'detail': None, 'active': False})
+    monkeypatch.setattr(recovery, 'final_exact_observation', lambda *_: {'detail': None, 'active': False})
     monkeypatch.setattr(recovery.linked_outbound_service, 'find_related', lambda *_: [])
     db.rollback()
     result = recovery.before_sync(db, identity, {'sub': str(actor_id)})
@@ -331,4 +333,63 @@ def test_failed_delete_audit_keeps_live_outbound_on_normal_sync_path(db, sync_ca
     with pytest.raises(Prepared):
         orders.run(db, identity, actor)
     assert recovery.row_state(deletion) == before
+    assert db.query(OkkiOutboundTask).one().status == 'done'
+
+
+def test_deleted_outbound_history_does_not_own_inventory_fence(db, deleted, monkeypatch):
+    from sqlalchemy.orm import Session
+    from app.invoice.stock_reservations import inventory_fence
+    original = recovery.evidence
+    def observe(*args):
+        assert not db.info.get('stock_executor_fence')
+        with Session(db.get_bind()) as unrelated:
+            with inventory_fence(unrelated) as acquired:
+                assert acquired, 'Unrelated stock execution must proceed during historical reads'
+        return original(*args)
+    monkeypatch.setattr(recovery, 'evidence', observe)
+    assert run(db, deleted)['deleted'] is True
+
+
+def test_busy_deleted_outbound_retirement_keeps_original_facts_for_resume(db, deleted):
+    from sqlalchemy.orm import Session
+    from app.invoice.stock_reservations import inventory_fence, InventoryBusy
+    original_action = event(db).action
+    db.rollback()
+    with Session(db.get_bind()) as unrelated:
+        with inventory_fence(unrelated) as acquired:
+            assert acquired
+            with pytest.raises(InventoryBusy):
+                run(db, deleted)
+    assert event(db).action == original_action
+    assert run(db, deleted)['deleted'] is True
+    assert event(db).action == 'sync_failed'
+
+
+def test_changed_exact_outbound_after_inventory_fence_is_not_retired(db, deleted, monkeypatch):
+    def restored(*args):
+        assert db.info.get('stock_executor_fence')
+        assert not db.in_transaction()
+        return {'detail': {**deleted[2]['outbound'], 'status': 2}, 'active': False}
+    monkeypatch.setattr(recovery, 'final_exact_observation', restored)
+    original_action = event(db).action
+    db.rollback()
+    with pytest.raises(HTTPException, match='重新出现'):
+        run(db, deleted)
+    assert event(db).action == original_action
+    assert db.query(OkkiOutboundTask).one().status == 'done'
+
+
+def test_last_creation_day_membership_restoration_stops_retirement(db, deleted, monkeypatch):
+    calls = []
+    def observe(*args):
+        calls.append(True)
+        assert not db.info.get('stock_executor_fence')
+        return {'detail': deepcopy(deleted[2]['outbound']), 'active': len(calls) == 3}
+    monkeypatch.setattr(recovery.outbound_delete_client, 'observe', observe)
+    original_action = event(db).action
+    db.rollback()
+    with pytest.raises(HTTPException, match='重新出现'):
+        run(db, deleted)
+    assert len(calls) == 3
+    assert event(db).action == original_action
     assert db.query(OkkiOutboundTask).one().status == 'done'

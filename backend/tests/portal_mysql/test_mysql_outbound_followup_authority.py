@@ -8,6 +8,7 @@ from app.invoice import edit_authority, okki_client, outbound_followup_service a
 from app.invoice.models import OkkiOutboundTask, Invoice, InvoiceItem, InvoiceSyncLog
 from app.portal.authority import lock_authority
 from test_mysql_order_push_execution import setup_push, execute, business
+from mysql_current_fixture import current_queue_schema  # noqa: F401
 from test_mysql_invoice_cancellation_refresh import demote_admin
 
 
@@ -15,6 +16,40 @@ def assert_partial_success(response):
     assert response.status_code==200,response.text
     assert response.json()["data"]["ok"] is True
     assert response.json()["data"]["outbound_sync"]["status"]=="manual"
+
+
+def test_stock_reservation_requeue_defers_after_unlocked_evidence(editor, monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.invoice import order_sync_queue, outbound_followup_execution, outbound_mode
+    from app.invoice.models import OrdinaryOrderSyncTask
+    c = setup_followup(editor, monkeypatch, tmp_path)
+    ready, resume = Event(), Event()
+    original_evidence = outbound_followup_execution.evidence
+    def pause(*args):
+        result = original_evidence(*args)
+        ready.set()
+        assert resume.wait(15)
+        return result
+    monkeypatch.setattr(outbound_followup_execution, 'evidence', pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(execute, c)
+        try:
+            assert ready.wait(15)
+            with Session(editor.ctx.engine) as other, outbound_mode.executor_fence(other) as acquired:
+                assert acquired
+                resume.set()
+                response = future.result(timeout=15)
+                assert response.status_code == 200, response.text
+                assert response.json()['data']['outbound_sync']['category'] == 'inventory_busy'
+                assert other.scalar(select(OkkiOutboundTask.status).where(OkkiOutboundTask.invoice_id == editor.invoice_id)) == 'waiting_stock'
+        finally:
+            resume.set()
+    with Session(editor.ctx.engine) as db:
+        identity = db.scalar(select(OrdinaryOrderSyncTask.id).where(OrdinaryOrderSyncTask.active_invoice_id == editor.invoice_id))
+        assert order_sync_queue.execute(db, identity)['status'] == 'done'
+        assert db.scalar(select(OkkiOutboundTask.status).where(OkkiOutboundTask.invoice_id == editor.invoice_id)) == 'pending'
+    assert len(c.posts) == 1
 
 
 def setup_followup(e,monkeypatch,tmp_path):
@@ -216,18 +251,19 @@ def test_followup_cannot_borrow_other_order_deletion(editor,monkeypatch,tmp_path
     from app.core.time import beijing_now
     from datetime import timedelta
     c=setup_followup(editor,monkeypatch,tmp_path)
+    deleted_id=str(800000+editor.invoice_id)
     with Session(editor.ctx.engine) as db:
         lock_authority(db);edit_authority.lock_document(db,editor.invoice_id)
         task=db.scalar(select(OkkiOutboundTask).where(OkkiOutboundTask.invoice_id==editor.invoice_id))
-        task.status,task.reason='skipped','deleted:801'
-        payload={'outbound_invoice_id':'801','order_ids':[c.target],'tasks':[{'id':task.id}]}
+        task.status,task.reason='skipped','deleted:'+deleted_id
+        payload={'outbound_invoice_id':deleted_id,'order_ids':[c.target],'tasks':[{'id':task.id}]}
         if bad=='order':payload['order_ids']=['999999']
         if bad=='task':payload['tasks']=[{'id':999999}]
         if bad=='outbound':payload['outbound_invoice_id']='802'
         if bad=='missing':payload={}
-        db.add(ShippingOperationEvent(scope='outbound-delete',request_id='801',action='outbound_deleted',
+        db.add(ShippingOperationEvent(scope='outbound-delete',request_id=deleted_id,action='outbound_deleted',
             source='pc',login_user_id=editor.ctx.admin,operator_user_id=editor.ctx.admin,
-            operator_name='Isolated',login_name='Isolated',outbound_record_id='801',payload=payload,
+            operator_name='Isolated',login_name='Isolated',outbound_record_id=deleted_id,payload=payload,
             created_at=beijing_now()-timedelta(minutes=10)))
         db.commit()
     def gate(*args):
@@ -237,7 +273,7 @@ def test_followup_cannot_borrow_other_order_deletion(editor,monkeypatch,tmp_path
     assert_partial_success(response)
     with Session(editor.ctx.engine) as db:
         task=db.scalar(select(OkkiOutboundTask).where(OkkiOutboundTask.invoice_id==editor.invoice_id))
-        assert task.status=='skipped' and task.reason=='deleted:801'
+        assert task.status=='skipped' and task.reason=='deleted:'+deleted_id
     assert len(c.posts)==1 and c.reads==[]
 
 

@@ -70,6 +70,24 @@ class DingTalkClient:
                 raise DingTalkError(data.get("errcode", -1), data.get("errmsg", "unknown"))
             return data
 
+    async def upload_image(self, content: bytes) -> str:
+        """Upload an application image; never expose token-bearing URLs to recipients."""
+        if not content or len(content) > 10 * 1024 * 1024:
+            raise ValueError("钉钉图片为空或超过 10MB")
+        token = await self.get_access_token()
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{self.BASE_URL}/media/upload",
+                params={"access_token": token, "type": "image"},
+                files={"media": ("report.png", content, "image/png")}, timeout=30,
+            )
+            response.raise_for_status()
+            data = response.json()
+        media_id = data.get("media_id")
+        if data.get("errcode") != 0 or not isinstance(media_id, str) or not media_id.strip():
+            raise DingTalkError(data.get("errcode", -1), "图片上传未确认")
+        return media_id
+
     async def get(self, endpoint: str, params: dict | None = None) -> dict:
         """带 token 的 GET 请求"""
         token = await self.get_access_token()

@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.dingtalk.client import DingTalkError
 from app.perf_goal import jobs, report_ai, snapshots
 from app.perf_goal.delivery import deliver_report
+from app.perf_goal.report_notice import ReportNotice
 from app.perf_goal.models import PerfGoal, PerfReport, PerfReportDelivery
 from tests.perf_goal.conftest import TODAY, become
 
@@ -113,6 +114,8 @@ def shared_worknotice(monkeypatch):
             return self.outcome
 
     client = Client()
+    monkeypatch.setattr("app.perf_goal.delivery.prepare_notice", lambda db, report: ReportNotice(
+        "@test-image", f"https://leshine.cloud/invoice/perf-goals/reports/{report.id}/board", "隔离测试摘要"))
     monkeypatch.setattr("app.dingtalk.work_notify.get_dingtalk_client", lambda: client)
     return client
 
@@ -136,8 +139,10 @@ def test_new_slot_uses_shared_worknotice_without_sending_previous_slot(pushed, s
     for endpoint, payload in shared_worknotice.calls:
         assert endpoint == "topapi/message/corpconversation/asyncsend_v2"
         assert str(payload["agent_id"]) == "123"
-        assert payload["msg"]["msgtype"] == "markdown"
-        assert "2026-02-01" in payload["msg"]["markdown"]["title"]
+        assert payload["msg"]["msgtype"] == "oa"
+        assert payload["msg"]["oa"]["body"]["image"] == "@test-image"
+        assert payload["msg"]["oa"]["message_url"].startswith("https://leshine.cloud/invoice/perf-goals/reports/")
+        assert "2026-02-01" in payload["msg"]["oa"]["body"]["title"]
         notified[payload["userid_list"]] += 1
     # 队长只收一份含个人+战队的 leader 报告，不再重复发 person 报告
     assert notified == {"dt-u0": 1, "dt-u1": 1, "dt-u2": 1, "dt-u3": 1}
@@ -864,3 +869,55 @@ def test_scheduled_retry_never_sends_unsafe_existing_ledger(pushed, shared_workn
     s.db.refresh(row)
     assert (row.status, row.attempts, row.destination) == (status, attempts, "old-recipient")
     assert not shared_worknotice.calls and not FakeSender.calls
+
+
+@pytest.mark.parametrize("error", [ValueError("rendering"), httpx.ReadTimeout("upload")])
+def test_image_preparation_failure_is_retryable_without_sending(pushed, shared_worknotice, monkeypatch, error):
+    def fail_preparation(db, report):
+        raise error
+    monkeypatch.setattr("app.perf_goal.delivery.prepare_notice", fail_preparation)
+    stats = jobs.run_push(pushed.db, pushed.period, date(2026, 2, 1))
+    assert stats["failed"] == 4
+    assert shared_worknotice.calls == []
+    deliveries = pushed.db.query(PerfReportDelivery).all()
+    assert all(row.status == "failed" and row.attempts == 1 for row in deliveries)
+    assert all("图片准备失败" in row.last_error for row in deliveries)
+    monkeypatch.setattr("app.perf_goal.delivery.prepare_notice", lambda db, report: ReportNotice(
+        "@private", f"https://leshine.cloud/invoice/perf-goals/reports/{report.id}/board", "摘要"))
+    stats = jobs.run_push(pushed.db, pushed.period, date(2026, 2, 1))
+    assert stats["sent"] == 4
+    assert len(shared_worknotice.calls) == 4
+    assert all(row.status == "sent" and row.attempts == 2 for row in deliveries)
+
+
+@pytest.mark.parametrize("change", ["rebind", "unbind", "disable", "report_changed", "sent_during_render"])
+def test_rechecks_recipient_and_ledger_after_image_preparation(pushed, shared_worknotice, monkeypatch, change):
+    user = pushed.users[2]
+    report = PerfReport(slot=date(2026, 2, 1), scope="person", user_id=user.id,
+                        status="generated", content_md="冻结报告", content_json={"summary": "冻结"})
+    pushed.db.add(report)
+    pushed.db.commit()
+    def prepare(db, current):
+        if change == "rebind":
+            user.dingtalk_id = "new-binding"
+        elif change == "unbind":
+            user.dingtalk_id = ""
+        elif change == "disable":
+            user.is_active = False
+        elif change == "report_changed":
+            current.content_md = "changed-content"
+        else:
+            db.query(PerfReportDelivery).filter_by(report_id=current.id).one().status = "sent"
+        db.commit()
+        return ReportNotice("@private", f"https://leshine.cloud/invoice/perf-goals/reports/{current.id}/board", "摘要")
+    monkeypatch.setattr("app.perf_goal.delivery.prepare_notice", prepare)
+    row = deliver_report(pushed.db, report, "个人")
+    if change == "rebind":
+        assert len(shared_worknotice.calls) == 1
+        assert shared_worknotice.calls[0][1]["userid_list"] == "new-binding"
+        assert row.destination == "new-binding" and row.status == "sent"
+    else:
+        assert shared_worknotice.calls == []
+        assert row.status == ("sent" if change == "sent_during_render" else "failed")
+        if change != "sent_during_render":
+            assert row.destination == ""

@@ -1,11 +1,13 @@
 """Current-authorized outbound claims, lock-free POST, original facts and verification."""
 import logging
 from copy import deepcopy
+from contextlib import nullcontext
 
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.invoice import okki_client, legacy_sending
+from app.invoice.stock_reservations import InventoryBusy, fenced, inventory_fence, require_additional
 from app.portal.access_policy import employee_principal
 from app.portal.errors import PortalError
 from app.shipping_inspection import outbound_prepare as prepare, outbound_facts as facts
@@ -55,12 +57,11 @@ def token(db):
     finally:clear(db)
 
 
-def before_send(db,attempt,local_data):
-    """Only read provider evidence; caller has committed all local locks."""
+def check_related_before_claim(db,plan,local_data):
+    """Complete the historical supplier scan before starting the five-minute send lease."""
     from app.invoice.outbound_followup_execution import read_order
     from app.shipping_inspection import outbound_sync_service as legacy
     try:
-        plan=attempt.data['plan']
         order=read_order(db,local_data['dto'],local_data['products'])
         if not plans.orders_match(order,plan['order']):prepare.reject(409,'发送前原供应商订单已变化')
         related=legacy.linked_outbound_service.find_related(db,order)
@@ -68,7 +69,7 @@ def before_send(db,attempt,local_data):
             prepare.reject(503,'发送前关联出库证据不完整')
         if len(related)!=1 or plans.canonical_identity(related[0]['outbound_invoice_id'])!=plans.canonical_identity(plan['before']['outbound_invoice_id']):
             prepare.reject(409,'发送前原出库关联已变化')
-        expected=attempt.data.get('repair_before') or plan['before']
+        expected=plan['before']
         if prepare.read_outbound(db,expected['outbound_invoice_id'])!=expected:
             prepare.reject(409,'发送前原出库证据已变化')
         if plan['serial_changed']:
@@ -77,11 +78,6 @@ def before_send(db,attempt,local_data):
                 prepare.reject(409,'发送前新出库单号已被占用')
         if not plans.orders_match(read_order(db,local_data['dto'],local_data['products']),order) or prepare.read_outbound(db,expected['outbound_invoice_id'])!=expected:
             prepare.reject(409,'发送前订单回读已变化')
-        from app.invoice.stock_reservations import require_additional
-        try:
-            require_additional(db,attempt.data['payload'],before=expected,invoice_id=attempt.data['invoice_id'])
-        except ValueError as exc:
-            prepare.reject(409,str(exc))
     except HTTPException:raise
     except (ValueError,KeyError,TypeError):prepare.reject(503,'发送前原出库证据不完整')
     except okki_client.OkkiApiError:unavailable()
@@ -138,10 +134,17 @@ def post(db,attempt,access_token,ticket):
     return outcome
 
 
+@fenced
+def claim_and_send(db,record,user,warehouse,plan,binding,auto_recall,source,access_token,local_data):
+    attempt=claim(db,record,user,warehouse,plan,binding,auto_recall,source)
+    return send_attempt(db,record,user,warehouse,attempt,access_token,local_data)
+
+
 def send_attempt(db,record,user,warehouse,attempt,access_token,local_data):
     try:
-        before_send(db,attempt,local_data)
+        before_send(db, attempt, local_data)
     except HTTPException:
+        clear(db)
         finish_unsent(db,attempt)
         raise
     _,_,invoice,event,_,_,_=local(db,record,user,warehouse,attempt=attempt,actions=('sync_pending',),sender=True)
@@ -159,6 +162,34 @@ def send_attempt(db,record,user,warehouse,attempt,access_token,local_data):
         finish_rejected(db,record,user,warehouse,attempt)
         prepare.reject(409,'小满凭证已失效，本次未生效，请更新凭证后重新预览')
     return verify(db,record,user,warehouse,attempt,sender=True)
+
+
+def confirm_target(db, local_data, plan, expected):
+    """Recheck the exact documents after the historical scan and before stock changes."""
+    from app.invoice.outbound_followup_execution import read_order
+    try:
+        order = read_order(db, local_data['dto'], local_data['products'])
+        if (not plans.orders_match(order, plan['order'])
+                or prepare.read_outbound(db, expected['outbound_invoice_id']) != expected):
+            prepare.reject(409, '核对期间小满订单或出库单已变化，请重新预览')
+        if plan['serial_changed']:
+            occupant = okki_client.find_outbound_by_serial(db, plan['serial_after'])
+            if occupant and plans.canonical_identity(occupant['outbound_invoice_id']) != plans.canonical_identity(expected['outbound_invoice_id']):
+                prepare.reject(409, '发送前新出库单号已被占用')
+    finally:
+        clear(db)
+
+
+def before_send(db,attempt,local_data):
+    plan = attempt.data['plan']
+    expected = attempt.data.get('repair_before') or plan['before']
+    confirm_target(db, local_data, plan, expected)
+    try:
+        require_additional(db,attempt.data['payload'],before=expected,invoice_id=attempt.data['invoice_id'])
+    except ValueError as exc:
+        prepare.reject(409, str(exc))
+    finally:
+        clear(db)
 
 
 def finish_unsent(db,attempt):
@@ -195,7 +226,6 @@ def finish_rejected(db,record,user,warehouse,attempt):
 
 
 def verify(db,record,user,warehouse,attempt,*,sender=False):
-    from app.shipping_inspection import outbound_sync_service as legacy
     _,_,invoice,event,_,_,_=local(db,record,user,warehouse,attempt=attempt,
         actions=('sync_sending','sync_uncertain'),sender=sender)
     observed_event=prepare.row_state(event)
@@ -216,6 +246,17 @@ def verify(db,record,user,warehouse,attempt,*,sender=False):
         logger.warning('Outbound readback unavailable')
         print('[outbound-execution] readback unavailable',flush=True)
     finally:clear(db)
+    # Uncertain reads record evidence only. A verified read also changes native stock.
+    with (inventory_fence(db) if verified else nullcontext(True)) as acquired:
+        if not acquired:
+            raise InventoryBusy()
+        return persist_readback(db, record, user, warehouse, attempt, sender, observed_event,
+                                before_facts, after, verified, partial)
+
+
+def persist_readback(db, record, user, warehouse, attempt, sender, observed_event,
+                     before_facts, after, verified, partial):
+    from app.shipping_inspection import outbound_sync_service as legacy
     # Freeze the set BEFORE GET; newly arrived original facts invalidate that evidence.
     if verified:
         legacy_sending.finish(db, f'legacy:outbound-sync:{attempt.nonce}', 'succeeded',
@@ -333,6 +374,14 @@ def repair_missing(db,record,user,warehouse,previous):
     except okki_client.OkkiApiError:unavailable()
     finally:clear(db)
     access_token=token(db)
+    return claim_repair(db,record,user,warehouse,previous,baseline,baseline_facts,
+                        current,missing,payload,access_token,local_data)
+
+
+@fenced
+def claim_repair(db,record,user,warehouse,previous,baseline,baseline_facts,current,missing,payload,access_token,local_data):
+    plan = previous.data['plan']
+    identity = missing[0]
     actor,original,invoice,event,_,_,_=local(db,record,user,warehouse,attempt=previous,actions=('sync_uncertain',))
     if prepare.row_state(event)!=baseline or any(facts.fingerprint(db,item)!=baseline_facts[item.nonce] for item in facts.chain(db,previous)):
         prepare.reject(409,'补齐准备期间原任务或事实集合已变化')
@@ -381,14 +430,26 @@ def review_finished(db,record,user,warehouse,attempt):
     db.commit();clear(db)
     return response(db,record,user,invoice_id,warehouse,result)
 
-from app.invoice.stock_reservations import fenced
-
-
 @fenced
+def finish_unchanged(db,record,user,warehouse,plan,binding,local_data,source):
+    from app.shipping_inspection import outbound_sync_service as legacy
+    confirm_target(db, local_data, plan, plan['before'])
+    actor,_,invoice,event,_,current_binding,_=local(db,record,user,warehouse)
+    if current_binding != binding:
+        prepare.reject(409, '核对期间出库单或库存任务已变化，请重新预览')
+    event.payload={'invoice_id':invoice.id,'plan':plan}
+    event.source=source
+    result=legacy._finish_verified(db,event,plan,plan['before'],commit_result=False,finisher_id=actor['id'])
+    invoice_id=invoice.id
+    db.commit()
+    clear(db)
+    return response(db,record,user,invoice_id,warehouse,result)
+
+
 def synchronize(db,record,user,version,*,check_only=False,confirm_recheck=False,desired_serial_id=None,expected_serial_id=None,
                 number_only=False,repair=False,auto_recall=False,source='pc',warehouse=False,resolution=None,reason=None):
     try:
-        from app.shipping_inspection import outbound_sync_service as legacy, outbound_manual_review as manual
+        from app.shipping_inspection import outbound_manual_review as manual
         if resolution is not None:
             return manual.resolve(db,record,user,warehouse,resolution,reason)
         if manual.legacy_pending(db,record):
@@ -442,16 +503,15 @@ def synchronize(db,record,user,version,*,check_only=False,confirm_recheck=False,
         original=prepare.mirror(db,record,actor,warehouse)
         _,_,business,binding,local_data=prepare.capture(db,original,actor,executing=True)
         if binding_policy.fingerprint(business,binding_policy.version(plan))!=plan['local_binding_fingerprint']:prepare.reject(409,'原完整本地绑定已变化')
-        if not plan['changed']:
-            # Reuse verified local semantics; prepare already took exact outbound/order readbacks outside locks.
-            event.payload={'invoice_id':invoice.id,'plan':plan};event.source=source
-            result=legacy._finish_verified(db,event,plan,plan['before'],commit_result=False,finisher_id=actor['id'])
-            invoice_id=invoice.id;db.commit();clear(db)
-            return response(db,record,user,invoice_id,warehouse,result)
         db.commit();clear(db)
+        if not plan['changed']:
+            return finish_unchanged(db,record,user,warehouse,plan,binding,local_data,source)
         access_token=token(db)
-        attempt=claim(db,record,user,warehouse,plan,binding,auto_recall,source)
-        return send_attempt(db,record,user,warehouse,attempt,access_token,local_data)
+        check_related_before_claim(db,plan,local_data)
+        return claim_and_send(db,record,user,warehouse,plan,binding,auto_recall,source,access_token,local_data)
+    except InventoryBusy:
+        clear(db)
+        raise
     except HTTPException as error:
         clear(db);prepare.reject(error.status_code,error.detail)
     except (ValueError,KeyError,TypeError) as error:

@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -1084,14 +1084,42 @@ def validate_invoice(
 @router.post("/invoices/{invoice_id}/sync", summary="Sync invoice to Xiaoman")
 def sync_invoice(
     invoice_id: int,
+    prefer: str | None = Header(None),
     db: Session = Depends(get_db),
     current_user=Depends(require_permission("invoice:sync")),
 ):
-    from app.invoice import order_sync_execution
+    from app.invoice import order_sync_queue
     from fastapi.responses import JSONResponse
     from fastapi.encoders import jsonable_encoder
-    result = order_sync_execution.run(db, invoice_id, current_user)
+    asynchronous = 'respond-async' in [part.strip().lower() for part in (prefer or '').split(',')]
+    task, created = order_sync_queue.accept(db, invoice_id, current_user, with_created=True)
+    if not asynchronous and created:
+        # Both HTTP modes own the same durable instruction before token or POST work.
+        db.rollback(); db.expire_all()
+        order_sync_queue.execute(db, task['id'], propagate_errors=True)
+        db.rollback(); db.expire_all()
+        # Authority may have changed during provider I/O. Never return the worker's
+        # unfiltered result or inherit its original employee's former scope.
+        task = order_sync_queue.read_task(db, invoice_id, task['id'], current_user)
+    if not asynchronous and task and not created and task['status'] == 'uncertain':
+        raise HTTPException(409, task['message'], headers={'Cache-Control':'private, no-store', 'X-Ark-Order-Sync':task['id']})
+    if not asynchronous and task and created and task.get('result') is not None:
+        result = task['result']
+    elif not asynchronous and task and task['status'] in {'done', 'failed'}:
+        result = task.get('result') or {'ok':task['status']=='done', 'message':task['message']}
+    else:
+        result = {'accepted':True, 'task':task, 'message':task['message'] if task else '原同步任务已变化，请刷新订单核对', 'ok':False}
     return JSONResponse(jsonable_encoder(ok(result)), headers={"Cache-Control":"private, no-store"})
+
+
+@router.get('/invoices/{invoice_id}/sync-task', summary='Read current ordinary order sync task')
+def get_order_sync_task(invoice_id: int, db: Session = Depends(get_db),
+                        current_user=Depends(require_permission('invoice:sync'))):
+    from app.invoice import order_sync_queue
+    from fastapi.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+    return JSONResponse(jsonable_encoder(ok(order_sync_queue.current(db, invoice_id, current_user))),
+                        headers={'Cache-Control': 'private, no-store'})
 
 
 class ResolveSyncUncertainPayload(BaseModel):

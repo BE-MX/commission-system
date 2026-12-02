@@ -61,8 +61,10 @@ def require_valid(issues):
         raise HTTPException(409, "订单同步校验未通过：" + "；".join(reasons))
 
 
-def prepare(db,invoice_id,user,linked_id=None,linked_token=None):
+def prepare(db,invoice_id,user,linked_id=None,linked_token=None,queue_id=None,queue_token=None):
     invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+    from app.invoice import order_sync_queue
+    order_sync_queue.validate_execution(db,invoice,queue_id,queue_token)
     linked.ensure_idle(invoice,linked_id);ensure_mutable(db,invoice)
     if linked_id:linked.ensure_running(db,invoice,linked_id,linked_token)
     if facts.unresolved(db,invoice):raise HTTPException(409,"原推单存在未核对执行记录，请先恢复原任务")
@@ -104,8 +106,10 @@ def token(db,force=False):
         db.rollback();db.expire_all()
 
 
-def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None):
+def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None,queue_id=None,queue_token=None):
     invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+    from app.invoice import order_sync_queue
+    order_sync_queue.validate_execution(db,invoice,queue_id,queue_token)
     linked.ensure_idle(invoice,linked_id);ensure_mutable(db,invoice)
     if linked_id:linked.ensure_running(db,invoice,linked_id,linked_token)
     authority = legacy_sending.authorize(db, invoice, expected[1], confirm=True)
@@ -131,6 +135,7 @@ def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None):
     binding=capture(db,invoice,current_payload)
     attempt=facts.start(db,invoice,int(actor["id"]),binding,payload,operation_key,receipt_token,
                         order_only_delegate=order_only_delegate)
+    order_sync_queue.bind_attempt(db,invoice,queue_id,queue_token,attempt.key)
     ticket = legacy_sending.start(db, invoice, f'legacy:order:{attempt.invoice_id}:{attempt.key}:1', 'order_push', payload,
         {'actor_id': attempt.actor_id, 'task_key': attempt.key, 'binding_hash': facts.digest(attempt.binding), 'inventory_operation_key': operation_key, 'command_input': attempt.data['command_input']}, authority.epoch)
     try:db.commit()
@@ -355,6 +360,8 @@ def persist(db,attempt,observations,data,*,finish=True):
                 "resolved":owned and (bool(result.get("ok")) or observations[-1]["result_class"] in {"rejected","auth_rejected"}),
                 "observation_fingerprint":facts.observation_fingerprint(db,invoice.id,attempt.key)},
                 attempt.object_id,attempt.access_id)
+            from app.invoice import order_sync_queue
+            order_sync_queue.record_order_result(db,invoice,attempt.key)
             legacy_sending.observe_formal(db, f'legacy:order:{attempt.invoice_id}:{attempt.key}:{observations[-1]["round"]}',
                 'legacy.order.push', 'accepted' if result.get('ok') else 'rejected' if observations[-1]['result_class'] in {'rejected','auth_rejected'} else 'unknown',
                 result_row=invoice if result.get('ok') else None, actor_id=attempt.actor_id,
@@ -376,14 +383,9 @@ from app.invoice.stock_reservations import fenced
 
 
 @fenced
-def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=True):
+def _send_order(db,invoice_id,user,expected,payload,api_token,*,linked_id=None,linked_token=None,queue_id=None,queue_token=None):
     try:
-        from app.invoice import deleted_outbound_recovery
-        deleted_outbound_recovery.before_sync(db, invoice_id, user,
-            linked_id=linked_id, linked_token=linked_token)
-        expected,payload=prepare(db,invoice_id,user,linked_id,linked_token)
-        api_token=token(db)
-        attempt,ticket=claim(db,invoice_id,user,expected,payload,linked_id,linked_token)
+        attempt,ticket=claim(db,invoice_id,user,expected,payload,linked_id,linked_token,queue_id,queue_token)
         observations=[]
         observation,data=send(api_token,attempt,1,db=db,ticket=ticket);observations.append(observation)
         if observation["result_class"]=="auth_rejected":
@@ -399,18 +401,7 @@ def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=Tr
             persist(db,attempt,tuple(observations),None,finish=False)
             data=read_accepted_products(api_token,attempt,observation)
         result=persist(db,attempt,tuple(observations),data)
-        if result.get("ok") and follow_outbound and not attempt.data.get("order_only_delegate"):
-            # Preserve the existing continuation; its executor remains separately audited.
-            invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
-            # SessionLocal expires ORM rows on commit. Reading even invoice.id
-            # afterwards would issue SELECT and open a transaction before the
-            # continuation's fresh-authority boundary.
-            reference=SimpleNamespace(id=invoice.id)
-            db.commit()
-            from app.invoice import outbound_followup_service
-            result["outbound_sync"]=outbound_followup_service.safely_run(db,reference,actor,force_authority=True)
-            db.rollback();db.expire_all()
-        return response(db,invoice_id,user,result)
+        return result, bool(attempt.data.get("order_only_delegate"))
     except linked.LinkedSyncPending as error:
         db.rollback()
         raise HTTPException(409, str(error), headers={
@@ -422,10 +413,47 @@ def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=Tr
         print("[invoice-push] receipt preflight blocks push", flush=True)
         raise HTTPException(409, str(error), headers={"Cache-Control":"private, no-store"}) from None
     except ValueError:
-        db.rollback()
         logger.warning("Current invoice, inventory or receipt state rejects order push")
         print("[invoice-push] current state rejects push", flush=True)
         raise HTTPException(409,"当前订单、库存或回款资料不允许推送",headers={"Cache-Control":"private, no-store"}) from None
     except HTTPException as error:
         error.headers={**(error.headers or {}),"Cache-Control":"private, no-store"}
         raise
+    finally:
+        # Release business row locks before the named-lock connection is returned.
+        db.rollback(); db.expire_all()
+
+
+def _run_order(db,invoice_id,user,*,linked_id=None,linked_token=None,queue_id=None,queue_token=None):
+    try:
+        expected,payload=prepare(db,invoice_id,user,linked_id,linked_token,queue_id,queue_token)
+        api_token=token(db)
+        return _send_order(db,invoice_id,user,expected,payload,api_token,
+            linked_id=linked_id,linked_token=linked_token,queue_id=queue_id,queue_token=queue_token)
+    except linked.LinkedSyncPending as error:
+        raise HTTPException(409,str(error),headers={'Cache-Control':'private, no-store',
+            'X-Ark-Linked-Sync':'pending','X-Ark-Linked-Sync-Id':error.identity}) from None
+    except HTTPException as error:
+        error.headers={**(error.headers or {}),'Cache-Control':'private, no-store'}
+        raise
+    except ValueError:
+        logger.warning('Current invoice preparation rejects order push')
+        print('[invoice-push] current preparation rejects push',flush=True)
+        raise HTTPException(409,'当前订单、库存或回款资料不允许推送',headers={'Cache-Control':'private, no-store'}) from None
+    finally:
+        db.rollback(); db.expire_all()
+
+
+def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=True,queue_id=None,queue_token=None):
+    from app.invoice import deleted_outbound_recovery
+    deleted_outbound_recovery.before_sync(db, invoice_id, user,
+        linked_id=linked_id, linked_token=linked_token)
+    result, order_only_delegate = _run_order(db,invoice_id,user,linked_id=linked_id,linked_token=linked_token,queue_id=queue_id,queue_token=queue_token)
+    if result.get("ok") and follow_outbound and not order_only_delegate:
+        invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+        reference=SimpleNamespace(id=invoice.id)
+        db.commit()
+        from app.invoice import outbound_followup_service
+        result["outbound_sync"]=outbound_followup_service.safely_run(db,reference,actor,force_authority=True)
+        db.rollback();db.expire_all()
+    return response(db,invoice_id,user,result)

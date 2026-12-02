@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.auth.models import ArkRole, ArkUser
 from app.core.database import SessionLocal
 from app.core.time import beijing_now, beijing_today
-from app.perf_goal import report_ai, snapshots, targets
+from app.perf_goal import report_ai, report_board, snapshots, targets
 from app.perf_goal.config_store import load_config
 from app.perf_goal.delivery import deliver_report, push_lock
 from app.perf_goal.models import PerfReport
@@ -67,13 +67,21 @@ def _get_or_create_report(db: Session, slot: date, scope: str, user_id: int | No
     return report, True
 
 
-def _generate(db: Session, report: PerfReport, payload: dict, ai_preset: str) -> None:
+def _generate(db: Session, report: PerfReport, payload: dict, ai_preset: str,
+              frozen_board: dict | None = None) -> None:
     if report.status == "generated" and report.content_md:
         return
+    stored_board = (report.content_json or {}).get("board")
+    if stored_board is None:
+        stored_board = frozen_board if frozen_board is not None else report_board.freeze_board(db, payload)
+        report.content_json = {**(report.content_json or {}), "board": stored_board,
+                               "generation_payload": payload}
+        db.commit()
+    payload = (report.content_json or {}).get("generation_payload") or payload
     try:
         content_md, content_json = report_ai.generate_content(db, payload, ai_preset)
         report.content_md = content_md
-        report.content_json = content_json
+        report.content_json = {**content_json, "board": stored_board}
         report.status = "generated"
         report.error = None
     except Exception as exc:
@@ -119,6 +127,7 @@ def run_push(db, period, slot: date) -> dict:
     stats_ = {"snapshots": counts, "reports": 0, "generated": 0, "sent": 0,
               "failed": 0, "uncertain": 0, "degraded": 0}
     report_year, report_month = period_info["year"], period_info["month"]
+    frozen_boards = {}
     for scope, user_id, department_id, snapshot_scope_id, recipient_id in plan:
         recipient = recipients.get(recipient_id)
         if recipient is None:
@@ -150,7 +159,11 @@ def run_push(db, period, slot: date) -> dict:
             payload["scope_name"] = recipient["name"]
         else:
             payload["scope_name"] = "公司整体"
-        _generate(db, report, payload, ai_preset)
+        board_key = (snap_scope, snapshot_scope_id)
+        if report.status != "generated" and not (report.content_json or {}).get("board"):
+            if board_key not in frozen_boards:
+                frozen_boards[board_key] = report_board.freeze_board(db, payload)
+        _generate(db, report, payload, ai_preset, frozen_boards.get(board_key))
         if report.status != "generated":
             stats_["failed"] += 1
             continue

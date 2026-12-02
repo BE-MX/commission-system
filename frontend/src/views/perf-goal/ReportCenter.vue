@@ -7,7 +7,7 @@
 
     <DeliveryLedger ref="ledger" @preview="openPreview" @resent="refreshPreview" />
 
-    <el-drawer v-model="previewVisible" title="报告预览" size="640px">
+    <el-drawer v-model="previewVisible" class="pg-report-drawer" title="报告预览" size="640px" destroy-on-close>
       <div v-loading="previewLoading">
         <ReportPreviewCard v-if="preview" :report="preview" />
         <el-empty v-else-if="!previewLoading" description="报告内容加载失败" :image-size="96" />
@@ -33,6 +33,7 @@ const schedule = ref(null)
 const ledger = ref(null)
 const previewVisible = ref(false), previewLoading = ref(false), resending = ref(false)
 const preview = ref(null)
+let previewRequest = 0
 
 async function loadSchedule() {
   try {
@@ -42,13 +43,15 @@ async function loadSchedule() {
   }
 }
 async function openPreview(row) {
+  const request = ++previewRequest
   previewVisible.value = true
   previewLoading.value = true
   preview.value = null
   try {
-    preview.value = await perfGoalApi.report(row.id, { suppressToast: true })
+    const report = await perfGoalApi.report(row.id, { suppressToast: true })
+    if (request === previewRequest) preview.value = report
   } catch { /* 空态由 drawer 内展示 */ } finally {
-    previewLoading.value = false
+    if (request === previewRequest) previewLoading.value = false
   }
 }
 async function resend() {

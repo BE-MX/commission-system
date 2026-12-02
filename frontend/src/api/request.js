@@ -137,7 +137,8 @@ export function createApiClient({
         clearAuthState()
         const returnTo = window.location.pathname + window.location.search + window.location.hash
         window.location.href = (isFxSettlementPath(window.location.pathname) || isDocumentScanPath(window.location.pathname)
-          || isFactoryInboundScanPath(window.location.pathname) || window.location.pathname.startsWith('/client-desk'))
+          || isFactoryInboundScanPath(window.location.pathname) || window.location.pathname.startsWith('/client-desk')
+          || /^\/invoice\/perf-goals\/reports\/\d+\/board\/?$/.test(window.location.pathname))
           ? '/login?redirect=' + encodeURIComponent(returnTo)
           : '/login'
         return Promise.reject(error)

@@ -17,7 +17,7 @@ from app.auth.dependencies import require_any_permission, require_permission
 from app.core.time import beijing_now
 from app.invoice import legacy_sending, edit_authority, linked_sync_service as linked, order_sync_execution as orders
 from app.invoice import linked_outbound_service, service, xiaoman_service
-from app.invoice.stock_reservations import inventory_fence
+from app.invoice.stock_reservations import InventoryBusy
 from app.commerce_transition.models import SendingClaim
 from sqlalchemy import select
 from app.portal.event_models import AuditEvent
@@ -131,15 +131,21 @@ def _followup(db,invoice_id,identity,user):
     invoice,row,current=_phase(db,invoice_id,identity,user,token='completed',active=False)
     if orders.state(row)!=before:raise HTTPException(409,"关联同步结果在出库核对期间已变化")
     row.steps={**row.steps,'outbound':result}
+    if result.get('category') == 'inventory_busy':
+        invoice.linked_sync_id = identity
+        row.status, row.run_token, row.lease_until = 'pending', None, None
+        db.commit()
+        return
     row.status='done' if all(step['status']=='done' for step in row.steps.values()) else 'manual'
     db.commit()
 
 
-def _defer_inventory(db, invoice_id, identity, user, recheck):
+def _defer_inventory(db, invoice_id, identity, user, recheck, *, token=None):
     invoice, row, current = _phase(db, invoice_id, identity, user)
     if recheck and edit_authority.portal_delegate_only(invoice, current):
         raise HTTPException(403, "代办门户订单不能重新处理回款或出库，请由原权限人员核对")
-    if row.status == 'running' or row.status == 'uncertain' or row.status in {'done', 'manual'} and not recheck:
+    if ((row.status == 'running' and row.run_token != token) or row.status == 'uncertain'
+            or (row.status in {'done', 'manual'} and not recheck)):
         return row, invoice, current
     if row.status in {'done', 'manual'}:
         linked.ensure_idle(invoice)
@@ -165,22 +171,10 @@ def _defer_inventory(db, invoice_id, identity, user, recheck):
 
 
 def run(db, invoice_id, identity, user, *, recheck=False):
-    # Authorization precedes queue mutation; actual mutex ownership precedes the
-    # durable running claim and is shared by order + outbound nested executors.
     try:
-        _phase(db, invoice_id, identity, user)
-        db.commit()
-        with inventory_fence(db) as acquired:
-            try:
-                if not acquired:
-                    return _defer_inventory(db, invoice_id, identity, user, recheck)
-                return _run(db, invoice_id, identity, user, recheck=recheck)
-            finally:
-                # End business row locks before returning the named-lock socket.
-                db.rollback(); db.expire_all()
-    except Exception:
+        return _run(db, invoice_id, identity, user, recheck=recheck)
+    finally:
         db.rollback(); db.expire_all()
-        raise
 
 
 def _send_history(db, invoice_id):
@@ -254,6 +248,9 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
             _step(db,invoice_id,identity,user,token,'order',{'status':'sending','message':'正在更新原小满订单'})
             try:
                 result=orders.run(db,invoice_id,user,linked_id=identity,linked_token=token,follow_outbound=False)
+            except InventoryBusy:
+                db.rollback(); db.expire_all()
+                return _defer_inventory(db, invoice_id, identity, user, False, token=token)
             except HTTPException as error:
                 if error.status_code!=409:raise
                 db.rollback();db.expire_all()

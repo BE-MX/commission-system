@@ -10,7 +10,7 @@ def line(identity, **values):
 
 
 def invoice(remote="100"):
-    return NS(id=1, xiaoman_order_id=remote, items=[line(1), line(2)])
+    return NS(id=1, sales_user_id=1, created_by=1, xiaoman_order_id=remote, items=[line(1), line(2)])
 
 
 @pytest.fixture

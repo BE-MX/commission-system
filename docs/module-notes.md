@@ -1374,6 +1374,7 @@ Agent 委派只允许现有 customer_order_copilot 的只读准备型工具。re
   - **注册前提**：监听随 `app.domestic_followup.models` 被导入时注册。主应用和 scheduler 进程都经过 `routers.py` 导入，覆盖线上所有路径；只导入 `app.domestic` 的独立脚本改归属时，不会迁移待办。
   - **已知盲区**：`no_autoflush` 下查不到同一次 flush 里刚 `add`、还没 flush 的任务。业务上不存在「同一个 flush 里新建跟进任务又改客户归属」的路径，接受这个盲区。
 - **客户流失态势与公海双钟（2026-11-13）**：规格 `docs/requirements/2026-11-13-followup-churn-ship/`。坑与约定：
+  - 每天北京时间 00:10 统一检查是否释放。客户列表和下单页搜索只读；检查时可用余额大于 0 的客户保留当前归属，态势图按稳固统计。余额降至 0 或负数后，下次检查沿用原期限。
   - 释放口径只在 `app/domestic/public_sea.py`，释放任务和 `/stats/churn-map` 都调它；图上的「距释放 N 天」用 `release_day` 正向搜索自然月，与任务的 `effective <= months_ago(today)` 逐日等价（有逐日对拍测试）。不要在别处写「加 90 天」。
   - 旧 `_months_ago` 月末回退错到上上个月底（5-31 往前 1 月得 3-31），让判定在月末倒退一天；已改为目标月最后一天。
   - 自动释放没有操作人，跟进协作事件表 `actor_user_id` 非空，所以因跟进钟结束责任时不写协作事件，只靠分析事件表与待办「客户释放」留痕。

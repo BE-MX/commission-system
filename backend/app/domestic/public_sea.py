@@ -1,4 +1,4 @@
-"""公海释放口径（唯一来源）：订单钟 3 个自然月 + 跟进钟 1 个自然月，先到期者释放。
+"""公海释放口径（唯一来源）：订单钟 3 个自然月 + 跟进钟 1 个自然月，先到期者释放；可用余额大于零时保护。
 
 释放任务、客户流失态势图、看板都只调这里，避免「图上还剩 5 天、今天却被释放」。
 规格：docs/requirements/2026-11-13-followup-churn-ship/README.md 第二节（Q1~Q6）。
@@ -55,21 +55,28 @@ class Clock:
     follow_enforced: bool
     last_followup_date: date | None
     last_order_date: date | None
+    balance_protected: bool = False
 
     @property
     def due(self) -> date | None:
+        if self.balance_protected:
+            return None
         dues = [d for d in (self.order_due, self.follow_due) if d is not None]
         return min(dues) if dues else None
 
     @property
     def reason(self) -> str | None:
         """先到期的钟；同一天到期按订单钟算（保留 11-09 D07 的跟进责任）。"""
+        if self.balance_protected:
+            return None
         if self.follow_due is not None and (self.order_due is None or self.follow_due < self.order_due):
             return REASON_FOLLOW
         return REASON_ORDER if self.order_due is not None else None
 
     def display(self) -> tuple[date | None, str | None]:
         """图上展示的释放日与原因：生效前用预演跟进钟。"""
+        if self.balance_protected:
+            return None, None
         follow = self.follow_due if self.follow_enforced else self.follow_preview_due
         if self.order_due is None or follow < self.order_due:
             return follow, REASON_FOLLOW
@@ -148,5 +155,6 @@ def compute_clocks(db: Session, customers: list[DomesticCustomer], today: date,
             customer_id=customer.id, order_due=order_due, follow_due=follow_due,
             follow_preview_due=preview_due, follow_enforced=enforced,
             last_followup_date=followups.get(customer.id), last_order_date=orders.get(customer.id),
+            balance_protected=(customer.balance or 0) > 0,
         )
     return result

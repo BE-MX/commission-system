@@ -87,3 +87,22 @@ test('overdue customers that still have an owner stay on deck as critical today,
   layoutAt(model, 1)
   assert.equal(model.items.find(i => i.id === 5).tier, 'fallen')
 })
+
+test('balance protected customers stay stable throughout replay and projection, without false warnings', () => {
+  const data = { regions: [region('华东', { stable: 3, owned: 3 })], customers: [
+    customer(70, null, { level: 'S级', clock: null, balance_protected: true }),
+    customer(71, null, { level: 'A级', clock: null, balance_protected: true }),
+  ], fallen: [] }
+  const model = buildModel(data)
+  assert.equal(model.regions[0].stackCount, 1)
+  for (const t of [-7, 0, 1, 14]) {
+    layoutAt(model, t)
+    assert.deepEqual(kpisAt(model, t), { critical: 0, within14: 0, fallen: 0 })
+    for (const item of model.items) {
+      assert.equal(item.tier, 'stable')
+      assert.ok(Math.abs(item.z) < DECK.HALF)
+    }
+    assert.equal(model.items[0].visible, true)
+    assert.equal(model.items[1].visible, true)
+  }
+})

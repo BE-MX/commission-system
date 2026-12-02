@@ -36,6 +36,10 @@ export const perfGoalApi = {
 
   reports: (params, config = {}) => unwrap(client.get('/reports', { ...config, ...options(params) })),
   report: (id, config = {}) => unwrap(client.get(`/reports/${id}`, { ...config, ...options() })),
+  reportBoard: (id, config = {}) => unwrap(client.get(`/reports/${id}/board`, { ...config, ...options() })),
+  reportBoardImage: (id, config = {}) => client.get(`/reports/${id}/board/image`, {
+    ...config, ...options(), responseType: 'blob',
+  }).then(response => response.data),
   resendReport: (id, config = {}) => unwrap(client.post(`/reports/${id}/resend`, undefined, config)),
   reportSchedule: (config = {}) => unwrap(client.get('/reports-schedule', { ...config, ...options() })),
 

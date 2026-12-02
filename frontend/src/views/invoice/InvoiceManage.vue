@@ -135,7 +135,7 @@
               <div class="invoice-status-main">
                 <StatusBadge size="small" :type="statusType(row.status)" effect="plain">{{ invoiceIsLocal(row) ? businessLabel(row.commerce_status) : statusText(row.status) }}</StatusBadge>
               </div>
-              <span class="invoice-secondary invoice-sync-text" :class="`invoice-sync-text--${syncType(row.sync_status)}`">小满：{{ invoiceIsLocal(row) ? '无需小满同步' : syncText(row.sync_status) }}</span>
+              <span class="invoice-secondary invoice-sync-text" :class="`invoice-sync-text--${syncType(row.sync_status)}`">小满：<InvoiceSyncTaskStatus v-if="!invoiceIsLocal(row) && row.sync_task" :invoice-id="row.id" :task="row.sync_task" compact @updated="row.sync_task = $event" @finished="refreshUpdate" /><template v-else>{{ invoiceIsLocal(row) ? '无需小满同步' : syncText(row.sync_status) }}</template></span>
             </div>
             <template v-else-if="column.key === 'created_by'">{{ row.created_by_name || '-' }}</template>
             <template v-else-if="column.key === 'created_at'">{{ formatDateTime(row.created_at) }}</template>
@@ -156,11 +156,11 @@
                 link
                 type="warning"
                 :loading="isInvoiceSyncing(row.id)"
-                :disabled="isInvoiceDeleting(row.id) || ['cancel_pending','cancelled'].includes(row.status)"
+                :disabled="isInvoiceDeleting(row.id) || ['cancel_pending','cancelled'].includes(row.status) || invoiceSyncTaskBlocked(row.sync_task)"
                 @click="validateAndSync(row.id)"
               >
                 <el-icon><Refresh /></el-icon>
-                {{ isInvoiceSyncing(row.id) ? '同步中' : '同步' }}
+                {{ row.sync_task?.status === 'failed' ? '重新同步' : invoiceSyncTaskText(row.sync_task) || (isInvoiceSyncing(row.id) ? '同步中' : '同步') }}
               </el-button>
               <el-dropdown
                 v-if="!row.delegate_read_only && !row.delegate_portal_followup && !invoiceIsLocal(row) && row.sync_status === 'sync_uncertain'"
@@ -226,11 +226,12 @@
     <el-drawer v-model="drawerVisible" :title="drawerTitle" size="94%"
                :before-close="beforeEditorClose" body-class="invoice-modern-drawer-body" footer-class="invoice-modern-drawer-footer">
       <template #default>
-        <el-form label-position="top" ref="formRef" :model="form" :disabled="editor.editorBusy.value" class="invoice-form">
+        <el-form label-position="top" ref="formRef" :model="form" :disabled="editor.editorBusy.value || invoiceSyncTaskBlocked(form.sync_task)" class="invoice-form">
           <div :class="['drawer-panes', sideCollapsed ? 'is-side-collapsed' : '']">
             <!-- 左窗格：录入主流（客户/订单 → 产品明细 → 配件明细），独立滚动 -->
             <main class="pane pane-main">
               <InvoiceRouteField v-if="!form.delegate_portal_followup" :form="form" :dirty="editor.hasUnsavedChanges.value" @changed="openEdit(form.id)" @default-applied="editor.acceptAutomaticDefault" />
+              <InvoiceSyncTaskStatus v-if="!invoiceIsLocal(form) && form.sync_task" :invoice-id="form.id" :task="form.sync_task" :active="drawerVisible" @updated="form.sync_task = $event" @finished="editor.refreshSyncTask" />
               <LinkedSyncResult v-if="!invoiceIsLocal(form)"
                 :operation="linkedOperation"
                 :followup-only="form.delegate_portal_followup"
@@ -504,6 +505,8 @@ import LocalInvoiceLines from '@/views/commerce-transition/LocalInvoiceLines.vue
 import InvoiceRouteField from '@/views/commerce-transition/InvoiceRouteField.vue'
 import { invoiceIsLocal, businessLabel } from '@/views/commerce-transition/routeState'
 import LinkedSyncResult from './components/LinkedSyncResult.vue'
+import InvoiceSyncTaskStatus from './components/InvoiceSyncTaskStatus.vue'
+import { invoiceSyncTaskBlocked, invoiceSyncTaskText } from './composables/invoiceSyncTaskState'
 import InvoiceHairTable from './components/InvoiceHairTable.vue'
 import TableTools from '@/components/TableTools.vue'
 import FilterBar from '@/components/FilterBar.vue'

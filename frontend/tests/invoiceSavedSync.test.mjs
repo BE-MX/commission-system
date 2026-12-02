@@ -54,6 +54,22 @@ test('already saved unsynced invoice syncs directly without an identical linked 
   assert.equal(f.form.sync_status, 'synced')
 })
 
+for (const status of ['pending', 'running', 'uncertain']) test(`persisted ${status} task prevents saving and another sync from editor`, async () => {
+  const f = fixture({ dirty: true })
+  f.form.sync_task = { id: 'original', status }
+  await f.run()
+  assert.deepEqual(f.calls, [])
+  assert.match(f.warnings[0], status === 'uncertain' ? /核对/ : /已受理.*关闭页面/)
+})
+
+test('accepted queue keeps drawer open and releases submission state without claiming completion', async () => {
+  const f = fixture({ outcome: 'pending', remoteStatus: 'not_synced' })
+  await f.run()
+  assert.deepEqual(f.calls, [['sync', 1916], 'list', 'read'])
+  assert.equal(f.dependencies.drawerVisible.value, true)
+  assert.equal(f.dependencies.saveAndSyncSubmitting.value, false)
+})
+
 test('saving only groups still syncs outstanding saved business changes', async () => {
   const f = fixture({ dirty: true, groups: true })
   await f.run()

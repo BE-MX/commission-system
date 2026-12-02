@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import select, func
 from app.invoice.models import Invoice, InvoiceItem, CustomProduct, InvoiceSyncLog, OkkiOutboundTask
 from app.shipping_inspection.models import ShippingOperationEvent
@@ -250,14 +251,21 @@ def inventory_fence(db):
         yield acquired
 
 
+class InventoryBusy(HTTPException):
+    """No stock execution started; callers may defer their original task."""
+
+    def __init__(self):
+        super().__init__(409, '库存出库正在处理中，原任务等待继续办理',
+                         headers={'X-Ark-Inventory-Busy': '1', 'Cache-Control': 'private, no-store'})
+
+
 def fenced(function):
     """Serialize other stock-increasing outbound paths with both task executors."""
     @wraps(function)
     def execute(db, *args, **kwargs):
         with inventory_fence(db) as acquired:
             if not acquired:
-                from fastapi import HTTPException
-                raise HTTPException(409, '库存出库正在处理中，请稍后重新核对')
+                raise InventoryBusy()
             return function(db, *args, **kwargs)
     return execute
 

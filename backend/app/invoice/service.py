@@ -78,15 +78,17 @@ def list_invoices(
         .all()
     )
     creator_names = _resolve_user_names(db, {inv.created_by for inv, _, _ in rows if inv.created_by})
-    from app.invoice import list_receipts
+    from app.invoice import list_receipts, order_sync_status
 
     paid = list_receipts.amounts(db, [invoice for invoice, _, _ in rows], user)
+    tasks = order_sync_status.for_invoices(db, [invoice for invoice, _, _ in rows], user)
     items = []
     for invoice, count, quantity in rows:
         received, payable = paid.get(invoice.id, (None, None))
         items.append(dict(_invoice_list_row(invoice, count, creator_names.get(invoice.created_by)),
                           **delegate_flags(invoice, viewer_user_id, user),
-                          total_quantity=int(quantity), received_amount=received, receipt_payable_amount=payable))
+                          sync_task=tasks.get(invoice.id), total_quantity=int(quantity),
+                          received_amount=received, receipt_payable_amount=payable))
     return items, total
 
 
@@ -744,6 +746,8 @@ def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: 
     if grade_changed:
         save_customer_grade(db, invoice.customer_id, invoice.customer_grade, user_id)
     db.flush()
+    from app.invoice.order_sync_status import invalidate_changed_instruction
+    invalidate_changed_instruction(db, invoice)
     return invoice
 
 
@@ -838,8 +842,10 @@ def serialize_detail(invoice: Invoice, db: Session | None = None, user=None, *, 
     from app.receipt.invoice_link import describe as describe_receipt
     from app.invoice.lifecycle_guard import presale_edit_blocked_reason
     from app.invoice.transition_editor import describe as describe_transition
+    from app.invoice import order_sync_status
     return {
         **_invoice_list_row(invoice, len(invoice.items)),
+        "sync_task": order_sync_status.for_invoices(db, [invoice], user).get(invoice.id),
         **describe_transition(db, invoice, user),
         "receipt_draft": describe_receipt(db, invoice) if include_receipt and db is not None and invoice.transaction_mode != 'local' else None,
         "presale_edit_blocked_reason": presale_edit_blocked_reason(db, invoice) if db is not None and invoice.transaction_mode != 'local' else None,

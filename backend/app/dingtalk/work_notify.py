@@ -21,6 +21,30 @@ class WorkNotifier:
     async def send_with_receipt(self, user_id: str, title: str, markdown_text: str,
                                 *, retry_definite_failures: bool = False) -> tuple[str, str | None]:
         """One attempt; distinguish explicit rejection from uncertain delivery."""
+        return await self._send_message_with_receipt(user_id, {
+            "msgtype": "markdown", "markdown": {"title": title, "text": markdown_text},
+        }, retry_definite_failures=retry_definite_failures)
+
+    async def send_image_notice_with_receipt(self, user_id: str, title: str,
+                                             media_id: str, detail_url: str,
+                                             summary: str = "") -> tuple[str, str | None]:
+        """One OA work notice, with a private application image and protected detail link.
+
+        DingTalk message-types-and-data-format documents oa.body.image as @mediaId.
+        No public image URL or second notification is needed.
+        """
+        return await self._send_message_with_receipt(user_id, {
+            "msgtype": "oa",
+            "oa": {
+                "message_url": detail_url, "pc_message_url": detail_url,
+                "head": {"text": "绩效战报", "bgcolor": "FFD4941C"},
+                "body": {"title": title, "image": media_id,
+                         "content": (summary[:400] + "\n点击查看完整看板与分析").strip()},
+            },
+        }, retry_definite_failures=True)
+
+    async def _send_message_with_receipt(self, user_id: str, message: dict,
+                                         *, retry_definite_failures: bool = False) -> tuple[str, str | None]:
         agent_id = config.get_dingtalk_settings().DINGTALK_AGENT_ID
         if not agent_id or not user_id:
             return "unconfigured", None
@@ -36,7 +60,7 @@ class WorkNotifier:
         try:
             receipt = await client.post("topapi/message/corpconversation/asyncsend_v2", json_data={
                 "agent_id": agent_id, "userid_list": user_id,
-                "msg": {"msgtype": "markdown", "markdown": {"title": title, "text": markdown_text}},
+                "msg": message,
             })
             if "task_id" not in receipt:
                 return "unknown", None

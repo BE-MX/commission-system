@@ -109,6 +109,19 @@ def test_okki_private_sync_propagates_failure(monkeypatch):
 
 
 class TestSchedulerRegistration:
+    def test_domestic_public_sea_runs_daily_at_beijing_0010(self):
+        from datetime import timedelta, timezone
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        from app.schedulers.registry import _register_jobs, JOB_DOMESTIC_PUBLIC_SEA_DAILY
+
+        scheduler = AsyncIOScheduler(timezone="UTC")
+        _register_jobs(scheduler, outbound_mode="legacy")
+        trigger = scheduler.get_job(JOB_DOMESTIC_PUBLIC_SEA_DAILY).trigger
+        before_midnight = datetime(2026, 12, 2, 15, 59, tzinfo=timezone.utc)
+        first = trigger.get_next_fire_time(None, before_midnight)
+        assert first == datetime(2026, 12, 2, 16, 10, tzinfo=timezone.utc)
+        assert trigger.get_next_fire_time(first, first) == first + timedelta(days=1)
+
     def test_runtime_heartbeat_monitor_uses_scheduler_worker(self):
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
         from apscheduler.util import iscoroutinefunction_partial
@@ -192,9 +205,18 @@ class TestSchedulerRegistration:
                 "invoice_order_query_recovery",
                 "okki_outbound_delete_reconcile",
                 "invoice_linked_pending",
+                "invoice_order_pending",
+                "alibaba_feed_worker",
+                "domestic_followup_insight_weekly",
+                "domestic_followup_insight_daily",
+                "domestic_followup_insight_resume",
+                "waybill_photo_cleanup",
             }
             whatsapp_events = scheduler.get_job('whatsapp_event_sync')
             linked_queue = scheduler.get_job('invoice_linked_pending')
+            ordinary_queue = scheduler.get_job('invoice_order_pending')
+            assert ordinary_queue.trigger.interval.total_seconds() == 15
+            assert ordinary_queue.max_instances == 1 and ordinary_queue.coalesce is True
             assert linked_queue.trigger.interval.total_seconds() == 15
             assert linked_queue.max_instances == 1 and linked_queue.coalesce is True
             assert whatsapp_events.trigger.interval.total_seconds() == real_settings.WHATSAPP_EVENT_SYNC_INTERVAL_SECONDS

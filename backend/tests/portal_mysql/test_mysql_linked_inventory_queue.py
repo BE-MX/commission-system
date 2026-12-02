@@ -149,3 +149,54 @@ def test_exception_after_durable_claim_preserves_uncertainty_and_never_replays(e
     with Session(editor.ctx.engine) as db:
         assert db.get(InvoiceLinkedSync, c.identity).status == 'uncertain'
         assert db.get(SendingClaim, claim_id).active_invoice_key == c.e.invoice_id
+
+
+@pytest.mark.parametrize('phase', ['outbound', 'receipt'])
+def test_long_linked_history_read_releases_inventory_fence(editor, monkeypatch, tmp_path, phase):
+    from app.invoice import linked_outbound_service
+    from app.portal.authority import lock_authority
+    from app.receipt import remote
+    c = prepared(editor, monkeypatch, tmp_path)
+    entered, release = Event(), Event()
+    owner = remote if phase == 'receipt' else linked_outbound_service
+    name = 'order_snapshot' if phase == 'receipt' else 'summarize'
+    original = getattr(owner, name)
+    def paused(*args, **kwargs):
+        entered.set()
+        assert release.wait(15)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(owner, name, paused)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(request, c)
+        assert entered.wait(15)
+        try:
+            with Session(editor.ctx.engine) as unrelated:
+                with outbound_mode.executor_fence(unrelated) as acquired:
+                    assert acquired, 'Historical GET retained the global inventory fence'
+                    lock_authority(unrelated, force=True)
+                    unrelated.commit()
+        finally:
+            release.set()
+        result = running.result(timeout=15)
+    assert result.status_code == 200, result.text
+    assert len(c.posts) == 1
+
+
+def test_linked_busy_followup_resumes_without_order_repost(editor, monkeypatch, tmp_path):
+    from app.invoice import outbound_followup_service
+    from app.invoice.linked_sync_worker import run_once
+    c = prepared(editor, monkeypatch, tmp_path)
+    results = iter([{'status': 'pending', 'category': 'inventory_busy', 'message': 'Waiting'},
+                    {'status': 'done', 'message': 'Original outbound continued'}])
+    monkeypatch.setattr(outbound_followup_service, 'safely_run', lambda *a, **kw: next(results))
+    response = request(c)
+    assert response.status_code == 200, response.text
+    data = response.json()['data']
+    assert data['status'] == 'pending' and data['steps']['order']['status'] == 'done'
+    assert data['steps']['outbound']['category'] == 'inventory_busy'
+    run_once(sessionmaker(bind=editor.ctx.engine))
+    assert len(c.posts) == 1
+    with Session(editor.ctx.engine) as db:
+        row = db.get(InvoiceLinkedSync, c.identity)
+        assert row.steps['outbound']['status'] == 'done'
+        assert row.status in {'done', 'manual'}

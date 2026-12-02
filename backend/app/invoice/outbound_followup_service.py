@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.invoice import linked_outbound_service
 from app.invoice.linked_sync_service import edit_version
 from app.invoice.models import Invoice, InvoiceSyncLog, OkkiOutboundTask
+from app.invoice.stock_reservations import InventoryBusy
 from app.shipping_inspection.models import ShippingOperationEvent
 from app.receipt import remote
 from app.shipping_inspection import outbound_service, outbound_sync_service, outbound_sync_state
@@ -244,6 +245,10 @@ def safely_run(db, invoice, user, *, force_authority=False):
             from app.invoice import outbound_followup_execution
             return outbound_followup_execution.run(db, invoice_id, user)
         return run(db, invoice, user)
+    except InventoryBusy:
+        db.rollback(); db.expire_all()
+        return {'status': 'pending', 'category': 'inventory_busy',
+                'message': '订单已同步，出库正在等待继续办理'}
     except Exception as exc:  # noqa: BLE001 - order success must remain visible after downstream failure
         db.rollback()
         db.expire_all()

@@ -65,10 +65,12 @@ def test_unexpected_push_value_error_remains_private(monkeypatch):
     def invalid_state(*args):
         raise ValueError("private provider payload and credentials")
 
+    from app.invoice import deleted_outbound_recovery
+    monkeypatch.setattr(deleted_outbound_recovery, "before_sync", lambda *args, **kwargs: None)
     monkeypatch.setattr(order_sync_execution, "prepare", invalid_state)
     db = Mock()
     with pytest.raises(HTTPException) as error:
-        order_sync_execution.run.__wrapped__(db, 1, {"id": 20})
+        order_sync_execution._run_order(db, 1, {"id": 20})
     assert error.value.status_code == 409
     assert error.value.detail == "当前订单、库存或回款资料不允许推送"
     assert error.value.headers["Cache-Control"] == "private, no-store"

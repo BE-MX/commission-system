@@ -1,5 +1,5 @@
 import { formatMoney } from '../../../utils/money.js'
-import { msgWarning, msgSuccessText, confirmDanger, msgSuccess } from '@/utils/feedback'
+import { msgWarning, msgSuccessText, confirmDanger, msgSuccess, msgError } from '@/utils/feedback'
 /** 内贸客户管理页逻辑：列表/档案表单/充值/初始化/调整/流水/Excel 导入。 */
 import { onMounted, reactive, ref } from 'vue'
 
@@ -340,9 +340,12 @@ const {
     try {
       const res = await claimCustomer(row.id)
       // 订单钟不随认领重置：超过 3 个月未下单的客户会提示今天下单才能留住
-      (res?.data?.order_expired ? msgWarning : msgSuccessText)(res?.message || `已认领「${row.shop_name}」`)
+      const notify = res?.data?.order_expired ? msgWarning : msgSuccessText
+      notify(res?.message || `已认领「${row.shop_name}」`)
       await listPageState.refreshRemove()
-    } catch { /* 拦截器已提示（含「已被别人认领」） */ } finally {
+    } catch (error) {
+      msgError(error?.response?.data?.message || error?.response?.data?.detail || error?.message || '认领失败', error)
+    } finally {
       claimingId.value = null
     }
   }

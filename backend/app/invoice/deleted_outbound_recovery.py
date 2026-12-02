@@ -19,6 +19,7 @@ from app.invoice.lifecycle_guard import ensure_active
 from app.invoice.models import OkkiOutboundTask, InvoiceLinkedSync, InvoiceSyncLog
 from app.invoice.stock_reservations import fenced
 from app.receipt import remote
+from app.commerce_transition.service import TransitionError
 from app.receipt.models import Receipt
 from app.shipping_inspection import audit_service, outbound_delete_client, outbound_facts as facts
 from app.shipping_inspection import outbound_service as mirror, outbound_sync_plan as plans
@@ -107,7 +108,10 @@ def capture(db, invoice_id, user, linked_id, linked_token, body):
             reject('订单已被他人修改，请刷新后重新编辑')
     if not invoice.xiaoman_order_id or invoice.order_type == 'presale':
         return None
-    ensure_active(invoice)
+    try:
+        ensure_active(invoice)
+    except ValueError:
+        reject('当前订单状态不允许重新同步，请读取原任务', 409)
     linked.ensure_idle(invoice, linked_id)
     if linked_id:
         linked.ensure_running(db, invoice, linked_id, linked_token)
@@ -235,7 +239,6 @@ def retire(db, captured, observed):
     return {'outbound_invoice_id': identity, 'deleted': True}
 
 
-@fenced
 def before_sync(db, invoice_id, user, *, linked_id=None, linked_token=None, body=None):
     try:
         first = capture(db, invoice_id, user, linked_id, linked_token, body)
@@ -251,15 +254,21 @@ def before_sync(db, invoice_id, user, *, linked_id=None, linked_token=None, body
             clear(db)
         if observed is None:
             return None
-        current = capture(db, invoice_id, user, linked_id, linked_token, body)
-        if current is None or current[-1] != baseline:
-            reject('删除核验期间订单、回款或原出库资料已变化，请重新同步')
-        return retire(db, current, observed)
+        # Keep the authoritative creation-day membership proof outside the mutex.
+        token = okki_client.ensure_access_token(db)
+        db.commit()
+        latest = outbound_delete_client.observe(token, observed['outbound_invoice_id'])
+        if latest['active'] or plans.digest(latest['detail']) != observed['deleted_detail_fingerprint']:
+            reject('原出库单在最终核对时重新出现或已变化，请重新核对')
+        clear(db)
+        return _retire_observed(db, invoice_id, user, linked_id, linked_token, body, baseline, observed)
     except HTTPException:
         raise
     except linked.LinkedSyncPending as error:
         raise HTTPException(409, str(error), headers={'Cache-Control': 'private, no-store',
             'X-Ark-Linked-Sync': 'pending', 'X-Ark-Linked-Sync-Id': error.identity}) from None
+    except TransitionError:
+        reject('当前订单不允许通过原同步路径办理，请读取原任务', 409)
     except (ValueError, KeyError, TypeError) as error:
         logger.warning('Deleted outbound recovery rejected (%s)', type(error).__name__)
         print('[deleted-outbound] original evidence cannot authorize regeneration', flush=True)
@@ -270,3 +279,35 @@ def before_sync(db, invoice_id, user, *, linked_id=None, linked_token=None, body
         reject('出库删除核验暂未完成，请重新读取原任务', 503)
     finally:
         clear(db)
+
+
+@fenced
+def _retire_observed(db, invoice_id, user, linked_id, linked_token, body, baseline, observed):
+    # Historical provider reads finished before taking the stock execution mutex.
+    # Re-read all current authority and exact source bindings before local retirement.
+    try:
+        current = capture(db, invoice_id, user, linked_id, linked_token, body)
+        if current is None or current[-1] != baseline:
+            reject('删除核验期间订单、回款或原出库资料已变化，请重新同步')
+        db.commit()
+        token = okki_client.ensure_access_token(db)
+        db.commit()  # Never retain authority/document rows across the exact GET.
+        exact = final_exact_observation(token, observed['outbound_invoice_id'])
+        if exact['active'] or plans.digest(exact['detail']) != observed['deleted_detail_fingerprint']:
+            reject('原出库单在等待库存办理期间重新出现或已变化，请重新核对')
+        clear(db)
+        current = capture(db, invoice_id, user, linked_id, linked_token, body)
+        if current is None or current[-1] != baseline:
+            reject('原出库核对期间订单或发送记录已变化，请重新核对')
+        return retire(db, current, observed)
+    finally:
+        clear(db)
+
+
+def final_exact_observation(token, identity):
+    """One exact-ID detail GET; authoritative membership was checked before lock.
+
+    External writers do not share our mutex. The outbound creation executor must
+    still re-read live associations before any later creation.
+    """
+    return {'detail': outbound_delete_client._request(token, identity), 'active': False}

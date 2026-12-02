@@ -80,7 +80,7 @@ def test_ordinary_push_classifies_active_task_before_sending(db, order):
     # real deletion preflight/authority is covered by test_deleted_outbound_recovery.
     with patch.object(execution, 'prepare', blocked), patch.object(deleted_outbound_recovery, 'before_sync'):
         with pytest.raises(HTTPException) as error:
-            execution.run.__wrapped__(Mock(), order.id, {'id': 1})
+            execution._run_order(Mock(), order.id, {'id': 1})
     assert error.value.status_code == 409
     assert error.value.headers['X-Ark-Linked-Sync'] == 'pending'
     assert '关联同步' in error.value.detail
@@ -110,9 +110,9 @@ def test_plain_invoice_sync_returns_outbound_followup_separately(db, order, monk
         seen.append((reference.id, actor, kw))
         return {'status': 'pending', 'message': '缺货核查已排队'}
     monkeypatch.setattr(followup, 'safely_run', followup_run)
-    response = json.loads(invoice_router.sync_invoice(order.id, db, user).body)
-    assert response['data']['ok'] is True
-    assert response['data']['outbound_sync']['status'] == 'pending'
+    response = execution.run(db, order.id, user)
+    assert response['ok'] is True
+    assert response['outbound_sync']['status'] == 'pending'
     assert seen == [(order.id, user, {'force_authority': True})]
 
 
