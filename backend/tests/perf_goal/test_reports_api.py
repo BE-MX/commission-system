@@ -566,3 +566,231 @@ def test_historical_refund_only_team_keeps_reports_without_transferred_person_de
     # Outside the refund month, the empty team has no analysis/report audience.
     next_counts = snapshots.refresh_month_snapshots(s.db, s.period, date(2026, 4, 1))
     assert next_counts["team"] == 1
+
+
+@pytest.mark.parametrize("status,attempts", [("failed", 3), ("pending", 0)])
+def test_manual_resend_reselects_original_recipient_worknotice(pushed, shared_worknotice, status, attempts):
+    s = pushed
+    report, row = _manual_report(s, status=status, attempts=attempts)
+    other, other_row = _manual_report(s, user_index=2)
+    s.users[1].dingtalk_id = "current-dt-u1"
+    s.db.commit()
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 200, response.text
+    sent = response.json()["data"]["deliveries"][0]
+    assert (sent["channel"], sent["destination"], sent["status"], sent["attempts"]) == (
+        "worknotice", "current-dt-u1", "sent", 1)
+    assert [payload["userid_list"] for _, payload in shared_worknotice.calls] == ["current-dt-u1"]
+    assert not FakeSender.calls
+    s.db.refresh(other_row)
+    assert (other_row.channel, other_row.destination, other_row.status, other_row.attempts) == (
+        "webhook_at", "old-recipient", "failed", 3)
+    again = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert again.status_code == 409 and "未重复发送" in again.json()["detail"]
+    assert len(shared_worknotice.calls) == 1
+
+
+def _manual_report(s, *, status="failed", attempts=3, user_index=1):
+    report = PerfReport(slot=date(2026, 1, 20), scope="company", user_id=s.users[user_index].id,
+                        status="generated", content_md="历史报告")
+    s.db.add(report)
+    s.db.flush()
+    row = PerfReportDelivery(report_id=report.id, channel="webhook_at", destination="old-recipient",
+                             status=status, attempts=attempts, last_error="发送失败，将在下一补发窗口重试")
+    s.db.add(row)
+    s.db.commit()
+    return report, row
+
+
+@pytest.mark.parametrize("status,attempts", [
+    ("sent", 1), ("uncertain", 1), ("unknown", 1), ("sending", 1), ("pending", 1),
+])
+def test_manual_resend_refuses_unsafe_ledger_without_mutation(pushed, shared_worknotice, status, attempts):
+    s = pushed
+    report, row = _manual_report(s, status=status, attempts=attempts)
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 409 and "未" in response.json()["detail"]
+    s.db.refresh(row)
+    assert (row.status, row.attempts, row.channel, row.destination) == (
+        status, attempts, "webhook_at", "old-recipient")
+    assert not shared_worknotice.calls and not FakeSender.calls
+
+
+@pytest.mark.parametrize("invalid", ["inactive", "deleted", "missing"])
+def test_manual_resend_refuses_inactive_recipient(pushed, shared_worknotice, invalid):
+    s = pushed
+    report, row = _manual_report(s)
+    if invalid == "inactive":
+        s.users[1].is_active = False
+    elif invalid == "deleted":
+        s.users[1].deleted_at = datetime(2026, 1, 21)
+    else:
+        report.user_id = None
+    s.db.commit()
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 409 and "账号" in response.json()["detail"]
+    s.db.refresh(row)
+    assert (row.status, row.attempts) == ("failed", 3)
+    assert not shared_worknotice.calls and not FakeSender.calls
+
+
+def test_manual_resend_honors_current_webhook_only_configuration(pushed, shared_worknotice):
+    from app.perf_goal.models import PerfGoalConfig
+    s = pushed
+    report, row = _manual_report(s)
+    s.db.add(PerfGoalConfig(key="main", payload={"delivery_channel_mode": "webhook_only"}))
+    s.users[1].phone = "13800000009"
+    s.db.commit()
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["deliveries"][0]["channel"] == "webhook_at"
+    assert len(FakeSender.calls) == 1
+    assert FakeSender.calls[0]["at_mobiles"] == ["13800000009"]
+    assert not shared_worknotice.calls
+
+
+def test_manual_resend_uses_scheduler_lock_for_entire_send(pushed, shared_worknotice, monkeypatch):
+    from app.perf_goal import delivery
+    s = pushed
+    report, row = _manual_report(s)
+    with delivery.push_lock(s.db) as acquired:
+        assert acquired
+        response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+        assert response.status_code == 409 and "本次未发送" in response.json()["detail"]
+    assert not shared_worknotice.calls and not FakeSender.calls
+    s.db.refresh(row)
+    assert (row.status, row.attempts) == ("failed", 3)
+    original_send = delivery._send
+    def send_under_lock(*args, **kwargs):
+        with delivery.push_lock(s.db) as acquired:
+            assert not acquired
+        nested = s.client.post(f"{s.url}/reports/{report.id}/resend")
+        assert nested.status_code == 409
+        original_send(*args, **kwargs)
+    monkeypatch.setattr(delivery, "_send", send_under_lock)
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 200, response.text
+    assert len(shared_worknotice.calls) == 1
+
+
+def test_scheduled_retry_keeps_existing_destination_and_budget(pushed, shared_worknotice):
+    s = pushed
+    report, row = _manual_report(s, attempts=1)
+    row.destination = "13800000008"
+    s.db.commit()
+    recipient = {"ark_user_id": s.users[1].id, "dingtalk_id": "new-dt", "phone": "13800000009"}
+    FakeSender.error = httpx.ConnectError("isolated")
+    for _ in range(3):
+        deliver_report(s.db, report, recipient, "公司整体")
+    assert (row.channel, row.destination, row.status, row.attempts) == (
+        "webhook_at", "13800000008", "failed", 3)
+    assert len(FakeSender.calls) == 2 and not shared_worknotice.calls
+    assert all(call["at_mobiles"] == ["13800000008"] for call in FakeSender.calls)
+    assert "下一" not in row.last_error and "手工补发" in row.last_error
+
+
+@pytest.mark.parametrize("status,expected", [(httpx.ConnectError("isolated"), "failed"),
+                                             (httpx.ReadTimeout("isolated"), "uncertain")])
+def test_manual_resend_returns_actual_failed_or_uncertain_result(pushed, status, expected):
+    s = pushed
+    report, row = _manual_report(s)
+    FakeSender.error = status
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]["deliveries"][0]
+    assert (result["status"], result["attempts"], result["sent_at"]) == (expected, 1, None)
+    assert "下一" not in result["last_error"]
+
+
+@pytest.mark.parametrize("case", ["sent_at", "mixed_sent", "multiple_failed", "no_ledger", "ungenerated"])
+def test_manual_resend_rejects_inconsistent_or_incomplete_report(pushed, shared_worknotice, case):
+    s = pushed
+    report, row = _manual_report(s)
+    if case == "sent_at":
+        row.sent_at = datetime(2026, 1, 20, 9, 0)
+    elif case in ("mixed_sent", "multiple_failed"):
+        s.db.add(PerfReportDelivery(report_id=report.id, channel="worknotice", destination="old-dt",
+                                   status="sent" if case == "mixed_sent" else "failed", attempts=1))
+    elif case == "no_ledger":
+        s.db.delete(row)
+    else:
+        report.status = "failed"
+    s.db.commit()
+    before = [(r.id, r.status, r.attempts, r.destination) for r in s.db.query(PerfReportDelivery).all()]
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 409, response.text
+    after = [(r.id, r.status, r.attempts, r.destination) for r in s.db.query(PerfReportDelivery).all()]
+    assert before == after
+    assert not shared_worknotice.calls and not FakeSender.calls
+
+
+@pytest.mark.parametrize("unavailable", ["binding", "configuration"])
+def test_manual_resend_does_not_degrade_private_worknotice_to_group(pushed, shared_worknotice, monkeypatch, unavailable):
+    s = pushed
+    report, row = _manual_report(s)
+    row.channel, row.destination = "worknotice", "old-private-id"
+    if unavailable == "binding":
+        s.users[1].dingtalk_id = None
+    else:
+        monkeypatch.setattr(get_settings(), "DINGTALK_AGENT_ID", "")
+    s.db.commit()
+    response = s.client.post(f"{s.url}/reports/{report.id}/resend")
+    assert response.status_code == 409 and "原工作通知通道当前不可用" in response.json()["detail"]
+    s.db.refresh(row)
+    assert (row.channel, row.destination, row.status, row.attempts) == ("worknotice", "old-private-id", "failed", 3)
+    assert not shared_worknotice.calls and not FakeSender.calls
+
+
+@pytest.mark.parametrize("stored,expected", [
+    ("发送失败，将在下一补发窗口重试", "发送失败，可在战报推送页手工补发"),
+    ("上次发送中断；请人工核对后手工补发，系统不会自动重发",
+     "上次发送中断，送达结果不确定；请人工核对，系统不会自动重发"),
+])
+def test_report_detail_retires_old_retry_promises_without_overwriting_history(pushed, stored, expected):
+    s = pushed
+    report, row = _manual_report(s)
+    row.last_error = stored
+    s.db.commit()
+    response = s.client.get(f"{s.url}/reports/{report.id}")
+    assert response.status_code == 200
+    assert response.json()["data"]["deliveries"][0]["last_error"] == expected
+    s.db.refresh(row)
+    assert row.last_error == stored
+
+
+
+def test_manual_resend_refuses_duplicate_after_accepted_send_commit_failure(pushed, shared_worknotice, monkeypatch):
+    from app.perf_goal import delivery
+    s = pushed
+    report, row = _manual_report(s)
+    report_id = report.id
+    original_commit = s.db.commit
+    failed_commits = []
+
+    def fail_final_commit():
+        if row.status == "sent" and not failed_commits:
+            # The external service already accepted the message, but the final
+            # transaction never commits. The earlier sending state is durable.
+            assert len(shared_worknotice.calls) == 1
+            failed_commits.append(True)
+            raise RuntimeError("isolated final commit failure")
+        original_commit()
+
+    monkeypatch.setattr(s.db, "commit", fail_final_commit)
+    with pytest.raises(RuntimeError, match="投递记录保存失败"):
+        s.client.post(f"{s.url}/reports/{report_id}/resend")
+    s.db.refresh(row)
+    assert failed_commits == [True]
+    assert (row.status, row.attempts, row.sent_at) == ("sending", 1, None)
+    response = s.client.post(f"{s.url}/reports/{report_id}/resend")
+    assert response.status_code == 409 and "本次未发送" in response.json()["detail"]
+
+    # Scheduler recovery marks an interrupted send uncertain without sending.
+    recipient = {"ark_user_id": s.users[1].id, "dingtalk_id": s.users[1].dingtalk_id}
+    with delivery.push_lock(s.db) as acquired:
+        assert acquired
+        recovered = deliver_report(s.db, report, recipient, "公司整体")
+    assert (recovered.status, recovered.attempts, recovered.sent_at) == ("uncertain", 1, None)
+    response = s.client.post(f"{s.url}/reports/{report_id}/resend")
+    assert response.status_code == 409 and "送达结果不确定" in response.json()["detail"]
+    assert len(shared_worknotice.calls) == 1 and not FakeSender.calls

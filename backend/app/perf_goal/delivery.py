@@ -13,6 +13,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.auth.models import ArkUser
 from app.core.config import get_settings
 from app.core.time import beijing_now
 from app.dingtalk.webhook import DingTalkWebhookError, WebhookSender
@@ -87,6 +88,57 @@ def ensure_delivery(db: Session, report: PerfReport, recipient: dict, config: di
     return row
 
 
+def prepare_manual_resend(db: Session, report: PerfReport) -> dict:
+    """Re-select delivery for the original active recipient while holding push_lock.
+
+    Only a definite failure or a never-attempted row is safe to reset. Scheduled
+    retries deliberately keep their existing destination and attempt budget.
+    """
+    from app.perf_goal.config_store import load_config
+
+    if report.status != "generated" or not report.content_md:
+        raise ValueError("报告尚未生成成功，本次未发送")
+    rows = (db.query(PerfReportDelivery).filter(PerfReportDelivery.report_id == report.id)
+            .order_by(PerfReportDelivery.id).all())
+    if not rows:
+        raise ValueError("该报告没有投递记录，本次未发送")
+    if any(row.status == "sent" or row.sent_at is not None for row in rows):
+        raise ValueError("该报告已有发送成功记录，本次未重复发送")
+    if any(row.status == "sending" for row in rows):
+        raise ValueError("该报告正在发送或上次发送尚未结束，请先核对，本次未发送")
+    if any(row.status not in ("failed", "pending")
+           or (row.status == "pending" and row.attempts != 0) for row in rows):
+        raise ValueError("该报告的送达结果不确定，请先人工核对，本次未发送")
+    if len(rows) != 1:
+        raise ValueError("该报告存在多条投递记录，请先核对，本次未发送")
+    user = db.get(ArkUser, report.user_id) if report.user_id else None
+    if user is None or not user.is_active or user.deleted_at is not None:
+        raise ValueError("原接收人账号不存在或已停用，本次未发送")
+    recipient = {"ark_user_id": user.id, "name": user.real_name,
+                 "dingtalk_id": (user.dingtalk_id or "").strip(),
+                 "phone": (user.phone or "").strip()}
+    row = rows[0]
+    config = load_config(db)
+    channel, destination, _degraded = choose_channel(config, recipient)
+    if (row.channel == "worknotice" and channel != "worknotice"
+            and config.get("delivery_channel_mode") != "webhook_only"):
+        raise ValueError("原工作通知通道当前不可用，请检查接收人钉钉绑定和工作通知配置，本次未发送")
+    row.channel, row.destination = channel, destination
+    row.status = "pending"
+    row.attempts = 0
+    row.last_error = None
+    return recipient
+
+
+def delivery_error_text(row: PerfReportDelivery) -> str | None:
+    """Keep historical ledger evidence while retiring misleading retry promises."""
+    if row.last_error == "发送失败，将在下一补发窗口重试":
+        return "发送失败，可在战报推送页手工补发"
+    if row.last_error == "上次发送中断；请人工核对后手工补发，系统不会自动重发":
+        return "上次发送中断，送达结果不确定；请人工核对，系统不会自动重发"
+    return row.last_error
+
+
 def _title(report: PerfReport, scope_name: str) -> str:
     return f"绩效战报·{scope_name} {report.slot.isoformat()}"
 
@@ -118,7 +170,7 @@ def deliver_report(db: Session, report: PerfReport, recipient: dict, scope_name:
     row = ensure_delivery(db, report, recipient, config)
     if row.status == "sending":
         row.status = "uncertain"
-        row.last_error = "上次发送中断；请人工核对后手工补发，系统不会自动重发"
+        row.last_error = "上次发送中断，送达结果不确定；请人工核对，系统不会自动重发"
         persist(db)
         return row
     if row.status in ("sent", "uncertain") or row.attempts >= MAX_ATTEMPTS:
@@ -135,7 +187,7 @@ def deliver_report(db: Session, report: PerfReport, recipient: dict, scope_name:
                     or (isinstance(exc, (WorknoticeError, DingTalkWebhookError)) and not exc.delivery_uncertain)
                     or isinstance(exc, RuntimeError) and not isinstance(exc, (WorknoticeError, DingTalkWebhookError)))
         row.status = "failed" if definite else "uncertain"
-        row.last_error = ("发送失败，将在下一补发窗口重试" if definite
+        row.last_error = ("发送失败，可在战报推送页手工补发" if definite
                           else "送达结果不确定，请人工核对；不会自动重发")
         logger.warning("Perf report send %s: report=%s channel=%s type=%s",
                        row.status, report.id, row.channel, type(exc).__name__)

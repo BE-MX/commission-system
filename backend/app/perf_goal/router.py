@@ -227,45 +227,36 @@ def report_detail(report_id: int, db: Session = Depends(get_db), user=Depends(_r
                "status": report.status, "error": report.error,
                "deliveries": [{"channel": row.channel, "destination": row.destination,
                                "status": row.status, "attempts": row.attempts,
-                               "last_error": row.last_error,
+                               "last_error": delivery.delivery_error_text(row),
                                "sent_at": row.sent_at.isoformat() if row.sent_at else None}
                               for row in deliveries]})
 
 
 @router.post("/reports/{report_id}/resend")
 def resend_report(report_id: int, db: Session = Depends(get_db), user=Depends(_require_admin)):
-    report = db.get(PerfReport, report_id)
-    if report is None:
-        raise HTTPException(404, "报告不存在")
-    if report.status != "generated" or not report.content_md:
-        raise HTTPException(409, "报告尚未生成成功，无法补发")
-    rows = (db.query(PerfReportDelivery).filter(PerfReportDelivery.report_id == report.id)
-            .order_by(PerfReportDelivery.id).all())
-    if not rows:
-        raise HTTPException(409, "该报告没有投递记录")
-    for row in rows:
-        if row.status in ("failed", "pending"):
-            row.status = "pending"
-            row.attempts = 0
-            row.last_error = None
-    db.commit()
-    recipient_row = db.get(ArkUser, report.user_id) if report.user_id else None
-    recipient = {"ark_user_id": report.user_id,
-                 "name": recipient_row.real_name if recipient_row else str(report.user_id),
-                 "dingtalk_id": (recipient_row.dingtalk_id or "").strip() if recipient_row else "",
-                 "phone": (recipient_row.phone or "").strip() if recipient_row else ""}
-    if report.scope == "person":
-        scope_name = recipient["name"]
-    elif report.scope == "leader":
-        _user_names, team_names = _report_names(db, [report])
-        team_name = team_names.get(report.department_id) or "战队"
-        scope_name = f"{team_name}·{recipient['name']}"
-    else:
-        scope_name = "公司整体"
-    for row in rows:
-        if row.status in ("pending", "failed"):
-            delivery.deliver_report(db, report, recipient, scope_name)
-    return report_detail(report_id, db, user)
+    with delivery.push_lock(db) as acquired:
+        if not acquired:
+            raise HTTPException(409, "战报正在发送，请稍后刷新查看，本次未发送")
+        # End any authentication read snapshot before checking the locked ledger.
+        db.rollback()
+        db.expire_all()
+        report = db.get(PerfReport, report_id)
+        if report is None:
+            raise HTTPException(404, "报告不存在")
+        try:
+            recipient = delivery.prepare_manual_resend(db, report)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if report.scope == "person":
+            scope_name = recipient["name"]
+        elif report.scope == "leader":
+            _user_names, team_names = _report_names(db, [report])
+            team_name = team_names.get(report.department_id) or "战队"
+            scope_name = f"{team_name}·{recipient['name']}"
+        else:
+            scope_name = "公司整体"
+        delivery.deliver_report(db, report, recipient, scope_name)
+        return report_detail(report_id, db, user)
 
 
 # ── 配置 ──────────────────────────────────────────────────

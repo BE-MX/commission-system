@@ -26,6 +26,7 @@ import { computed } from 'vue'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { formatBeijingDateTime } from '@/utils/datetime'
+import { deliverySummary } from '../reportDelivery.js'
 
 marked.setOptions({ gfm: true, breaks: true })
 
@@ -42,13 +43,10 @@ const title = computed(() => {
 })
 const html = computed(() => DOMPurify.sanitize(marked.parse(props.report?.content_md || '*暂无内容*')))
 
-const STATUS_TEXT = { sent: '已送达', failed: '发送失败', pending: '待发送', sending: '发送中', degraded: '群内@提醒', uncertain: '状态待核对' }
 function deliveryText(d) {
-  const text = STATUS_TEXT[d.status] || d.status || '未知'
-  const channel = { worknotice: '钉钉工作通知', webhook_at: '战报群@提醒', work_notice: '钉钉工作通知', group: '战报群', webhook: '群机器人' }[d.channel] || d.channel || '通道'
   const at = d.sent_at ? ` ${formatBeijingDateTime(d.sent_at)}` : ''
   const retry = d.attempts > 1 ? `（第 ${d.attempts} 次）` : ''
-  return `${d.status === 'sent' ? '✓' : '⚠'} ${channel} · ${text}${retry}${at}`
+  return `${d.status === 'sent' ? '✓' : '⚠'} ${deliverySummary(d)}${retry}${at}`
 }
 const deliveryClass = d => (d.status === 'sent' ? 'pg-ok' : 'pg-warn')
 </script>
