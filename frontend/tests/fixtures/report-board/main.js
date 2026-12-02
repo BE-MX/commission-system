@@ -7,7 +7,7 @@ import { perfGoalApi } from '../../../src/api/perfGoal.js'
 import ReportBoard from '../../../src/views/perf-goal/ReportBoard.vue'
 
 const metrics = { gmv: { achieved: 1864000, target: 2000000, rate: .932 }, new_sign: { achieved: 0, target: 0, rate: null }, repeat_customers: { achieved: 86, target: 80, rate: 1.075 }, repeat_amount: { achieved: -12.34, target: null, rate: null } }
-const base = { period_label: '2026 年 11 月', start: '2026-11-01', end: '2026-11-30', as_of: '2026-11-30', time_progress: 1, metrics, metric_details: { gmv: [{ date: '2026-11-02', achieved: 1864000 }, { date: '2026-11-05', achieved: -20000 }, { date: '2026-11-07', achieved: 0 }, { date: '2026-11-10', achieved: null }], new_sign: [] } }
+const base = { period_label: '2026 年 11 月', start: '2026-11-01', end: '2026-11-30', as_of: '2026-11-30', time_progress: 1, metrics, attainment: { gmv: { achieved: 0, total: 0, percentage: null }, new_sign: { achieved: 0, total: 0, percentage: null } } }
 const person = { ...base, scope: 'person', scope_id: '1', scope_name: '示例员工', children: [] }
 const teamMember = { user_id: 1, name: '示例员工', team_name: '示例战队', metrics }
 const secondSeller = { user_id: 2, name: '直属示例', team_name: '', metrics: { ...metrics, gmv: { achieved: 950000, target: 800000, rate: 1.1875 }, repeat_customers: { achieved: 103, target: 100, rate: 1.03 } } }
@@ -23,7 +23,8 @@ perfGoalApi.reportBoard = async id => {
   if (id === 'unavailable') return { source: 'unavailable', root: null, notice: '此报告无法匹配冻结数据。' }
   if (id === 'person') return { source: 'frozen_report', root: person }
   if (id === 'slow') await new Promise(resolve => setTimeout(resolve, 400))
-  return { source: 'frozen_report', notice: '示例数据 · 自动验证', root: { ...base, scope: 'company', scope_id: 'all', scope_name: '示例公司', people: [teamMember, secondSeller, missingSeller], children: [team, { ...team, scope_id: '2', scope_name: '负值战队', metrics: { ...metrics, gmv: { achieved: -20000, target: 100000, rate: -.2 } } }, { ...team, scope_id: '3', scope_name: '缺项战队', metrics: { ...metrics, gmv: { achieved: null, target: null, rate: null } } }] } }
+  const attainment = { ...base.attainment, gmv: { achieved: 1, total: 2, percentage: 50 } }
+  return { source: 'frozen_report', notice: '示例数据 · 自动验证', root: { ...base, attainment, scope: 'company', scope_id: 'all', scope_name: '示例公司', people: [teamMember, secondSeller, missingSeller], children: [team, { ...team, scope_id: '2', scope_name: '负值战队', metrics: { ...metrics, gmv: { achieved: -20000, target: 100000, rate: -.2 } } }, { ...team, scope_id: '3', scope_name: '缺项战队', metrics: { ...metrics, gmv: { achieved: null, target: null, rate: null } } }] } }
 }
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:id', component: ReportBoard }] })
 await router.push('/1')

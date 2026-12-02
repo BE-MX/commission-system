@@ -26,6 +26,13 @@
               <span>完成率 <b>{{ boardRate(node.metrics?.[metric.key]?.rate) }}</b></span>
               <span class="report-board-bar" aria-hidden="true"><i :style="{ width: `${boardProgress(node.metrics?.[metric.key]?.rate)}%` }"></i></span>
               <span class="report-board-card-foot"><span>{{ boardTargetText(metric.key, node.metrics?.[metric.key]) }}</span><span>{{ selectedMetric === metric.key ? '收起' : '明细 ›' }}</span></span>
+              <span v-if="node.attainment?.[metric.key]" class="report-board-attainment">
+                <template v-if="node.attainment[metric.key].total">
+                  <i class="report-board-attainment-pie" aria-hidden="true" :style="{ '--attainment-share': `${node.attainment[metric.key].achieved / node.attainment[metric.key].total * 100}%` }"></i>
+                  <span>达标 {{ node.attainment[metric.key].achieved }} / {{ node.attainment[metric.key].total }} 人 <b>{{ node.attainment[metric.key].percentage.toFixed(1) }}%</b></span>
+                </template>
+                <template v-else>暂无可统计人员</template>
+              </span>
             </button>
           </div>
           <p v-if="gaps.length" class="report-board-gaps">{{ gaps.join('；') }}。</p>
@@ -193,6 +200,9 @@ onBeforeUnmount(() => { requestId += 1 })
 .report-board-metric > span:not(.report-board-bar) { line-height: 1.4; }
 .report-board-card-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; color: var(--text-secondary); font-size: 11px; }
 .report-board-card-foot > span:last-child { color: var(--tag-gold-text); }
+.report-board-attainment { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-color); color: var(--text-secondary); font-size: 11px; }
+.report-board-attainment-pie { flex: 0 0 32px; height: 32px; border-radius: 50%; background: conic-gradient(var(--button-success) 0 var(--attainment-share), var(--border-color) var(--attainment-share) 100%); }
+.report-board-attainment b { display: block; color: var(--text-primary); font-size: 13px; }
 .report-board-metric.is-selected { border-color: var(--color-primary); }
 .report-board button:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 3px; }
 .report-board-metric.is-complete .report-board-bar i { background: var(--button-success); }

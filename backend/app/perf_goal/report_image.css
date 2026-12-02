@@ -29,6 +29,9 @@ h2 { margin: 0 0 16px; font-size: 21px; font-weight: 500; }
 .gap { color: var(--color-primary-text); font-size: 16px; min-height: 24px; }
 .achieved .gap, .achieved .rate { color: var(--button-success); }
 .achieved .track i { background: var(--button-success); }
+.attainment { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color); color: var(--text-secondary); font-size: 18px; }
+.attainment i { flex: 0 0 54px; height: 54px; border-radius: 50%; background: conic-gradient(var(--button-success) 0 var(--attainment-share), var(--border-color) var(--attainment-share) 100%); }
+.attainment strong { display: block; color: var(--text-primary); line-height: 1.2; font-size: 24px; }
 .notice { margin: 20px 0 0; font-size: 15px; line-height: 1.6; color: var(--text-secondary); }
 .notice:empty { display: none; }
 footer { color: var(--text-secondary); font-size: 17px; border-top: 1px solid var(--border-color); margin-top: 24px; padding-top: 18px; }

@@ -101,6 +101,20 @@ def test_screenshot_requires_valid_configured_chinese_font(monkeypatch):
         report_image._font_css()
 
 
+def test_screenshot_adds_attainment_only_to_gmv_and_new_sign(monkeypatch):
+    from app.perf_goal import report_image
+    monkeypatch.setattr(report_image, "_font_css", lambda: "")
+    html = report_image.render_html({"root": {
+        "metrics": {"gmv": {"achieved": 100, "target": 200, "rate": .5}},
+        "attainment": {"gmv": {"achieved": 1, "total": 3, "percentage": 33.3},
+                       "new_sign": {"achieved": 0, "total": 0, "percentage": None}},
+    }})
+    assert html.count('class="attainment"') == 2
+    assert "达标 1 / 3 人<strong>33.3%</strong>" in html
+    assert "--attainment-share:33.33333333%" in html
+    assert "暂无可统计人员" in html
+
+
 def test_screenshot_preserves_missing_values_and_compacts_large_money(monkeypatch):
     from app.perf_goal import report_image
     monkeypatch.setattr(report_image, "_font_css", lambda: "")

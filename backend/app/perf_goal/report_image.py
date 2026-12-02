@@ -35,6 +35,14 @@ def _display_value(metric: str, value) -> tuple[str, str]:
     return _fmt_compact_number(metric, value), unit
 
 
+def _attainment_html(summary: dict) -> str:
+    total, achieved = summary["total"], summary["achieved"]
+    if not total:
+        return '<div class="attainment">暂无可统计人员</div>'
+    return (f'<div class="attainment"><i style="--attainment-share:{achieved / total:.8%}"></i>'
+            f'<span>达标 {achieved} / {total} 人<strong>{summary["percentage"]:.1f}%</strong></span></div>')
+
+
 def render_html(board: dict, historical_markdown: str = "") -> str:
     # Deliberately local and escaped: neither names nor historical prose may run
     # script, load resources, or navigate a browser with business data.
@@ -60,10 +68,12 @@ def render_html(board: dict, historical_markdown: str = "") -> str:
         if comparable:
             gap_value, gap_unit = _display_value(metric, Decimal(str(target)) - Decimal(str(achieved)))
             gap = "已达标" if state == "achieved" else f"还差 {gap_value}{gap_unit}"
+        summary = (root.get("attainment") or {}).get(metric)
+        attainment = _attainment_html(summary) if summary else ""
         cards.append(f'<section class="metric {state}"><h2>{METRIC_NAMES[metric]}</h2>'
                      f'<div class="amount">{escape(value)}<small>{unit}</small></div>'
                      f'<div class="completion">完成率{badge}</div>{progress}<p>{escape(detail)}</p>'
-                     f'<div class="gap">{escape(gap)}</div></section>')
+                     f'<div class="gap">{escape(gap)}</div>{attainment}</section>')
     if cards:
         content = '<div class="metrics">' + "".join(cards) + '</div>'
     else:

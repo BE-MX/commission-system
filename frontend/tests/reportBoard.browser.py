@@ -20,6 +20,12 @@ with sync_playwright() as playwright:
     expect(overview).to_be_visible()
     expect(page.get_by_text('107.5%', exact=True).first).to_be_visible()
     expect(page.locator('.report-board-rank-missing')).to_have_text('数据缺失')
+    gmv_attainment = cards.get_by_role('button', name='GMV').locator('.report-board-attainment')
+    expect(gmv_attainment).to_contain_text('达标 1 / 2 人')
+    expect(gmv_attainment.locator('b')).to_have_text('50.0%')
+    expect(gmv_attainment.locator('i')).to_have_css('--attainment-share', '50%')
+    expect(cards.get_by_role('button', name='新签客户')).to_contain_text('暂无可统计人员')
+    expect(cards.get_by_role('button', name='复购客户').locator('.report-board-attainment')).to_have_count(0)
 
     cards.get_by_role('button', name='GMV').click()
     expect_in_viewport(details)
