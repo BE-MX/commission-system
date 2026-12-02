@@ -119,3 +119,24 @@ def test_fallen_details_follow_visibility(db):
     assert {row["id"] for row in mine["fallen"]} == {free.id, managed.id}
     assert mine["fallen"][0]["previous_owner_id"] is None and "previous_owner_name" not in mine["fallen"][0]
     assert mine["kpis"]["fallen_30"] == 2
+
+
+
+def test_positive_balance_removes_countdowns_and_release_warnings(db):
+    owner = make_user(db, "churn-balance-owner")
+    protected = _aged(db, make_customer(db, owner, "有余额A级", level="A级"), 200, "山东")
+    aggregate = _aged(db, make_customer(db, owner, "有余额B级", level="B级"), 200, "山东")
+    unprotected = _aged(db, make_customer(db, owner, "欠款A级", level="A级"), 200, "山东")
+    protected.balance, aggregate.balance, unprotected.balance = 1, 1, -1
+    db.commit()
+    data = _get(db, owner)
+    rows = {row["id"]: row for row in data["customers"]}
+    row = rows[protected.id]
+    assert row["balance_protected"] is True and row["tier"] == "stable"
+    assert row["remaining_days"] is None and row["release_date"] is None and row["clock"] is None
+    assert rows[unprotected.id]["balance_protected"] is False
+    assert rows[unprotected.id]["remaining_days"] < 0
+    assert aggregate.id not in rows
+    assert data["kpis"]["critical"] == data["kpis"]["within_14"] == 1
+    region = next(row for row in data["regions"] if row["key"] == "华东")
+    assert region["owned"] == 3 and region["stable"] == 2

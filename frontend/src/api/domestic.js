@@ -82,7 +82,7 @@ export function updateCustomer(id, data) {
   return domesticClient.put(`/customers/${id}`, data)
 }
 
-// 从公海认领：归属给自己，两个公海倒计时（3 个月未下单 / 1 个月未跟进）都重新开始
+// 从公海认领：归属给自己，仅重置跟进倒计时，订单倒计时不重置；有可用余额时受保护
 export function claimCustomer(id) {
   return domesticClient.post(`/customers/${id}/claim`)
 }

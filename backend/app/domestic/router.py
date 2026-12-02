@@ -304,7 +304,6 @@ def list_customers(
     db: Session = Depends(get_db),
     _user: dict = Depends(require_any_permission(*_CUSTOMER_READ)),
 ):
-    customer_service.release_stale_private_customers(db)
     items, total = customer_service.list_customers(
         db, sort_field=sort_field, sort_order=sort_order, page=page, page_size=page_size, keyword=keyword, status=status,
         owner_scope=owner_scope, province=province, city=city,
@@ -338,10 +337,14 @@ def claim_customer(
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    if result["order_expired"]:
-        message = "已认领。该客户已超过 3 个月未下单，今天不下单的话下一次释放会再回到公海"
+    if result["balance_protected"]:
+        message = "已认领。客户可用余额大于零，暂不会因未下单或未跟进回到公海"
+    elif result["order_expired"]:
+        message = "已认领。客户已满三个月未下单。下次公海回收是北京时间 00:10，在此之前有新的已生效正式订单或可用余额大于零，即可保留归属。"
+    elif result["order_due"]:
+        message = f"已认领，跟进倒计时重新开始；3 个月未下单的倒计时不变（{result['order_due']} 到期），每天北京时间 00:10 检查"
     else:
-        message = f"已认领，跟进倒计时重新开始；3 个月未下单的倒计时不变（{result['order_due']} 到期）"
+        message = "已认领，跟进倒计时重新开始；每天北京时间 00:10 检查是否到期"
     return ok(result, message=message)
 
 

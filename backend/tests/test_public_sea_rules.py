@@ -216,7 +216,7 @@ def test_claim_resets_only_the_follow_clock(db):
     response = client.post(f"/api/domestic/customers/{stale.id}/claim")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["data"]["order_expired"] is True and "今天不下单" in body["message"]
+    assert body["data"]["order_expired"] is True and "北京时间 00:10" in body["message"]
     _reload(db, stale)
     assert stale.owner_user_id == claimer.id and stale.owner_claimed_at is not None
     clock = public_sea.compute_clocks(db, [stale], TODAY)[stale.id]
@@ -417,3 +417,111 @@ def test_claim_uses_beijing_date_across_midnight_on_utc_server(db, monkeypatch):
     assert today == date(2026, 12, 1)
     clock = public_sea.compute_clocks(db, [customer], today, launch=date(2026, 11, 1), launch_known=True)[customer.id]
     assert clock.follow_due == date(2027, 1, 1)
+
+
+@pytest.mark.parametrize("balance", ["0.01", "100.00", "0.00", "-0.01"])
+@pytest.mark.parametrize("clock_kind", ["order", "follow"])
+def test_positive_available_balance_protects_both_clocks(db, balance, clock_kind):
+    from decimal import Decimal
+
+    owner = _user(db, "balance-owner")
+    customer = _customer(db, owner, "余额保护", age_days=200 if clock_kind == "order" else 60)
+    customer.balance = Decimal(balance)
+    if clock_kind == "order":
+        _followup(db, customer, owner, 1)
+    _launch(db, 90)
+    db.commit()
+    clock = public_sea.compute_clocks(db, [customer], TODAY)[customer.id]
+    protected = Decimal(balance) > 0
+    assert clock.balance_protected is protected
+    if protected:
+        assert clock.due is None and clock.reason is None
+        assert clock.display() == (None, None)
+    else:
+        assert clock.due <= TODAY and clock.reason == clock_kind
+    assert customer_service.release_stale_private_customers(db) == (0 if protected else 1)
+    db.refresh(customer)
+    assert customer.owner_user_id == (owner.id if protected else None)
+
+
+def test_release_rechecks_balance_after_candidate_selection(db, monkeypatch):
+    """模拟筛选之后、客户行锁之前入账；锁后刷新必须看到余额，不可复用旧 Clock。"""
+    from sqlalchemy import update
+
+    owner = _user(db, "balance-race-owner")
+    customer = _customer(db, owner, "筛选后充值", age_days=200)
+    db.commit()
+    original = public_sea.compute_clocks
+    rounds = []
+
+    def compute(*args, **kwargs):
+        result = original(*args, **kwargs)
+        rounds.append(kwargs.get("locking", False))
+        if len(rounds) == 1:
+            # Deliberately keep the ORM identity stale, just as an external commit would.
+            db.execute(update(DomesticCustomer).where(DomesticCustomer.id == customer.id)
+                       .values(balance=1).execution_options(synchronize_session=False))
+        return result
+
+    monkeypatch.setattr(public_sea, "compute_clocks", compute)
+    assert customer_service.release_stale_private_customers(db) == 0
+    assert rounds == [False, True]
+    db.refresh(customer)
+    assert customer.owner_user_id == owner.id and customer.balance == 1
+
+
+def test_balance_exhaustion_restores_existing_expiry_without_reset(db):
+    owner = _user(db, "balance-empty-owner")
+    customer = _customer(db, owner, "余额用完", age_days=200)
+    customer.balance = 1
+    db.commit()
+    assert customer_service.release_stale_private_customers(db) == 0
+    customer.balance = 0
+    db.commit()
+    assert customer_service.release_stale_private_customers(db) == 1
+
+
+def test_claim_positive_balance_does_not_warn_about_release(db):
+    owner = _user(db, "balance-claim-owner")
+    customer = _customer(db, owner, "余额公海认领", age_days=200)
+    customer.owner_user_id = None
+    customer.balance = 1
+    db.commit()
+    response = _client(db, owner, "domestic:write").post(f"/api/domestic/customers/{customer.id}/claim")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["data"]["balance_protected"] is True
+    assert result["data"]["order_expired"] is False
+    assert result["data"]["order_due"] < TODAY.isoformat()
+    assert "可用余额大于零" in result["message"]
+
+
+def test_claim_then_list_and_order_search_preserve_owner_and_allow_order(db, monkeypatch):
+    from tests.test_domestic_member_pricing import _order_pricing_context, _priced_order_payload
+
+    owner, customer, _, _, quote, attrs = _order_pricing_context(db, "claim-list-order", balance="0")
+    customer.owner_user_id = None
+    customer.created_at = beijing_now() - timedelta(days=200)
+    customer.settle_mode = "credit"
+    db.commit()
+    client = _client(db, owner, "domestic:write", "domestic:read")
+    assert client.post(f"/api/domestic/customers/{customer.id}/claim").status_code == 200
+
+    def forbidden_release(*args, **kwargs):
+        pytest.fail("Read requests must never release customers")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(customer_service, "release_stale_private_customers", forbidden_release)
+        for params in ({"owner_scope": "private"}, {"keyword": customer.shop_name, "status": 1}):
+            response = client.get("/api/domestic/customers", params=params)
+            assert response.status_code == 200, response.text
+            assert [row["id"] for row in response.json()["data"]["items"]] == [customer.id]
+    db.refresh(customer)
+    assert customer.owner_user_id == owner.id
+    payload = _priced_order_payload(customer, attrs, quote, request_id="claim-list-place-order")
+    payload.order_date = TODAY
+    payload.required_ship_date = TODAY + timedelta(days=7)
+    response = client.post("/api/domestic/orders", json=payload.model_dump(mode="json"))
+    assert response.status_code == 200, response.text
+    assert db.get(DomesticOrder, response.json()["data"]["id"]).customer_id == customer.id
+    assert customer_service.release_stale_private_customers(db) == 0

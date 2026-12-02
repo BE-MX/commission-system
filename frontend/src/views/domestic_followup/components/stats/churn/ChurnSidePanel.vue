@@ -28,13 +28,14 @@
         <template v-if="selected.tier === 'fallen'">
           <p class="churn-big">{{ daysAgo(selected) }}<small>{{ selected.fallen ? '天前落海' : '天前落海（推演）' }}</small></p>
           <dl v-if="row.previous_owner_name"><dt>原归属人</dt><dd>{{ row.previous_owner_name }}</dd></dl>
-          <p v-if="canClaim && selected.fallen" class="churn-note">认领只重置跟进倒计时。超过 3 个月没下单的客户，认领后要尽快下单，否则下一次释放会再回到公海。</p>
+          <p v-if="canClaim && selected.fallen" class="churn-note">认领后，跟进期限重新计算。客户已满 3 个月未下单时，在下次北京时间 00:10 检查前有新的有效业务单或可用余额大于 0，即可保留归属。</p>
         </template>
         <template v-else>
-          <p v-if="selected.remaining > 0" :class="['churn-big', `is-${selected.tier}`]">{{ Math.ceil(selected.remaining) }}<small>天后释放入公海</small></p>
+          <p v-if="row.balance_protected" class="churn-note">可用余额大于 0，暂不回收至公海。</p>
+          <p v-else-if="selected.remaining > 0" :class="['churn-big', `is-${selected.tier}`]">{{ Math.ceil(selected.remaining) }}<small>天后释放入公海</small></p>
           <p v-else class="churn-big is-critical">{{ Math.floor(-selected.remaining) }}<small>天前已到期</small></p>
-          <p v-if="selected.remaining <= 0" class="churn-note">{{ ruleNote }}</p>
-          <p class="churn-muted">先到期的是{{ CLOCK_TEXT[row.clock] }}</p>
+          <p v-if="!row.balance_protected && selected.remaining <= 0" class="churn-note">{{ ruleNote }}</p>
+          <p v-if="!row.balance_protected" class="churn-muted">先到期的是{{ CLOCK_TEXT[row.clock] }}</p>
           <dl>
             <template v-if="canReadAll"><dt>归属人</dt><dd>{{ row.owner_name || '—' }}</dd>
               <dt>跟进负责人</dt><dd>{{ row.followup_name || '无跟进安排' }}</dd></template>
@@ -58,7 +59,7 @@
       </div>
     </template>
     <div class="churn-legend">
-      <span><i class="churn-dot is-stable" />稳固 &gt;14 天</span><span><i class="churn-dot is-warning" />预警 4–14 天</span>
+      <span><i class="churn-dot is-stable" />稳固 &gt;14 天或余额保护</span><span><i class="churn-dot is-warning" />预警 4–14 天</span>
       <span><i class="churn-dot is-critical" />临界 ≤3 天</span><span><i class="churn-dot is-fallen" />近 30 天已落海</span>
       <span>箱越大等级越高</span><span>绑带松开 = 已超跟进频率</span>
     </div>
@@ -83,8 +84,8 @@ const strapText = computed(() => ({ tight: '按频率跟上了', loose: `已超�
 function daysAgo(item) { return Math.max(0, Math.round(-item.remaining)) }
 const ruleNote = computed(() => {
   const rule = props.ship.data.value?.rule || {}
-  if (row.value.clock === 'follow' && !rule.follow_enforced) return '这是预演：「1 个月未跟进」规则生效后，这家会在当天被释放。'
-  return '今天的释放任务跑完后会落海；现在记跟进或下单还来得及。'
+  if (row.value.clock === 'follow' && !rule.follow_enforced) return '当前为预演。「1 个月未跟进」规则生效后，每天北京时间 00:10 检查到期客户。'
+  return '每天北京时间 00:10 检查。有效业务单可延长订单和跟进期限，确认跟进可延长跟进期限。可用余额大于 0 时保留归属。'
 })
 function metaOf(item) {
   const r = item.row

@@ -346,7 +346,7 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     )
     scheduler.add_job(
         _domestic_public_sea_daily_job,
-        trigger="cron", hour=0, minute=10,
+        trigger="cron", hour=0, minute=10, timezone="Asia/Shanghai",
         id=JOB_DOMESTIC_PUBLIC_SEA_DAILY, replace_existing=True,
         max_instances=1, coalesce=True, misfire_grace_time=3600,
     )

@@ -72,8 +72,8 @@ def get_customer_options(db: Session) -> dict:
 def release_stale_private_customers(db: Session) -> int:
     """按公海口径释放私海客户：3 个月未下单，或（新规则生效后）1 个月未跟进。
 
-    口径只在 public_sea 里算。先不加锁筛出到期客户，再只锁这批并复算——列表接口每次加载都会调用，
-    不能把全部私海客户行锁到请求结束。因跟进钟释放的客户同时结束跟进责任（Q5）；
+    仅由每天北京时间 00:10 的定时任务调用。口径只在 public_sea 里算，正余额保护优先于双钟。
+    先筛选到期客户，再加客户行锁并复算（含余额），防并发充值后误释放。因跟进钟释放的客户同时结束跟进责任（Q5）；
     因订单钟释放的保持 11-09 D07：保留跟进责任。
     """
     from app.domestic import public_sea
@@ -317,7 +317,7 @@ def create_customer(db: Session, payload: CustomerCreate, user_id: int, *, commi
 def claim_customer(db: Session, customer_id: int, user_id: int) -> dict:
     """从公海认领客户：归属给自己，记下认领时间。只重置跟进钟，订单钟不变（2026-11-13 亮哥定，防放掉再认领续期）。
 
-    返回订单钟释放日：已到期的客户下一次释放任务会被再次放回公海，除非期间下单，调用方要提示。
+    返回订单钟释放日：已到期的客户下一次释放任务会被再次放回公海，除非期间下单或可用余额大于零，调用方要提示。
     """
     from app.core.time import beijing_now
 
@@ -339,9 +339,11 @@ def claim_customer(db: Session, customer_id: int, user_id: int) -> dict:
     from app.domestic import public_sea
 
     today = beijing_today()
-    order_due = public_sea.compute_clocks(db, [customer], today)[customer.id].order_due
+    clock = public_sea.compute_clocks(db, [customer], today)[customer.id]
+    order_due = clock.order_due
     return {"id": customer.id, "order_due": order_due.isoformat() if order_due else None,
-            "order_expired": order_due is not None and order_due <= today}
+            "balance_protected": clock.balance_protected,
+            "order_expired": not clock.balance_protected and order_due is not None and order_due <= today}
 
 
 def update_customer(
