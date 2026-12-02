@@ -9,17 +9,76 @@ const source = readFileSync(new URL('../src/views/invoice/composables/invoiceSyn
 const task = status => ({ id: 'original', invoice_id: 42, active: true, status,
   steps: { order: { status: status === 'done' ? 'done' : status, message: '原任务处理结果' } } })
 function setup(api = {}) {
-  const calls = [], messages = []
+  const calls = [], messages = [], issues = []
   const mocks = { reactive: value => value, createInvoiceSubmissionGuard,
     getInvoiceLinked: async () => null,
+    getInvoiceSyncTask: async () => null,
     runInvoiceLinked: async (id, identity) => { calls.push(['linked', id, identity]); return task('done') },
     validateInvoice: async () => { calls.push(['validate']); return { ok: true } },
-    syncInvoice: async () => { calls.push(['sync']); return { ok: true } },
+    syncInvoice: async () => { calls.push(['sync']); return { accepted: true, task: { id: 'ordinary', invoice_id: 42, status: 'done' } } },
     ...feedbackFixture({ ElMessage: Object.fromEntries(['success', 'warning', 'info', 'error'].map(type =>
       [type, message => messages.push({ type, message })])) }), ...api }
   const run = new Function(...Object.keys(mocks), source + '\nreturn validateThenSync')(...Object.values(mocks))
-  return { run: options => run(42, () => {}, options), calls, messages }
+  return { run: options => run(42, value => issues.push(value), options), calls, messages, issues }
 }
+
+test('rolling deployment legacy success preserves outbound and receipt hints without another POST', async () => {
+  let posts = 0
+  const c = setup({ syncInvoice: async () => { posts++; return { ok: true, receipt_generation_status: 'ready',
+    outbound_sync: { status: 'manual', message: '库存待核对' } } } })
+  assert.equal(await c.run(), 'success')
+  assert.equal(posts, 1)
+  assert.equal(c.messages.some(item => item.type === 'success' && /自动回款任务/.test(item.message)), true)
+  assert.equal(c.messages.some(item => item.type === 'warning' && /出库：库存待核对/.test(item.message)), true)
+})
+
+test('rolling deployment legacy rejection displays exact issues and message without retry', async () => {
+  let posts = 0
+  const issues = [{ field: 'quantity', message: '数量已变化' }]
+  const c = setup({ syncInvoice: async () => { posts++; return { ok: false, issues, message: '请核对订单数量' } } })
+  assert.equal(await c.run(), 'failed')
+  assert.equal(posts, 1)
+  assert.deepEqual(c.issues, [issues])
+  assert.equal(c.messages.some(item => /请核对订单数量/.test(item.message)), true)
+  assert.equal(c.messages.some(item => item.type === 'success'), false)
+})
+
+test('accepted followup wait reports completed order and pending outbound separately', async () => {
+  const c = setup({ syncInvoice: async () => ({ accepted: true, task: {
+    id: 'original', invoice_id: 42, status: 'pending', result: { ok: true, receipt_generation_status: 'ready',
+      outbound_sync: { status: 'pending', category: 'inventory_busy', message: '原出库等待库存办理' } },
+  } }) })
+  assert.equal(await c.run(), 'pending')
+  assert.equal(c.messages.some(item => /订单已同步，出库等待.*原出库等待库存办理/.test(item.message)), true)
+  assert.equal(c.messages.some(item => /订单已排队/.test(item.message)), false)
+  assert.equal(c.messages.some(item => /自动回款任务/.test(item.message)), true)
+})
+
+test('ordinary accepted task returns immediately and keeps its durable identity', async () => {
+  const accepted = { id: 'queued', invoice_id: 42, status: 'pending' }
+  let observed
+  const c = setup({ syncInvoice: async () => ({ accepted: true, task: accepted }) })
+  assert.equal(await c.run({ onTask: task => { observed = task }, wait: () => { throw Error('must not wait') } }), 'pending')
+  assert.equal(observed, accepted)
+  assert.match(c.messages.at(-1).message, /已排队.*关闭页面/)
+})
+
+test('lost ordinary acceptance response recovers by reading without another POST', async () => {
+  let posts = 0, reads = 0
+  const c = setup({ syncInvoice: async () => { posts++; throw Error('lost') },
+    getInvoiceSyncTask: async () => { reads++; return { id: 'queued', invoice_id: 42, status: 'running' } } })
+  assert.equal(await c.run(), 'pending')
+  assert.equal(posts, 1)
+  assert.equal(reads, 1)
+})
+
+test('a lost response cannot borrow a historical success or another order task', async () => {
+  for (const task of [{ id: 'old', invoice_id: 42, status: 'done' }, { id: 'other', invoice_id: 43, status: 'running' }]) {
+    const c = setup({ syncInvoice: async () => { throw Error('lost') }, getInvoiceSyncTask: async () => task })
+    assert.equal(await c.run(), 'failed')
+    assert.equal(c.messages.some(message => message.type === 'success'), false)
+  }
+})
 
 for (const status of ['pending', 'failed']) test(`list sync continues ${status} original task without an ordinary push`, async () => {
   const c = setup({ getInvoiceLinked: async () => task(status) })

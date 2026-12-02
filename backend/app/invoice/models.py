@@ -1,9 +1,9 @@
 """SQLAlchemy models for order invoice management."""
 
 from datetime import datetime
-
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     CheckConstraint,
     Date,
@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects import mysql
@@ -495,3 +496,29 @@ class InvoiceLinkedSync(Base):
     created_by = Column(Integer, nullable=False, comment="操作人ID")
     created_at = Column(DateTime, nullable=False, default=beijing_now, comment="创建时间，北京时间")
     updated_at = Column(DateTime, nullable=False, default=beijing_now, onupdate=beijing_now, comment="更新时间，北京时间")
+
+
+class OrdinaryOrderSyncTask(Base):
+    """One durable employee intent per invoice while waiting or unresolved."""
+    __tablename__ = "ark_invoice_order_sync_tasks"
+    __table_args__ = {'comment': '普通订单同步持久任务'}
+    id = Column(String(64), primary_key=True, comment="同步任务ID")
+    invoice_id = Column(BigInteger, ForeignKey('ark_invoices.id'), nullable=False, index=True, comment="订单ID")
+    active_invoice_id = Column(BigInteger, nullable=True, unique=True, comment="活动任务订单ID；结束后清空")
+    version = Column(String(64), nullable=False, comment="受理订单业务版本")
+    created_by = Column(Integer, nullable=False, comment="原申请人ID")
+    status = Column(String(24), nullable=False, default='pending', index=True, comment="pending/running/done/failed/uncertain")
+    run_token = Column(String(64), nullable=True, comment="执行令牌")
+    lease_until = Column(DateTime, nullable=True, comment="执行租约截止北京时间")
+    superseded = Column(Boolean, nullable=False, default=False, server_default="0", comment="受理后订单已保存新修改")
+    outcome_binding = Column(String(64), nullable=True, comment="原明确结果事实同事务保存的办理资料摘要")
+    command_binding = Column(String(64), nullable=False, comment="订单及回款办理资料摘要")
+    attempt_key = Column(String(64), nullable=True, comment="同事务绑定的原发送尝试身份")
+    send_history = Column(JSON, nullable=True, comment="执行开始前发送记录身份")
+    result = Column(JSON, nullable=True, comment="同步结果与用户提示")
+    created_at = Column(DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql"), nullable=False, default=beijing_now, comment="受理时间北京时间")
+    updated_at = Column(DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql"), nullable=False, default=beijing_now, onupdate=beijing_now, comment="更新时间北京时间")
+
+    @classmethod
+    def newest_order(cls):
+        return (case((cls.active_invoice_id.is_not(None), 1), else_=0).desc(), cls.created_at.desc(), cls.id.desc())

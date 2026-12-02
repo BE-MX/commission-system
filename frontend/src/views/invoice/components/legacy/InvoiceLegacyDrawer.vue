@@ -9,7 +9,8 @@
         </el-button>
         <span class="legacy-note">旧版布局 · 过渡期内提供；快递渠道、联系人、客户等级为必填（与新版同口径）</span>
       </div>
-      <el-form label-position="top" :model="form" class="invoice-form">
+      <InvoiceSyncTaskStatus v-if="form.sync_task" :invoice-id="form.id" :task="form.sync_task" :active="legacyVisible" @updated="form.sync_task = $event" @finished="editor.refreshSyncTask" />
+      <el-form label-position="top" :model="form" :disabled="editor.editorBusy.value || invoiceSyncTaskBlocked(form.sync_task)" class="invoice-form">
         <section class="head-section">
           <div class="col-title">客户信息</div>
           <div class="head-grid">
@@ -217,6 +218,8 @@
         :accessory-discount="formAccessoryDiscount"
         :money="money"
         :syncing="saveAndSyncSubmitting"
+        :sync-blocked="invoiceSyncTaskBlocked(form.sync_task)"
+        sync-blocked-reason="订单已受理，请等待同步结果；可关闭页面"
         @cancel="editor.closeEditor"
         @save="saveDraft"
         @sync="saveAndSync"
@@ -227,6 +230,8 @@
 
 <script setup>
 import InvoiceCustomerPicker from '../InvoiceCustomerPicker.vue'
+import InvoiceSyncTaskStatus from '../InvoiceSyncTaskStatus.vue'
+import { invoiceSyncTaskBlocked } from '../../composables/invoiceSyncTaskState'
 import { computed } from 'vue'
 import { DocumentCopy } from '@element-plus/icons-vue'
 import { EXPRESS_CHANNEL_OPTIONS, PAYMENT_METHOD_OPTIONS } from '../../composables/invoiceSettlement'

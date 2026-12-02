@@ -883,6 +883,10 @@ AI Worker 用 `status + lease_token + lease_expires_at` 领取任务，模型网
 
 ark_invoices.linked_sync_id：当前关联任务写锁标识，结束后清除。新增ark_invoice_linked_syncs：id、invoice_id（索引/FK）、request_key（唯一）、request_hash、status、before/after/steps（JSON）、run_token、lease_until、created_by、created_at、updated_at。日期统一北京时间。保存与占用订单在同一事务；运行令牌保护中间提交与恢复。降级禁止删除审计记录，使用前向迁移。详见[invoice-linked-sync.md](invoice-linked-sync.md)。
 
+### 普通订单同步任务（289）
+
+`ark_invoice_order_sync_tasks` 保存原申请人、受理时的订单版本与办理资料摘要、原发送身份、执行租约、状态和结果。`active_invoice_id` 上的唯一约束保证一张订单同时只有一个活动任务。收到不确定回执时保留活动身份，已明确成功或失败后释放。业务保存标记被修改取代的任务。原发送完成事务记录确认成功或明确拒绝时的资料摘要，刷新后仍可查看当前版本的结果。此表按需登记新任务，迁移无需回填历史订单。
+
 ### 出库删除审计复用（2026-09-20，无迁移）
 
 `ark_shipping_operation_events` 复用 `(scope,request_id)` 唯一约束，`scope=outbound-delete`、`request_id=小满outbound_invoice_id`；`outbound_record_id` 保存本地镜像记录 ID，`action` 为 delete_pending/delete_uncertain/delete_failed/outbound_deleted。payload 保存删除前小满快照、关联订单及自动任务原状态，result 保存状态与北京时间核对时间。outbound_deleted 为单调完成标识，用于屏蔽迟到镜像；不直接删除 lsordertest 记录。相关 ark_okki_outbound_tasks 暂停为 skipped/delete_pending:<id>，成功改为 skipped/deleted:<id>；明确失败恢复原状态，不确定状态不自动恢复。

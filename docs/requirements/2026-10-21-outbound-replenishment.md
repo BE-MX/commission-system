@@ -17,7 +17,7 @@
 
 复用 `ark_okki_outbound_tasks`、成功 `InvoiceSyncLog` 和 `ark_shipping_operation_events`，无新增表或迁移。成功代次的整单快照使用 scope `outbound-stock-reservation`，既有原生出库数量观察使用 `outbound-stock-native`；均只保存产品身份、数量和原订单绑定，不写业务镜像。历史完整成功摘要可供只读回退；没有可信快照的未同步历史单返回待核对。
 
-同步订单确认、自动创建、手动补货、已有出库增量同步及预售实际发送共用 `ark-okki-outbound-poller` 命名锁。订单确认与库存发送串行，避免前序保留在发送窗口增加。其他仓库继续沿用原语义。原 legacy 循环改为每轮释放锁，睡眠不持锁；其认领及 creator 都拒绝接管未结束的 Python 原始发送事实。
+同步订单确认、自动创建、手动补货、已有出库增量同步及预售实际发送共用 `ark-okki-outbound-poller` 命名锁。普通同步可先登记任务。查找旧关联出库单时释放库存锁，确认订单和实际变更库存时重新校验当前办理权限、目标单据及可用库存。已登记的整单库存保留继续按原出库任务顺序分配。原 legacy 循环每轮释放锁，等待期间其他任务可继续执行。
 
 手动补货不安装后台模式，不借用后台账号权限。每个本地授权阶段重新核实点击人的 invoice:sync、shipping_inspection:write、发票和出库可见范围；原操作人写入 START，崩溃恢复沿原事实核对。库存查询使用独立 product scope，保留共享 invoice token。保持原小满待出库状态，不自动办理真实发货或更改资金。
 

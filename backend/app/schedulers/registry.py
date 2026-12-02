@@ -86,6 +86,7 @@ JOB_PORTAL_DINGTALK = "portal_dingtalk_notices"
 JOB_PORTAL_SALES_NOTICES = "portal_sales_notices"
 JOB_PORTAL_OUTBOUND = "portal_outbound"
 JOB_INVOICE_LINKED_PENDING = "invoice_linked_pending"
+JOB_INVOICE_ORDER_PENDING = "invoice_order_pending"
 
 
 def _console_safe(value: object, encoding: str | None = None) -> str:
@@ -193,6 +194,12 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
             id=JOB_PORTAL_OUTBOUND, replace_existing=True, max_instances=1, coalesce=True,
             misfire_grace_time=30)
     if settings.OKKI_CLIENT_ID and settings.OKKI_CLIENT_SECRET:
+        from app.invoice.order_sync_queue import start_workers
+        start_workers()
+        from app.schedulers.invoice_linked import process_pending_ordinary_order_syncs
+        scheduler.add_job(process_pending_ordinary_order_syncs, trigger='interval', seconds=15,
+            id=JOB_INVOICE_ORDER_PENDING, replace_existing=True, max_instances=1, coalesce=True,
+            misfire_grace_time=30)
         from app.schedulers.invoice_linked import process_pending_invoice_syncs
         scheduler.add_job(process_pending_invoice_syncs, trigger='interval', seconds=15,
             id=JOB_INVOICE_LINKED_PENDING, replace_existing=True, max_instances=1, coalesce=True,
@@ -916,6 +923,8 @@ def shutdown_scheduler(scheduler: Optional[AsyncIOScheduler]) -> None:
         return
     global _active_scheduler
     scheduler.shutdown(wait=False)
+    from app.invoice.order_sync_queue import shutdown_workers
+    shutdown_workers()
     if _active_scheduler is scheduler:
         _active_scheduler = None
     logger.info("APScheduler shutdown")

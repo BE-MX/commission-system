@@ -179,7 +179,13 @@ export function validateInvoice(id, options = {}) {
 }
 
 export function syncInvoice(id, options = {}) {
-  return unwrap(request.post(`/invoices/${id}/sync`, null, { loadingText: '正在同步订单及出库...', timeout: 300000, ...options }))
+  return unwrap(request.post(`/invoices/${id}/sync`, null, {
+    showLoading: false, ...options, headers: { ...options.headers, Prefer: 'respond-async' },
+  }))
+}
+
+export function getInvoiceSyncTask(id, options = {}) {
+  return unwrap(request.get(`/invoices/${id}/sync-task`, { showLoading: false, ...options }))
 }
 
 export function resolveInvoiceSyncUncertain(id, data) {

@@ -863,6 +863,8 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `PUT /invoices/{id}` — 更新发票（`sales_user_id` 与 order_type 创建后不可改；金额与折扣由服务端重算）
   - `DELETE /invoices/{id}` — 删除发票（需 `invoice:delete` 且符合原有操作范围，扩大读取范围不授予删除权；已有 `xiaoman_order_id`、`sync_status` 为 `synced`/`sync_uncertain` 或存在未恢复半成品库存时拒绝。`external_api` 站点接入发票通过 guard 后允许删除时，同一事务删除关联 `ark_invoice_ingest_requests`，释放 App + `external_order_id`，独立站可重新 POST，首次创建返回 HTTP 201 并建立新的幂等记录）
   - `POST /invoices/{id}/validate` — 同步前校验
+  - 普通同步的网页客户端在 `POST /invoices/{id}/sync` 携带 `Prefer: respond-async`。成功受理返回 `ok({accepted:true,task,message})`。重复请求复用当前任务。状态为 `pending/running/done/failed/uncertain`，只有订单已获得成功回执并完成本地核验才可报告订单已同步。未带该请求头的客户端沿用同步响应，遇到库存占用时也可收到同一排队任务。
+  - `GET /invoices/{id}/sync-task` 返回当前任务、与当前订单资料匹配的最近终态任务或 `null`。沿用 `invoice:sync` 和订单范围，包含任务 ID、状态、提示及时间。订单列表与详情的 `sync_task` 用于刷新后恢复显示。其他操作人和仅代办订单的员工只读状态，原申请人按当前办理范围读取结果。订单已成功但出库仍在等待时可从 `result.ok` 与 `result.outbound_sync` 分别判断。
   - `POST /invoices/{id}/sync` — 推单到小满（invoice:sync；真实调 OKKI `POST /v1/invoices/order/push`，无沙箱=真实订单）。`source_type=okki_screenshot` 表示来源 OKKI 订单已经存在，本端点直接拒绝，避免重复建单。其他发票已存 xiaoman_order_id 走编辑语义（明细带 unique_id、本地删行发 remove:1）；前置校验（客户数字ID/默认订单状态/业务员OKKI绑定/**业务员归属部门**/通用产品）不过返回 issues 不置失败态；payload 含企业必填字段：departments（业务员用户设置的部门）+ 4 个自定义字段（订单类型 691123983470 按 order_type 自动映射规格品/定制品，新成交 22595163468 / 包邮 20528077262544 / 首返 20528142733548 取发票三标记）；明细折扣已计入 product_list 的 `cost_amount`，不再进入 cost_list，Packaging/Shipping Fee 用 percent_type=0 加绝对值；Handling Fee 仅在方舟记录和计入方舟应付合计，不推送 OKKI；推送失败标 sync_failed 并落日志
   - `GET /invoices/{id}/sync-logs` — OKKI 推单审计日志（invoice:read；倒序 50 条，含请求摘要/响应/错误）
   - `GET /invoices/{id}/export/excel` — 导出 Excel（含 To/From 头块、头发/配件独立明细区、配件成交价与分组费用汇总；外部文本按 Excel 公式注入规则中和）

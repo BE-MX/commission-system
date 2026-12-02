@@ -192,9 +192,18 @@ class TestSchedulerRegistration:
                 "invoice_order_query_recovery",
                 "okki_outbound_delete_reconcile",
                 "invoice_linked_pending",
+                "invoice_order_pending",
+                "alibaba_feed_worker",
+                "domestic_followup_insight_weekly",
+                "domestic_followup_insight_daily",
+                "domestic_followup_insight_resume",
+                "waybill_photo_cleanup",
             }
             whatsapp_events = scheduler.get_job('whatsapp_event_sync')
             linked_queue = scheduler.get_job('invoice_linked_pending')
+            ordinary_queue = scheduler.get_job('invoice_order_pending')
+            assert ordinary_queue.trigger.interval.total_seconds() == 15
+            assert ordinary_queue.max_instances == 1 and ordinary_queue.coalesce is True
             assert linked_queue.trigger.interval.total_seconds() == 15
             assert linked_queue.max_instances == 1 and linked_queue.coalesce is True
             assert whatsapp_events.trigger.interval.total_seconds() == real_settings.WHATSAPP_EVENT_SYNC_INTERVAL_SECONDS

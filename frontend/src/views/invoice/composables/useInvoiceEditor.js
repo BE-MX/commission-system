@@ -839,6 +839,10 @@ export function useInvoiceEditor({ onSaved } = {}) {
 
   async function saveDraft(options = {}) {
     if (orderSaving.value) return null
+    if (['pending', 'running', 'uncertain'].includes(form.sync_task?.status)) {
+      msgWarning('请先查看原同步任务结果，再修改订单；可关闭页面')
+      return null
+    }
     orderSaving.value = true
     try { return await saveDraftContent(options) }
     finally { orderSaving.value = false }
@@ -986,6 +990,10 @@ export function useInvoiceEditor({ onSaved } = {}) {
     if (form.receipt_sync_refresh_required) { msgWarning('同步状态未能刷新，请关闭并重新打开订单，核对结果后再操作'); return }
     if (form.id && form.sync_status === 'sync_uncertain') { msgWarning('请先返回订单列表“处理待核对”，核对原同步结果后再操作'); return }
     if (form.linked_sync_id) { msgWarning('请先处理未结束的关联同步任务'); return }
+    if (['pending', 'running', 'uncertain'].includes(form.sync_task?.status)) {
+      msgWarning(form.sync_task.status === 'uncertain' ? '原同步结果待核对，请勿重复提交' : '订单已受理，系统将自动继续同步，可关闭页面')
+      return
+    }
     if (form.presale_edit_blocked_reason) { msgWarning(form.presale_edit_blocked_reason); return }
     if (saveAndSyncSubmitting.value) {
       msgWarning('发票正在保存并同步，请勿重复提交')
@@ -1033,7 +1041,10 @@ export function useInvoiceEditor({ onSaved } = {}) {
         }
         return
       }
-      const outcome = await validateThenSync(saved.id, showIssues, { isCurrent: () => form.id === saved.id })
+      const outcome = await validateThenSync(saved.id, showIssues, {
+        isCurrent: () => form.id === saved.id,
+        onTask: task => { if (form.id === saved.id) form.sync_task = task },
+      })
       if (outcome === INVOICE_SYNC_OUTCOME.DUPLICATE) return
       onSaved?.() // 同步会改单据状态，列表需按最新状态再刷一次
       if (form.id !== saved.id || outcome === INVOICE_SYNC_OUTCOME.CANCELLED) return
@@ -1044,7 +1055,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
         if (form.id !== saved.id) return
         if (!hasUnsavedChanges.value) resetForm(current)
         else {
-          for (const key of ['status', 'sync_status', 'xiaoman_order_id', 'xiaoman_order_no', 'linked_sync_id', 'synced_at']) form[key] = current[key]
+          for (const key of ['status', 'sync_status', 'sync_task', 'xiaoman_order_id', 'xiaoman_order_no', 'linked_sync_id', 'synced_at']) form[key] = current[key]
         }
         form.receipt_sync_refresh_required = false
       } catch {
@@ -1078,8 +1089,22 @@ export function useInvoiceEditor({ onSaved } = {}) {
     alertAction(html, '同步前校验', { dangerouslyUseHTMLString: true, confirmButtonText: '知道了' })
   }
 
+  async function refreshSyncTask() {
+    const id = form.id
+    try {
+      const current = await getInvoice(id)
+      if (form.id !== id) return
+      if (!hasUnsavedChanges.value) resetForm(current)
+      else for (const key of ['status', 'sync_status', 'sync_task', 'xiaoman_order_id', 'xiaoman_order_no', 'synced_at']) form[key] = current[key]
+      onSaved?.()
+    } catch {
+      if (form.id === id) msgWarning('同步结果已保留，订单刷新失败，请重新打开订单查看')
+    }
+  }
+
   return {
     ...itemGroups,
+    refreshSyncTask,
     hasOnlyGroupChanges,
     hasUnsavedChanges, editorBusy, confirmEditorClose, beforeEditorClose, closeEditor,
     syncCompletionMessage, handleBeforeUnload,
@@ -1098,7 +1123,8 @@ export function useInvoiceEditor({ onSaved } = {}) {
     okkiBound,
     invoiceNoTaken,
     saveAndSyncSubmitting,
-    receiptLocked: computed(() => orderSaving.value || saveAndSyncSubmitting.value || linked.busy.value || linked.loading.value),
+    receiptLocked: computed(() => orderSaving.value || saveAndSyncSubmitting.value || linked.busy.value || linked.loading.value
+      || ['pending', 'running', 'uncertain'].includes(form.sync_task?.status)),
     linkedOperation: linked.operation,
     linkedBusy: linked.busy,
     linkedLoading: linked.loading,

@@ -43,8 +43,11 @@ const props = defineProps({
 defineEmits(['cancel', 'save', 'sync'])
 
 const canSync = computed(() => useAuthStore().hasPermission('invoice:sync'))
-const writeBlocked = computed(() => props.syncBlocked || Boolean(props.form.presale_edit_blocked_reason))
-const blockedReason = computed(() => props.form.presale_edit_blocked_reason || (props.syncBlocked ? props.syncBlockedReason : ''))
+const taskBlocked = computed(() => ['pending', 'running', 'uncertain'].includes(props.form.sync_task?.status))
+const writeBlocked = computed(() => props.syncBlocked || taskBlocked.value || Boolean(props.form.presale_edit_blocked_reason))
+const blockedReason = computed(() => props.form.presale_edit_blocked_reason || (taskBlocked.value
+  ? (props.form.sync_task.status === 'uncertain' ? '原同步结果待核对，请勿重复提交' : '订单已受理，可关闭页面，系统将自动继续同步')
+  : (props.syncBlocked ? props.syncBlockedReason : '')))
 </script>
 
 <style scoped>

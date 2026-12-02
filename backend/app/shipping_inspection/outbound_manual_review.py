@@ -19,6 +19,7 @@ from app.commerce_transition import service as ownership
 from app.commerce_transition.models import SendingClaim
 from app.core.time import beijing_now, to_beijing_naive
 from app.invoice import legacy_sending, okki_client
+from app.invoice.stock_reservations import fenced
 from app.shipping_inspection import audit_service, outbound_facts as facts, outbound_prepare as prepare
 from app.shipping_inspection import outbound_sync_plan as plans, outbound_sync_state as state
 from app.shipping_inspection.models import ShippingOperationEvent
@@ -71,6 +72,7 @@ def _review(actor, resolution, reason, previous_action):
             'previous_action': previous_action, 'reviewed_at': beijing_now().isoformat()}
 
 
+@fenced
 def resolve(db, record, user, warehouse, resolution, reason):
     note = str(reason or '').strip()
     if resolution not in RESOLUTIONS:

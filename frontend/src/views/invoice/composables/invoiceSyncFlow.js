@@ -1,7 +1,7 @@
 import { msgSuccessText, msgWarning, msgInfo, msgError } from '@/utils/feedback'
 import { reactive } from 'vue'
 
-import { getInvoiceLinked, runInvoiceLinked, syncInvoice, validateInvoice } from '@/api/invoice'
+import { getInvoiceLinked, getInvoiceSyncTask, runInvoiceLinked, syncInvoice, validateInvoice } from '@/api/invoice'
 import { createInvoiceSubmissionGuard } from './invoiceSubmissionGuard'
 
 // 页面内按发票 ID 去重：覆盖列表同步与编辑抽屉同步两个入口。
@@ -21,13 +21,20 @@ export function isInvoiceSyncing(id) {
 }
 
 /**
- * 校验 → 推送小满的唯一流程口径：列表页「校验并同步」与编辑抽屉「保存并同步」共用。
- * 校验不过直接停在问题弹窗，不产生推送请求；返回明确结果供调用方决定是否刷新。
+ * 列表与编辑共用：校验通过后受理持久同步任务，普通任务由服务端继续执行。
+ * 关联改单仍沿用原任务；页面结束观察不会终止后台任务。
  */
 export async function validateThenSync(id, showIssues, options = {}) {
   const isCurrent = options.isCurrent || (() => true)
   const wait = options.wait || (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)))
   const sameTask = (result, task) => result?.id === task.id && String(result.invoice_id) === String(id)
+  function showCompleted(result) {
+    msgSuccessText(result.receipt_generation_status === 'ready' ? '订单已同步，已加入自动回款任务' : '订单已同步完成')
+    if (result.outbound_sync?.message) {
+      const feedback = result.outbound_sync.status === 'done' ? msgSuccessText : msgWarning
+      feedback(`出库：${result.outbound_sync.message}`)
+    }
+  }
   async function continueLinked(task) {
     let result = task
     if (['pending', 'failed'].includes(task.status)) {
@@ -82,27 +89,55 @@ export async function validateThenSync(id, showIssues, options = {}) {
       let result
       try { result = await syncInvoice(id, { suppressToast: true }) } catch (error) {
         if (!isCurrent()) return INVOICE_SYNC_OUTCOME.CANCELLED
-        if (error.response?.headers?.['x-ark-linked-sync'] !== 'pending') throw error
-        // A save may have registered a task after the initial read. Follow its owner once.
-        const linked = await getInvoiceLinked(id, { suppressToast: true })
-        if (!isCurrent()) return INVOICE_SYNC_OUTCOME.CANCELLED
-        if (linked?.id !== error.response.headers['x-ark-linked-sync-id'] || String(linked.invoice_id) !== String(id)) {
-          msgWarning('订单同步任务已变化，请刷新订单查看最新结果')
-          return INVOICE_SYNC_OUTCOME.FAILED
+        if (error.response?.headers?.['x-ark-linked-sync'] !== 'pending') {
+          // Submission may already be durable. Read it once; never resend a POST.
+          if (!error.response || error.response.status >= 500) {
+            const task = await getInvoiceSyncTask(id, { suppressToast: true })
+            if (!isCurrent()) return INVOICE_SYNC_OUTCOME.CANCELLED
+            if (task && ['pending', 'running', 'uncertain'].includes(task.status) && String(task.invoice_id) === String(id)) result = { accepted: true, task }
+            else throw error
+          } else throw error
+        } else {
+          // A save may have registered a task after the initial read. Follow its owner once.
+          const linked = await getInvoiceLinked(id, { suppressToast: true })
+          if (!isCurrent()) return INVOICE_SYNC_OUTCOME.CANCELLED
+          if (linked?.id !== error.response.headers['x-ark-linked-sync-id'] || String(linked.invoice_id) !== String(id)) {
+            msgWarning('订单同步任务已变化，请刷新订单查看最新结果')
+            return INVOICE_SYNC_OUTCOME.FAILED
+          }
+          return await continueLinked(linked)
         }
-        return await continueLinked(linked)
       }
       if (!isCurrent()) return INVOICE_SYNC_OUTCOME.CANCELLED
-      if (result.ok) {
-        msgSuccessText(result.receipt_generation_status === 'ready' ? '订单已同步，已加入自动回款任务' : '已同步到小满')
-        if (result.outbound_sync?.message) {
-          const feedback = result.outbound_sync.status === 'done' ? msgSuccessText : msgWarning
-          feedback(`出库：${result.outbound_sync.message}`)
+      if (result.accepted && result.task && String(result.task.invoice_id) === String(id)) {
+        options.onTask?.(result.task)
+        if (result.task.status === 'done') {
+          showCompleted(result.task.result || {})
+          return INVOICE_SYNC_OUTCOME.SUCCESS
         }
+        if (['pending', 'running'].includes(result.task.status)) {
+          if (result.task.result?.ok) {
+            msgInfo(`订单已同步，出库等待继续办理，可关闭页面；${result.task.result.outbound_sync?.message || '系统将自动继续核对'}`)
+            if (result.task.result.receipt_generation_status === 'ready') msgSuccessText('已加入自动回款任务')
+          } else msgInfo(result.task.status === 'pending' ? '订单已排队，可关闭页面，系统将自动继续同步' : '订单正在同步，可关闭页面，无需重复提交')
+          return INVOICE_SYNC_OUTCOME.PENDING
+        }
+        msgWarning(result.task.message || (result.task.status === 'uncertain' ? '原同步结果待核对，请勿重复提交' : '订单未发送或同步被拒绝，请刷新订单查看原因'))
+        return INVOICE_SYNC_OUTCOME.FAILED
+      }
+      // During rolling deployment a published server may still complete this
+      // request synchronously. Its explicit receipt never calls for another POST.
+      if (result.ok === true) {
+        showCompleted(result)
         return INVOICE_SYNC_OUTCOME.SUCCESS
       }
-      if (result.issues?.length) showIssues(result.issues)
-      else msgWarning(result.message || '小满同步未完成')
+      if (result.ok === false) {
+        if (result.issues?.length) showIssues(result.issues)
+        if (result.message || !result.issues?.length) msgWarning(result.message || '订单同步未完成，请核对原结果后处理')
+        if (result.outbound_sync?.message) msgWarning(`出库：${result.outbound_sync.message}`)
+        return INVOICE_SYNC_OUTCOME.FAILED
+      }
+      msgWarning('暂时无法确认订单是否已排队，请刷新订单查看原任务；无需重复提交')
       return INVOICE_SYNC_OUTCOME.FAILED
     } catch (error) {
       if (!isCurrent()) return INVOICE_SYNC_OUTCOME.CANCELLED

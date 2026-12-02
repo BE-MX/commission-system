@@ -1,16 +1,17 @@
 """Actual employee JWT/MySQL order push phases; provider HTTP and follow-up boundaries only."""
 import asyncio
 import json
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
-from threading import Event, Lock
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
 import pytest
+from mysql_current_fixture import current_queue_schema  # noqa: F401
 from sqlalchemy import Column, MetaData, Table, select, update, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -66,11 +67,11 @@ def setup_push(e, monkeypatch, tmp_path, *, editing=False, production=False):
         material_id = None
         if production:
             invoice.order_type = 'production'
-            material = SemifinishedMaterial(material_code='OWN-'+uuid4().hex[:12], size='20', color_code='1', color_key='1')
+            material = SemifinishedMaterial(material_code='OWN-'+uuid4().hex[:12], size=str(20+invoice.id), color_code='1', color_key='1')
             db.add(material); db.flush(); material_id = material.id
             item = invoice.items[0]
             mapping = ProductMapping(source_type='okki', product_id=int(item.product_id), product_name='Owned product',
-                size='20', color_expression='1', unit_grams=20, parse_status='confirmed', parser_version='test')
+                size=str(20+invoice.id), color_expression='1', unit_grams=20, parse_status='confirmed', parser_version='test')
             db.add(mapping); db.flush()
             db.add(ProductComponent(mapping_id=mapping.id, material_id=material.id, ratio=1, grams_per_piece=20))
             db.add(InventoryBalance(material_id=material.id, on_hand_grams=100, reserved_grams=0, version=0))
@@ -121,6 +122,7 @@ def audit(e):
 
 def execute(ctx):
     return asyncio.run(ctx.e.write(ctx.route,{},'POST',ctx.e.admin_token))
+
 
 
 @pytest.mark.parametrize('editing',[False,True])
@@ -345,39 +347,75 @@ def test_invalid_existing_uid_stops_before_token_or_post(editor,monkeypatch,tmp_
     assert 'no-store' in response.headers['cache-control']
 
 
-@pytest.mark.parametrize('invalid',['missing_amount','missing_payment','missing_proof','wrong_currency'])
-def test_receipt_preflight_failure_rolls_back_proof_binding_and_claim(editor,monkeypatch,tmp_path,invalid):
+@pytest.mark.parametrize('invalid',['missing_amount','missing_payment','missing_proof','no_attachment','wrong_currency'])
+def test_receipt_preflight_preserves_payment_and_proof_rules(editor,monkeypatch,tmp_path,invalid):
     e=editor;c=setup_push(e,monkeypatch,tmp_path)
     with Session(e.ctx.engine) as db:
         intent=db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id==e.invoice_id))
         if invalid=='missing_amount':intent.amount=None
         elif invalid=='missing_payment':intent.payment_type=''
-        elif invalid=='missing_proof':intent.attachment_ids=[]
+        elif invalid=='missing_proof':intent.attachment_ids=['missing-upload']
+        elif invalid=='no_attachment':intent.attachment_ids=[]
         else:intent.currency='EUR'
         db.commit()
     before=business(e);response=execute(c)
-    assert response.status_code==409 and c.posts==[] and business(e)==before and audit(e)==[],response.text
+    if invalid == 'missing_amount':
+        # No actual collection means an editable draft, rather than a payment
+        # commitment. The order may synchronize without creating receipt money.
+        from app.receipt.models import Receipt
+        assert response.status_code == 200 and response.json()['data']['ok'] is True, response.text
+        assert len(c.posts) == 1
+        assert response.json()['data']['receipt_generation_status'] == 'draft'
+        with Session(e.ctx.engine) as db:
+            intent = db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id == e.invoice_id))
+            assert intent.amount is None and intent.status == 'draft'
+            assert intent.receipt_id is None and intent.attempt_token is None
+            assert db.scalar(select(Receipt.id).where(Receipt.invoice_id == e.invoice_id)) is None
+    elif invalid == 'no_attachment':
+        assert response.status_code == 200 and response.json()['data']['ok'] is True, response.text
+        assert len(c.posts) == 1 and response.json()['data']['receipt_generation_status'] == 'ready'
+        with Session(e.ctx.engine) as db:
+            intent = db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id == e.invoice_id))
+            assert intent.amount == Decimal('50') and intent.attachment_ids == [] and intent.status == 'ready'
+    else:
+        assert response.status_code==409 and c.posts==[] and business(e)==before and audit(e)==[],response.text
 
 
-def test_two_real_overlapping_token_windows_only_claim_and_send_once(editor,monkeypatch,tmp_path):
-    e=editor;c=setup_push(e,monkeypatch,tmp_path);both=Event();release=Event();post_ready=Event();post_release=Event();mutex=Lock();count=[]
+def test_two_http_requests_share_original_task_while_provider_token_waits(editor,monkeypatch,tmp_path):
+    from app.invoice.models import OrdinaryOrderSyncTask
+    e=editor;c=setup_push(e,monkeypatch,tmp_path)
+    entered,release,post_ready,post_release=Event(),Event(),Event(),Event()
     original=okki_client.fetch_token
+    calls=[]
     def fetch():
-        with mutex:
-            count.append(1)
-            if len(count)==2:both.set()
-        assert release.wait(8);return original()
-    def post(url,**kwargs):post_ready.set();assert post_release.wait(8);return c.post(url,**kwargs)
-    monkeypatch.setattr(okki_client,'fetch_token',fetch);monkeypatch.setattr(okki_client.httpx,'post',post)
+        calls.append(True);entered.set()
+        assert release.wait(15)
+        return original()
+    def post(url,**kwargs):
+        post_ready.set();assert post_release.wait(15)
+        return c.post(url,**kwargs)
+    monkeypatch.setattr(okki_client,'fetch_token',fetch)
+    monkeypatch.setattr(okki_client.httpx,'post',post)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        calls=[pool.submit(execute,c) for _ in range(2)]
+        first=pool.submit(execute,c)
+        assert entered.wait(15)
         try:
-            assert both.wait(6);release.set();assert post_ready.wait(6)
-            done,_=wait(calls,timeout=6,return_when=FIRST_COMPLETED)
-            assert len(done)==1 and next(iter(done)).result().status_code==409
-            post_release.set();results=[call.result(timeout=10) for call in calls]
-        finally:release.set();post_release.set()
-    assert sorted(r.status_code for r in results)==[200,409] and len(c.posts)==1
+            second=pool.submit(execute,c).result(timeout=10)
+            assert second.status_code==200,second.text
+            data=second.json()['data']
+            assert data['accepted'] is True and data['task']['status']=='running'
+            identity=data['task']['id']
+            assert len(calls)==1 and not c.posts
+            release.set();assert post_ready.wait(15)
+            post_release.set()
+            response=first.result(timeout=15)
+        finally:
+            release.set();post_release.set()
+    assert response.status_code==200 and response.json()['data']['ok'] is True,response.text
+    assert len(c.posts)==1 and len(calls)==1
+    with Session(e.ctx.engine) as db:
+        tasks=db.scalars(select(OrdinaryOrderSyncTask).where(OrdinaryOrderSyncTask.invoice_id==e.invoice_id)).all()
+        assert len(tasks)==1 and tasks[0].id==identity and tasks[0].status=='done'
     assert len([row for row in audit(e) if row[0]==facts.START])==1
     assert len([row for row in audit(e) if row[0]==facts.FACT])==1
 
@@ -465,3 +503,28 @@ def test_canonical_removed_snapshot_is_sent_once(editor,monkeypatch,tmp_path):
     assert [row["unique_id"] for row in c.posts[0]["product_list"] if row.get("remove")]==[700]
     with Session(e.ctx.engine) as db:
         assert db.get(Invoice,e.invoice_id).xiaoman_removed_lines is None
+
+
+def test_order_followup_releases_inventory_fence(editor, monkeypatch, tmp_path):
+    from app.invoice import outbound_mode
+    c = setup_push(editor, monkeypatch, tmp_path)
+    entered, release = Event(), Event()
+    def paused(*args, **kwargs):
+        entered.set()
+        assert release.wait(15)
+        return {'status': 'manual', 'message': 'History reviewed'}
+    monkeypatch.setattr(outbound_followup_service, 'safely_run', paused)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(execute, c)
+        assert entered.wait(15)
+        try:
+            with Session(editor.ctx.engine) as unrelated:
+                with outbound_mode.executor_fence(unrelated) as acquired:
+                    assert acquired
+                    lock_authority(unrelated, force=True)
+                    unrelated.commit()
+        finally:
+            release.set()
+        response = pending.result(timeout=15)
+    assert response.status_code == 200, response.text
+    assert len(c.posts) == 1

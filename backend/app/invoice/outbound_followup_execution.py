@@ -2,6 +2,7 @@
 import json
 import logging
 from copy import deepcopy
+from contextlib import nullcontext
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from app.invoice import outbound_task_service as tasks, uncertain_recovery, xiao
 from app.invoice.cancellation_service import audit
 from app.invoice.lifecycle_guard import ensure_mutable
 from app.invoice.models import InvoiceSyncLog, OkkiOutboundTask
+from app.invoice.stock_reservations import InventoryBusy, inventory_fence
 from app.shipping_inspection.models import ShippingOperationEvent
 
 logger = logging.getLogger(__name__)
@@ -246,19 +248,28 @@ def run(db, invoice_id, user):
         expected, dto, rows, info, _ = capture(db, invoice)
         db.commit()
         related, shortages = evidence(db, dto, rows, info)
-        invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, "invoice:sync")
-        current, _, _, info, task = capture(db, invoice)
-        if current != expected:
-            reject(409, "出库取证期间原订单、任务或财务资料已变化")
+        # Reactivating a stock reservation must serialize with actual dispatch.
+        # An existing outbound has its own send fence after its history lookup.
+        with (nullcontext(True) if related else inventory_fence(db)) as acquired:
+            if not acquired:
+                raise InventoryBusy()
+            try:
+                invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, "invoice:sync")
+                current, _, _, info, task = capture(db, invoice)
+                if current != expected:
+                    reject(409, "出库取证期间原订单、任务或财务资料已变化")
+                if related:
+                    invoice_dto = SimpleNamespace(id=invoice.id, invoice_no=invoice.invoice_no)
+                else:
+                    result = queue(db, invoice, task, info, shortages, actor)
+                db.commit()
+            finally:
+                db.rollback()
         if related:
-            invoice_dto = SimpleNamespace(id=invoice.id, invoice_no=invoice.invoice_no)
-            db.commit()
             if len(related) != 1:
                 return {"status": "manual", "message": "订单关联多张出库单，请分别核对"}
             # This existing outbound edit executor has its own protocol audit; queue tests do not prove it.
             return legacy._follow_existing(db, invoice_dto, actor, related, force_authority=True)
-        result = queue(db, invoice, task, info, shortages, actor)
-        db.commit()
         invoice, _ = edit_authority.prepare_recovery(db, invoice_id, user, "invoice:sync")
         db.commit()
         return result
