@@ -30,32 +30,47 @@
           </div>
           <p v-if="gaps.length" class="report-board-gaps">{{ gaps.join('；') }}。</p>
         </section>
-        <section v-if="selectedMetric && !showRankDetails" class="report-board-daily" aria-labelledby="report-board-daily-title">
+        <section v-if="selectedMetric || salesRows.length" class="report-board-section" aria-labelledby="report-board-sales-title">
           <div class="report-board-rank-heading">
-            <h2 id="report-board-daily-title" ref="dailyHeading" class="report-board-scroll-target" tabindex="-1">{{ metricMeta(selectedMetric).name }} · 日贡献</h2>
-            <button class="report-board-back" @click="closeMetric">返回概览</button>
+            <h2 id="report-board-sales-title" ref="salesHeading" class="report-board-scroll-target" tabindex="-1">业务员明细数据</h2>
+            <button v-if="selectedMetric" class="report-board-back" @click="closeMetric">返回概览</button>
+            <label>
+              <span id="report-board-sales-metric">指标</span>
+              <select aria-labelledby="report-board-sales-metric" :value="rankMetric" @change="selectMetric($event.target.value)">
+                <option v-for="metric in METRICS" :key="metric.key" :value="metric.key">{{ metric.name }}</option>
+              </select>
+            </label>
           </div>
-          <p v-if="dailyStatus">{{ dailyStatus }}</p>
-          <ReportDailyChart v-else :rows="dailyDetails" :metric="selectedMetric" />
+          <template v-if="salesRows.length">
+            <p v-if="node.scope !== 'person'" class="report-board-rank-caption">按完成值从高到低排名</p>
+            <ul class="report-board-sales-list" role="list">
+              <li v-for="row in salesRows" :key="row.id" class="report-board-sales-row">
+                <div class="report-board-sales-name">
+                  <span v-if="row.rank !== null" class="report-board-sales-rank">第 {{ row.rank }} 名</span>
+                  <strong>{{ row.name }}</strong>
+                  <span v-if="node.scope === 'company' && row.team">{{ row.team }}</span>
+                </div>
+                <dl>
+                  <div><dt>完成值</dt><dd>{{ boardMetricValue(rankMetric, row.cell?.achieved, { compact: true }) }}</dd></div>
+                  <div><dt>目标值</dt><dd>{{ row.cell?.target == null ? '未设目标' : boardMetricValue(rankMetric, row.cell.target, { compact: true }) }}</dd></div>
+                  <div><dt>完成率</dt><dd>{{ boardRate(row.cell?.rate) }}</dd></div>
+                </dl>
+              </li>
+            </ul>
+          </template>
+          <p v-else class="report-board-state">此报告未保存业务员明细数据。</p>
         </section>
-        <section v-if="node.children?.length" class="report-board-team-section" aria-labelledby="report-board-children-title">
-          <div class="report-board-rank-heading">
-            <h2 id="report-board-children-title" ref="rankHeading" class="report-board-scroll-target" tabindex="-1">{{ rankTitle }}</h2>
-            <button v-if="showRankDetails" class="report-board-back" @click="closeMetric">返回概览</button>
-            <label>对比指标<select v-model="rankMetric"><option v-for="metric in METRICS" :key="metric.key" :value="metric.key">{{ metric.name }}</option></select></label>
-          </div>
-          <p v-if="showRankDetails" class="report-board-gaps">{{ dailyStatus }}下方为本期汇总。</p>
-          <div v-for="group in rankGroups" :key="group.scope" class="report-board-rank-group">
-            <h3 v-if="rankGroups.length > 1">{{ group.title }}</h3>
+        <section v-if="teamRank.rows.length" class="report-board-section" aria-labelledby="report-board-teams-title">
+          <h2 id="report-board-teams-title">战队表现</h2>
+          <div class="report-board-rank-group">
             <div class="report-board-rank-caption"><span>{{ metricMeta(rankMetric).name }} · 按完成值排序</span><span>{{ metricMeta(rankMetric).money ? '万美元 / USD' : '个' }}</span></div>
-            <button v-for="(row, index) in group.rows" :key="boardNodeKey(row.node)" class="report-board-rank-row" @click="openChild(row.node)">
+            <button v-for="(row, index) in teamRank.rows" :key="boardNodeKey(row.node)" class="report-board-rank-row" @click="openChild(row.node)">
               <span class="report-board-rank-name"><small>{{ String(index + 1).padStart(2, '0') }}</small><span>{{ row.node.scope_name }}</span></span>
-              <span v-if="row.known" class="report-board-rank-bar" aria-hidden="true"><i class="report-board-rank-zero" :style="{ left: `${group.zero}%` }"></i><i class="report-board-rank-fill" :class="{ 'is-negative': row.value < 0 }" :style="{ left: `${row.left}%`, width: `${row.width}%` }"></i></span><span v-else class="report-board-rank-missing">数据缺失</span>
+              <span v-if="row.known" class="report-board-rank-bar" aria-hidden="true"><i class="report-board-rank-zero" :style="{ left: `${teamRank.zero}%` }"></i><i class="report-board-rank-fill" :class="{ 'is-negative': row.value < 0 }" :style="{ left: `${row.left}%`, width: `${row.width}%` }"></i></span><span v-else class="report-board-rank-missing">数据缺失</span>
               <strong>{{ boardMetricValue(rankMetric, row.value, { compact: true }) }} <span aria-hidden="true">›</span></strong>
             </button>
           </div>
         </section>
-        <p v-else-if="node.scope !== 'person'" class="report-board-state">此报告未保存可下钻的战队或员工明细。</p>
       </template>
       <div v-else class="report-board-state">此报告没有可用的看板数据。</div>
       <details v-if="report.content_md" class="report-board-original">
@@ -71,8 +86,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { perfGoalApi } from '@/api/perfGoal'
 import { metricMeta } from './helpers.js'
-import { METRICS, boardMetricValue, boardRate, boardProgress, boardNodeAt, boardNodeKey, boardMetricDetails, boardTargetText, boardGapText, boardRankGroups } from './reportBoardState.js'
-import ReportDailyChart from './components/ReportDailyChart.vue'
+import { METRICS, boardMetricValue, boardRate, boardProgress, boardNodeAt, boardNodeKey, boardTargetText, boardGapText, boardTeamRanking, boardSalesRows } from './reportBoardState.js'
 
 const route = useRoute()
 const report = ref(null)
@@ -84,22 +98,11 @@ const rankMetric = ref('gmv')
 const boardStart = ref(null)
 const scopeHeading = ref(null)
 const overviewHeading = ref(null)
-const dailyHeading = ref(null)
-const rankHeading = ref(null)
+const salesHeading = ref(null)
 let requestId = 0
 const node = computed(() => boardNodeAt(report.value?.root, path.value))
-const dailyDetails = computed(() => boardMetricDetails(node.value, selectedMetric.value))
-const dailyStatus = computed(() => {
-  if (dailyDetails.value === null) return '此报告未保存该指标的日明细。'
-  if (!dailyDetails.value.length) return '此期间没有该指标的贡献记录。'
-  return ''
-})
-const showRankDetails = computed(() => Boolean(selectedMetric.value && dailyStatus.value && node.value?.children?.length))
-const rankTitle = computed(() => {
-  if (showRankDetails.value) return `${metricMeta(rankMetric.value).name} · ${node.value?.scope === 'team' ? '员工汇总' : '业绩汇总'}`
-  return node.value?.scope === 'team' ? '员工表现' : '业绩对比'
-})
-const rankGroups = computed(() => boardRankGroups(node.value, rankMetric.value))
+const salesRows = computed(() => boardSalesRows(node.value, rankMetric.value))
+const teamRank = computed(() => boardTeamRanking(node.value, rankMetric.value))
 const gaps = computed(() => METRICS.map(metric => {
   const cell = node.value?.metrics?.[metric.key]
   const text = boardGapText(metric.key, cell)
@@ -145,9 +148,12 @@ function openMetric(key) {
     selectedMetric.value = null
     return
   }
+  selectMetric(key)
+  return reveal(salesHeading)
+}
+function selectMetric(key) {
   selectedMetric.value = key
   rankMetric.value = key
-  return reveal(showRankDetails.value ? rankHeading : dailyHeading)
 }
 function closeMetric() {
   selectedMetric.value = null
@@ -192,18 +198,24 @@ onBeforeUnmount(() => { requestId += 1 })
 .report-board-metric.is-complete .report-board-bar i { background: var(--button-success); }
 .report-board-bar { display: block; height: 5px; background: var(--page-bg); border-radius: 4px; overflow: hidden; }
 .report-board-bar i { display: block; height: 100%; background: var(--color-primary); }
-.report-board-team-section, .report-board-daily { margin-top: 20px; }
+.report-board-section { margin-top: 20px; }
 .report-board-scroll-target { scroll-margin-top: 16px; }
 .report-board .report-board-back { min-height: 44px; padding: 4px 8px; border: 0; background: transparent; color: var(--tag-gold-text); font-size: 12px; }
 .report-board-gaps { color: var(--text-secondary); font-size: 12px; line-height: 1.7; margin: 10px 0 0; }
-.report-board-rank-heading + .report-board-gaps { margin: 0 0 10px; }
 .report-board-rank-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .report-board-rank-heading h2 { margin: 0; }
 .report-board-rank-heading label { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
 .report-board-rank-heading select { min-height: 44px; padding: 8px; background: var(--card-bg); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 8px; font: inherit; }
 .report-board-rank-group { padding: 12px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); margin-bottom: 10px; }
-.report-board-rank-group h3 { margin: 0 0 8px; font-size: 13px; }
 .report-board-rank-caption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--text-secondary); font-size: 10px; margin-bottom: 4px; }
+.report-board-sales-list { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.report-board-sales-row { padding: 12px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); }
+.report-board-sales-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; overflow-wrap: anywhere; }
+.report-board-sales-name span { color: var(--text-secondary); font-size: 12px; }
+.report-board-sales-name .report-board-sales-rank { color: var(--tag-gold-text); font-weight: 600; }
+.report-board-sales-row dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; }
+.report-board-sales-row dt { font-size: 11px; color: var(--text-secondary); }
+.report-board-sales-row dd { margin: 4px 0 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .report-board-rank-row { display: grid; grid-template-columns: minmax(66px, .9fr) minmax(30px, 1fr) minmax(100px, 1.3fr); align-items: center; gap: 8px; min-height: 44px; width: 100%; padding: 7px 0; border: 0; text-align: left; background: transparent; }
 .report-board-rank-name { display: flex; gap: 6px; min-width: 0; font-size: 12px; }
 .report-board-rank-name small { color: var(--text-secondary); font-size: 10px; }

@@ -31,11 +31,6 @@ export function boardNodeAt(root, path = []) {
 
 export const boardNodeKey = node => `${node.scope}:${node.scope_id}`
 
-export function boardMetricDetails(node, key) {
-  if (!node?.metric_details || !Object.hasOwn(node.metric_details, key)) return null
-  return node.metric_details[key]
-}
-
 export function boardTargetText(key, cell) {
   if (!cell || cell.target == null) return '未设目标'
   return `目标 ${boardMetricValue(key, cell.target, { compact: true })}`
@@ -48,34 +43,44 @@ export function boardGapText(key, cell) {
   return `${gap > 0 ? '距目标还差' : '超出目标'} ${boardMetricValue(key, Math.abs(gap), { compact: true })}`
 }
 
-export function boardRankGroups(node, key) {
-  const children = node?.children || []
-  return ['team', 'person'].map(scope => {
-    const rows = children.filter(child => child.scope === scope).map(child => ({ node: child, value: child.metrics?.[key]?.achieved, known: hasBoardNumber(child.metrics?.[key]?.achieved) }))
-    rows.sort((a, b) => (hasBoardNumber(b.value) ? b.value : -Infinity) - (hasBoardNumber(a.value) ? a.value : -Infinity))
-    const values = rows.map(row => row.value).filter(hasBoardNumber)
-    const min = Math.min(0, ...values), max = Math.max(0, ...values)
-    const span = max - min || 1
-    return { scope, title: scope === 'team' ? '战队表现' : '员工表现', zero: -min / span * 100,
-      rows: rows.map(row => ({ ...row, left: hasBoardNumber(row.value) ? (Math.min(0, row.value) - min) / span * 100 : 0, width: hasBoardNumber(row.value) ? Math.abs(row.value) / span * 100 : 0 })) }
-  }).filter(group => group.rows.length)
+function descendingValue(a, b) {
+  if (!hasBoardNumber(b)) return hasBoardNumber(a) ? -1 : 0
+  return hasBoardNumber(a) ? b - a : 1
 }
 
-export function boardDailyPlot(rows = []) {
-  const sorted = [...rows].sort((a, b) => String(a.date).localeCompare(String(b.date)))
-  const values = sorted.map(row => row.achieved).filter(hasBoardNumber)
-  if (!values.length) return { rows: sorted, valid: false }
+export function boardTeamRanking(node, key) {
+  const teams = (node?.children || []).filter(child => child.scope === 'team')
+  const rows = teams.map(team => ({ node: team, value: team.metrics?.[key]?.achieved }))
+  rows.sort((a, b) => descendingValue(a.value, b.value))
+  const values = rows.map(row => row.value).filter(hasBoardNumber)
   const min = Math.min(0, ...values), max = Math.max(0, ...values)
   const span = max - min || 1
-  const top = 22, height = 132, left = 18, width = 304
-  const toY = value => max === min ? top + height / 2 : top + (max - value) / span * height
-  const dates = sorted.map(row => Date.parse(`${row.date}T00:00:00Z`))
-  const first = dates[0], last = dates.at(-1), days = (last - first) / 86400000
-  const barWidth = Math.min(22, width / Math.max(1, days + 1) * .7)
-  const points = sorted.map((row, index) => {
-    const x = left + (days ? (dates[index] - first) / (last - first) : .5) * width
-    const finite = hasBoardNumber(row.achieved)
-    return { ...row, finite, x, y: finite ? Math.min(toY(0), toY(row.achieved)) : toY(0), height: finite ? Math.abs(toY(row.achieved) - toY(0)) : 0 }
+  return {
+    zero: -min / span * 100,
+    rows: rows.map(row => {
+      const known = hasBoardNumber(row.value)
+      return { ...row, known, left: known ? (Math.min(0, row.value) - min) / span * 100 : 0,
+        width: known ? Math.abs(row.value) / span * 100 : 0 }
+    }),
+  }
+}
+
+export function boardSalesRows(node, key) {
+  if (!node) return []
+  if (node.scope === 'person') {
+    return [{ id: node.scope_id, name: node.scope_name, cell: node.metrics?.[key], rank: null }]
+  }
+  // The company's own frozen roster has company-wide totals. A nested
+  // team member's figures are scoped to that team's work and must stay there.
+  const rows = (node.people || []).map(person => ({
+    id: person.user_id, name: person.name, team: person.team_name, cell: person.metrics?.[key],
+  }))
+  rows.sort((a, b) => descendingValue(a.cell?.achieved, b.cell?.achieved))
+  let rank = 0
+  return rows.map((row, index) => {
+    const achieved = row.cell?.achieved
+    if (!hasBoardNumber(achieved)) return { ...row, rank: null }
+    if (index === 0 || achieved !== rows[index - 1].cell?.achieved) rank = index + 1
+    return { ...row, rank }
   })
-  return { valid: true, rows: sorted, points, zero: toY(0), min, max, barWidth }
 }
