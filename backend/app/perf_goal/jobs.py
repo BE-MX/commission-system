@@ -41,8 +41,8 @@ def _recipient_map(db: Session, user_ids: set[int]) -> dict[int, dict]:
 
 
 def _management_user_ids(db: Session) -> set[int]:
-    rows = (db.query(ArkUser).join(ArkUser.roles)
-            .filter(ArkRole.name.in_(("admin", "supervisor")),
+    rows = (db.query(ArkUser.id).join(ArkUser.roles)
+            .filter(ArkRole.name.in_(("admin", "supervisor", "hr")),
                     ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None)).all())
     return {row.id for row in rows}
 

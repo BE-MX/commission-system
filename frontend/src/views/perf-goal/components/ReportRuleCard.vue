@@ -20,7 +20,7 @@
       </div>
       <div class="pg-role-card">
         <h4><span class="pg-r-ico" style="background:var(--pg-teal)">管</span>管理层</h4>
-        <p>① 公司整体完成情况；② 各战队完成情况；③ 已设置年度目标人员的个人明细；④ AI 评估与建议。</p>
+        <p>管理员、主管和人资行政接收公司战报，内容包括公司和各战队的完成情况、已设置年度目标人员的个人明细及 AI 评估与建议。</p>
       </div>
     </div>
   </div>
