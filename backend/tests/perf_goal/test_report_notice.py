@@ -88,7 +88,7 @@ def test_screenshot_shows_zero_negative_and_over_target_without_fabricating_targ
     }}})
     assert "-10<small>美元" in html
     assert "还差 110美元" in html
-    assert "160%" in html and "width:100%" in html and "已达标" in html
+    assert "160%" in html and '<div class="ring done"' in html and "超出 3个" in html
     assert html.count("未设目标") == 1
     assert "目标 0美元" in html
     assert "width:-" not in html and "nan" not in html.lower()
@@ -140,6 +140,27 @@ def test_screenshot_preserves_missing_values_and_compacts_large_money(monkeypatc
     assert "186.4<small>万美元" in html and "目标 200万美元" in html
     assert "还差 13.6万美元" in html
     assert "—<small>个" in html and "还差 40个" not in html
+    assert 'class="pace' not in html and 'class="ring-pace"' not in html
+
+
+def test_screenshot_marks_pace_only_while_the_period_is_open(monkeypatch):
+    from app.perf_goal import report_image
+    monkeypatch.setattr(report_image, "_font_css", lambda: "")
+    root = {"as_of": "2026-11-20", "end": "2026-11-30", "time_progress": .6, "remaining_workdays": 8,
+            "metrics": {"gmv": {"achieved": 100, "target": 200, "rate": .5},
+                        "new_sign": {"achieved": None, "target": 10, "rate": None},
+                        "repeat_customers": {"achieved": 12, "target": 10, "rate": 1.2}}}
+    html = report_image.render_html({"root": root})
+    assert '<div class="pace behind">比时间进度慢 10.0 个百分点</div>' in html
+    assert html.count('class="ring-pace"') == 1  # unknown and completed rings get no tick
+    assert "时间进度 60%" in html and "还剩 8 个工作日" in html
+    assert '<div class="ring unknown"' in html
+    closed = report_image.render_html({"root": {**root, "as_of": "2026-11-30", "time_progress": 1}})
+    assert 'class="ring-pace"' not in closed and 'class="pace' not in closed and 'class="time-note"' not in closed
+    ahead = report_image.render_html({"root": {**root, "metrics": {"gmv": {"achieved": 140, "target": 200, "rate": .7}}}})
+    assert '<div class="pace">比时间进度快 10.0 个百分点</div>' in ahead
+    exact = report_image.render_html({"root": {**root, "metrics": {"gmv": {"achieved": 200, "target": 200, "rate": 1}}}})
+    assert "刚好达标" in exact and "已提前达成目标" in exact
 
 
 def test_existing_markdown_and_new_oa_share_receipt_without_extra_messages(monkeypatch):
