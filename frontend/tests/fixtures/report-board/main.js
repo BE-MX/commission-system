@@ -13,6 +13,11 @@ const team = { ...base, scope: 'team', scope_id: '1', scope_name: '示例战队'
 perfGoalApi.reportBoard = async id => {
   if (id === 'error') throw { response: { status: 403 } }
   if (id === 'historical') return { source: 'frozen_text', content_md: '历史文字报告', root: { ...base, scope: 'company', scope_id: 'all', scope_name: '历史公司', children: [], metric_details: {} } }
+  if (id === 'historical-summary') {
+    const historicalPerson = { ...person, metric_details: {} }
+    const historicalTeam = { ...team, metric_details: {}, children: [historicalPerson] }
+    return { source: 'matched_snapshot', root: { ...base, scope: 'company', scope_id: 'all', scope_name: '历史公司', children: [historicalTeam], metric_details: {} } }
+  }
   if (id === 'unavailable') return { source: 'unavailable', root: null, notice: '此报告无法匹配冻结数据。' }
   if (id === 'long' || id === 'missing') return { source: 'snapshot', root: { ...base, scope: 'person', scope_id: 'long', scope_name: '长周期验证', children: [], metric_details: { gmv: id === 'missing' ? [{ date: '2026-11-01', achieved: null }] : Array.from({ length: 30 }, (_, index) => ({ date: `2026-11-${String(index + 1).padStart(2, '0')}`, achieved: index % 3 === 0 ? -100 : 200 })) } } }
   if (id === 'slow') await new Promise(resolve => setTimeout(resolve, 400))

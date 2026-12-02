@@ -2,6 +2,10 @@
 import os
 from playwright.sync_api import sync_playwright, expect
 
+def expect_in_viewport(locator):
+    expect(locator).to_be_in_viewport(ratio=0.95)
+
+
 url = os.environ.get('REPORT_BOARD_TEST_URL', 'http://127.0.0.1:3017/tests/fixtures/report-board/index.html')
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True, channel='msedge')
@@ -17,9 +21,10 @@ with sync_playwright() as playwright:
     assert page.locator('.report-board-rank-row').first.bounding_box()['y'] < 844
     expect(page.locator('.report-board-breadcrumb')).to_have_count(0)
     assert page.locator('.report-board-metrics').bounding_box()['x'] == 16
+    page.set_viewport_size({"width": 390, "height": 560})
     page.locator('.report-board-metrics').get_by_role('button', name='GMV').click()
-    expect(page.get_by_role('heading', name='GMV · 日贡献')).to_be_visible()
-    expect(page.get_by_role('img', name='GMV日贡献', exact=False)).to_be_visible()
+    expect_in_viewport(page.get_by_role('heading', name='GMV · 日贡献'))
+    expect_in_viewport(page.get_by_role('img', name='GMV日贡献', exact=False))
     expect(page.locator('.positive-bar')).to_have_count(1)
     expect(page.locator('.negative-bar')).to_have_count(1)
     expect(page.locator('.zero-dot')).to_have_count(1)
@@ -31,11 +36,17 @@ with sync_playwright() as playwright:
     expect(page.locator('.selected-day')).to_contain_text('数据缺失')
     page.get_by_text('展开原始日明细（4 天）', exact=True).click()
     expect(page.locator('.report-daily-chart li')).to_have_count(4)
+    page.get_by_role('button', name='返回概览').click()
+    expect_in_viewport(page.get_by_role('heading', name='业绩概览'))
+    expect(page.locator('.report-daily-chart')).to_have_count(0)
     page.locator('.report-board-metrics').get_by_role('button', name='新签客户').click()
-    expect(page.get_by_text('此期间没有该指标的贡献记录。')).to_be_visible()
+    expect_in_viewport(page.get_by_role('heading', name='新签客户 · 业绩汇总'))
+    expect(page.get_by_text('此期间没有该指标的贡献记录。下方为本期汇总。')).to_be_visible()
     page.locator('.report-board-metrics').get_by_role('button', name='复购客户').click()
-    expect(page.get_by_text('此报告未保存该指标的日明细。')).to_be_visible()
+    expect_in_viewport(page.get_by_role('heading', name='复购客户 · 业绩汇总'))
+    expect(page.get_by_text('此报告未保存该指标的日明细。下方为本期汇总。')).to_be_visible()
     page.get_by_role('button', name='示例战队').click()
+    expect_in_viewport(page.get_by_text('示例战队 · 绩效报告', exact=True))
     expect(page.get_by_role('heading', name='员工表现')).to_be_visible()
     page.get_by_role('button', name='示例员工').click()
     expect(page.locator('.report-board-scope')).to_contain_text('示例员工')
@@ -62,6 +73,18 @@ with sync_playwright() as playwright:
     expect(page.get_by_text('此报告未保存可下钻的战队或员工明细。')).to_be_visible()
     page.get_by_text('查看原始报告文字', exact=True).click()
     expect(page.get_by_text('历史文字报告', exact=True)).to_be_visible()
+    page.set_viewport_size({"width": 320, "height": 520})
+    page.evaluate("window.reportBoardTestRouter.push('/historical-summary')")
+    page.locator('.report-board-metrics').get_by_role('button', name='复购客户').click()
+    expect_in_viewport(page.get_by_role('heading', name='复购客户 · 业绩汇总'))
+    expect_in_viewport(page.get_by_role('button', name='示例战队 86 个'))
+    expect(page.locator('.report-daily-chart')).to_have_count(0)
+    page.get_by_role('button', name='示例战队').click()
+    page.locator('.report-board-metrics').get_by_role('button', name='复购客户').click()
+    expect_in_viewport(page.get_by_role('heading', name='复购客户 · 员工汇总'))
+    page.get_by_role('button', name='示例员工').click()
+    page.locator('.report-board-metrics').get_by_role('button', name='复购客户').click()
+    expect_in_viewport(page.get_by_text('此报告未保存该指标的日明细。', exact=True))
     page.evaluate("window.reportBoardTestRouter.push('/unavailable')")
     expect(page.get_by_text('此报告没有可用的看板数据。')).to_be_visible()
     page.evaluate("window.reportBoardTestRouter.push('/slow')")

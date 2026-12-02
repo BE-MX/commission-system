@@ -1,5 +1,5 @@
 <template>
-  <main class="report-board">
+  <main ref="boardStart" class="report-board">
     <div v-if="loading" class="report-board-state" role="status">正在读取报告…</div>
     <div v-else-if="loadError" class="report-board-state" role="alert">
       <p>{{ loadError }}</p>
@@ -13,14 +13,14 @@
         </nav>
         <header class="report-board-header">
           <h1>{{ node.period_label }}</h1>
-          <p class="report-board-scope">{{ node.scope_name }} · 绩效报告</p>
+          <p ref="scopeHeading" class="report-board-scope" tabindex="-1">{{ node.scope_name }} · 绩效报告</p>
           <p>{{ node.start }} 至 {{ node.end }}</p>
           <p>统计截止 {{ node.as_of }}<template v-if="node.time_progress != null"> · 时间进度 {{ boardRate(node.time_progress) }}</template></p>
         </header>
         <section aria-labelledby="report-board-metrics-title">
-          <h2 id="report-board-metrics-title">业绩概览</h2>
+          <h2 id="report-board-metrics-title" ref="overviewHeading" class="report-board-scroll-target" tabindex="-1">业绩概览</h2>
           <div class="report-board-metrics">
-            <button v-for="metric in METRICS" :key="metric.key" class="report-board-metric" :class="{ 'is-complete': node.metrics?.[metric.key]?.rate >= 1, 'is-selected': selectedMetric === metric.key }" :aria-expanded="selectedMetric === metric.key" @click="selectedMetric = selectedMetric === metric.key ? null : metric.key">
+            <button v-for="metric in METRICS" :key="metric.key" class="report-board-metric" :class="{ 'is-complete': node.metrics?.[metric.key]?.rate >= 1, 'is-selected': selectedMetric === metric.key }" :aria-expanded="selectedMetric === metric.key" @click="openMetric(metric.key)">
               <span class="report-board-metric-label">{{ metric.name }} <span aria-hidden="true">›</span></span>
               <strong>{{ boardMetricValue(metric.key, node.metrics?.[metric.key]?.achieved, { compact: true }) }}</strong>
               <span>完成率 <b>{{ boardRate(node.metrics?.[metric.key]?.rate) }}</b></span>
@@ -30,17 +30,21 @@
           </div>
           <p v-if="gaps.length" class="report-board-gaps">{{ gaps.join('；') }}。</p>
         </section>
-        <section v-if="selectedMetric" class="report-board-daily" aria-live="polite">
-          <h2>{{ metricMeta(selectedMetric).name }} · 日贡献</h2>
-          <p v-if="dailyDetails === null">此报告未保存该指标的日明细。</p>
-          <p v-else-if="dailyDetails.length === 0">此期间没有该指标的贡献记录。</p>
+        <section v-if="selectedMetric && !showRankDetails" class="report-board-daily" aria-labelledby="report-board-daily-title">
+          <div class="report-board-rank-heading">
+            <h2 id="report-board-daily-title" ref="dailyHeading" class="report-board-scroll-target" tabindex="-1">{{ metricMeta(selectedMetric).name }} · 日贡献</h2>
+            <button class="report-board-back" @click="closeMetric">返回概览</button>
+          </div>
+          <p v-if="dailyStatus">{{ dailyStatus }}</p>
           <ReportDailyChart v-else :rows="dailyDetails" :metric="selectedMetric" />
         </section>
         <section v-if="node.children?.length" class="report-board-team-section" aria-labelledby="report-board-children-title">
           <div class="report-board-rank-heading">
-            <h2 id="report-board-children-title">{{ node.scope === 'team' ? '员工表现' : '业绩对比' }}</h2>
+            <h2 id="report-board-children-title" ref="rankHeading" class="report-board-scroll-target" tabindex="-1">{{ rankTitle }}</h2>
+            <button v-if="showRankDetails" class="report-board-back" @click="closeMetric">返回概览</button>
             <label>对比指标<select v-model="rankMetric"><option v-for="metric in METRICS" :key="metric.key" :value="metric.key">{{ metric.name }}</option></select></label>
           </div>
+          <p v-if="showRankDetails" class="report-board-gaps">{{ dailyStatus }}下方为本期汇总。</p>
           <div v-for="group in rankGroups" :key="group.scope" class="report-board-rank-group">
             <h3 v-if="rankGroups.length > 1">{{ group.title }}</h3>
             <div class="report-board-rank-caption"><span>{{ metricMeta(rankMetric).name }} · 按完成值排序</span><span>{{ metricMeta(rankMetric).money ? '万美元 / USD' : '个' }}</span></div>
@@ -63,7 +67,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { perfGoalApi } from '@/api/perfGoal'
 import { metricMeta } from './helpers.js'
@@ -77,16 +81,30 @@ const loadError = ref('')
 const path = ref([])
 const selectedMetric = ref(null)
 const rankMetric = ref('gmv')
+const boardStart = ref(null)
+const scopeHeading = ref(null)
+const overviewHeading = ref(null)
+const dailyHeading = ref(null)
+const rankHeading = ref(null)
 let requestId = 0
 const node = computed(() => boardNodeAt(report.value?.root, path.value))
 const dailyDetails = computed(() => boardMetricDetails(node.value, selectedMetric.value))
+const dailyStatus = computed(() => {
+  if (dailyDetails.value === null) return '此报告未保存该指标的日明细。'
+  if (!dailyDetails.value.length) return '此期间没有该指标的贡献记录。'
+  return ''
+})
+const showRankDetails = computed(() => Boolean(selectedMetric.value && dailyStatus.value && node.value?.children?.length))
+const rankTitle = computed(() => {
+  if (showRankDetails.value) return `${metricMeta(rankMetric.value).name} · ${node.value?.scope === 'team' ? '员工汇总' : '业绩汇总'}`
+  return node.value?.scope === 'team' ? '员工表现' : '业绩对比'
+})
 const rankGroups = computed(() => boardRankGroups(node.value, rankMetric.value))
 const gaps = computed(() => METRICS.map(metric => {
   const cell = node.value?.metrics?.[metric.key]
   const text = boardGapText(metric.key, cell)
   return text && cell.achieved < cell.target ? `${metric.name}${text}` : ''
 }).filter(Boolean))
-watch(selectedMetric, key => { if (key) rankMetric.value = key })
 const breadcrumbs = computed(() => {
   if (!report.value?.root) return []
   const entries = [{ key: 'root', name: report.value.root.scope_name }]
@@ -104,6 +122,7 @@ async function loadReport() {
   report.value = null
   path.value = []
   selectedMetric.value = null
+  rankMetric.value = 'gmv'
   try {
     const data = await perfGoalApi.reportBoard(route.params.id, { suppressToast: true })
     if (current === requestId) report.value = data
@@ -116,13 +135,34 @@ async function loadReport() {
     if (current === requestId) loading.value = false
   }
 }
-function openChild(child) {
-  path.value = [...path.value, boardNodeKey(child)]
+async function reveal(heading, scrollTarget = heading) {
+  await nextTick()
+  heading.value?.focus({ preventScroll: true })
+  scrollTarget.value?.scrollIntoView({ block: 'start' })
+}
+function openMetric(key) {
+  if (selectedMetric.value === key) {
+    selectedMetric.value = null
+    return
+  }
+  selectedMetric.value = key
+  rankMetric.value = key
+  return reveal(showRankDetails.value ? rankHeading : dailyHeading)
+}
+function closeMetric() {
   selectedMetric.value = null
+  return reveal(overviewHeading)
+}
+function changeScope(newPath) {
+  path.value = newPath
+  selectedMetric.value = null
+  return reveal(scopeHeading, boardStart)
+}
+function openChild(child) {
+  return changeScope([...path.value, boardNodeKey(child)])
 }
 function goToDepth(depth) {
-  path.value = path.value.slice(0, depth)
-  selectedMetric.value = null
+  return changeScope(path.value.slice(0, depth))
 }
 watch(() => route.params.id, loadReport, { immediate: true })
 onBeforeUnmount(() => { requestId += 1 })
@@ -153,7 +193,10 @@ onBeforeUnmount(() => { requestId += 1 })
 .report-board-bar { display: block; height: 5px; background: var(--page-bg); border-radius: 4px; overflow: hidden; }
 .report-board-bar i { display: block; height: 100%; background: var(--color-primary); }
 .report-board-team-section, .report-board-daily { margin-top: 20px; }
+.report-board-scroll-target { scroll-margin-top: 16px; }
+.report-board .report-board-back { min-height: 44px; padding: 4px 8px; border: 0; background: transparent; color: var(--tag-gold-text); font-size: 12px; }
 .report-board-gaps { color: var(--text-secondary); font-size: 12px; line-height: 1.7; margin: 10px 0 0; }
+.report-board-rank-heading + .report-board-gaps { margin: 0 0 10px; }
 .report-board-rank-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .report-board-rank-heading h2 { margin: 0; }
 .report-board-rank-heading label { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
