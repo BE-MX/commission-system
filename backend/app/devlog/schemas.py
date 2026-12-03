@@ -7,7 +7,7 @@ from app.core.time import to_beijing_naive
 
 ItemStatus = Literal["dev", "pending_merge", "pending_push", "pending_release", "released"]
 ItemType = Literal["feature", "improve", "bug", "data", "ops", "docs"]
-Agent = Literal["codex", "claude", "kimi", "accio", "unknown"]
+Agent = Literal["codex", "claude", "kimi", "accio", "antigravity", "unknown"]
 
 MigrationId = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9_]+$")]
 ConfigKey = Annotated[str, Field(max_length=64, pattern=r"^[A-Z][A-Z0-9_]+$")]

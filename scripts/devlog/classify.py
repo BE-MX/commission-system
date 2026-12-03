@@ -11,7 +11,7 @@ TYPE_RULES = [
 PRIORITY = ["feature", "data", "bug", "improve", "ops", "docs"]
 SHARED_DIRS = {"core", "api", "services", "models", "schemas", "utils", "bootstrap", "schedulers", "tests",
                "components", "composables", "styles", "config", "layout"}
-AGENTS = ("codex", "claude", "kimi", "accio")
+AGENTS = ("codex", "claude", "kimi", "accio", "antigravity")
 
 
 def _subject_type(subject: str) -> str:
