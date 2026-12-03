@@ -11,7 +11,7 @@ export const TYPE_META = {
   ops: { label: '运维发布', tone: 'neutral' },
   docs: { label: '规范文档', tone: 'neutral' },
 }
-export const AGENT_LABELS = { codex: 'Codex', claude: 'Claude', kimi: 'Kimi', accio: 'Accio', unknown: '未标注' }
+export const AGENT_LABELS = { codex: 'Codex', claude: 'Claude', kimi: 'Kimi', accio: 'Accio', antigravity: 'Antigravity', unknown: '未标注' }
 export const SUB_TONE = { pending_merge: 'info', pending_push: 'gold', pending_release: 'warning' }
 
 function shift(isoDate, days) {

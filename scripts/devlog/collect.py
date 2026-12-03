@@ -9,11 +9,13 @@ import json
 import os
 import sys
 import time
+import urllib.error
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import client  # noqa: E402
+from classify import downgrade_new_agents  # noqa: E402
 import gitdata  # noqa: E402
 from grouping import KeyMap, build_groups  # noqa: E402
 from status import PatchCache, Release, compute_items  # noqa: E402
@@ -48,6 +50,18 @@ def _releases(repo, state, config, sources):
     sources.append({"name": "releases", "ok": not missing and live_ok, "detail": ("missing " + ",".join(missing))[:120] if missing else ("" if live_ok else "cached ledger; refresh failed")})
     return [Release(r["revision"], _now(r["released_at"]), r["scope"])
             for r in rows if gitdata.object_exists(repo, r["revision"])]
+
+
+def _push(config, payload):
+    """上报；后端未部署新代理值（如 antigravity）时整批 422，退回 unknown 重发一次，不让整批失败。"""
+    try:
+        return client.post_json(config, "/api/devlog/ingest", payload)
+    except urllib.error.HTTPError as error:
+        fallback = downgrade_new_agents(payload) if error.code == 422 else None
+        if fallback is None:
+            raise
+        print("[devlog] server rejected new agent values (422); retrying with them reported as unknown", flush=True)
+        return client.post_json(config, "/api/devlog/ingest", fallback)
 
 
 def _run(args) -> int:
@@ -99,7 +113,7 @@ def _run(args) -> int:
             print("[devlog] 发布账本不可用或有 revision 本地缺失，本轮不推送；payload 已留在本地供排查", flush=True)
             return 3
         try:
-            result = client.post_json(config, "/api/devlog/ingest", payload)
+            result = _push(config, payload)
             if result.get("code") != 200 or result.get("data", {}).get("failed"):
                 print("[devlog] server reported rejected items; inspect sync health", flush=True)
                 return 4

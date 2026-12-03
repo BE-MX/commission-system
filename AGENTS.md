@@ -1,6 +1,6 @@
-# AGENTS.md — 多智能体 Git 协作约定（codex / kimi / claude / accio 通用）
+# AGENTS.md — 多智能体 Git 协作约定（codex / kimi / claude / accio / antigravity 通用）
 
-本仓库由多个 AI 编码代理并行开发（Claude Code / Codex / Kimi Code / Accio Work），各自工作在独立 git worktree。完整项目规范见同目录 `CLAUDE.md`（宪法）与 `.agents/skills/completion-checklist/SKILL.md`（完工 DoD 与新模块 checklist 的维护来源）；本文件是跨代理 Git 约定的唯一来源；CLAUDE.md 只引用它。协作中的自主性、澄清、批准与完成默认值遵守用户级 AGENTS.md，项目技术和数据安全约束仍然适用。
+本仓库由多个 AI 编码代理并行开发（Claude Code / Codex / Kimi Code / Accio Work / Antigravity），各自工作在独立 git worktree。完整项目规范见同目录 `CLAUDE.md`（宪法）与 `.agents/skills/completion-checklist/SKILL.md`（完工 DoD 与新模块 checklist 的维护来源）；本文件是跨代理 Git 约定的唯一来源；CLAUDE.md 只引用它。协作中的自主性、澄清、批准与完成默认值遵守用户级 AGENTS.md，项目技术和数据安全约束仍然适用。
 
 ## Worktree 与分支
 
@@ -8,16 +8,20 @@
   - `commission-system`（主目录）= Claude Code，**merge 回 main 只能在这里做**
   - `commission-system-kimi` = Kimi Code
   - `commission-system-accio-<topic>` = Accio Work，按任务创建，用完 `git worktree remove` 清理
+  - `commission-system-antigravity-<topic>` = Antigravity（小型前端实现），按任务创建，用完 `git worktree remove` 清理
   - 其余 `commission-system-*` = 按任务临时创建，用完 `git worktree remove` 清理
-- 分支命名 `<tool>/<topic>`：`claude/...`、`codex/...`、`kimi/...`、`accio/...`
+- 分支命名 `<tool>/<topic>`：`claude/...`、`codex/...`、`kimi/...`、`accio/...`、`antigravity/...`
 - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current` 和 `git diff --cached` 核对目录、分支及提交内容。各 worktree 的 HEAD 和 index 独立，objects 和分支 refs 共享；不要在错误目录执行命令。
 
 ## Git 门禁（共享 hooks）
 
-- `.githooks/` + `scripts/git_hooks.py` 把本文件中可机器判定的规则下沉到 git，所有代理和人工都会经过。启用一次即对全部 worktree 生效：`python scripts/git_hooks.py install`（`status` 查看，`uninstall` 停用）。
-- 代理在执行 git 的 shell 里设置 `ARK_AGENT=<claude|codex|kimi|accio>`；未设置按人工处理，只做通用检查。
-- pre-commit 拦截：在链接 worktree 提交 main；代理在非本前缀分支提交（main 仅 claude）；暂存区空白/冲突标记；`.env`、私钥等密钥文件或私钥内容；提交后 Alembic 多 head 或 revision 重复。`check_conventions --strict` 默认只提示，`ARK_HOOKS_STRICT=1` 时阻断。合并提交的空白问题只提示。
-- pre-push 拦截：代理推送未带 `ARK_PUSH_APPROVED=1`（仅在亮哥授权后对该次推送设置）；推送其他代理前缀的分支；删除或非快进覆盖 main/master/tag（代理对任何分支）未带 `ARK_PUSH_FORCE_APPROVED=1`。
+- `.githooks/` + `scripts/git_hooks.py` 把本文件中可机器判定的规则下沉到 git，所有代理和人工都会经过。启用：在主目录运行 `python scripts/git_hooks.py install`，它把 main 分支上的门禁脚本与垫片复制到 `<git 公共目录>/ark-hooks/`（附 manifest 记录来源提交与校验和），校验复制结果后把 `core.hooksPath` 指向那里，并在共享 git 配置写标记 `ark.hooksPinned=true`，全部 worktree 生效。有标记时只跑固定那份，门禁不随任何 worktree 切分支、游离提交而变；那份缺失或被改动时钩子直接拦，提示重新 install。没有标记（从未 install，包括合并后、install 前）时跑主目录检出的 `scripts/git_hooks.py` 并提示尚未固定。**门禁改动合入 main 后要重新 install**；`status` 显示固定版本与 main 是否一致，`git_sweep` 不一致时提醒；`uninstall` 停用。钩子要求 Python 3.10+，找不到或版本过低直接拦。
+- 本地钩子只防误操作，挡不住刻意绕过的代理；推送的硬限制要靠远端（分支保护等）。
+- 代理在执行 git 的 shell 里设置 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`。**未声明身份的代理一律拦截**：未设置 `ARK_AGENT`、但环境里有代理会话特征（Claude Code 的 `CLAUDECODE`、Codex 的 `CODEX_THREAD_ID`/`CODEX_CI`、Antigravity 的 `ANTIGRAVITY_AGENT`/`ANTIGRAVITY_CONVERSATION_ID`、Orca 代理会话的 `ORCA_AGENT_SESSION_ID`、通用 `AI_AGENT`，清单以 `scripts/git_hooks.py` 的 `AGENT_MARKERS` 为准）时，pre-commit、pre-merge-commit 与 pre-push 都阻断；两者都没有才按人工处理，只做通用检查。值为空或 `0/false/no/off` 的变量不算特征。Kimi Code 与 Accio Work 没有核实到特征，只能靠自行声明。
+- **声明须与运行时一致**：检测到某个代理运行时的特征而 `ARK_AGENT` 声明成另一个代理时阻断。嵌套启动（如 Orca 里的 Claude 起了 Codex）时环境变量被继承、分不出内外层，声明须是检测到的运行时之一；只有通用特征时不比对。唯一例外是调度流水线代提交：检测到的运行时只有 claude、`ARK_AGENT=codex`、`ARK_AGENT_DELEGATOR=claude`、分支 `codex/…`、当前目录是主目录旁的 `<主目录名>-codex-<topic>` 链接 worktree，且是普通 pre-commit（不在合并中）时才放行；pre-merge-commit 与 pre-push 一律不认。
+- pre-commit 拦截：未声明身份的代理；声明与运行时不符；在链接 worktree 提交 main；代理在非本前缀分支提交（main 仅 claude）；暂存区空白/冲突标记；`.env`、私钥等密钥文件或私钥内容；提交后 Alembic 多 head 或 revision 重复。`check_conventions --strict` 默认只提示，`ARK_HOOKS_STRICT=1` 时阻断。合并提交的空白问题只提示。
+- pre-merge-commit（无冲突的自动合并提交不经过 pre-commit）拦截：身份检查同上；在链接 worktree 合并进 main；代理在非本前缀分支合并（main 仅 claude）。
+- pre-push 拦截：未声明身份的代理、声明与运行时不符（带了 `ARK_PUSH_APPROVED=1` 也拦）；未知的 `ARK_AGENT`；代理推送未带 `ARK_PUSH_APPROVED=1`（仅在亮哥授权后对该次推送设置）；推送其他代理前缀的分支；删除或非快进覆盖 main/master/tag（代理对任何分支）未带 `ARK_PUSH_FORCE_APPROVED=1`。
 - 代理禁止使用 `--no-verify` 或改 `core.hooksPath` 绕过；误拦应修脚本白名单并补测试（`python -m unittest scripts.tests.test_git_hooks`）。
 
 ## 推送与合并

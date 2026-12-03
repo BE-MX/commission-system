@@ -151,3 +151,64 @@ def test_push_without_fetch_reports_incomplete_source(repo, tmp_path, monkeypatc
     assert collect.main(["--repo", str(repo), "--state", str(tmp_path), "--push", "--no-fetch"]) == 0
     fetch = next(s for s in sent[0]["sources"] if s["name"] == "fetch")
     assert fetch == {"name": "fetch", "ok": False, "detail": "fetch skipped; local snapshot"}
+
+
+def _push_setup(repo, tmp_path, monkeypatch):
+    sh(repo, "checkout", "-b", "antigravity/ui")
+    commit(repo, "frontend/src/views/stock/a.vue", "<template/>\n", "Add antigravity tweak")
+    sh(repo, "checkout", "main")
+    sh(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (tmp_path / "collector.json").write_text(json.dumps({"base_url": "https://example.invalid", "token": "t" * 32}))
+    monkeypatch.setattr(client, "get_json", lambda *a: {"data": {"items": []}})
+
+
+def _http_error(code):
+    import urllib.error
+    return urllib.error.HTTPError("https://example.invalid/api/devlog/ingest", code, "err", {}, None)
+
+
+def test_old_backend_rejecting_new_agent_falls_back_to_unknown(repo, tmp_path, monkeypatch):
+    _push_setup(repo, tmp_path, monkeypatch)
+    sent = []
+    def post(config, path, payload):
+        sent.append(payload)
+        if any(item["agent"] == "antigravity" for item in payload["items"]):
+            raise _http_error(422)
+        return {"code": 200, "data": {"failed": []}}
+    monkeypatch.setattr(client, "post_json", post)
+    assert collect.main(["--repo", str(repo), "--state", str(tmp_path), "--push", "--no-fetch"]) == 0
+    assert len(sent) == 2
+    assert [i["agent"] for i in sent[0]["items"] if i["key"] == "branch:antigravity/ui"] == ["antigravity"]
+    assert [i["agent"] for i in sent[1]["items"] if i["key"] == "branch:antigravity/ui"] == ["unknown"]
+
+
+def test_new_backend_accepts_new_agent_without_retry(repo, tmp_path, monkeypatch):
+    _push_setup(repo, tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(client, "post_json", lambda c, p, payload: sent.append(payload) or {"code": 200, "data": {"failed": []}})
+    assert collect.main(["--repo", str(repo), "--state", str(tmp_path), "--push", "--no-fetch"]) == 0
+    assert len(sent) == 1
+
+
+def test_other_rejections_are_not_retried(repo, tmp_path, monkeypatch):
+    _push_setup(repo, tmp_path, monkeypatch)
+    sent = []
+    def post(config, path, payload):
+        sent.append(payload)
+        raise _http_error(500)
+    monkeypatch.setattr(client, "post_json", post)
+    assert collect.main(["--repo", str(repo), "--state", str(tmp_path), "--push", "--no-fetch"]) == 4
+    assert len(sent) == 1
+
+
+def test_422_without_new_agents_is_not_retried(repo, tmp_path, monkeypatch):
+    sh(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (tmp_path / "collector.json").write_text(json.dumps({"base_url": "https://example.invalid", "token": "t" * 32}))
+    monkeypatch.setattr(client, "get_json", lambda *a: {"data": {"items": []}})
+    sent = []
+    def post(config, path, payload):
+        sent.append(payload)
+        raise _http_error(422)
+    monkeypatch.setattr(client, "post_json", post)
+    assert collect.main(["--repo", str(repo), "--state", str(tmp_path), "--push", "--no-fetch"]) == 4
+    assert len(sent) == 1
