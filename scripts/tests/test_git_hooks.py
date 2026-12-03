@@ -21,6 +21,7 @@ ZERO = "0" * 40
 def run(repo, *args, env=None, stdin=None):
     return subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True, env=env, input=stdin,
+        encoding="utf-8", errors="replace",  # 钩子输出 UTF-8 中文；Windows 默认 GBK 解码会让 stderr 变 None
     )
 
 
@@ -68,9 +69,13 @@ class RepoCase(unittest.TestCase):
             return HOOKS.pre_commit(repo or self.repo)
 
 
+GATE_VARS = ("ARK_AGENT", "ARK_PUSH_APPROVED", "ARK_PUSH_FORCE_APPROVED", "ARK_HOOKS_STRICT")
+MARKER_VARS = tuple(var for var, _label in HOOKS.AGENT_MARKERS)
+
+
 def patch_env(values):
-    clean = {k: v for k, v in os.environ.items()
-             if k not in ("ARK_AGENT", "ARK_PUSH_APPROVED", "ARK_PUSH_FORCE_APPROVED", "ARK_HOOKS_STRICT")}
+    # 测试本身常在代理会话里跑，先清掉门禁变量与代理特征，默认模拟人工
+    clean = {k: v for k, v in os.environ.items() if k not in GATE_VARS + MARKER_VARS}
     clean.update(values)
     return mock.patch.dict(os.environ, clean, clear=True)
 
@@ -95,6 +100,36 @@ class PreCommitTests(RepoCase):
         run(self.repo, "checkout", "-q", "-b", "accio/x")
         self.stage("a.txt", "ok\n")
         self.assertEqual(self.pre_commit(ARK_AGENT="robot"), 1)
+
+    def test_undeclared_agent_blocked_for_every_marker(self):
+        run(self.repo, "checkout", "-q", "-b", "claude/x")
+        self.stage("a.txt", "ok\n")
+        for var in MARKER_VARS:
+            with self.subTest(var=var):
+                self.assertEqual(self.pre_commit(**{var: "1"}), 1)
+                self.assertEqual(self.pre_commit(**{var: "1", "ARK_AGENT": "claude"}), 0)
+
+    def test_undeclared_agent_message_says_how_to_fix(self):
+        self.stage("a.txt", "ok\n")
+        with patch_env({"CODEX_THREAD_ID": "t"}), mock.patch("sys.stderr") as err:
+            self.assertEqual(HOOKS.pre_commit(self.repo), 1)
+        text = "".join(call.args[0] for call in err.write.call_args_list)
+        self.assertIn("ARK_AGENT=<claude|codex|kimi|accio|antigravity>", text)
+
+    def test_orca_terminal_without_agent_session_counts_as_human(self):
+        self.stage("a.txt", "ok\n")
+        self.assertEqual(self.pre_commit(ORCA_APP_VERSION="1.0", ORCA_TERMINAL_HANDLE="h"), 0)
+        self.assertEqual(self.pre_commit(CLAUDECODE=""), 0)
+
+    def test_antigravity_prefix(self):
+        run(self.repo, "checkout", "-q", "-b", "antigravity/x")
+        self.stage("a.txt", "ok\n")
+        self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 0)
+        self.assertEqual(self.pre_commit(ARK_AGENT="codex"), 1)
+        run(self.repo, "checkout", "-q", "-b", "codex/y")
+        self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 1)
+        run(self.repo, "checkout", "-q", "main")
+        self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 1)
 
     def test_main_blocked_in_linked_worktree(self):
         run(self.repo, "checkout", "-q", "-b", "accio/side")
@@ -165,6 +200,32 @@ class PrePushTests(RepoCase):
         self.assertTrue(self.push("refs/heads/main", ZERO, self.tip))
         self.assertEqual(self.push("refs/heads/main", self.base, self.tip, ARK_PUSH_FORCE_APPROVED="1"), [])
 
+    def test_undeclared_agent_push_blocked_even_with_approval(self):
+        for var in MARKER_VARS:
+            with self.subTest(var=var):
+                errors = self.push("refs/heads/claude/x", self.tip, self.base, **{var: "1"})
+                self.assertTrue(any("ARK_AGENT" in e and "ARK_PUSH_APPROVED=1" in e for e in errors), errors)
+                self.assertTrue(self.push(
+                    "refs/heads/claude/x", self.tip, self.base, ARK_PUSH_APPROVED="1", **{var: "1"}))
+                self.assertEqual(self.push(
+                    "refs/heads/claude/x", self.tip, self.base,
+                    ARK_AGENT="claude", ARK_PUSH_APPROVED="1", **{var: "1"}), [])
+
+    def test_human_push_in_orca_terminal_allowed(self):
+        self.assertEqual(self.push("refs/heads/main", self.tip, self.base, ORCA_APP_VERSION="1.0"), [])
+
+    def test_unknown_agent_push_blocked(self):
+        self.assertTrue(self.push("refs/heads/robot/x", self.tip, ZERO, ARK_AGENT="robot", ARK_PUSH_APPROVED="1"))
+
+    def test_antigravity_push_rules(self):
+        self.assertTrue(self.push("refs/heads/antigravity/x", self.tip, ZERO, ARK_AGENT="antigravity"))
+        self.assertEqual(self.push(
+            "refs/heads/antigravity/x", self.tip, ZERO, ARK_AGENT="antigravity", ARK_PUSH_APPROVED="1"), [])
+        errors = self.push("refs/heads/claude/x", self.tip, ZERO, ARK_AGENT="antigravity", ARK_PUSH_APPROVED="1")
+        self.assertTrue(any("claude" in e for e in errors))
+        errors = self.push("refs/heads/antigravity/x", self.tip, ZERO, ARK_AGENT="codex", ARK_PUSH_APPROVED="1")
+        self.assertTrue(any("antigravity" in e for e in errors))
+
     def test_human_may_rewrite_feature_branch(self):
         self.assertEqual(self.push("refs/heads/feature", self.base, self.tip), [])
 
@@ -186,6 +247,18 @@ class ShimTests(RepoCase):
         self.write("bad.txt", "clean\n")
         run(self.repo, "add", "bad.txt")
         passed = run(self.repo, "commit", "-q", "-m", "good", env=os.environ.copy())
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+
+    def test_real_git_commit_blocks_undeclared_agent(self):
+        shutil.copytree(SCRIPT.parents[1] / ".githooks", self.repo / ".githooks")
+        run(self.repo, "config", "core.hooksPath", ".githooks")
+        self.write("c.txt", "clean\n")
+        run(self.repo, "add", "c.txt")
+        env = {**os.environ, "CLAUDECODE": "1"}
+        blocked = run(self.repo, "commit", "-q", "-m", "c", env=env)
+        self.assertNotEqual(blocked.returncode, 0, blocked.stderr)
+        self.assertIn("ARK_AGENT", blocked.stderr)
+        passed = run(self.repo, "commit", "-q", "-m", "c", env={**env, "ARK_AGENT": "claude"})
         self.assertEqual(passed.returncode, 0, passed.stderr)
 
 

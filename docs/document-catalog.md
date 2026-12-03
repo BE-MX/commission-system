@@ -24,7 +24,7 @@
 
 | 文档 | 路径 | Git |
 | --- | --- | --- |
-| [AGENTS.md — 多智能体 Git 协作约定（codex / kimi / claude / accio 通用）](<../AGENTS.md>) | `AGENTS.md` | 已跟踪 |
+| [AGENTS.md — 多智能体 Git 协作约定（codex / kimi / claude / accio / antigravity 通用）](<../AGENTS.md>) | `AGENTS.md` | 已跟踪 |
 | [LeShine Ark Platform - 莱莎方舟平台](<../CLAUDE.md>) | `CLAUDE.md` | 已跟踪 |
 | [Design System — LeShine Ark Platform](<../DESIGN.md>) | `DESIGN.md` | 已跟踪 |
 | [莱莎方舟平台 (LeShine Ark Platform)](<../README.md>) | `README.md` | 已跟踪 |

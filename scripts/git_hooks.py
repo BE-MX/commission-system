@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""跨代理共享的 Git 门禁（Claude Code / Codex / Kimi / Accio / 人工 通用）。
+"""跨代理共享的 Git 门禁（Claude Code / Codex / Kimi / Accio / Antigravity / 人工 通用）。
 
 Claude Code 的 PreToolUse hooks 只约束 Claude 自己；这里把 AGENTS.md 中能机器判定的规则
 下沉到 git 本身，任何代理或人提交、推送时都会经过。由 .githooks/* 的 sh 垫片调用。
@@ -9,10 +9,13 @@ Claude Code 的 PreToolUse hooks 只约束 Claude 自己；这里把 AGENTS.md �
     python scripts/git_hooks.py status
     python scripts/git_hooks.py uninstall
 
-pre-commit 拦截：main 只能在主 worktree 提交；ARK_AGENT 与分支前缀不符；暂存区空白/冲突标记；
+身份：ARK_AGENT 声明代理；未声明但环境里有代理会话特征（AGENT_MARKERS）的「未声明身份的代理」
+在 pre-commit 与 pre-push 一律阻断；两者都没有才按人工处理。
+
+pre-commit 拦截：未声明身份的代理；main 只能在主 worktree 提交；ARK_AGENT 与分支前缀不符；暂存区空白/冲突标记；
 密钥文件与私钥内容；暂存后 Alembic 出现多个 head 或重复 revision。check_conventions 默认只提示，
 ARK_HOOKS_STRICT=1 时阻断。
-pre-push 拦截：代理（设置了 ARK_AGENT）推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；
+pre-push 拦截：未声明身份的代理；代理（设置了 ARK_AGENT）推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；
 main/master/tag 的删除或非快进（代理对任何分支）须 ARK_PUSH_FORCE_APPROVED=1。
 代理不得使用 --no-verify 绕过（AGENTS.md）。
 """
@@ -29,7 +32,18 @@ for _stream in (sys.stdout, sys.stderr):
 
 HOOKS_PATH = ".githooks"
 ZERO_SHA = "0" * 40
-AGENT_PREFIXES = ("claude", "codex", "kimi", "accio")
+AGENT_PREFIXES = ("claude", "codex", "kimi", "accio", "antigravity")
+# 代理运行时给子进程设置的环境变量（2026-12-03 本机实测：codex exec / agy -p 内执行命令读取环境）。
+# 不收只要在 Orca 终端就有的变量（如 ORCA_APP_VERSION / ORCA_TERMINAL_HANDLE），以免拦住人工推送。
+AGENT_MARKERS = (
+    ("CLAUDECODE", "Claude Code"),
+    ("CODEX_THREAD_ID", "Codex"),
+    ("CODEX_CI", "Codex"),
+    ("ANTIGRAVITY_AGENT", "Antigravity"),
+    ("ANTIGRAVITY_CONVERSATION_ID", "Antigravity"),
+    ("ORCA_AGENT_SESSION_ID", "Orca 代理会话"),
+    ("AI_AGENT", "AI 代理"),
+)
 MAIN_OWNER = "claude"
 PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
 MIGRATION_DIR = "backend/alembic/versions"
@@ -78,6 +92,25 @@ def in_merge(repo: Path) -> bool:
 
 def agent_name() -> str:
     return os.environ.get("ARK_AGENT", "").strip().lower()
+
+
+def undeclared_agent_markers() -> list[str]:
+    """未设置 ARK_AGENT 却带代理会话特征时，返回命中的「变量（代理）」；人工或已声明返回空。"""
+    if agent_name():
+        return []
+    return [f"{var}（{label}）" for var, label in AGENT_MARKERS if os.environ.get(var, "").strip()]
+
+
+def undeclared_agent_error(stage: str, markers: list[str]) -> str:
+    action = "推送" if stage == "pre-push" else "提交"
+    text = (
+        f"检测到 AI 代理会话（{', '.join(markers)}）但未设置 ARK_AGENT，未声明身份的代理一律禁止{action}。"
+        f"请在执行 git 的 shell 里设置 ARK_AGENT=<{'|'.join(AGENT_PREFIXES)}>，"
+        "并在 <代理名>/<topic> 分支上操作"
+    )
+    if stage == "pre-push":
+        text += "；推送还须亮哥明确授权，获授权后对该次推送带 ARK_PUSH_APPROVED=1"
+    return text
 
 
 # ---------------------------------------------------------------- pre-commit
@@ -206,7 +239,9 @@ def pre_commit(repo: Path) -> int:
     agent = agent_name()
     merging = in_merge(repo)
     files = staged_files(repo)
-    errors = check_branch(repo, agent)
+    markers = undeclared_agent_markers()
+    errors = [undeclared_agent_error("pre-commit", markers)] if markers else []
+    errors += check_branch(repo, agent)
     warnings: list[str] = []
     whitespace = check_whitespace(repo)
     # 合并提交带入的是对方分支已提交内容，空白问题只提示，避免合并被旧账卡死
@@ -240,6 +275,11 @@ def check_push(repo: Path, agent: str, updates: list[tuple[str, str, str, str]])
     errors: list[str] = []
     approved = os.environ.get("ARK_PUSH_APPROVED") == "1"
     force_approved = os.environ.get("ARK_PUSH_FORCE_APPROVED") == "1"
+    markers = undeclared_agent_markers()
+    if markers and updates:
+        errors.append(undeclared_agent_error("pre-push", markers))
+    if agent and agent not in AGENT_PREFIXES:
+        errors.append(f"未知 ARK_AGENT={agent}，应为 {'/'.join(AGENT_PREFIXES)}")
     if agent and updates and not approved:
         errors.append(
             f"代理（ARK_AGENT={agent}）推送须亮哥明确授权；获授权后以 ARK_PUSH_APPROVED=1 执行本次推送"
@@ -297,7 +337,11 @@ def uninstall(repo: Path) -> int:
 def status(repo: Path) -> int:
     current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
     print(f"core.hooksPath={current or '(未设置)'}; 启用={'是' if current == HOOKS_PATH else '否'}")
-    print(f"ARK_AGENT={agent_name() or '(未设置，按人工处理)'}")
+    markers = undeclared_agent_markers()
+    if markers:
+        print(f"ARK_AGENT=(未设置) 但检测到代理会话：{', '.join(markers)}；提交与推送会被拦截")
+    else:
+        print(f"ARK_AGENT={agent_name() or '(未设置，按人工处理)'}")
     return 0
 
 
