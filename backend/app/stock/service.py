@@ -40,7 +40,7 @@ from app.stock.safety_service import (  # noqa: F401
 # 日报
 from app.stock.daily_report_service import (  # noqa: F401
     upsert_daily_report, get_daily_report,
-    mark_daily_report_pushed, get_stock_recipients,
+    get_stock_recipients,
 )
 
 # 生产单购物车

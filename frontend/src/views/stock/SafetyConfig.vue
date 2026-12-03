@@ -51,7 +51,7 @@
         <span>AI 生成结果预览（{{ aiPreviewCount }} 条），来源：<StatusBadge size="small" type="warning">{{ aiSourceLabel }}</StatusBadge></span>
         <span class="banner-hint">点击下方「保存所有」确认写入</span>
       </div>
-      <el-button @click="clearAiPreview">清除预览</el-button>
+      <el-button :disabled="saveLoading" @click="clearAiPreview">清除预览</el-button>
     </div>
 
     <!-- 数据表：筛选区 + 操作行 + 表格 + 分页（List Page Spec / Action Bar Spec） -->
@@ -89,8 +89,8 @@
 
       <!-- 操作行：主操作按钮组 + TableTools 四图标（Action Bar Spec） -->
       <div class="action-bar">
-        <GlassButton v-if="authStore.hasPermission('stock:write')" variant="primary" :left-icon="MagicStick" :loading="aiLoading" @click="aiBatchGenerate">AI 批量生成</GlassButton>
-        <GlassButton v-if="authStore.hasPermission('stock:write')" variant="secondary" :left-icon="Check" :loading="saveLoading" @click="saveAll">保存所有</GlassButton>
+        <GlassButton v-if="authStore.hasPermission('stock:write')" variant="primary" :left-icon="MagicStick" :loading="aiLoading" :disabled="loading || saveLoading" @click="aiBatchGenerate">AI 批量生成</GlassButton>
+        <GlassButton v-if="authStore.hasPermission('stock:write')" variant="secondary" :left-icon="Check" :loading="saveLoading" :disabled="loading" @click="saveAll()">保存所有</GlassButton>
         <el-badge v-if="authStore.hasPermission('production:write')" :value="cartCount" :hidden="cartCount === 0" class="cart-badge">
           <GlassButton variant="secondary" :left-icon="ShoppingCart" @click="cartDrawerVisible = true">购物车</GlassButton>
         </el-badge>
@@ -104,7 +104,14 @@
         />
       </div>
       <ListPageStatus v-if="listState.hasData.value" :error="listState.errorMessage.value" :loading="loading" :has-data="true" :data-page="listState.dataPage.value" @retry="loadData" />
-      <el-table :data="tableData" style="width:100%" :header-cell-style="headerStyle" v-loading="loading" @sort-change="handleSortChange" border class="list-table" :class="densityClass" :max-height="isFullscreen ? undefined : 640" v-sticky-scrollbar>
+      <el-alert v-if="saveFailures.length" title="以下 SKU 未保存，可核对原因后重试。" type="error" :closable="false">
+        <ul>
+          <li v-for="row in saveFailures" :key="row.product_id">
+            {{ row.model || row.product_name || 'SKU' }}（{{ row.product_id }}）{{ row._saveError }}
+          </li>
+        </ul>
+      </el-alert>
+      <el-table ref="safetyTableRef" :data="tableData" style="width:100%" :header-cell-style="headerStyle" v-loading="loading" @sort-change="handleSortChange" border class="list-table" :class="densityClass" :max-height="isFullscreen ? undefined : 640" v-sticky-scrollbar>
         <template #empty>
           <ListPageStatus :error="listState.errorMessage.value" :loading="loading" @retry="loadData" />
           <el-empty v-if="listState.isEmpty.value" :image-size="96" :description="hasActiveFilters ? '没有符合条件的记录' : '暂无数据'">
@@ -160,10 +167,11 @@
         <el-table-column v-if="visibleKeys.includes('safety-stock')" label="安全库存阈值" prop="safety_stock" min-width="140" sortable="custom">
           <template #default="{ row }">
             <div class="editable-cell">
-              <el-input-number v-model="row.safety_stock" :min="0" :max="10000" :step="1" controls-position="right" style="width:100px" @change="markDirty(row)" />
+              <el-input-number :model-value="row.safety_stock" :disabled="loading || saveLoading" :min="0" :max="10000" :step="1" controls-position="right" style="width:100px" @update:model-value="value => markDirty(row, value)" />
               <span class="source-badge" v-if="row.source">
                 <StatusBadge size="small" :type="sourceTagType(row.source)">{{ sourceLabel(row.source) }}</StatusBadge>
               </span>
+              <StatusBadge v-if="row._dirty" size="small">未保存</StatusBadge>
             </div>
           </template>
         </el-table-column>
@@ -182,7 +190,7 @@
         <el-table-column class-name="table-action-column" label="操作" min-width="160" fixed="right">
           <template #default="{ row }">
             <div class="table-actions">
-              <el-button link type="warning" @click="aiGenerateSingle(row)" :loading="row.aiLoading" v-if="authStore.hasPermission('stock:write')"><el-icon><MagicStick /></el-icon>AI</el-button>
+              <el-button link type="warning" @click="aiGenerateSingle(row)" :disabled="loading || saveLoading" :loading="row.aiLoading" v-if="authStore.hasPermission('stock:write')"><el-icon><MagicStick /></el-icon>AI</el-button>
               <el-button link type="primary" @click="openProductionDialog(row)" v-if="authStore.hasPermission('production:write')">
                 <el-icon><Plus /></el-icon> 生产下单
               </el-button>
@@ -190,9 +198,9 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.page_size" :total="pagination.total"
+      <el-pagination :current-page="pagination.page" :page-size="pagination.page_size" :total="pagination.total" :disabled="saveLoading"
         :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" class="pager"
-        @size-change="handleSizeChange" @current-change="loadData" />
+        @update:page-size="handleSizeChange" @update:current-page="handlePageChange" />
     </div>
 
     <!-- AI 建议弹窗 -->
@@ -229,7 +237,7 @@
       </div>
       <template #footer>
         <el-button @click="aiDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="applyAiSuggestion">应用建议</el-button>
+        <el-button type="primary" :disabled="saveLoading || loading" @click="applyAiSuggestion">应用建议</el-button>
       </template>
     </el-dialog>
 
@@ -384,8 +392,10 @@
   </div>
 </template>
 
-<script setup>import { msgWarning, msgSuccessText, msgInfo, msgError, confirmAction } from '@/utils/feedback'
-import { ref, reactive, onMounted, computed, watch, nextTick } from 'vue'
+<script setup>
+import { msgWarning, msgSuccessText, msgSuccess, msgInfo, msgError, confirmAction } from '@/utils/feedback'
+import { ref, reactive, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 
 import {
   Setting, MagicStick, Check, Search, Filter, RefreshRight, QuestionFilled, InfoFilled,
@@ -410,10 +420,9 @@ const authStore = useAuthStore()
 // 表格视图状态（列显隐/密度/全屏），columnDefs 仅供 TableTools 列显隐面板
 const { columnDefs, density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullscreen } = useSafetyConfigTable()
 const { sortParams, onSortChange, reset: resetSort } = useTableSort('product_id', 'asc')
-function handleSortChange(sortInfo) {
-  onSortChange(sortInfo)
-  return listState.handleSortChange({ sort: sortParams.value.sort_field, order: sortParams.value.sort_order })
-}
+const safetyTableRef = ref(null)
+let restoringSort = false
+let visibleSort = { prop: null, order: null }
 
 // ── 原有安全库存逻辑 ──────────────────────────
 const saveLoading = ref(false)
@@ -451,18 +460,30 @@ const currentAiRow = ref(null)
 const globalParams = reactive({ lead_time_days: 30, safety_factor: 1.5 })
 
 const aiPreviewCount = computed(() => tableData.value.filter(r => r._aiGenerated).length)
+const pendingRows = computed(() => tableData.value.filter(row => row._dirty))
+const saveFailures = computed(() => pendingRows.value.filter(row => row._saveError))
 const aiSourceLabel = computed(() => {
-  const hasFormula = tableData.value.some(r => r.source === 'formula')
+  const hasFormula = tableData.value.some(r => r._aiGenerated && r.source === 'formula')
   return hasFormula ? '公式估算' : '—'
 })
 
-function markDirty(row) {
+function markDirty(row, value) {
+  if (value == null || value === row.safety_stock || saveLoading.value) return
+  if (value === row._saved.safety_stock) {
+    restoreSavedRow(row)
+    return
+  }
+  row.safety_stock = value
   row._dirty = true
   row._aiGenerated = false
   row.source = 'manual'
 }
 
-async function fetchStockList(params, { signal, isCurrent }) {
+function restoreSavedRow(row) {
+  Object.assign(row, row._saved, { _dirty: false, _aiGenerated: false, _saveError: '' })
+}
+
+async function fetchStockList(params, { signal }) {
     const res = await getSafetyList({ ...params,
       has_in_transit: params.has_in_transit || undefined,
       has_safety_stock: params.has_safety_stock || undefined,
@@ -476,8 +497,10 @@ async function fetchStockList(params, { signal, isCurrent }) {
       const effectiveCount = (i.enable_count || 0) + (i.production_in_transit || 0)
       return {
         ...i,
+        _saved: { safety_stock: i.safety_stock, source: i.source },
         _dirty: false,
         _aiGenerated: false,
+        _saveError: '',
         aiLoading: false,
         stock_status: i.stock_status || '',
         stock_items: i.stock_items || [],
@@ -487,12 +510,80 @@ async function fetchStockList(params, { signal, isCurrent }) {
     return { items, total: d.total || 0 }
 }
 
-const loadData = listState.fetchList
-const applyFilters = listState.handleSearch
-const handleSizeChange = listState.handleSizeChange
-function resetFilters() { resetSort(); return listState.handleReset({ sortParams: { sort: 'product_id', order: 'asc' } }) }
+let confirmingChanges = false
+async function confirmPendingChanges() {
+  if (saveLoading.value || confirmingChanges) return false
+  if (!pendingRows.value.length) return true
+  confirmingChanges = true
+  try {
+    await confirmAction('安全库存有未保存的修改。请保存或放弃后继续，关闭此提示可继续编辑。', '安全库存尚未保存', {
+      distinguishCancelAndClose: true,
+      closeOnClickModal: false,
+      confirmButtonText: '保存并继续',
+      cancelButtonText: '放弃修改',
+    })
+    return await saveAll({ refresh: false })
+  } catch (action) {
+    if (action !== 'cancel') return false
+    pendingRows.value.forEach(restoreSavedRow)
+    return true
+  } finally {
+    confirmingChanges = false
+  }
+}
+
+const confirmListChange = action => async (...args) => {
+  if (await confirmPendingChanges()) return action(...args)
+}
+const loadData = confirmListChange(listState.fetchList)
+const applyFilters = confirmListChange(listState.handleSearch)
+const handlePageChange = confirmListChange(listState.handlePageChange)
+const handleSizeChange = confirmListChange(listState.handleSizeChange)
+const resetFilters = confirmListChange(() => {
+  resetSort()
+  visibleSort = { prop: null, order: null }
+  restoreVisibleSort()
+  return listState.handleReset({ sortParams: { sort: 'product_id', order: 'asc' } })
+})
+
+function restoreVisibleSort() {
+  restoringSort = true
+  if (visibleSort.order) safetyTableRef.value?.sort(visibleSort.prop, visibleSort.order)
+  else safetyTableRef.value?.clearSort()
+  restoringSort = false
+}
+
+async function handleSortChange(sortInfo) {
+  if (restoringSort || confirmingChanges) return
+  if (!await confirmPendingChanges()) {
+    restoreVisibleSort()
+    return
+  }
+  visibleSort = sortInfo
+  onSortChange(sortInfo)
+  return listState.handleSortChange({ sort: sortParams.value.sort_field, order: sortParams.value.sort_order })
+}
+
+function beforeUnload(event) {
+  event.preventDefault()
+  event.returnValue = ''
+}
+watch(() => pendingRows.value.length > 0, dirty => {
+  if (dirty) window.addEventListener('beforeunload', beforeUnload)
+  else window.removeEventListener('beforeunload', beforeUnload)
+}, { flush: 'sync' })
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+
+let aiRequestScope = 0
+onBeforeRouteLeave(async () => {
+  if (!await confirmPendingChanges()) return false
+  aiRequestScope += 1
+  aiDialogVisible.value = false
+  return true
+})
 
 async function aiGenerateSingle(row) {
+  const scope = aiRequestScope
   row.aiLoading = true
   try {
     const res = await autoGenerateSafety({
@@ -501,7 +592,7 @@ async function aiGenerateSingle(row) {
       safety_factor: globalParams.safety_factor,
       history_days: 30,
     })
-    if (!tableData.value.includes(row)) return
+    if (scope !== aiRequestScope || loading.value || saveLoading.value || !tableData.value.includes(row)) return
     const item = res.data?.items?.[0]
     if (!item) {
       msgWarning('AI 建议生成失败')
@@ -520,7 +611,7 @@ async function aiGenerateSingle(row) {
 }
 
 function applyAiSuggestion() {
-  if (!currentAiRow.value || !aiSuggestion.value) return
+  if (saveLoading.value || !tableData.value.includes(currentAiRow.value) || !aiSuggestion.value) return
   if (aiSuggestion.value.suggested_safety_stock != null) {
     currentAiRow.value.safety_stock = aiSuggestion.value.suggested_safety_stock
     currentAiRow.value.source = aiSuggestion.value.source
@@ -533,6 +624,8 @@ function applyAiSuggestion() {
 }
 
 async function aiBatchGenerate() {
+  if (loading.value || saveLoading.value || aiLoading.value || !tableData.value.length) return
+  const scope = aiRequestScope
   aiLoading.value = true
   try {
     const sourceRows = tableData.value
@@ -543,7 +636,7 @@ async function aiBatchGenerate() {
       safety_factor: globalParams.safety_factor,
       history_days: 30,
     })
-    if (tableData.value !== sourceRows) return
+    if (scope !== aiRequestScope || loading.value || saveLoading.value || tableData.value !== sourceRows) return
     const items = res.data?.items || []
     const idToSuggestion = {}
     items.forEach(it => { idToSuggestion[it.product_id] = it })
@@ -567,14 +660,15 @@ async function aiBatchGenerate() {
 }
 
 function clearAiPreview() {
-  tableData.value = tableData.value.map(r => ({ ...r, _aiGenerated: false }))
+  tableData.value.filter(row => row._aiGenerated).forEach(restoreSavedRow)
 }
 
-async function saveAll() {
-  const dirtyItems = tableData.value.filter(r => r._dirty)
+async function saveAll({ refresh = true } = {}) {
+  if (saveLoading.value || loading.value) return false
+  const dirtyItems = pendingRows.value
   if (!dirtyItems.length) {
     msgInfo('没有需要保存的更改')
-    return
+    return true
   }
   saveLoading.value = true
   try {
@@ -584,23 +678,58 @@ async function saveAll() {
       items: dirtyItems.map(r => ({
         product_id: r.product_id,
         safety_stock: r.safety_stock,
+        expected_version: r.version,
         updated_at: r.updated_at,
       })),
     }
     const res = await saveSafetyStock(payload)
     const saved = res.data?.saved_count || 0
-    const failed = res.data?.failed_items || []
-    if (failed.length) {
-      msgWarning(`保存 ${saved} 条，${failed.length} 条失败`)
-      console.warn('保存失败项:', failed)
+    const failed = new Map((res.data?.failed_items || []).map(item => [String(item.product_id), item.reason]))
+    const savedIds = new Set()
+    for (const row of dirtyItems) {
+      const id = String(row.product_id)
+      if (failed.has(id)) {
+        row._saveError = failed.get(id) || '保存失败，请重试'
+        continue
+      }
+      row.source = 'manual'
+      row._saved = { safety_stock: row.safety_stock, source: row.source }
+      row._dirty = false
+      row._aiGenerated = false
+      row._saveError = ''
+      savedIds.add(id)
+    }
+    if (failed.size) {
+      msgError(`已保存 ${saved} 条，${failed.size} 条失败，请查看列表上方的原因。`)
+      if (savedIds.size) await reloadSavedRows(savedIds)
+      return false
     } else {
-      msgSuccessText(`成功保存 ${saved} 条安全库存配置`)
-      await listState.refreshUpdate()
+      msgSuccess(`保存 ${saved} 条安全库存配置`)
+      if (refresh) await listState.refreshUpdate()
+      return true
     }
   } catch (err) {
     msgError(err.message || '保存失败', err)
+    return false
   } finally {
     saveLoading.value = false
+  }
+}
+
+async function reloadSavedRows(ids) {
+  // Refresh saved rows' concurrency tokens without replacing any failed draft.
+  try {
+    const { items } = await fetchStockList({
+      ...listState.appliedSearchForm.value, ...listState.appliedSort.value,
+      page: listState.page.value, page_size: listState.pageSize.value,
+    }, {})
+    const currentRows = new Map(items.map(row => [String(row.product_id), row]))
+    for (const row of tableData.value) {
+      const id = String(row.product_id)
+      if (ids.has(id) && currentRows.has(id)) Object.assign(row, currentRows.get(id))
+    }
+  } catch (error) {
+    msgError('无法刷新已保存的 SKU，继续修改这些行前请刷新列表。', error)
   }
 }
 

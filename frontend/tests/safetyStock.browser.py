@@ -1,0 +1,275 @@
+"""Run against the isolated safety-stock Vite fixture (Playwright + Chrome).
+
+npm --prefix frontend run dev -- --config tests/fixtures/safety-stock/vite.config.js --host 127.0.0.1 --port 3768
+python frontend/tests/safetyStock.browser.py [screenshot-directory]
+"""
+import re
+import sys
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+
+ORIGIN = "http://127.0.0.1:3768"
+FIXTURE = f"{ORIGIN}/tests/fixtures/safety-stock/"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+
+
+def screenshot(page, name):
+    if OUT is not None:
+        OUT.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=OUT / f"after-{name}.png", animations="disabled")
+
+
+def button(page, name):
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def open_page(page, path):
+    page.goto(f"{FIXTURE}#/stock/{path}")
+    if path == "safety-config":
+        expect(page).to_have_title("安全库存设置")
+        expect(model(page, "SKU-01")).to_be_visible(timeout=30000)
+    else:
+        expect(page).to_have_title("安全库存日报")
+        expect(page.get_by_text("紧缺 SKU 列表")).to_be_visible(timeout=30000)
+
+
+def model(page, name):
+    return page.locator(".safety-panel .el-table").get_by_text(name, exact=True)
+
+
+def stock(page, index=0):
+    return page.locator(".editable-cell input").nth(index)
+
+
+def edit(page, value, index=0):
+    stock(page, index).fill(str(value))
+    stock(page, index).press("Tab")
+    expect(stock(page, index)).to_have_value(str(value))
+
+
+def calls(page, url, method="post"):
+    return page.evaluate(
+        "([url, method]) => safetyFixture.calls.filter(call => call.url === url && call.method === method)",
+        [url, method],
+    )
+
+
+def choose_alternate_date(page):
+    alternate = page.evaluate("safetyFixture.alternateDate")
+    date_input = page.get_by_placeholder("选择日期")
+    date_input.fill(alternate)
+    date_input.press("Enter")
+    expect(page.get_by_text("筛选条件已修改，查询后生效。")).to_be_visible()
+    return alternate
+
+
+def test_dirty_navigation(page):
+    open_page(page, "safety-config")
+    edit(page, 42)
+    page.locator(".el-pager li").get_by_text("2", exact=True).click()
+    expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
+    screenshot(page, "01-unsaved-paging")
+    page.keyboard.press("Escape")
+    expect(stock(page)).to_have_value("42")
+    expect(page.locator(".el-pager .is-active")).to_have_text("1")
+
+    page.get_by_placeholder("搜索产品名或型号").fill("SKU-01")
+    button(page, "查询").click()
+    expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
+    button(page, "保存并继续").click()
+    expect(page.locator(".editable-cell input")).to_have_count(1)
+    expect(stock(page)).to_have_value("42")
+    assert len(calls(page, "/safety")) == 1
+    assert page.evaluate("window.dispatchEvent(new Event('beforeunload', { cancelable: true }))")
+
+    edit(page, 43)
+    button(page, "刷新").click()
+    button(page, "放弃修改").click()
+    expect(stock(page)).to_have_value("42")
+    edit(page, 44)
+    button(page, "重置").click()
+    button(page, "放弃修改").click()
+    expect(model(page, "SKU-02")).to_be_visible()
+
+    edit(page, 45)
+    model_header = page.locator(".safety-panel .el-table__header th").filter(has_text="型号")
+    model_header.locator(".caret-wrapper").click()
+    expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(model_header.locator(".caret-wrapper")).not_to_have_class(re.compile(r"\bascending\b"))
+    expect(stock(page)).to_have_value("45")
+
+    # Chromium shows a native stay/leave dialog on whole-document reload.
+    stock(page).fill("47")
+    seen = []
+    def stay(dialog):
+        seen.append(dialog.type)
+        dialog.dismiss()
+    page.on("dialog", stay)
+    page.evaluate("setTimeout(() => window.location.reload(), 0)")
+    page.wait_for_function("document.querySelector('.editable-cell input')?.value === '47'")
+    # A browser round trip dispatches the pending native dialog to the handler.
+    page.wait_for_function("!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))")
+    assert seen == ["beforeunload"]
+    expect(stock(page)).to_have_value("47")
+    page.remove_listener("dialog", stay)
+
+    page.get_by_role("link", name="安全库存日报", exact=True).click()
+    expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page).to_have_title("安全库存设置")
+    page.get_by_role("link", name="安全库存日报", exact=True).click()
+    button(page, "放弃修改").click()
+    expect(page.get_by_text("紧缺 SKU 列表")).to_be_visible()
+    page.get_by_role("link", name="安全库存设置", exact=True).click()
+    expect(stock(page)).to_have_value("42")
+    edit(page, 46)
+    page.locator(".el-pager li").get_by_text("2", exact=True).click()
+    button(page, "放弃修改").click()
+    expect(model(page, "SKU-21")).to_be_visible()
+
+    edit(page, 70)
+    page.locator(".el-pagination__sizes .el-select").click()
+    page.get_by_role("option", name="50条/页").click()
+    expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
+    button(page, "放弃修改").click()
+    expect(model(page, "SKU-25")).to_be_visible()
+    expect(page.locator(".editable-cell input")).to_have_count(25)
+
+
+def test_preview_and_partial_save(page):
+    open_page(page, "safety-config")
+    edit(page, 56)
+    button(page, "AI 批量生成").click()
+    expect(stock(page)).to_have_value("70")
+    edit(page, 60, 1)  # Manual edits made after generating are independent.
+    button(page, "清除预览").click()
+    expect(stock(page)).to_have_value("10")
+    expect(stock(page, 1)).to_have_value("60")
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(1)
+    screenshot(page, "07-cleared-preview")
+    button(page, "保存所有").click()
+    expect(page.get_by_text("保存 1 条安全库存配置成功")).to_be_visible()
+    assert [item["product_id"] for item in calls(page, "/safety")[0]["body"]["items"]] == [102]
+
+    row = page.locator(".el-table__body tr").filter(has_text="SKU-01")
+    row.get_by_role("button", name="AI", exact=True).click()
+    button(page, "应用建议").click()
+    expect(stock(page)).to_have_value("70")
+    button(page, "清除预览").click()
+    expect(stock(page)).to_have_value("10")
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+
+    edit(page, 51)
+    edit(page, 61, 1)
+    page.evaluate("safetyFixture.failIds = [102]")
+    button(page, "刷新").click()
+    button(page, "保存并继续").click()
+    expect(page.get_by_text("SKU-02（102）SKU 不存在或已停用，请刷新")).to_be_visible()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(1)
+    expect(stock(page)).to_have_value("51")
+    expect(stock(page, 1)).to_have_value("61")
+    assert calls(page, "/safety")[1]["body"]["items"][0]["expected_version"] == 3
+    screenshot(page, "02-partial-save")
+    page.evaluate("safetyFixture.failIds = []")
+    button(page, "保存所有").click()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+    assert [item["product_id"] for item in calls(page, "/safety")[2]["body"]["items"]] == [102]
+    edit(page, 52)
+    button(page, "保存所有").click()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+    assert calls(page, "/safety")[3]["body"]["items"][0]["expected_version"] == 4
+
+
+def test_late_ai_in_cached_tab(page):
+    open_page(page, "safety-config")
+    button(page, "AI 批量生成").evaluate("(button) => { safetyFixture.aiDelay = 1500; button.click() }")
+    page.get_by_role("link", name="安全库存日报", exact=True).click()
+    expect(page.get_by_text("紧缺 SKU 列表")).to_be_visible()
+    page.get_by_role("link", name="安全库存设置", exact=True).click()
+    expect(button(page, "AI 批量生成")).to_be_enabled()
+    expect(stock(page)).to_have_value("10")
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+
+
+def test_push(page):
+    open_page(page, "daily-report")
+    today = page.evaluate("safetyFixture.today")
+    alternate = choose_alternate_date(page)
+    expect(page.get_by_text(f"日报日期 {today}", exact=False)).to_be_visible()
+    button(page, "推送钉钉").click()
+    expect(page.get_by_text(f"确定推送钉钉「{today} 的安全库存日报」", exact=False)).to_be_visible()
+    assert not calls(page, "/daily-report/push")
+    screenshot(page, "03-confirm-push")
+    button(page, "取消").click()
+    expect(button(page, "推送钉钉")).to_be_enabled()
+    assert not calls(page, "/daily-report/push")
+
+    button(page, "推送钉钉").click()
+    button(page, "确定推送钉钉").click()
+    expect(page.get_by_text("已发送", exact=True)).to_be_visible()
+    assert [call["params"]["report_date"] for call in calls(page, "/daily-report/push")] == [today]
+    expect(page.get_by_placeholder("选择日期")).to_have_value(alternate)
+    button(page, "推送钉钉").click()
+    expect(page.get_by_text(f"{today} 的日报已推送钉钉。")).to_be_visible()
+    assert len(calls(page, "/daily-report/push")) == 1
+    screenshot(page, "04-duplicate-push")
+
+
+def test_push_stale_status(page):
+    open_page(page, "daily-report")
+    page.evaluate("safetyFixture.sentByScheduler = true")
+    today = page.evaluate("safetyFixture.today")
+    button(page, "推送钉钉").click()
+    button(page, "确定推送钉钉").click()
+    expect(page.get_by_text(f"{today} 的日报已推送钉钉", exact=True)).to_be_visible()
+    expect(page.get_by_text("已发送", exact=True)).to_be_visible()
+
+
+def test_generate(page):
+    open_page(page, "daily-report")
+    alternate = choose_alternate_date(page)
+    button(page, "查询").click()
+    generate = button(page, "手动生成日报")
+    expect(generate).to_be_visible()
+    page.evaluate("safetyFixture.generateDelay = 2500")
+    generate.evaluate("(button) => { button.click(); button.click() }")
+    expect(generate).to_be_disabled()
+    expect(generate).to_have_attribute("aria-busy", "true")
+    assert [call["params"] for call in calls(page, "/daily-report/generate")] == [
+        {"report_date": alternate, "push_dingtalk": False},
+    ]
+    screenshot(page, "05-generating")
+    expect(page.get_by_text(f"日报日期 {alternate}", exact=False)).to_be_visible()
+
+
+def test_narrow_dark(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.emulate_media(color_scheme="dark")
+    open_page(page, "daily-report")
+    expect(page.locator(".header-subtitle")).to_be_in_viewport()
+    button(page, "推送钉钉").click()
+    expect(button(page, "确定推送钉钉")).to_be_in_viewport()
+    screenshot(page, "06-narrow-dark")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome")
+        for test in (test_dirty_navigation, test_preview_and_partial_save, test_late_ai_in_cached_tab, test_push,
+                     test_push_stale_status, test_generate, test_narrow_dark):
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(error))
+            # Deny real API calls and external network access even if a fixture adapter is removed.
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(f"{ORIGIN}/")
+                       and not route.request.url.startswith(f"{ORIGIN}/api/")
+                       else route.abort())
+            test(page)
+            assert not errors, errors
+            page.close()
+            print(f"{test.__name__}: passed")
+        browser.close()

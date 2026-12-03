@@ -82,17 +82,38 @@ def get_daily_report(db: Session, report_date_value: Optional[date] = None) -> O
     }
 
 
-def mark_daily_report_pushed(db: Session, report_date_value: date) -> None:
-    """标记钉钉已推送"""
+def push_daily_report_once(db: Session, report_date_value: date) -> bool:
+    """Serialize scheduled and manual delivery for an existing report date."""
     rec = (
         db.query(StockDailyReport)
         .filter(StockDailyReport.report_date == report_date_value)
+        .populate_existing()
+        .with_for_update()
         .first()
     )
-    if rec:
+    if rec is None:
+        db.rollback()
+        raise LookupError(f"未找到 {report_date_value} 的库存日报")
+    if rec.dingtalk_sent:
+        db.commit()
+        return False
+
+    try:
+        push_daily_report(
+            db, report_date_value, rec.shortage_skus or [], rec.warning_skus or [],
+            {
+                "shortage_count": rec.shortage_count,
+                "warning_count": rec.warning_count,
+                "sufficient_count": rec.sufficient_count,
+            },
+        )
         rec.dingtalk_sent = 1
         rec.sent_at = beijing_now()
         db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return True
 
 
 def get_stock_recipients(db: Session) -> list[str]:

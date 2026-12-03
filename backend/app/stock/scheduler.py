@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.stock import service
-from app.stock.daily_report_service import push_daily_report
+from app.stock.daily_report_service import push_daily_report_once
 from app.stock.models import StockDailyReport
 
 logger = logging.getLogger("stock.scheduler")
@@ -71,8 +71,7 @@ def generate_stock_daily_report_sync(
     # 3. 推送钉钉
     if push_dingtalk:
         try:
-            push_daily_report(db, target_date, shortage_skus, warning_skus, summary)
-            service.mark_daily_report_pushed(db, target_date)
+            push_daily_report_once(db, target_date)
         except Exception as e:
             logger.error("钉钉推送失败 date=%s err=%s", target_date, e, exc_info=True)
 

@@ -16,7 +16,7 @@
           </div>
           <div>
             <div class="header-title">安全库存日报</div>
-            <div class="header-subtitle">每日 08:30 自动生成 · 库存状态总览</div>
+            <div class="header-subtitle">{{ reportData ? `日报日期 ${reportData.report_date} · ` : '' }}每日 08:30 自动生成</div>
           </div>
         </div>
         <FilterBar :pending="pendingDate" @search="loadData" @reset="resetDate">
@@ -81,7 +81,7 @@
     <!-- 空数据 -->
     <div v-else-if="!loading && !reportResource.error.value" class="no-data-card lg-card">
       <el-empty description="该日期暂无日报数据">
-        <GlassButton v-if="authStore.hasPermission('stock:admin')" variant="primary" @click="generateToday">
+        <GlassButton v-if="authStore.hasPermission('stock:admin')" variant="primary" :loading="generateLoading" @click="generateToday">
           手动生成日报
         </GlassButton>
       </el-empty>
@@ -173,7 +173,8 @@
   </div>
 </template>
 
-<script setup>import { msgError, msgSuccessText } from '@/utils/feedback'
+<script setup>
+import { confirmDanger, isFeedbackCancelled, msgError, msgSuccess, msgSuccessText } from '@/utils/feedback'
 import { ref, onMounted, computed } from 'vue'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 
@@ -181,9 +182,11 @@ import { Document, WarningFilled, Timer, CircleCheckFilled, Promotion } from '@e
 import { useAuthStore } from '@/stores/auth'
 import { getLatestDailyReport, getDailyReportByDate, triggerDailyReport, pushDailyReport } from '@/api/stock'
 import { currentBeijingDate, formatBeijingTime } from '@/utils/datetime'
+import { errorMessage } from '@/utils/errors'
 
 const authStore = useAuthStore()
 const pushLoading = ref(false)
+const generateLoading = ref(false)
 const selectedDate = ref(currentBeijingDate())
 const appliedDate = ref(selectedDate.value)
 const reportResource = useAsyncResource(async (date, { signal }) => {
@@ -219,30 +222,46 @@ function loadData() {
 function resetDate() { selectedDate.value = currentBeijingDate(); return loadData() }
 
 async function generateToday() {
+  if (generateLoading.value || loading.value) return
   const date = appliedDate.value
+  generateLoading.value = true
   try {
-    const res = await triggerDailyReport({
-      report_date: appliedDate.value || undefined,
+    await triggerDailyReport({
+      report_date: date || undefined,
       push_dingtalk: false,
     })
-    msgSuccessText('日报已生成')
+    msgSuccess('生成日报')
     if (appliedDate.value === date) await reportResource.load(date)
   } catch (err) {
-    msgError(err.message || '生成失败', err)
+    msgError(errorMessage(err, '生成日报失败'), err)
+  } finally {
+    generateLoading.value = false
   }
 }
 
 async function pushDingTalk() {
+  if (pushLoading.value) return
+  const report = reportData.value
+  const date = report?.report_date
+  if (!date) return
+  if (report.dingtalk_sent) {
+    msgError(`${date} 的日报已推送钉钉。`)
+    return
+  }
+
   pushLoading.value = true
   try {
-    const res = await pushDailyReport({
-      report_date: selectedDate.value || undefined,
-    })
+    await confirmDanger('推送钉钉', `${date} 的安全库存日报`, '确认后将发送钉钉通知。')
+    const res = await pushDailyReport({ report_date: date })
     msgSuccessText(res.message || '钉钉推送已发送')
-    // 刷新状态
-    await reportResource.load()
+    if (reportData.value?.report_date === date) {
+      reportData.value.dingtalk_sent = true
+      await reportResource.load()
+    }
   } catch (err) {
-    msgError(err.message || '推送失败', err)
+    if (isFeedbackCancelled(err)) return
+    msgError(errorMessage(err, '推送日报失败'), err)
+    if (err.response?.status === 409 && reportData.value?.report_date === date) await reportResource.load()
   } finally {
     pushLoading.value = false
   }
@@ -280,7 +299,7 @@ onMounted(() => {
   content: ''; position: absolute; top: -50%; right: -10%; width: 300px; height: 300px;
   background: radial-gradient(circle, rgba(212,175,110,0.08) 0%, transparent 70%); pointer-events: none;
 }
-.header-content { display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 1; }
+.header-content { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; position: relative; z-index: 1; }
 .header-left { display: flex; align-items: center; gap: 14px; }
 .header-icon { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #d4af6e, #c9a05c); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 15px rgba(212,175,110,0.3); }
 .header-title { font-size: 20px; font-weight: 600; color: #fff; }
@@ -289,6 +308,12 @@ onMounted(() => {
 .dingtalk-status { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.06); padding: 10px 18px; border-radius: 10px; }
 .ding-label { font-size: 13px; color: #aaa; }
 .ding-time { font-size: 12px; color: #8888a0; font-family: monospace; }
+
+@media (max-width: 720px) {
+  .report-header-card { padding: 16px; }
+  .header-content { align-items: stretch; flex-direction: column; }
+  .dingtalk-area { flex-wrap: wrap; }
+}
 
 /* 统计卡 */
 .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }

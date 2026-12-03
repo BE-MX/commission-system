@@ -16,8 +16,8 @@ const tableView = () => ({ visibleKeys: Vue.ref([]), density: Vue.ref('default')
 function execute(t, path, result, modules = {}, props = {}) {
   const scope = Vue.effectScope(); t.after(() => scope.stop())
   const defaults = {
-    vue: { ...Vue, onMounted() {}, onUnmounted() {} },
-    'vue-router': { useRouter: () => ({}) },
+    vue: { ...Vue, onMounted() {}, onBeforeUnmount() {}, onUnmounted() {} },
+    'vue-router': { useRouter: () => ({}), onBeforeRouteLeave() {} },
     '@/composables/useListPage': { useListPage: (fn, options) => useListPage(fn, { ...options, immediate: false }) },
     '@/composables/useAsyncResource': { useAsyncResource }, '@/composables/useTableSort': { useTableSort },
     '@/composables/useListResourceScope': { watchListResourceScope }, '@/composables/useTableView': { useTableView: tableView },
