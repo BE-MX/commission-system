@@ -29,7 +29,8 @@ def _font_data(path: str) -> str:
 
 def _font_css() -> str:
     path = Path(get_settings().PDF_CJK_FONT_PATH).expanduser()
-    return "@font-face{font-family:ReportCJK;src:url(data:font/ttf;base64," + _font_data(str(path)) + ")}"
+    # Chromium may reject a valid Pillow TTC; try only the installed CJK face after decode failure.
+    return "@font-face{font-family:ReportCJK;src:url(data:font/ttf;base64," + _font_data(str(path)) + "),local('Noto Sans CJK SC')}"
 
 
 def _display_value(metric: str, value) -> tuple[str, str]:
@@ -55,17 +56,6 @@ def _pace(root: dict) -> float | None:
     if time is None or time >= 1 or root.get("as_of") == root.get("end"):
         return None
     return time
-
-
-def _pace_text(rate: float | None, time: float | None) -> str:
-    if time is None or rate is None:
-        return ""
-    if rate >= 1:
-        return "已提前达成目标"
-    points = abs(rate - time) * 100
-    if points < .05:
-        return "与时间进度持平"
-    return f"比时间进度{'快' if rate > time else '慢'} {points:.1f} 个百分点"
 
 
 def _ring_html(rate: float | None, pace: float | None, size: int, stroke: int, center: str = "") -> str:
@@ -102,21 +92,6 @@ def _attainment_html(summary: dict) -> str:
             f'<span>达标 {achieved} / {total} 人<strong>{summary["percentage"]:.1f}%</strong></span></div>')
 
 
-def _highlight_html(highlight: dict | None) -> str:
-    if not highlight:
-        return ""
-    metric = highlight["metric"]
-    gap, gap_unit = _display_value(metric, highlight["gap"])
-    target, target_unit = _display_value(metric, highlight["target"])
-    rate = _fmt_pct(highlight["rate"])
-    has_gap = highlight["gap"] > 0
-    title = METRIC_NAMES[metric] + ("超额达标" if has_gap else "已达标")
-    result = f"+{gap}<small>{gap_unit}</small>" if has_gap else rate
-    return (f'<section class="highlight"><div><span>本期成果</span><h2>{title}</h2>'
-            f'<p>完成率 {rate} · 目标 {target}{target_unit}</p></div>'
-            f'<strong>{result}</strong></section>')
-
-
 def render_html(board: dict, historical_markdown: str = "") -> str:
     # Deliberately local and escaped: neither names nor historical prose may run
     # script, load resources, or navigate a browser with business data.
@@ -127,7 +102,7 @@ def render_html(board: dict, historical_markdown: str = "") -> str:
     for index, metric in enumerate(("gmv", "new_sign", "repeat_customers", "repeat_amount")):
         if not metrics:
             break
-        lead = index == 0
+        lead_class = " lead" if index == 0 else ""
         cell = metrics.get(metric) or {}
         value, unit = _display_value(metric, cell.get("achieved"))
         target, achieved = cell.get("target"), cell.get("achieved")
@@ -145,40 +120,25 @@ def render_html(board: dict, historical_markdown: str = "") -> str:
         summary = (root.get("attainment") or {}).get(metric)
         attainment = _attainment_html(summary) if summary else ""
         rate_text = escape(_fmt_pct(rate))
-        if lead:
-            ring = _ring_html(rate, pace, 176, 16, f'<b>{rate_text}</b><small>完成率</small>')
-            pace_text = _pace_text(rate, pace)
-            behind = " behind" if rate is not None and rate < 1 and pace is not None and (pace - rate) * 100 >= .05 else ""
-            pace_html = f'<div class="pace{behind}">{escape(pace_text)}</div>' if pace_text else ""
-            gap_html = f'<div class="gap">{escape(gap)}</div>' if gap else ""
-            cards.append(f'<section class="metric lead {state}">{ring}<div class="body"><h2>{METRIC_NAMES[metric]}</h2>'
-                         f'<div class="amount">{escape(value)}<small>{unit}</small></div>'
-                         f'<p>{escape(detail)}</p>{gap_html}{pace_html}{attainment}</div></section>')
-        else:
-            gap_html = f' · <b>{escape(gap)}</b>' if gap else ""
-            cards.append(f'<section class="metric {state}">{_ring_html(rate, pace, 66, 7)}<div class="body">'
-                         f'<h2>{METRIC_NAMES[metric]}</h2><div class="amount">{escape(value)}<small>{unit}</small></div>'
-                         f'<p>{escape(detail)}{gap_html}</p>{attainment}</div><b class="rate">{rate_text}</b></section>')
-    note = ""
-    if pace is not None and cards:
-        left = _number(root.get("remaining_workdays"))
-        remaining = f"；还剩 {int(left)} 个工作日" if left is not None else ""
-        note = (f'<p class="time-note"><i></i>环上刻度是时间进度 {escape(_fmt_pct(pace))}，越过刻度即跑赢进度{remaining}</p>')
+        ring = _ring_html(rate, pace, 64, 6, f'<b>{rate_text}</b>')
+        gap_html = f' · <b>{escape(gap)}</b>' if gap else ""
+        cards.append(f'<section class="metric{lead_class} {state}" data-metric="{metric}">'
+                     f'{ring}<div class="body"><h2>{METRIC_NAMES[metric]}</h2>'
+                     f'<div class="amount">{escape(value)}<small>{unit}</small></div>'
+                     f'<p>{escape(detail)}{gap_html}</p>{attainment}</div></section>')
     if cards:
-        content = '<div class="metrics">' + "".join(cards) + '</div>' + note
+        content = '<div class="metrics">' + "".join(cards) + '</div>'
     else:
-        excerpt = historical_markdown[:900].strip()
+        excerpt = historical_markdown[:100].strip()
         content = '<section class="historical"><h2>原战报摘要</h2><p>' + escape(excerpt or "该报告没有可显示的正文。") + '</p></section>'
-    notice = board.get("notice") or ""
     css = (Path(__file__).parent / "report_image.css").read_text(encoding="utf-8")
     scope_name = escape(str(root.get("scope_name") or "历史战报"))
     title = escape(str(root["period_label"])) + "业绩战报" if root.get("period_label") else "绩效战报"
     return (f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>{_font_css()}{css}</style>'
             f'<body><main><header><span class="logo"><img src="{_logo_src()}" alt="LeShine"></span>'
-            f'<span>{escape(str(board.get("slot") or ""))}</span></header>'
-            f'<div class="scope">{scope_name}</div><h1>{title}</h1>'
-            f'<div class="period">统计截至 {escape(str(root.get("as_of") or board.get("slot") or ""))}</div>'
-            f'{content}{_highlight_html(root.get("highlight"))}<p class="notice">{escape(str(notice))}</p>'
+            f'<div class="heading"><h1>{title}</h1><div class="scope">{scope_name}</div></div>'
+            f'<div class="period">截至 {escape(str(root.get("as_of") or board.get("slot") or ""))}</div></header>'
+            f'{content}'
             '<footer>点按通知查看业务员明细</footer></main></body></html>')
 
 
@@ -191,7 +151,7 @@ def render_image(board: dict, historical_markdown: str = "") -> bytes:
         with sync_playwright() as playwright:
             browser = _launch_chromium(playwright)
             try:
-                page = browser.new_page(viewport={"width": 720, "height": 700}, device_scale_factor=1.5)
+                page = browser.new_page(viewport={"width": 720, "height": 360}, device_scale_factor=1.5)
                 page.set_default_timeout(30000)
                 page.route("**/*", lambda route: route.abort())
                 page.set_content(render_html(board, historical_markdown), wait_until="load")

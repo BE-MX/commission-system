@@ -116,7 +116,7 @@ def test_screenshot_adds_attainment_only_to_gmv_and_new_sign(monkeypatch):
     assert "暂无可统计人员" in html
 
 
-def test_screenshot_uses_packaged_logo_and_report_highlight(monkeypatch):
+def test_screenshot_uses_packaged_logo_and_keeps_highlight_in_details(monkeypatch):
     from app.perf_goal import report_image
     monkeypatch.setattr(report_image, "_font_css", lambda: "")
     html = report_image.render_html({"root": {
@@ -126,7 +126,7 @@ def test_screenshot_uses_packaged_logo_and_report_highlight(monkeypatch):
     }})
     assert '<img src="data:image/png;base64,iVBORw' in html and 'alt="LeShine"' in html
     assert '2026年11月业绩战报' in html
-    assert '<h2>新签客户超额达标</h2>' in html and '<strong>+1<small>个</small></strong>' in html
+    assert 'data-metric="new_sign"' in html and 'class="highlight"' not in html
     assert 'class="highlight"' not in report_image.render_html({})
 
 
@@ -143,7 +143,7 @@ def test_screenshot_preserves_missing_values_and_compacts_large_money(monkeypatc
     assert 'class="pace' not in html and 'class="ring-pace"' not in html
 
 
-def test_screenshot_marks_pace_only_while_the_period_is_open(monkeypatch):
+def test_screenshot_marks_pace_on_rings_only_while_the_period_is_open(monkeypatch):
     from app.perf_goal import report_image
     monkeypatch.setattr(report_image, "_font_css", lambda: "")
     root = {"as_of": "2026-11-20", "end": "2026-11-30", "time_progress": .6, "remaining_workdays": 8,
@@ -151,16 +151,16 @@ def test_screenshot_marks_pace_only_while_the_period_is_open(monkeypatch):
                         "new_sign": {"achieved": None, "target": 10, "rate": None},
                         "repeat_customers": {"achieved": 12, "target": 10, "rate": 1.2}}}
     html = report_image.render_html({"root": root})
-    assert '<div class="pace behind">比时间进度慢 10.0 个百分点</div>' in html
+    assert 'class="pace' not in html
     assert html.count('class="ring-pace"') == 1  # unknown and completed rings get no tick
-    assert "时间进度 60%" in html and "还剩 8 个工作日" in html
+    assert 'data-metric="gmv"' in html
     assert '<div class="ring unknown"' in html
     closed = report_image.render_html({"root": {**root, "as_of": "2026-11-30", "time_progress": 1}})
     assert 'class="ring-pace"' not in closed and 'class="pace' not in closed and 'class="time-note"' not in closed
     ahead = report_image.render_html({"root": {**root, "metrics": {"gmv": {"achieved": 140, "target": 200, "rate": .7}}}})
-    assert '<div class="pace">比时间进度快 10.0 个百分点</div>' in ahead
+    assert 'class="ring-pace"' in ahead
     exact = report_image.render_html({"root": {**root, "metrics": {"gmv": {"achieved": 200, "target": 200, "rate": 1}}}})
-    assert "刚好达标" in exact and "已提前达成目标" in exact
+    assert "刚好达标" in exact and 'class="ring done"' in exact
 
 
 def test_existing_markdown_and_new_oa_share_receipt_without_extra_messages(monkeypatch):
@@ -186,3 +186,46 @@ def test_existing_markdown_and_new_oa_share_receipt_without_extra_messages(monke
     assert payload["msg"]["oa"]["body"]["image"] == "@private"
     assert "关键指标" in payload["msg"]["oa"]["body"]["content"]
     assert payload["msg"]["oa"]["message_url"] == payload["msg"]["oa"]["pc_message_url"]
+
+
+def test_screenshot_font_falls_back_locally_after_embedded_decode_failure(monkeypatch):
+    from app.perf_goal import report_image
+    monkeypatch.setattr(report_image, "_font_data", lambda path: "embedded")
+    css = report_image._font_css()
+    assert "src:url(data:font/ttf;base64,embedded),local('Noto Sans CJK SC')" in css
+    assert "https:" not in css
+
+
+def test_oa_canvas_contains_all_four_metrics_without_cropping(monkeypatch):
+    import struct
+    from playwright.sync_api import sync_playwright
+    from app.perf_goal import report_image
+    monkeypatch.setattr(report_image, "_font_css", lambda: "")
+    board = {"root": {"period_label": "2026年11月", "scope_name": "公司整体", "as_of": "2026-11-30",
+                      "metrics": {
+                          "gmv": {"achieved": 1864000, "target": 2000000, "rate": .932},
+                          "new_sign": {"achieved": 31, "target": 30, "rate": 31 / 30},
+                          "repeat_customers": {"achieved": 133, "target": 100, "rate": 1.33},
+                          "repeat_amount": {"achieved": 1234567, "target": 2000000, "rate": .617},
+                      }, "attainment": {"gmv": {"achieved": 11, "total": 30, "percentage": 36.7},
+                                        "new_sign": {"achieved": 20, "total": 30, "percentage": 66.7}}}}
+    with sync_playwright() as playwright:
+        browser = report_image._launch_chromium(playwright)
+        try:
+            page = browser.new_page(viewport={"width": 720, "height": 360}, device_scale_factor=1.5)
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(report_image.render_html(board))
+            page.evaluate("async () => { await document.fonts.ready; await document.querySelector('img').decode(); }")
+            assert page.locator("main").bounding_box() == {"x": 0, "y": 0, "width": 720, "height": 360}
+            assert page.locator(".metric").count() == 4
+            assert page.locator(".ring").count() == 4
+            assert page.locator(".attainment").count() == 2
+            assert page.evaluate("""() => [...document.querySelectorAll('.metric, .body, .amount, .metric p, .attainment')].every(el => {
+                const box = el.getBoundingClientRect();
+                return box.x >= 0 && box.y >= 0 && box.right <= 720 && box.bottom <= 360
+                    && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+            })""")
+            png = page.locator("main").screenshot(type="png")
+            assert struct.unpack(">II", png[16:24]) == (1080, 540)
+        finally:
+            browser.close()
