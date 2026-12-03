@@ -43,12 +43,22 @@ export function screenshotInvoiceNo(preview = {}) {
   return screenshotOrderName(preview).slice(0, INVOICE_NO_MAX_LENGTH)
 }
 
+// Only the editor consumes the pending projection; other order readers keep contract quantities.
+export function invoiceEditableItems(data = {}) {
+  return data.presale_pending_items ?? data.items ?? []
+}
+
+export function presaleHistoryNeedsArchiving(data = {}) {
+  return Array.isArray(data.presale_pending_items)
+    && (data.presale_history || []).some(row => row.archived === false)
+}
+
 export function emptyInvoiceForm() {
   return {
     receipt_draft: null, receipt_uploading: false, receipt_proof_dirty: false,
     receipt_order_dirty: false, receipt_action_open: false, receipt_action_busy: false,
     receipt_remark_editing: false, receipt_remark_saving: false,
-    presale_edit_blocked_reason: null,
+    presale_edit_blocked_reason: null, presale_history: [], presale_pending_items: null,
     local_deposit_amount: 0, local_deposit_charge: 0, commercial_source: 'unknown', is_private_order: false,
     local_customer_id: null, transaction_route: 'legacy', authority_epoch: null, commerce_status: 'draft', shadow_status: null,
     id: null, invoice_no: '', order_type: 'stock', sales_user_id: null, customer_id: '', customer_name: '',
@@ -143,6 +153,12 @@ export function invoiceQuantityIssue(items, groups = []) {
   return { row, message: `录入顺序第 ${index + 1} 条明细（${product}）的数量必须填写正整数，已定位到该数量栏` }
 }
 
+export function acceptSavedInvoiceLine(current, saved) {
+  if (String(current.id) !== String(saved.id)) current.quantity_is_pending = false
+  current.id = saved.id
+  current.created_at = saved.created_at || current.created_at
+}
+
 export function buildInvoicePayload(form, hairDiscount = 0) {
   const draft = form.receipt_draft
   const payload = {
@@ -203,6 +219,14 @@ export function buildInvoicePayload(form, hairDiscount = 0) {
         ? (line.semifinished_plan || []).map(item => ({ material_id: item.material_id, quantity_grams: Number(item.quantity_grams) }))
         : [],
     })),
+  }
+  if (form.order_type === 'presale' && form.presale_edit_mode !== 'whole_order') {
+    const expected = Object.fromEntries(form.items.filter(line => line.id && line.quantity_is_pending)
+      .flatMap(line => {
+        const history = (form.presale_history || []).find(row => String(row.id) === String(line.id) && row.archived === false)
+        return history ? [[String(line.id), history.quantity]] : []
+      }))
+    if (Object.keys(expected).length) payload.expected_presale_shipped = expected
   }
   if (form.delegate_portal_followup) {
     delete payload.receipt_draft

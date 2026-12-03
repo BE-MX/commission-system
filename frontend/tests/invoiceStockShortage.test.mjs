@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as Vue from 'vue'
-import { invoiceStockStatus, useInvoiceStockShortage } from '../src/views/invoice/composables/useInvoiceStockShortage.js'
+import { invoiceOutboundStatus, invoiceStockStatus, useInvoiceStockShortage } from '../src/views/invoice/composables/useInvoiceStockShortage.js'
 import { buildInvoicePayload } from '../src/views/invoice/composables/invoiceEditorState.js'
 import { sortTableRows } from '../src/utils/tableSort.js'
 
@@ -129,4 +129,15 @@ test('filter spans all pages, clears hidden selection and reveals invalid or new
   await Vue.nextTick()
   assert.equal(state.onlyShortage.value, false)
   assert.ok(state.pagedItems.value.includes(props.items.at(-1)))
+})
+
+
+test('pending projection does not deduct historical shipped quantity twice', () => {
+  const row = { id: 1, product_id: 8, sku_id: 9, quantity: 3, quantity_is_pending: true }
+  const snapshot = { items: [{ invoice_item_id: 1, product_id: 8, sku_id: 9,
+    available_stock: 2, shipped_quantity: 7, outbound_quantity: 7 }] }
+  assert.deepEqual(invoiceStockStatus(row, snapshot), { available: 2, remaining: 3, shortage: true })
+  assert.equal(invoiceOutboundStatus(row, snapshot).code, 'partial')
+  assert.equal(invoiceOutboundStatus(row, snapshot).label, '已发 7/10')
+  assert.equal('quantity_is_pending' in buildInvoicePayload({ items: [row] }).items[0], false)
 })

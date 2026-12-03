@@ -896,7 +896,8 @@ def serialize_detail(invoice: Invoice, db: Session | None = None, user=None, *, 
         "item_groups": item_group_service.serialize(invoice),
         "item_groups_version": item_group_service.version(invoice),
         "items": [_serialize_item(item, material_state) for item in invoice.items if not item.presale_archived],
-        **(_presale_editor_fields(invoice,material_state) if invoice.order_type == "presale" and invoice.transaction_mode != 'local' else {}),
+        **(_presale_editor_fields(invoice, db, material_state)
+           if invoice.order_type == "presale" and invoice.transaction_mode != "local" else {}),
     }
 
 
@@ -917,17 +918,32 @@ def serialize_editor_detail(invoice, db, user):
     return serialize_detail(invoice, db, user)
 
 
-def _presale_editor_fields(invoice,material_state=None):
-    from app.invoice.presale_lines import editor_amounts
+def _presale_editor_fields(invoice, db, material_state):
+    from app.invoice.presale_lines import current_items, editor_amounts, remaining_line, shipped_lines
     from app.invoice.presale_order_revision import config, sources
-    revision=config(invoice)
-    return {**editor_amounts(invoice), "presale_history": [
-        {"id": item.id, "product_name": item.product_name,
-         "quantity": item.presale_shipped_quantity, "amount": item.presale_shipped_amount}
-        for item in invoice.items if item.presale_archived and item.presale_shipped_quantity],
-        **({'presale_edit_mode':'whole_order','presale_price_credit':revision['approved_credit'],
-            'items':[{**_serialize_item(item,material_state),'presale_source_item_ids':sources(invoice,item.id)}
-                for item in invoice.items if not item.presale_archived]} if revision else {})}
+
+    revision = config(invoice)
+    shipped = shipped_lines(db, invoice)
+    group_keys = {group.id: group.key for group in invoice.item_groups}
+    detail = {**editor_amounts(invoice), "presale_history": [
+        {"id": item.id, "group_key": group_keys.get(item.group_id), "product_name": item.product_name,
+         "product_display": item.product_display, "model": item.model, "color": item.color, "length": item.length,
+         "quantity": shipped[item.id][0], "amount": shipped[item.id][1], "archived": bool(item.presale_archived)}
+        for item in invoice.items if item.id in shipped
+    ]}
+    if revision:
+        return {**detail, "presale_edit_mode": "whole_order", "presale_price_credit": revision["approved_credit"],
+                "items": [{**_serialize_item(item, material_state),
+                           "presale_source_item_ids": sources(invoice, item.id)} for item in current_items(invoice)]}
+
+    pending = []
+    for item in current_items(invoice):
+        row = _serialize_item(item, material_state)
+        if item.id in shipped:
+            row.update(remaining_line(item, *shipped[item.id]))
+        if row["quantity"]:
+            pending.append(row)
+    return {**detail, "presale_pending_items": pending}
 
 
 def _custom_line_complete(payload) -> bool:
@@ -1019,18 +1035,27 @@ def _next_invoice_no(db: Session) -> str:
 
 
 def _replace_items(db: Session, invoice: Invoice, body, user_id: int | None = None) -> None:
-    if body.order_type != "production" and any(item.item_type == "custom" for item in body.items):
-        raise ValueError("库存单不能包含定制产品，请改为生产单或选择已有产品")
-    from app.invoice import item_group_service
+    from app.invoice import item_group_service, presale_lines
+    from app.invoice import presale_order_revision as revisions
+
     previous_items = {item.id: item for item in invoice.items if item.id}
-    if body.order_type != "presale":
+    rolling = body.order_type == "presale"
+    if not rolling:
         for index, payload in enumerate(body.items, start=1):
             if payload.id is not None and payload.id not in previous_items:
                 raise ValueError(f"第 {index} 行明细已变化或不存在，请刷新订单后重新编辑；本次未保存")
+    revision_context = revisions.edit_context(db, invoice, body) if rolling else None
+    archived_ids = {item.id for item in invoice.items if item.presale_archived}
+    presale_carried = presale_lines.prepare_replace(db, invoice) if rolling else {}
+    payloads = (list(presale_lines.pending_payloads(
+        body.items, previous_items, archived_ids, getattr(body, "expected_presale_shipped", None) or {},
+    )) if rolling and revision_context is None else body.items)
+    if body.order_type != "production" and any(item.item_type == "custom" for item in payloads):
+        raise ValueError("库存单不能包含定制产品，请改为生产单或选择已有产品")
     group_for = item_group_service.prepare_replace(db, invoice, body)
     stock_pairs = {
         (int(item.product_id), int(item.sku_id))
-        for item in body.items
+        for item in payloads
         if (
             item.product_kind == "hair"
             and item.item_type == "stock"
@@ -1045,22 +1070,17 @@ def _replace_items(db: Session, invoice: Invoice, body, user_id: int | None = No
     # re-saving an invoice must not inflate use_count of already-referenced products
     prior_custom_ids = {item.custom_product_id for item in invoice.items if item.custom_product_id}
     has_custom = any(
-        p.item_type == "custom" and _custom_line_complete(p) for p in body.items
+        p.item_type == "custom" and _custom_line_complete(p) for p in payloads
     )
     okki_rows = product_service.load_okki_rows(db, limit=None) if has_custom else None
     # 已推 OKKI 的行（有 unique_id）：回传 id 的行传承 unique_id（编辑语义按行更新）；
     # 未回传的即被删除，进待删快照，下次推单发 remove:1（否则 OKKI 侧留幽灵明细）
-    from app.invoice import presale_lines
-    from app.invoice import presale_order_revision as revisions
-    rolling = body.order_type == "presale"
-    revision_context=revisions.edit_context(db,invoice,body) if rolling else None
     revision_pairs=[]
-    presale_carried = presale_lines.prepare_replace(db, invoice) if rolling else {}
     if rolling:
         presale_lines.set_current_fees(db, invoice, body)
     prior_synced = {item.id: item for item in invoice.items if item.xiaoman_unique_id
         and not (rolling and item.presale_archived and item.presale_shipped_quantity)}
-    echoed_ids = {p.id for p in body.items if p.id}
+    echoed_ids = {p.id for p in payloads if p.id}
     _append_removed_lines(invoice, [
         {
             "unique_id": item.xiaoman_unique_id,
@@ -1084,7 +1104,7 @@ def _replace_items(db: Session, invoice: Invoice, body, user_id: int | None = No
                 invoice.items.remove(item)
     carried_ids: set[int] = set()
     seen_payload_ids: set[int] = set()
-    for idx, payload in enumerate(body.items, start=1):
+    for idx, payload in enumerate(payloads, start=1):
         # 同一 id 只允许第一行传承——复制行带旧 id 时若两行共享 unique_id，
         # OKKI 编辑推单会把两行更新到同一条明细上（金额错且无声）
         carried = (presale_carried if rolling else prior_synced).get(payload.id) if payload.id and payload.id not in carried_ids else None

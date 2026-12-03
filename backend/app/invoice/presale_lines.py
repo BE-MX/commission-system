@@ -1,5 +1,5 @@
 """Current presale editor rows and immutable historical shipment projection."""
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
 from sqlalchemy import select
 
@@ -23,6 +23,56 @@ def remote_items(invoice):
     if config(invoice):
         return current_items(invoice)
     return [item for item in invoice.items if remote_quantity(item)]
+
+
+def shipped_lines(db, invoice, *, current=False):
+    from app.invoice.presale_order_revision import history
+
+    facts = history(db, invoice, current=current) if db is not None and invoice.id is not None else {}
+    shipped = {}
+    for item in invoice.items:
+        if item.presale_archived:
+            quantity, amount = item.presale_shipped_quantity, Decimal(item.presale_shipped_amount or 0)
+        else:
+            quantity, amount = facts.get(item.id, (0, Decimal(0)))
+        if quantity:
+            shipped[item.id] = (quantity, amount)
+    return shipped
+
+
+def remaining_line(item, shipped_quantity, shipped_amount):
+    quantity = item.quantity - shipped_quantity
+    if quantity < 0:
+        raise ValueError("历史出库数量超过原产品数量，请先核对原单")
+    amount = Decimal(item.total_price or 0) - shipped_amount
+    gross = (Decimal(item.price_per_piece or 0) * quantity).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    return {"quantity": quantity, "total_price": amount, "discount_amount": amount - gross}
+
+
+def pending_payloads(payloads, previous_items, archived_ids, expected_shipped):
+    """Use the saved shipment facts to distinguish pending quantities from older echoes."""
+    for payload in payloads:
+        previous = previous_items.get(payload.id)
+        expected = expected_shipped.get(payload.id)
+        if expected is not None and (previous is None or payload.id in archived_ids
+                                     or expected <= 0 or expected != previous.presale_shipped_quantity):
+            raise ValueError("预售已发数量已变化，请刷新订单后保存待发明细")
+        if previous is None or not (previous.presale_archived and previous.presale_shipped_quantity):
+            yield payload
+            continue
+        remaining = remaining_line(previous, previous.presale_shipped_quantity,
+                                   Decimal(previous.presale_shipped_amount or 0))
+        if not remaining["quantity"]:
+            continue
+        if payload.id in archived_ids:
+            raise ValueError("预售明细已拆分，请刷新订单后保存待发明细")
+        if expected is not None:
+            yield payload
+        elif (payload.quantity == previous.quantity and payload.price_per_piece == previous.price_per_piece
+              and payload.discount_amount == previous.discount_amount):
+            yield payload.model_copy(update={"quantity": remaining["quantity"], "discount_amount": remaining["discount_amount"]})
+        else:
+            raise ValueError("请刷新订单后修改部分发货的待发明细")
 
 
 def prepare_replace(db, invoice):

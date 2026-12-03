@@ -45,7 +45,7 @@
     <InvoiceItemGroupTabs
       :groups="itemGroups"
       :counts="groupCounts"
-      :all-count="items.length"
+      :all-count="items.length + presaleHistory.length"
       :selected-count="selectedCount"
       :active-key="activeGroupKey"
       @update:active-key="$emit('update:activeGroupKey', $event)"
@@ -267,6 +267,21 @@
         background
       />
     </div>
+    <template v-if="visibleHistory.length">
+      <h3>历史已发货明细</h3>
+      <el-table :data="visibleHistory" border class="list-table" max-height="400" v-sticky-scrollbar>
+        <el-table-column label="产品 / 规格" min-width="240">
+          <template #default="{ row }">
+            <strong>{{ row.product_display || row.product_name }}</strong>
+            <div>{{ [row.model, row.color, row.length].filter(Boolean).join(' / ') }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="quantity" label="已发数量" min-width="110" align="right" />
+        <el-table-column label="已发商品款" min-width="130" align="right">
+          <template #default="{ row }">{{ money(row.amount) }}</template>
+        </el-table-column>
+      </el-table>
+    </template>
   </section>
 </template>
 
@@ -287,6 +302,7 @@ import { ALL_ITEM_GROUPS } from '../composables/useInvoiceItemGroups.js'
 
 const props = defineProps({
   items: { type: Array, required: true },
+  presaleHistory: { type: Array, default: () => [] },
   itemGroups: { type: Array, default: () => [] },
   groupCounts: { type: Object, default: () => ({}) },
   activeGroupKey: { type: String, default: ALL_ITEM_GROUPS },
@@ -331,6 +347,8 @@ const pasteDisabledReason = computed(() => canAppendToGroup.value
 const outboundFilter = ref('all')
 const groupItems = computed(() => props.activeGroupKey === ALL_ITEM_GROUPS
   ? props.items : props.items.filter(row => row.group_key === props.activeGroupKey))
+const visibleHistory = computed(() => props.activeGroupKey === ALL_ITEM_GROUPS
+  ? props.presaleHistory : props.presaleHistory.filter(row => row.group_key === props.activeGroupKey))
 const visibleItems = computed(() => filteredItems.value.filter(row =>
   (props.activeGroupKey === ALL_ITEM_GROUPS || row.group_key === props.activeGroupKey)
   && (outboundFilter.value === 'all' || outboundStatus(row).code === outboundFilter.value)))

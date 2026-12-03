@@ -1,6 +1,7 @@
 // Real invoice editor with isolated in-memory API responses; no backend or native writes.
 import { createApp, h, onMounted, ref } from 'vue'
 import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import '../../../src/styles/tokens.css'
@@ -36,6 +37,19 @@ let stored = {
   edit_version: 'a'.repeat(64), item_groups_version: '1'.repeat(64),
   item_groups: [{ key: 'a', name: 'A首批', sort_order: 1 }],
   items: [line(1, 'a', 'Product A1', 5), line(2, 'a', 'Product A2', 3)],
+}
+const presaleHistory = new URLSearchParams(location.search).get('scenario') === 'presale-history'
+if (presaleHistory) {
+  stored = {
+    ...stored, order_type: 'presale',
+    item_groups: [{ key: 'a', name: '2026-11-11', sort_order: 1 }, { key: 'b', name: '2026-12-03', sort_order: 2 }],
+    items: [line(2, 'b', 'Partial shipment', 3), line(3, 'b', 'New item', 4)],
+    presale_pending_items: [line(2, 'b', 'Partial shipment', 2), line(3, 'b', 'New item', 4)],
+    presale_history: [
+      { id: 1, group_key: 'a', product_name: 'November shipment', quantity: 5, amount: 150, archived: true },
+      { id: 2, group_key: 'b', product_name: 'Partial shipment', quantity: 1, amount: 30, archived: false },
+    ],
+  }
 }
 const nextGroupVersion = () => (groupVersion++).toString(16).padStart(64, '0')
 const envelope = (request, data) => ({ data: { code: 200, message: 'ok', data: clone(data) }, status: 200, statusText: 'OK', headers: {}, config: request })
@@ -93,10 +107,14 @@ for (const client of Object.values(clients)) {
       state.saved.push({ method, payload: clone(payload) })
       const items = payload.items.map((item, index) => ({
         ...item,
-        id: item.id || 100 + index,
+        id: payload.expected_presale_shipped?.[item.id] ? 200 + index : (item.id || 100 + index),
         total_price: Number(item.quantity || 0) * Number(item.price_per_piece || 0) + Number(item.discount_amount || 0),
       }))
       stored = { ...stored, ...clone(payload), items, id: 7, item_groups_version: nextGroupVersion() }
+      if (presaleHistory) {
+        stored.presale_pending_items = clone(items)
+        stored.presale_history = stored.presale_history.map(row => ({ ...row, archived: true }))
+      }
       return envelope(request, stored)
     }
     if (url === '/delegations/assignees') return envelope(request, { items: [{ id: 1, real_name: 'Test sales', username: 'test', okki_bound: true, okki_department_configured: true }] })
@@ -117,8 +135,7 @@ for (const client of Object.values(clients)) {
   }
 }
 
-const pinia = createPinia()
-const app = createApp({
+const fixturePage = {
   setup() {
     const page = ref(null)
     onMounted(async () => {
@@ -127,8 +144,15 @@ const app = createApp({
     })
     return () => h(InvoiceManage, { ref: page })
   },
+}
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [{ path: '/invoice/manage', component: fixturePage }],
 })
+const pinia = createPinia()
+const app = createApp({ render: () => h(RouterView) })
 app.use(pinia)
+app.use(router)
 const auth = useAuthStore()
 auth.user = { id: 1, roles: ['super_admin'], permissions: [] }
 auth.accessToken = 'isolated-invoice-groups'
@@ -139,4 +163,4 @@ app.component('ListPageStatus', ListPageStatus)
 app.component('StatusBadge', StatusBadge)
 registerPermissionDirectives(app)
 app.directive('sticky-scrollbar', {})
-app.mount('#app')
+router.replace('/invoice/manage').then(() => app.mount('#app'))

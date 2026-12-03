@@ -346,7 +346,7 @@ class InvoiceCreate(_InvoiceHeaderPayload):
 
 
 class InvoiceUpdate(_InvoiceHeaderPayload):
-    pass
+    expected_presale_shipped: dict[int, int] | None = None
 
 
 class InvoiceItemResponse(InvoiceItemPayload):

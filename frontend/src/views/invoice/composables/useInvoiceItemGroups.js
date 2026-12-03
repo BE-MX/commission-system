@@ -38,7 +38,8 @@ export function useInvoiceItemGroups(form, options = {}) {
   const canAppendToGroup = computed(() => Boolean(activeGroup.value))
   const groupCounts = computed(() => Object.fromEntries(groups.value.map(group => [
     group.key,
-    form.items.filter(row => row.product_kind !== 'accessory' && row.group_key === group.key).length,
+    form.items.filter(row => row.product_kind !== 'accessory' && row.group_key === group.key).length
+      + (form.presale_history || []).filter(row => row.group_key === group.key).length,
   ])))
 
   function resetItemGroups(data = {}) {
@@ -113,8 +114,9 @@ export function useInvoiceItemGroups(form, options = {}) {
   async function deleteItemGroup(key = activeGroupKey.value) {
     const group = groups.value.find(row => row.key === key)
     if (!group) return false
-    if (getSourceItems(key).length) {
-      warn('请先移动或删除该分组中的产品明细')
+    if (getSourceItems(key).length || (form.presale_history || []).some(row => row.group_key === key)) {
+      warn((form.presale_history || []).some(row => row.group_key === key)
+        ? '该分组有历史已发货明细，不能删除' : '请先移动或删除该分组中的产品明细')
       return false
     }
     try {

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive } from 'vue'
 
-import { emptyHairRow, emptyInvoiceForm, normalizeHairRow } from '../src/views/invoice/composables/invoiceEditorState.js'
+import { emptyHairRow, emptyInvoiceForm, invoiceEditableItems, presaleHistoryNeedsArchiving, acceptSavedInvoiceLine, buildInvoicePayload, normalizeHairRow } from '../src/views/invoice/composables/invoiceEditorState.js'
 import { ALL_ITEM_GROUPS, itemGroupNameError, suggestedItemGroupName, useInvoiceItemGroups } from '../src/views/invoice/composables/useInvoiceItemGroups.js'
 
 function setup(form, prompts = [], names = []) {
@@ -71,4 +71,58 @@ test('non-empty groups cannot be deleted and saved editor keeps the active stabl
   assert.equal(api.activeGroupKey.value, second.key)
   api.resetItemGroups({ id: 42, item_groups: form.item_groups })
   assert.equal(api.activeGroupKey.value, second.key)
+})
+
+
+test('presale editor uses pending rows, including empty projection, without changing whole-order readers', () => {
+  const items = [{ id: 1, quantity: 10 }]
+  const pending = [{ id: 1, quantity: 3 }]
+  assert.equal(invoiceEditableItems({ items, presale_pending_items: pending }), pending)
+  assert.deepEqual(invoiceEditableItems({ items, presale_pending_items: [] }), [])
+  assert.equal(invoiceEditableItems({ items, presale_edit_mode: 'whole_order' }), items)
+})
+
+test('shipped history keeps an empty group navigable and cannot enter editable payload', async () => {
+  const form = reactive({ ...emptyInvoiceForm(), id: 42,
+    item_groups: [{ key: 'old', name: '11-11' }, { key: 'next', name: '12-03' }],
+    items: [normalizeHairRow({ group_key: 'next', quantity: 3, product_name: 'Pending' })],
+    presale_history: [{ id: 1, group_key: 'old', product_name: 'Shipped', quantity: 7, amount: 70 }],
+  })
+  const api = setup(form)
+  api.resetItemGroups({ id: 42 })
+  assert.equal(api.groupCounts.value.old, 1)
+  api.activeGroupKey.value = 'old'
+  assert.deepEqual(api.getSourceItems('old'), [])
+  assert.equal(await api.deleteItemGroup('old'), false)
+  assert.equal(form.item_groups.length, 2)
+  const payload = buildInvoicePayload(form)
+  assert.equal(payload.items.length, 1)
+  assert.equal(payload.items[0].quantity, 3)
+  assert.equal('presale_history' in payload, false)
+})
+
+
+test('unarchived shipped segments require ordinary save even when only groups changed', () => {
+  const data = { presale_pending_items: [], presale_history: [{ archived: false }] }
+  assert.equal(presaleHistoryNeedsArchiving(data), true)
+  assert.equal(presaleHistoryNeedsArchiving({ ...data, presale_history: [{ archived: true }] }), false)
+  assert.equal(presaleHistoryNeedsArchiving({ ...data, presale_pending_items: null }), false)
+  assert.equal(presaleHistoryNeedsArchiving(emptyInvoiceForm()), false)
+})
+
+
+test('pending writes declare authoritative shipped quantity and copied rows do not inherit it', () => {
+  const source = normalizeHairRow({ id: 21, quantity: 4, product_name: 'Partial' })
+  source.quantity_is_pending = true
+  const copy = normalizeHairRow({ ...source, id: null })
+  const form = { ...emptyInvoiceForm(), order_type: 'presale', items: [source, copy],
+    presale_history: [{ id: 21, quantity: 6, archived: false }] }
+  assert.deepEqual(buildInvoicePayload(form).expected_presale_shipped, { 21: 6 })
+  assert.equal(copy.quantity_is_pending, undefined)
+  assert.equal('expected_presale_shipped' in buildInvoicePayload({ ...form, presale_edit_mode: 'whole_order' }), false)
+  assert.equal('expected_presale_shipped' in buildInvoicePayload({ ...form, items: [copy] }), false)
+  acceptSavedInvoiceLine(source, { id: 22, created_at: '2026-12-03T12:00:00' })
+  assert.equal(source.quantity_is_pending, false)
+  assert.equal(source.quantity, 4)
+  assert.equal('expected_presale_shipped' in buildInvoicePayload(form), false)
 })

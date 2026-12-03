@@ -73,6 +73,15 @@ def _default_group(db, invoice):
 def _sync_explicit(db, invoice, rows):
     definitions = _definitions(rows)
     existing = {group.key: group for group in invoice.item_groups}
+    requested = {row["key"] for row in definitions}
+    removed = [group for key, group in existing.items() if key not in requested]
+    if removed and invoice.order_type == "presale" and invoice.transaction_mode != "local":
+        from app.invoice.presale_lines import shipped_lines
+
+        removed_ids = {group.id for group in removed}
+        shipped = shipped_lines(db, invoice, current=True)
+        if any(item.group_id in removed_ids and item.id in shipped for item in invoice.items):
+            raise ValueError("分组包含已发货明细，不能删除")
     occupied = {row["name"].casefold() for row in definitions}
     for group in existing.values():
         temporary = f"__grouping_{uuid4().hex}"
@@ -90,8 +99,6 @@ def _sync_explicit(db, invoice, rows):
         group.name = row["name"]
         group.sort_order = row["sort_order"] or index
         ordered.append(group)
-    requested = {row["key"] for row in definitions}
-    removed = [group for key, group in existing.items() if key not in requested]
     return {group.key: group for group in ordered}, removed
 
 
@@ -180,6 +187,16 @@ def update_local(db, identity, body, user, *, return_current=False):
     ids = [row.id for row in assignments]
     if len(ids) != len(set(ids)) or set(ids) != set(current):
         raise ValueError("产品明细已变化，请刷新后再调整分组")
+
+    if invoice.order_type == "presale" and invoice.transaction_mode != "local":
+        from app.invoice.presale_lines import shipped_lines
+        from app.invoice.presale_order_revision import config
+
+        if not config(invoice):
+            keys = {group.id: group.key for group in invoice.item_groups}
+            shipped = shipped_lines(db, invoice, current=True)
+            if any(row.group_key != keys.get(current[row.id].group_id) for row in assignments if row.id in shipped):
+                raise ValueError("请刷新后保存剩余待发明细，已发明细保留原分组")
 
     groups, removed = _sync_explicit(db, invoice, body.item_groups)
     for row in assignments:
