@@ -221,10 +221,12 @@ def apply_exceptions(relative: str, metrics: dict[str, int], exceptions: dict) -
 
 
 def baseline_increases(current: dict, previous: dict) -> list[str]:
+    # The first snapshot of a new metric freezes its existing debt.
+    known_metrics = {metric for metrics in previous.values() for metric in metrics}
     return [
         f'{path}: {metric} baseline increased {previous.get(path, {}).get(metric, 0)} -> {value}'
         for path, metrics in current.items() for metric, value in metrics.items()
-        if metric in METRIC_NAMES and value > previous.get(path, {}).get(metric, 0)
+        if metric in METRIC_NAMES and metric in known_metrics and value > previous.get(path, {}).get(metric, 0)
     ]
 
 
@@ -323,21 +325,7 @@ def main() -> int:
         )
         # The first commit that introduces the gate has no historical baseline.
         if previous.returncode == 0:
-            previous_baseline = json.loads(previous.stdout)
-            # A metric absent from every entry of the old baseline is being introduced by this
-            # change: its first frozen counts are the bootstrap, like the gate's own first commit.
-            known_metrics = {metric for metrics in previous_baseline.values() for metric in metrics}
-            for path, metrics in baseline.items():
-                previous_metrics = previous_baseline.get(path, {})
-                for metric in metric_names:
-                    if metric not in known_metrics:
-                        continue
-                    value = int(metrics.get(metric, 0))
-                    old_value = int(previous_metrics.get(metric, 0))
-                    if value > old_value:
-                        failures.append(
-                            f"{path}: {metric} committed baseline increased {old_value} -> {value}"
-                        )
+            failures.extend(baseline_increases(baseline, json.loads(previous.stdout)))
     if failures:
         for finding in failures:
             print(f"[UI] {finding}")

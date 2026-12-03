@@ -230,9 +230,8 @@
         <strong>{{ currentStockStatusRow?.product_name || '当前产品' }}</strong>
         <span>生产单 {{ progressDialogRow.order_no || '—' }} · 批次 {{ progressDialogRow.batch_no || '—' }}</span>
       </p>
-      <ListPageStatus title="工序进度加载失败" :error="progressResource.errorMessage.value" :loading="progressLoading" :has-data="false" @retry="progressResource.load()" />
-      <template v-if="!progressLoading && !progressResource.error.value">
-        <div v-if="hasProgressSteps" class="progress-body">
+      <ListPageStatus title="工序进度加载失败" :error="progressResource.errorMessage.value" :loading="progressResource.loading.value" @retry="progressResource.load()">
+        <div v-if="progressData?.steps?.length" class="progress-body">
           <div class="progress-summary">
             <el-progress :percentage="progressData.completion_rate || 0" :stroke-width="12" :show-text="false" />
             <span class="progress-count">
@@ -255,11 +254,14 @@
             </li>
           </ol>
         </div>
-        <el-empty v-else :image-size="72" description="该产品还没有绑定工序路线，暂无工序进度">
-          <router-link v-if="canBindRoute" to="/production/products" class="empty-link">去产品管理绑定工序路线</router-link>
-          <span v-else class="empty-hint">请联系生产管理员在「产品管理」中绑定工序路线</span>
+        <el-empty v-else-if="progressEmpty" :image-size="72" :description="progressEmptyDescriptions[progressEmpty]">
+          <template v-if="progressEmpty === PROGRESS_EMPTY.UNBOUND">
+            <router-link v-if="canBindRoute" to="/production/products" class="empty-link">去产品管理绑定工序路线</router-link>
+            <span v-else class="empty-hint">请联系生产管理员绑定工序路线</span>
+          </template>
+          <span v-else-if="progressEmpty === PROGRESS_EMPTY.NO_STEPS" class="empty-hint">请联系生产管理员配置工序</span>
         </el-empty>
-      </template>
+      </ListPageStatus>
     </el-dialog>
   </div>
 </template>
@@ -275,7 +277,7 @@ import { getStockOverview } from '@/api/stock'
 import { useTableSort } from '@/composables/useTableSort'
 import { useListPage } from '@/composables/useListPage'
 import { useAsyncResource } from '@/composables/useAsyncResource'
-import { loadStockFilterOptions, loadStockProgress } from './composables/stockResources'
+import { loadStockFilterOptions, loadStockProgressState, PROGRESS_EMPTY } from './composables/stockResources'
 
 import { useStockOverviewTable } from './composables/useStockOverviewTable'
 import { useProductInventorySync } from './composables/useProductInventorySync'
@@ -288,7 +290,7 @@ const authStore = useAuthStore()
 const canSyncInventory = computed(() => authStore.hasPermission('stock:write'))
 // 进度接口要 production:read；没有的账号不给一个点了必报错的按钮
 const canViewProgress = computed(() => authStore.hasPermission('production:read'))
-const canBindRoute = computed(() => authStore.hasPermission('production_product:read'))
+const canBindRoute = computed(() => authStore.hasPermission('production_product:read') && authStore.hasPermission('production:write'))
 
 const summary = reactive({ shortage_count: 0, warning_count: 0, sufficient_count: 0, unset_count: 0 })
 const summaryLoaded = ref(false)
@@ -364,11 +366,15 @@ function openStockStatusDialog(row) {
 // ── 工序进度弹窗 ──────────────────────────
 const progressDialogVisible = ref(false)
 const progressDialogRow = ref(null)
-const progressResource = useAsyncResource(loadStockProgress)
-const progressData = progressResource.data
-const progressLoading = progressResource.loading
+const progressResource = useAsyncResource(loadStockProgressState)
+const progressData = computed(() => progressResource.data.value?.progress)
+const progressEmpty = computed(() => progressResource.data.value?.empty)
+const progressEmptyDescriptions = {
+  [PROGRESS_EMPTY.UNBOUND]: '该产品还没有绑定工序路线',
+  [PROGRESS_EMPTY.NO_STEPS]: '已绑定的工序路线尚未配置工序',
+  [PROGRESS_EMPTY.NOT_STARTED]: '该产品在本单中还没有开始记录工序进度',
+}
 
-const hasProgressSteps = computed(() => Boolean(progressData.value?.steps?.length))
 function stepState(step) {
   if (step.status === 1) return 'is-done'
   const firstPending = progressData.value?.steps?.find(item => item.status === 0)

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as Vue from 'vue'
+import * as icons from '@element-plus/icons-vue'
 import { newRequestKey } from '../src/utils/requestKey.js'
 import { useListPage } from '../src/composables/useListPage.js'
 import { useAsyncResource } from '../src/composables/useAsyncResource.js'
@@ -25,7 +26,10 @@ function execute(t, path, result, modules = {}, props = {}) {
     './composables/useProductInventorySync': { useProductInventorySync: () => ({ syncingProducts: new Set(), syncInventory() {} }) },
     './composables/useSafetyConfigTable': { useSafetyConfigTable: tableView },
     './composables/useProductionOrderTables': { useProductionOrderTables: () => ({}) },
-    './composables/stockResources': { loadStockFilterOptions: async () => ({}), loadStockProgress: async () => ({}) },
+    './composables/stockResources': {
+      loadStockFilterOptions: async () => ({}), loadStockProgress: async () => ({}), loadStockProgressState: async () => ({}),
+      PROGRESS_EMPTY: { UNBOUND: 'unbound', NO_STEPS: 'no-steps', NOT_STARTED: 'not-started' },
+    },
     './composables/useProductionCart': { useProductionCart: () => ({ cartItems: Vue.ref([]), cartCount: Vue.ref(0), selectedCartIds: Vue.ref([]), loadCart() {} }) },
     '../../utils/requestKey.js': { newRequestKey },
     './materialOptions': { loadMaterialOptions: async () => [] }, './safetyConfigPresentation': {},
@@ -206,6 +210,138 @@ test('progress read shows an unbound process route as not configured instead of 
   assert.equal(await loader(1, context), null)
   initError = Object.assign(new Error('local'), { response: { status: 400, data: { detail: '本地生产原工序身份不可重建，请使用本地报工与撤销操作' } } })
   await assert.rejects(loader(1, context), /local/)
+  for (const [status, detail] of [[403, '权限不足'], [400, '工序路线中没有配置任何工序']]) {
+    initError = Object.assign(new Error(detail), { response: { status, data: { detail } } })
+    await assert.rejects(loader(1, context), error => error === initError)
+  }
+})
+
+function mountStockOverview(t, permissions, production = {}) {
+  const stockRow = {
+    model: 'B1', product_name: '接发/16寸/黑色/50g', stock_status: '备货中',
+    stock_items: [{ item_id: 17, order_no: 'PO-17', batch_no: '02' }],
+  }
+  const resources = execute(t, '../src/views/stock/composables/stockResources.js', '{ loadStockFilterOptions, loadStockProgress, loadStockProgressState, PROGRESS_EMPTY }', {
+    '@/api/stock': { getFilterOptions: async () => ({ data: {} }) },
+    '@/api/production': production,
+  })
+  const button = { inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('button', attrs, slots.default?.()) }
+  const listStatus = loadComponent('../../src/components/ListPageStatus.vue', {
+    '@element-plus/icons-vue': icons, './GlassButton.vue': { default: button },
+  })
+  const overview = loadComponent('../../src/views/stock/StockOverview.vue', {
+    vue: { ...Vue, resolveDirective: () => ({}) },
+    '@element-plus/icons-vue': icons,
+    '@/stores/auth': { useAuthStore: () => ({ hasPermission: code => permissions.includes(code) }) },
+    '@/api/stock': { getStockOverview: async () => ({ data: { items: [stockRow], total: 1 } }) },
+    '@/composables/useTableSort': { useTableSort },
+    '@/composables/useListPage': { useListPage },
+    '@/composables/useAsyncResource': { useAsyncResource },
+    './composables/stockResources': resources,
+    './composables/useStockOverviewTable': { useStockOverviewTable: () => ({ ...tableView(), visibleKeys: Vue.ref(['stock-status']) }) },
+    './composables/useProductInventorySync': { useProductInventorySync: () => ({ syncingProducts: new Set(), syncInventory() {} }) },
+    '@/components/TableTools.vue': { default: slotShell },
+  })
+  const tableRows = Symbol('table rows')
+  const table = { props: ['data'], setup(props, { slots }) {
+    Vue.provide(tableRows, Vue.toRef(props, 'data'))
+    return () => Vue.h('table', props.data?.length ? slots.default?.() : slots.empty?.())
+  } }
+  const column = { props: ['label'], setup(props, { slots }) {
+    const rows = Vue.inject(tableRows)
+    return () => Vue.h('div', [Vue.h('th', props.label), ...rows.value.map(row => slots.default?.({ row }))])
+  } }
+  const dialog = { props: ['modelValue', 'title'], setup: (props, { slots }) => () =>
+    props.modelValue ? Vue.h('section', [Vue.h('h2', props.title), slots.default?.()]) : null }
+  const empty = { props: ['description'], setup: (props, { slots }) => () =>
+    Vue.h('section', [Vue.h('p', props.description), slots.default?.()]) }
+  const registrations = Object.fromEntries(['FilterBar', 'StatusBadge', 'el-alert', 'el-icon', 'el-input', 'el-select', 'el-option', 'el-pagination', 'el-progress', 'el-tooltip'].map(name => [name, slotShell]))
+  return mountComponent(t, overview, {}, undefined, {
+    ...registrations, GlassButton: button, ListPageStatus: listStatus, 'el-table': table,
+    'el-table-column': column, 'el-dialog': dialog, 'el-empty': empty, 'router-link': slotShell,
+  })
+}
+
+const settleView = () => new Promise(resolve => setImmediate(resolve))
+const stockButton = (mounted, label) => mounted.find(node => node.type === 'button' &&
+  [node.text, ...node.children.map(child => child.text)].join('').trim() === label)[0]
+const progressError = (status, detail) => Object.assign(new Error(detail), { response: { status, data: { detail } } })
+
+test('mounted overview shows inventory operations and progress entry only with their respective permissions', async t => {
+  for (const permissions of [['stock:read'], ['stock:read', 'stock:write'], ['stock:read', 'production:read']]) {
+    const mounted = mountStockOverview(t, permissions)
+    await settleView()
+    const operations = () => mounted.find(node => node.type === 'th' && node.text === '操作').length
+    const canSync = permissions.includes('stock:write')
+    assert.equal(operations(), Number(canSync))
+    assert.equal(Boolean(stockButton(mounted, '库存同步')), canSync)
+    stockButton(mounted, '备货中').props.onClick()
+    await Vue.nextTick()
+    const canView = permissions.includes('production:read')
+    assert.equal(operations(), Number(canSync) + Number(canView))
+    assert.equal(Boolean(stockButton(mounted, '进度')), canView)
+  }
+})
+
+test('mounted progress dialog requires both product access and production write for the binding link', async t => {
+  const production = {
+    getProgress: async () => { throw progressError(404, '该订单产品无进度记录') },
+    initProgress: async () => { throw progressError(400, '该产品未绑定工序路线，无法初始化进度') },
+  }
+  for (const extra of [[], ['production_product:read'], ['production:write'], ['production_product:read', 'production:write']]) {
+    const mounted = mountStockOverview(t, ['stock:read', 'production:read', ...extra], production)
+    await settleView()
+    stockButton(mounted, '备货中').props.onClick()
+    await Vue.nextTick()
+    await stockButton(mounted, '进度').props.onClick()
+    await settleView()
+    assert.match(mounted.text(), /该产品还没有绑定工序路线/)
+    assert.doesNotMatch(mounted.text(), /加载失败|重试加载/)
+    assert.equal(mounted.find(node => node.props?.to === '/production/products').length, Number(extra.length === 2))
+    assert.equal(mounted.text().includes('请联系生产管理员'), extra.length !== 2)
+  }
+})
+
+test('mounted progress dialog distinguishes init-only empty states from retryable read and init failures', async t => {
+  for (const scenario of [
+    { init: progressError(403, '权限不足'), empty: /还没有开始记录工序进度/ },
+    { init: progressError(400, '工序路线中没有配置任何工序'), empty: /已绑定的工序路线尚未配置工序/ },
+    { read: progressError(403, '查看权限已变更') },
+    { read: progressError(503, '工序服务暂不可用') },
+    { init: progressError(400, '本地生产原工序身份不可重建') },
+  ]) {
+    const calls = []
+    let recovered = false
+    const mounted = mountStockOverview(t, ['stock:read', 'production:read'], {
+      getProgress: async id => {
+        calls.push(['read', id])
+        if (recovered) return { data: { steps: [{ id: 1, process_name: '配料', status: 0 }] } }
+        throw scenario.read ?? progressError(404, '该订单产品无进度记录')
+      },
+      initProgress: async id => { calls.push(['init', id]); throw scenario.init },
+    })
+    await settleView()
+    stockButton(mounted, '备货中').props.onClick()
+    await Vue.nextTick()
+    await stockButton(mounted, '进度').props.onClick()
+    await settleView()
+    const firstCalls = scenario.read ? [['read', 17]] : [['read', 17], ['init', 17]]
+    assert.deepEqual(calls, firstCalls)
+    if (scenario.empty) {
+      assert.match(mounted.text(), scenario.empty)
+      assert.doesNotMatch(mounted.text(), /未绑定工序路线|加载失败|重试加载/)
+      assert.equal(mounted.find(node => node.props?.to === '/production/products').length, 0)
+      continue
+    }
+    assert.ok(mounted.find(node => node.props?.title === '工序进度加载失败').length)
+    assert.ok(mounted.text().includes((scenario.read ?? scenario.init).message))
+    recovered = true
+    stockButton(mounted, '重试加载').props.onClick()
+    await settleView()
+    assert.deepEqual(calls, [...firstCalls, ['read', 17]])
+    assert.match(mounted.text(), /配料/)
+    assert.equal(stockButton(mounted, '重试加载'), undefined)
+  }
 })
 
 test('cart read retains selectable data on error and reconciles selection only after a current successful reload', async t => {
