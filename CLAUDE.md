@@ -114,7 +114,7 @@ miniprogram/  pda-reporting/  tablet-kiosk/  services/whatsapp-connector/  deplo
 21. **原移动端素材管理 `/m/` 已停用**，旧地址统一回主站工作台；移动端需求走主站响应式或微信小程序
 22. **多智能体 Git**：唯一规范是根目录 `AGENTS.md`（worktree 归属、推送与合并授权、交接、迁移编号与巡检），**动 git 前先读它**——在 Claude Code 里它不会自动进上下文。此处只留最容易错的三条，细则与冲突以 AGENTS.md 为准：
     - 主目录 `commission-system` 归 Claude Code，merge 回 main 只能在这里做；不在别的代理的 worktree 里 commit；分支名 `<tool>/<topic>`
-    - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current`、`git diff --cached` 核对目录、分支和内容；执行 git 的 shell 必须设 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`，代理不设会被门禁按「未声明身份的代理」拦下提交与推送
+    - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current`、`git diff --cached` 核对目录、分支和内容；执行 git 的 shell 必须设 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`，代理不设会被门禁按「未声明身份的代理」拦下提交、合并与推送，声明与实际运行的代理不符同样拦
     - 禁用 `--no-verify` 或改 `core.hooksPath` 绕过门禁；涉及仓库修改时收工前跑 `python scripts/git_sweep.py --no-fetch`
 23. **全平台业务时间统一北京时间**：
     - 写 MySQL `DATETIME` 一律用 `app.core.time.beijing_now()`（naive UTC+8），业务日期用 `beijing_today()`；禁止任何直接 `datetime.now(...)` / `datetime.utcnow()` / `datetime.today()` / `date.today()`

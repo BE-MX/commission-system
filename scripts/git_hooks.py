@@ -2,20 +2,23 @@
 """跨代理共享的 Git 门禁（Claude Code / Codex / Kimi / Accio / Antigravity / 人工 通用）。
 
 Claude Code 的 PreToolUse hooks 只约束 Claude 自己；这里把 AGENTS.md 中能机器判定的规则
-下沉到 git 本身，任何代理或人提交、推送时都会经过。由 .githooks/* 的 sh 垫片调用。
+下沉到 git 本身，任何代理或人提交、推送时都会经过。由 .githooks/* 的 sh 垫片调用；垫片从 git 公共目录
+找到主 worktree，所有 worktree 统一跑主目录这一份脚本（找不到才退回当前 worktree 并提示）。
+本地钩子只防误操作，挡不住刻意绕过的代理；推送的硬限制要靠远端。
 
 用法：
-    python scripts/git_hooks.py install     # git config core.hooksPath .githooks（全部 worktree 生效）
+    python scripts/git_hooks.py install     # core.hooksPath=<主目录>/.githooks（全部 worktree 生效）
     python scripts/git_hooks.py status
     python scripts/git_hooks.py uninstall
 
-身份：ARK_AGENT 声明代理；未声明但环境里有代理会话特征（AGENT_MARKERS）的「未声明身份的代理」
-在 pre-commit 与 pre-push 一律阻断；两者都没有才按人工处理。
+身份（identity_errors）：ARK_AGENT 声明代理；未声明但环境里有代理特征（AGENT_MARKERS）的「未声明身份的代理」
+一律阻断；声明与检测到的运行时不一致也阻断；两者都没有才按人工处理。
 
-pre-commit 拦截：未声明身份的代理；main 只能在主 worktree 提交；ARK_AGENT 与分支前缀不符；暂存区空白/冲突标记；
+pre-commit 拦截：身份；main 只能在主 worktree 提交；ARK_AGENT 与分支前缀不符；暂存区空白/冲突标记；
 密钥文件与私钥内容；暂存后 Alembic 出现多个 head 或重复 revision。check_conventions 默认只提示，
 ARK_HOOKS_STRICT=1 时阻断。
-pre-push 拦截：未声明身份的代理；代理（设置了 ARK_AGENT）推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；
+pre-merge-commit 拦截：身份与分支检查（无冲突的自动合并提交不经过 pre-commit）。
+pre-push 拦截：身份；未知 ARK_AGENT；代理推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；
 main/master/tag 的删除或非快进（代理对任何分支）须 ARK_PUSH_FORCE_APPROVED=1。
 代理不得使用 --no-verify 绕过（AGENTS.md）。
 """
@@ -33,17 +36,25 @@ for _stream in (sys.stdout, sys.stderr):
 HOOKS_PATH = ".githooks"
 ZERO_SHA = "0" * 40
 AGENT_PREFIXES = ("claude", "codex", "kimi", "accio", "antigravity")
-# 代理运行时给子进程设置的环境变量（2026-12-03 本机实测：codex exec / agy -p 内执行命令读取环境）。
+# 代理运行时给子进程设置的环境变量 → 运行时名（None = 通用特征，只说明「是代理」，不说明是哪个）。
+# 2026-12-03 本机实测：在 Claude Code 会话、`codex exec`、`agy -p` 里执行命令读取环境。
+# Kimi Code（订阅 403 跑不起来）与 Accio Work（桌面应用，无命令行）未实测，没有特征，只能靠自行声明。
 # 不收只要在 Orca 终端就有的变量（如 ORCA_APP_VERSION / ORCA_TERMINAL_HANDLE），以免拦住人工推送。
+# 值为空或 0/false/no/off 的变量不算特征。
 AGENT_MARKERS = (
-    ("CLAUDECODE", "Claude Code"),
-    ("CODEX_THREAD_ID", "Codex"),
-    ("CODEX_CI", "Codex"),
-    ("ANTIGRAVITY_AGENT", "Antigravity"),
-    ("ANTIGRAVITY_CONVERSATION_ID", "Antigravity"),
-    ("ORCA_AGENT_SESSION_ID", "Orca 代理会话"),
-    ("AI_AGENT", "AI 代理"),
+    ("CLAUDECODE", "claude"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("CODEX_CI", "codex"),
+    ("ANTIGRAVITY_AGENT", "antigravity"),
+    ("ANTIGRAVITY_CONVERSATION_ID", "antigravity"),
+    ("ORCA_AGENT_SESSION_ID", None),
+    ("AI_AGENT", None),
 )
+FALSY_VALUES = ("", "0", "false", "no", "off")
+# 调度流水线（AGENTS.md「调度流水线」）由 Claude 以 ARK_AGENT=codex 代为提交审查过的代码：
+# 提交时另设 ARK_AGENT_DELEGATOR=<调度者运行时>，且检测到的运行时只有这一个，才放行声明不一致。
+# 只对提交生效，推送永不代理。
+DELEGATOR_VAR = "ARK_AGENT_DELEGATOR"
 MAIN_OWNER = "claude"
 PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
 MIGRATION_DIR = "backend/alembic/versions"
@@ -94,11 +105,48 @@ def agent_name() -> str:
     return os.environ.get("ARK_AGENT", "").strip().lower()
 
 
-def undeclared_agent_markers() -> list[str]:
-    """未设置 ARK_AGENT 却带代理会话特征时，返回命中的「变量（代理）」；人工或已声明返回空。"""
-    if agent_name():
+def detected_markers() -> list[tuple[str, str | None]]:
+    """环境里命中的代理特征 (变量, 运行时名或 None)。"""
+    return [
+        (var, runtime) for var, runtime in AGENT_MARKERS
+        if os.environ.get(var, "").strip().lower() not in FALSY_VALUES
+    ]
+
+
+def detected_runtimes() -> list[str]:
+    """能确定名字的代理运行时（去重，按 AGENT_MARKERS 顺序）。"""
+    found: list[str] = []
+    for _var, runtime in detected_markers():
+        if runtime and runtime not in found:
+            found.append(runtime)
+    return found
+
+
+def identity_errors(stage: str) -> list[str]:
+    """身份检查，pre-commit / pre-merge-commit / pre-push 共用。
+
+    - 未声明 ARK_AGENT：有任一特征 → 未声明身份的代理，阻断；无特征 → 人工，放行。
+    - 已声明：与检测到的运行时比对。环境变量会被子进程继承（如 Orca 里的 Claude 起了 Codex，
+      Codex 里同时看得到 CLAUDECODE 和 CODEX_THREAD_ID），变量本身不带嵌套先后，所以只有检测到
+      唯一一个运行时时才算「最内层可确定」，声明必须等于它；检测到多个时声明须等于其中之一；
+      只有通用特征（ORCA_AGENT_SESSION_ID / AI_AGENT）时不比对。
+    - 例外：调度流水线代提交，见 DELEGATOR_VAR。
+    """
+    agent = agent_name()
+    markers = detected_markers()
+    if not agent:
+        return [undeclared_agent_error(stage, [var for var, _ in markers])] if markers else []
+    runtimes = detected_runtimes()
+    if not runtimes or agent in runtimes:
         return []
-    return [f"{var}（{label}）" for var, label in AGENT_MARKERS if os.environ.get(var, "").strip()]
+    delegator = os.environ.get(DELEGATOR_VAR, "").strip().lower()
+    if stage != "pre-push" and delegator and runtimes == [delegator]:
+        return []
+    expected = runtimes[0] if len(runtimes) == 1 else "/".join(runtimes) + " 之一"
+    return [
+        f"ARK_AGENT={agent} 与当前运行时不符（检测到 {', '.join(runtimes)}）；"
+        f"请把 ARK_AGENT 设为 {expected}，并在对应的 <代理名>/<topic> 分支上操作"
+    ]
 
 
 def undeclared_agent_error(stage: str, markers: list[str]) -> str:
@@ -239,9 +287,7 @@ def pre_commit(repo: Path) -> int:
     agent = agent_name()
     merging = in_merge(repo)
     files = staged_files(repo)
-    markers = undeclared_agent_markers()
-    errors = [undeclared_agent_error("pre-commit", markers)] if markers else []
-    errors += check_branch(repo, agent)
+    errors = identity_errors("pre-commit") + check_branch(repo, agent)
     warnings: list[str] = []
     whitespace = check_whitespace(repo)
     # 合并提交带入的是对方分支已提交内容，空白问题只提示，避免合并被旧账卡死
@@ -254,6 +300,14 @@ def pre_commit(repo: Path) -> int:
             message = f"check_conventions --strict 未通过（检查的是整个工作区改动）：\n    {tail}"
             (errors if os.environ.get("ARK_HOOKS_STRICT") == "1" else warnings).append(message)
     return report("pre-commit", errors, warnings)
+
+
+# ---------------------------------------------------------------- pre-merge-commit
+
+def pre_merge_commit(repo: Path) -> int:
+    """自动生成的合并提交（无冲突的 git merge）不走 pre-commit，在这里补身份与分支检查。"""
+    errors = identity_errors("pre-merge-commit") + check_branch(repo, agent_name())
+    return report("pre-merge-commit", errors, [])
 
 
 # ---------------------------------------------------------------- pre-push
@@ -275,9 +329,8 @@ def check_push(repo: Path, agent: str, updates: list[tuple[str, str, str, str]])
     errors: list[str] = []
     approved = os.environ.get("ARK_PUSH_APPROVED") == "1"
     force_approved = os.environ.get("ARK_PUSH_FORCE_APPROVED") == "1"
-    markers = undeclared_agent_markers()
-    if markers and updates:
-        errors.append(undeclared_agent_error("pre-push", markers))
+    if updates:
+        errors += identity_errors("pre-push")
     if agent and agent not in AGENT_PREFIXES:
         errors.append(f"未知 ARK_AGENT={agent}，应为 {'/'.join(AGENT_PREFIXES)}")
     if agent and updates and not approved:
@@ -315,18 +368,32 @@ def report(stage: str, errors: list[str], warnings: list[str]) -> int:
     return 1
 
 
+def main_worktree(repo: Path) -> Path | None:
+    """由 git 公共目录推出主 worktree 根目录；裸仓库等推不出时返回 None。"""
+    out = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False).strip()
+    common = Path(out) if out else None
+    return common.parent if common is not None and common.name == ".git" else None
+
+
+def hooks_target(repo: Path) -> str:
+    """主 worktree 的 .githooks 绝对路径：相对路径会让每个 worktree 跑自己检出的旧垫片。"""
+    main = main_worktree(repo)
+    return (main / HOOKS_PATH).as_posix() if main else HOOKS_PATH
+
+
 def install(repo: Path, force: bool) -> int:
     current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
-    if current and current != HOOKS_PATH and not force:
+    target = hooks_target(repo)
+    if current and current not in (HOOKS_PATH, target) and not force:
         print(f"core.hooksPath 已是 {current}，未覆盖（确认后加 --force）")
         return 1
-    git(repo, "config", "core.hooksPath", HOOKS_PATH)
-    print(f"已启用：core.hooksPath={HOOKS_PATH}（本仓库全部 worktree 生效）")
+    git(repo, "config", "core.hooksPath", target)
+    print(f"已启用：core.hooksPath={target}（本仓库全部 worktree 统一走主目录的门禁）")
     return 0
 
 
 def uninstall(repo: Path) -> int:
-    if git(repo, "config", "--get", "core.hooksPath", check=False).strip() == HOOKS_PATH:
+    if git(repo, "config", "--get", "core.hooksPath", check=False).strip() in (HOOKS_PATH, hooks_target(repo)):
         git(repo, "config", "--unset", "core.hooksPath")
         print("已停用 ark git hooks")
     else:
@@ -336,12 +403,20 @@ def uninstall(repo: Path) -> int:
 
 def status(repo: Path) -> int:
     current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
-    print(f"core.hooksPath={current or '(未设置)'}; 启用={'是' if current == HOOKS_PATH else '否'}")
-    markers = undeclared_agent_markers()
-    if markers:
-        print(f"ARK_AGENT=(未设置) 但检测到代理会话：{', '.join(markers)}；提交与推送会被拦截")
+    target = hooks_target(repo)
+    print(f"core.hooksPath={current or '(未设置)'}; 启用={'是' if current in (HOOKS_PATH, target) else '否'}")
+    if current == HOOKS_PATH and target != HOOKS_PATH:
+        print(f"提示：相对路径会让各 worktree 跑自己的旧垫片；运行 install 改为 {target}")
+    agent, markers = agent_name(), [var for var, _ in detected_markers()]
+    problems = identity_errors("pre-commit")
+    if problems:
+        print("身份：" + "；".join(problems))
+    elif agent:
+        print(f"ARK_AGENT={agent}（检测到的运行时：{', '.join(detected_runtimes()) or '无'}）")
     else:
-        print(f"ARK_AGENT={agent_name() or '(未设置，按人工处理)'}")
+        print("ARK_AGENT=(未设置，未检测到代理特征，按人工处理)")
+    if markers:
+        print(f"代理特征：{', '.join(markers)}")
     return 0
 
 
@@ -353,6 +428,8 @@ def main(argv: list[str]) -> int:
     command = argv[0]
     if command == "pre-commit":
         return pre_commit(repo)
+    if command == "pre-merge-commit":
+        return pre_merge_commit(repo)
     if command == "pre-push":
         return pre_push(repo, sys.stdin.read())
     if command == "install":

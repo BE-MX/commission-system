@@ -15,10 +15,13 @@
 
 ## Git 门禁（共享 hooks）
 
-- `.githooks/` + `scripts/git_hooks.py` 把本文件中可机器判定的规则下沉到 git，所有代理和人工都会经过。启用一次即对全部 worktree 生效：`python scripts/git_hooks.py install`（`status` 查看，`uninstall` 停用）。
-- 代理在执行 git 的 shell 里设置 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`。**未声明身份的代理一律拦截**：未设置 `ARK_AGENT`、但环境里有代理会话特征（Claude Code 的 `CLAUDECODE`、Codex 的 `CODEX_THREAD_ID`/`CODEX_CI`、Antigravity 的 `ANTIGRAVITY_AGENT`/`ANTIGRAVITY_CONVERSATION_ID`、Orca 代理会话的 `ORCA_AGENT_SESSION_ID`、通用 `AI_AGENT`，清单以 `scripts/git_hooks.py` 的 `AGENT_MARKERS` 为准）时，pre-commit 与 pre-push 都阻断；两者都没有才按人工处理，只做通用检查。
-- pre-commit 拦截：未声明身份的代理；在链接 worktree 提交 main；代理在非本前缀分支提交（main 仅 claude）；暂存区空白/冲突标记；`.env`、私钥等密钥文件或私钥内容；提交后 Alembic 多 head 或 revision 重复。`check_conventions --strict` 默认只提示，`ARK_HOOKS_STRICT=1` 时阻断。合并提交的空白问题只提示。
-- pre-push 拦截：未声明身份的代理（带了 `ARK_PUSH_APPROVED=1` 也拦）；未知的 `ARK_AGENT`；代理推送未带 `ARK_PUSH_APPROVED=1`（仅在亮哥授权后对该次推送设置）；推送其他代理前缀的分支；删除或非快进覆盖 main/master/tag（代理对任何分支）未带 `ARK_PUSH_FORCE_APPROVED=1`。
+- `.githooks/` + `scripts/git_hooks.py` 把本文件中可机器判定的规则下沉到 git，所有代理和人工都会经过。在主目录启用一次即对全部 worktree 生效：`python scripts/git_hooks.py install`（`core.hooksPath` 设为主目录 `.githooks` 的绝对路径；`status` 查看，`uninstall` 停用）。垫片从 git 公共目录找到主目录，所有 worktree 统一跑主目录那份脚本，旧分支、旧 worktree 也走最新门禁；找不到主目录时退回当前 worktree 并提示。找不到 Python 3.9+ 时钩子直接失败。
+- 本地钩子只防误操作，挡不住刻意绕过的代理；推送的硬限制要靠远端（分支保护等）。
+- 代理在执行 git 的 shell 里设置 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`。**未声明身份的代理一律拦截**：未设置 `ARK_AGENT`、但环境里有代理会话特征（Claude Code 的 `CLAUDECODE`、Codex 的 `CODEX_THREAD_ID`/`CODEX_CI`、Antigravity 的 `ANTIGRAVITY_AGENT`/`ANTIGRAVITY_CONVERSATION_ID`、Orca 代理会话的 `ORCA_AGENT_SESSION_ID`、通用 `AI_AGENT`，清单以 `scripts/git_hooks.py` 的 `AGENT_MARKERS` 为准）时，pre-commit、pre-merge-commit 与 pre-push 都阻断；两者都没有才按人工处理，只做通用检查。值为空或 `0/false/no/off` 的变量不算特征。Kimi Code 与 Accio Work 没有核实到特征，只能靠自行声明。
+- **声明须与运行时一致**：检测到某个代理运行时的特征而 `ARK_AGENT` 声明成另一个代理时阻断。嵌套启动（如 Orca 里的 Claude 起了 Codex）时环境变量被继承、分不出内外层，声明须是检测到的运行时之一；只有通用特征时不比对。唯一例外是调度流水线代提交：调度脚本以 `ARK_AGENT=codex` 加 `ARK_AGENT_DELEGATOR=claude` 提交，仅当检测到的运行时只有 claude 时放行，且只对提交有效，推送不认。
+- pre-commit 拦截：未声明身份的代理；声明与运行时不符；在链接 worktree 提交 main；代理在非本前缀分支提交（main 仅 claude）；暂存区空白/冲突标记；`.env`、私钥等密钥文件或私钥内容；提交后 Alembic 多 head 或 revision 重复。`check_conventions --strict` 默认只提示，`ARK_HOOKS_STRICT=1` 时阻断。合并提交的空白问题只提示。
+- pre-merge-commit（无冲突的自动合并提交不经过 pre-commit）拦截：身份检查同上；在链接 worktree 合并进 main；代理在非本前缀分支合并（main 仅 claude）。
+- pre-push 拦截：未声明身份的代理、声明与运行时不符（带了 `ARK_PUSH_APPROVED=1` 也拦）；未知的 `ARK_AGENT`；代理推送未带 `ARK_PUSH_APPROVED=1`（仅在亮哥授权后对该次推送设置）；推送其他代理前缀的分支；删除或非快进覆盖 main/master/tag（代理对任何分支）未带 `ARK_PUSH_FORCE_APPROVED=1`。
 - 代理禁止使用 `--no-verify` 或改 `core.hooksPath` 绕过；误拦应修脚本白名单并补测试（`python -m unittest scripts.tests.test_git_hooks`）。
 
 ## 推送与合并

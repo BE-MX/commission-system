@@ -1,9 +1,22 @@
 #!/bin/sh
 # Shared ark git gate; logic lives in scripts/git_hooks.py.
+# Every worktree runs the MAIN worktree's copy (found via the git common dir), so agents on
+# old branches or old worktrees still get the current gate. Falls back to this worktree's copy.
+hook=$(basename "$0")
+script=""
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+if [ -n "$common" ] && [ "$(basename "$common")" = ".git" ]; then
+    candidate="$(dirname "$common")/scripts/git_hooks.py"
+    [ -f "$candidate" ] && script="$candidate"
+fi
+if [ -z "$script" ]; then
+    echo "[ark-hooks] warning: main worktree scripts/git_hooks.py not found, using this worktree's copy" >&2
+    script="scripts/git_hooks.py"
+fi
 for candidate in python3 python "py -3"; do
     if $candidate -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then
-        exec $candidate scripts/git_hooks.py "$(basename "$0")" "$@"
+        exec $candidate "$script" "$hook" "$@"
     fi
 done
-echo "[ark-hooks] warning: no Python 3.9+ found, $(basename "$0") checks skipped" >&2
-exit 0
+echo "[ark-hooks] blocked: no Python 3.9+ on PATH, so the $hook gate cannot run. Put Python 3.9+ on PATH and retry." >&2
+exit 1

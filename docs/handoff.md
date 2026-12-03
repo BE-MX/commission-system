@@ -1,3 +1,11 @@
+## 2026-12-03 Git 门禁：拦截未声明身份与冒名的代理（Claude，分支 claude/hooks-undeclared-agent，待合并）
+
+- 门禁现在拦三类情况：代理会话里没设 `ARK_AGENT`；声明的代理与实际运行的代理不符；无冲突的自动合并提交（新增 pre-merge-commit）。所有 worktree 统一跑主目录的门禁脚本，没有 Python 时钩子直接失败。新增 `antigravity/` 分支前缀。规则见 `AGENTS.md`「Git 门禁」。
+- **合并后要做**：在主目录运行一次 `python scripts/git_hooks.py install`，把 `core.hooksPath` 从相对路径 `.githooks` 改成主目录 `.githooks` 的绝对路径；不做的话，旧 worktree 仍跑自己检出的旧垫片和旧脚本。
+- 调度流水线的提交步骤已同步：用户级 `agent-dispatch` 的 `dispatch.py` 代 Codex 提交时带 `ARK_AGENT_DELEGATOR=claude`（不在仓库里）。
+- **待发布注意事项（开发日志）**：采集器会把 `antigravity/` 分支标成 antigravity。生产后端部署新版本前会以 422 拒收整批；采集器遇 422 时把新代理值退回 unknown 重发一次，不受部署先后影响。后端部署后下一轮采集自动改回 antigravity。
+- 未覆盖：Kimi Code（订阅 403，跑不起来）与 Accio Work（桌面应用）没有核实到运行时特征，只能靠自行声明。本地钩子只防误操作，挡不住刻意绕过的代理，推送的硬限制要靠远端。
+
 ## 2026-12-03 12 月 1 日公司战报明细恢复与钉钉截图优化
 
 - 在 117 号公司战报原链接上重新生成看板。对照已归档的公司和战队报告正文，逐一核对 11 月 30 日的历史快照，冻结 23 位业务员和 8 支战队的当期数据。生成后回读通过，原正文和原投递记录的摘要保持一致。未触发投递。核对记录见 `.deploy_state/perf-report-117-restoration-20261203/verified.json`。
