@@ -52,9 +52,10 @@ function markPriceChanged(row) {
     error.value = ''
   }
 }
+// 批量改价只改「已选且在当前筛选结果里可见」的行；被筛选藏起来的已选行保留选择但不改
 function applyBatch() {
   const ids = new Set(selected.value)
-  for (const row of rows.value) {
+  for (const row of visibleRows.value) {
     if (ids.has(row.id)) {
       row.price = batch.value
       markPriceChanged(row)
@@ -116,10 +117,10 @@ watch(() => [props.access.id, props.section], () => { uncertain.value = false; l
         <el-form-item v-for="[key, label] in fields" :key="key" :label="label"><el-input v-model="delivery[key]" :maxlength="key === 'country_code' ? 2 : key === 'phone' ? 40 : key === 'postal_code' ? 32 : key.startsWith('address') ? 200 : 100" :aria-label="label" /></el-form-item>
       </el-form>
       <template v-if="data && section === 'prices'">
-        <div class="batch-price"><el-input v-model="batch" aria-label="批量单价" placeholder="USD 单价" :disabled="busy || uncertain" /><GlassButton :disabled="!selected.length || busy || uncertain" @click="applyBatch">应用到所选 {{ selected.length }} 项</GlassButton></div>
+        <div class="batch-price"><el-input v-model="batch" aria-label="批量单价" placeholder="USD 单价" :disabled="busy || uncertain" /><GlassButton :disabled="!visibleSelectedCount || busy || uncertain" @click="applyBatch">应用到所选 {{ visibleSelectedCount }} 项</GlassButton></div>
         <p>未设置专属价时显示标准价供填写；清空单价可恢复现有客户定价规则。</p>
         <PortalProductFilters class="price-filters" :filters="filters" :facets="data.facets" />
-        <p v-if="selected.length && filtering">已选 {{ selected.length }} 项，其中当前结果可见 {{ visibleSelectedCount }} 项。</p>
+        <p v-if="selected.length > visibleSelectedCount">已选 {{ selected.length }} 项，其中当前结果可见 {{ visibleSelectedCount }} 项；批量单价只应用到可见的 {{ visibleSelectedCount }} 项。</p>
         <el-table :data="visibleRows" border class="list-table" v-sticky-scrollbar max-height="440">
           <el-table-column min-width="55"><template #header><el-checkbox class="price-select" :model-value="visibleRows.length > 0 && visibleSelectedCount === visibleRows.length" :indeterminate="visibleSelectedCount > 0 && visibleSelectedCount < visibleRows.length" :disabled="busy || uncertain || !visibleRows.length" aria-label="选择当前筛选结果" @change="selectVisible" /></template><template #default="{ row }"><el-checkbox v-model="selected" class="price-select" :value="row.id" :disabled="busy || uncertain" :aria-label="`选择 ${row.model_name} ${row.color_name} ${row.length} ${row.weight ?? ''} ${row.sale_unit ?? ''}`"><span aria-hidden="true"></span></el-checkbox></template></el-table-column>
           <el-table-column label="商品" min-width="260"><template #default="{ row }"><div class="product-name">{{ row.model_name }}</div><div class="product-spec">{{ row.color_name }} · 长度 {{ row.length ?? '—' }}<template v-if="row.weight"> · {{ row.weight }}</template><template v-if="row.sale_unit"> · {{ row.sale_unit }}</template></div></template></el-table-column>
