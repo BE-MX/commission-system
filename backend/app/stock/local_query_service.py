@@ -307,7 +307,12 @@ def save(db, items, source, updated_by):
                                     .execution_options(populate_existing=True)) if known_id is not None else None
                     if row is None or row.version != expected:
                         raise ValueError(SAFETY_STOCK_CONFLICT_MESSAGE)
-                row.safety_stock, row.source = item["safety_stock"], source_code(source)
+                trial = item.get("ai_trial")
+                row.safety_stock = item["safety_stock"]
+                row.source = source_code(trial["source"] if trial else source)
+                if trial:
+                    row.lead_time_days = trial["lead_time_days"]
+                    row.safety_factor = trial["safety_factor"]
                 row.updated_by, row.version = updated_by, row.version + 1
                 db.flush()
             saved.append(identity)

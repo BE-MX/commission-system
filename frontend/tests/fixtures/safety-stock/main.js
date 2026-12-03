@@ -74,7 +74,7 @@ for (const client of Object.values(clients)) {
           failed.push({ product_id: item.product_id, reason: '安全库存配置已变化，请刷新列表后重新填写，再保存。' })
         } else {
           Object.assign(row, {
-            safety_stock: item.safety_stock, source: 'manual', updated_at: '2026-11-29T09:00:00',
+            safety_stock: item.safety_stock, source: 'manual', ...item.ai_trial, updated_at: '2026-11-29T09:00:00',
             version: row.version === undefined ? undefined : row.version + 1,
           })
         }
@@ -83,9 +83,12 @@ for (const client of Object.values(clients)) {
     }
     if (url === '/safety/auto-generate' && method === 'post') {
       await new Promise(resolve => setTimeout(resolve, state.aiDelay))
-      return envelope(request, { items: body.product_ids.map(product_id => ({
-        ...rows.find(row => row.product_id === product_id), suggested_safety_stock: 70, source: 'formula',
-      })) })
+      return envelope(request, {
+        trial_parameters: { lead_time_days: body.lead_time_days, safety_factor: body.safety_factor },
+        items: body.product_ids.map(product_id => ({
+          ...rows.find(row => row.product_id === product_id), suggested_safety_stock: 70, source: 'formula',
+        })),
+      })
     }
     if (url === '/filter-options') return envelope(request, { models: rows.slice(0, 3).map(row => row.model) })
     if (url === '/production/cart' && method === 'get') return envelope(request, { items: [...cartItems], count: cartItems.length })

@@ -1,7 +1,6 @@
 """只读库存快照加载器（供产品风向标 2.0 备货与周转分析，5 分钟内存缓存）。
 
-复用 okki_products + okki_inventory + ark_safety_stock + ark_production_order_items，
-不改表、不写 lsordertest。
+镜像模式读取小满镜像和备货配置，本地模式复用本地备货读取。
 """
 
 from __future__ import annotations
@@ -27,7 +26,18 @@ _load_lock = threading.Lock()
 
 def load_inventory_snapshot(db: Session) -> list[dict]:
     """加载全部活跃产品的可用库存、实物库存、生产在途与安全库存配置（只读）。"""
-    schema = get_settings().BUSINESS_DB_NAME
+    settings = get_settings()
+    if settings.TRANSACTION_MODE == "local":
+        from app.stock.local_query_service import query
+
+        rows = query(db, all_rows=True)["items"]
+        return [
+            _snapshot_row({**row, "unit": f"{row['weight_grams']}g", "in_transit_qty": row["production_in_transit"]})
+            for row in rows
+            if row["enable_count"] > 0 or row["real_count"] > 0 or row["production_in_transit"] > 0 or row["updated_at"]
+        ]
+
+    schema = settings.BUSINESS_DB_NAME
     sql = f"""
         SELECT p.product_id,
                COALESCE(NULLIF(p.name, ''), p.cn_name, '') AS product_name,
@@ -60,45 +70,46 @@ def load_inventory_snapshot(db: Session) -> list[dict]:
         WHERE COALESCE(inv.enable_count, 0) > 0
            OR COALESCE(inv.real_count, 0) > 0
            OR COALESCE(it.in_transit_qty, 0) > 0
-           OR COALESCE(ss.safety_stock, 0) > 0
+           OR ss.product_id IS NOT NULL
     """
-    rows = []
-    for raw in db.execute(text(sql)).mappings():
-        name = str(raw["product_name"] or "").strip()
-        parts = [part.strip() for part in name.split("/")]
-        model = str(raw["model"] or "").strip() or (parts[0] if parts else "")
-        grade, spec = radar_service.split_grade(model)
-        color = str(raw["color"] or "").strip() or name_color(name) or metrics.UNKNOWN_LABEL
-        size = str(raw["size"] or "").strip() or (parts[1] if len(parts) >= 2 else "") or metrics.UNKNOWN_LABEL
-        grams = metrics.parse_grams(raw["unit"])
-        sku_key = (
-            " · ".join((spec, color, size))
-            if spec and color != metrics.UNKNOWN_LABEL and size != metrics.UNKNOWN_LABEL
-            else ""
-        )
-        rows.append({
-            "product_id": str(raw["product_id"] or "").strip(),
-            "product_name": name,
-            "model": model,
-            "grade": grade,
-            "spec": spec,
-            "color": color,
-            "size": size,
-            "sku_key": sku_key,
-            "unit_grams": float(grams) if grams is not None else None,
-            "enable_count": float(raw["enable_count"] or 0),
-            "real_count": float(raw["real_count"] or 0),
-            "in_transit_qty": float(raw["in_transit_qty"] or 0),
-            "safety_stock": int(raw["safety_stock"] or 0),
-            "lead_time_days": max(1, int(raw["lead_time_days"] or 30)),
-            "has_urgent": bool(raw["has_urgent"]),
-        })
-    return rows
+    return [_snapshot_row(raw) for raw in db.execute(text(sql)).mappings()]
+
+
+def _snapshot_row(raw) -> dict:
+    name = str(raw["product_name"] or "").strip()
+    parts = [part.strip() for part in name.split("/")]
+    model = str(raw["model"] or "").strip() or (parts[0] if parts else "")
+    grade, spec = radar_service.split_grade(model)
+    color = str(raw["color"] or "").strip() or name_color(name) or metrics.UNKNOWN_LABEL
+    size = str(raw["size"] or "").strip() or (parts[1] if len(parts) >= 2 else "") or metrics.UNKNOWN_LABEL
+    grams = metrics.parse_grams(raw["unit"])
+    sku_key = (
+        " · ".join((spec, color, size))
+        if spec and color != metrics.UNKNOWN_LABEL and size != metrics.UNKNOWN_LABEL
+        else ""
+    )
+    return {
+        "product_id": str(raw["product_id"] or "").strip(),
+        "product_name": name,
+        "model": model,
+        "grade": grade,
+        "spec": spec,
+        "color": color,
+        "size": size,
+        "sku_key": sku_key,
+        "unit_grams": float(grams) if grams is not None else None,
+        "enable_count": float(raw["enable_count"] or 0),
+        "real_count": float(raw["real_count"] or 0),
+        "in_transit_qty": float(raw["in_transit_qty"] or 0),
+        "safety_stock": int(raw["safety_stock"] or 0),
+        "lead_time_days": max(1, int(raw["lead_time_days"] or 30)),
+        "has_urgent": bool(raw["has_urgent"]),
+    }
 
 
 def cached_inventory_snapshot(db: Session) -> list[dict]:
     """5 分钟单飞缓存；库存读取异常时降级为空并打日志，不阻塞销售风向标。"""
-    key = "snapshot"
+    key = get_settings().TRANSACTION_MODE
 
     def fresh():
         entry = _cache.get(key)

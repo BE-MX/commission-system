@@ -14,7 +14,7 @@
           <el-icon :size="20" color="#d4af6e"><Setting /></el-icon>
           <span>AI 试算参数</span>
         </div>
-        <p class="params-hint">仅用于本次 AI 试算。保存建议时，只更新安全库存阈值。</p>
+        <p class="params-hint">采纳 AI 建议时，保存该行阈值和试算参数。手动改阈值时，保留原有参数。</p>
       </div>
       <div class="params-row">
         <div class="param-item">
@@ -49,7 +49,7 @@
       <div class="banner-content">
         <el-icon :size="20" color="#d4af6e"><MagicStick /></el-icon>
         <span>AI 生成结果预览（{{ aiPreviewCount }} 条），来源：<StatusBadge size="small" type="warning">{{ aiSourceLabel }}</StatusBadge></span>
-        <span class="banner-hint">点击下方「保存所有」确认写入</span>
+        <span class="banner-hint">「保存所有」会写入各预览行的阈值和试算参数</span>
       </div>
       <el-button :disabled="saveLoading" @click="clearAiPreview">清除预览</el-button>
     </div>
@@ -176,10 +176,10 @@
           </template>
         </el-table-column>
         <el-table-column v-if="visibleKeys.includes('lead-time-days')" label="备货周期" min-width="120">
-          <template #default="{ row }">{{ row.updated_at ? `${row.lead_time_days} 天` : '未设置' }}</template>
+          <template #default="{ row }">{{ row._aiTrial || row.updated_at ? `${row._aiTrial?.lead_time_days ?? row.lead_time_days} 天` : '未设置' }}</template>
         </el-table-column>
         <el-table-column v-if="visibleKeys.includes('safety-factor')" label="安全系数" min-width="120">
-          <template #default="{ row }">{{ row.updated_at ? `${row.safety_factor} 倍` : '未设置' }}</template>
+          <template #default="{ row }">{{ row._aiTrial || row.updated_at ? `${row._aiTrial?.safety_factor ?? row.safety_factor} 倍` : '未设置' }}</template>
         </el-table-column>
         <el-table-column v-if="visibleKeys.includes('avg-daily-sales')" label="日均销量" min-width="90" prop="avg_daily_sales_30d" sortable="custom">
           <template #default="{ row }">
@@ -240,6 +240,7 @@
           </StatusBadge>
           <span v-if="aiSuggestion.source === 'formula'" class="tft-fallback">TFT 未部署，已降级为公式计算</span>
         </div>
+        <p class="params-hint">本次试算参数 {{ aiSuggestion.trialParameters.lead_time_days }} 天，{{ aiSuggestion.trialParameters.safety_factor }} 倍</p>
       </div>
       <template #footer>
         <el-button @click="aiDialogVisible = false">取消</el-button>
@@ -466,12 +467,12 @@ const currentAiRow = ref(null)
 
 const aiParams = reactive({ lead_time_days: 30, safety_factor: 1.5 })
 
-const aiPreviewCount = computed(() => tableData.value.filter(r => r._aiGenerated).length)
+const aiPreviewCount = computed(() => tableData.value.filter(row => row._aiTrial).length)
 const pendingRows = computed(() => tableData.value.filter(row => row._dirty))
 const saveFailures = computed(() => pendingRows.value.filter(row => row._saveError))
 const aiSourceLabel = computed(() => {
-  const hasFormula = tableData.value.some(r => r._aiGenerated && r.source === 'formula')
-  return hasFormula ? '公式估算' : '—'
+  const sources = new Set(tableData.value.filter(row => row._aiTrial).map(row => sourceLabel(row._aiTrial.source)))
+  return [...sources].join('、')
 })
 
 function markDirty(row, value) {
@@ -482,13 +483,13 @@ function markDirty(row, value) {
   }
   row.safety_stock = value
   row._dirty = true
-  row._aiGenerated = false
+  row._aiTrial = null
   row._saveError = ''
   row.source = 'manual'
 }
 
 function restoreSavedRow(row) {
-  Object.assign(row, row._saved, { _dirty: false, _aiGenerated: false, _saveError: '' })
+  Object.assign(row, row._saved, { _dirty: false, _aiTrial: null, _saveError: '' })
 }
 
 async function fetchStockList(params, { signal }) {
@@ -507,7 +508,7 @@ async function fetchStockList(params, { signal }) {
         ...i,
         _saved: { safety_stock: i.safety_stock, source: i.source },
         _dirty: false,
-        _aiGenerated: false,
+        _aiTrial: null,
         _saveError: '',
         aiLoading: false,
         stock_status: i.stock_status || '',
@@ -610,10 +611,15 @@ async function aiGenerateSingle(row) {
       msgWarning('AI 建议生成失败')
       return
     }
+    const trialParameters = res.data.trial_parameters
+    if (!trialParameters) {
+      msgError('未收到 AI 试算参数，请重新生成建议。')
+      return
+    }
     aiSuggestion.value = {
       ...item,
       current_safety_stock: row.safety_stock,
-      source: item.source,
+      trialParameters,
     }
     currentAiRow.value = row
     aiDialogVisible.value = true
@@ -625,15 +631,21 @@ async function aiGenerateSingle(row) {
 function applyAiSuggestion() {
   if (saveLoading.value || !tableData.value.includes(currentAiRow.value) || !aiSuggestion.value) return
   if (aiSuggestion.value.suggested_safety_stock != null) {
-    currentAiRow.value.safety_stock = aiSuggestion.value.suggested_safety_stock
-    currentAiRow.value.source = aiSuggestion.value.source
-    currentAiRow.value._dirty = true
-    currentAiRow.value._aiGenerated = true
-    currentAiRow.value._saveError = ''
+    Object.assign(currentAiRow.value, aiDraft(aiSuggestion.value, aiSuggestion.value.trialParameters))
   } else {
     msgWarning('建议值为空，未应用')
   }
   aiDialogVisible.value = false
+}
+
+function aiDraft(suggestion, trialParameters) {
+  return {
+    safety_stock: suggestion.suggested_safety_stock,
+    source: suggestion.source,
+    _aiTrial: { ...trialParameters, source: suggestion.source },
+    _dirty: true,
+    _saveError: '',
+  }
 }
 
 async function aiBatchGenerate() {
@@ -649,20 +661,18 @@ async function aiBatchGenerate() {
       history_days: 30,
     })
     if (scope !== aiRequestScope || loading.value || saveLoading.value || tableData.value !== sourceRows) return
+    const trialParameters = res.data?.trial_parameters
+    if (!trialParameters) {
+      msgError('未收到 AI 试算参数，请重新生成建议。')
+      return
+    }
     const items = res.data?.items || []
     const idToSuggestion = {}
     items.forEach(it => { idToSuggestion[it.product_id] = it })
     tableData.value = tableData.value.map(row => {
       const s = idToSuggestion[row.product_id]
       if (s && s.suggested_safety_stock != null) {
-        return {
-          ...row,
-          safety_stock: s.suggested_safety_stock,
-          source: s.source,
-          _dirty: true,
-          _aiGenerated: true,
-          _saveError: '',
-        }
+        return { ...row, ...aiDraft(s, trialParameters) }
       }
       return row
     })
@@ -673,7 +683,7 @@ async function aiBatchGenerate() {
 }
 
 function clearAiPreview() {
-  tableData.value.filter(row => row._aiGenerated).forEach(restoreSavedRow)
+  tableData.value.filter(row => row._aiTrial).forEach(restoreSavedRow)
 }
 
 async function saveAll({ refresh = true } = {}) {
@@ -691,6 +701,7 @@ async function saveAll({ refresh = true } = {}) {
         safety_stock: r.safety_stock,
         expected_version: r.version,
         updated_at: r.updated_at,
+        ai_trial: r._aiTrial || undefined,
       })),
     }
     const res = await saveSafetyStock(payload)
@@ -703,10 +714,13 @@ async function saveAll({ refresh = true } = {}) {
         row._saveError = failed.get(id) || '保存失败，请重试'
         continue
       }
-      row.source = 'manual'
+      if (row._aiTrial) {
+        const { lead_time_days, safety_factor, source } = row._aiTrial
+        Object.assign(row, { lead_time_days, safety_factor, source })
+      }
       row._saved = { safety_stock: row.safety_stock, source: row.source }
       row._dirty = false
-      row._aiGenerated = false
+      row._aiTrial = null
       row._saveError = ''
       savedIds.add(id)
     }

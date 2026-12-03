@@ -158,7 +158,7 @@ def save_safety(
     db: Session = Depends(get_db),
     user: dict = Depends(require_permission("stock:write")),
 ):
-    """批量保存安全库存阈值，保留各规格已有的备货周期和安全系数。"""
+    """批量保存安全库存阈值，采纳 AI 建议时保存该行试算参数。"""
     user_id = int(user.get("sub") or user.get("user_id") or 0)
     if not user_id:
         raise HTTPException(status_code=401, detail="无法识别当前用户")
@@ -200,9 +200,13 @@ async def auto_generate(
         db=db,
         product_ids=req.product_ids,
         lead_time_days=req.lead_time_days,
-        safety_factor=req.safety_factor,
+        safety_factor=float(req.safety_factor),
         history_days=req.history_days,
     )
+    result["trial_parameters"] = {
+        "lead_time_days": req.lead_time_days,
+        "safety_factor": float(req.safety_factor),
+    }
     return _ok(result)
 
 

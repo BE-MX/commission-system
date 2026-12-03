@@ -217,7 +217,7 @@ def save_safety_stock(
     updated_by: int,
 ) -> dict:
     """
-    批量保存阈值，保留已配置的周期和系数，首次写入使用表默认值。
+    批量保存阈值。采纳 AI 时同时写入当时的周期、系数与来源。
     - items 元素: {product_id, safety_stock, updated_at?(乐观锁)}
     - 乐观锁: 若 items 携带 updated_at,服务端校验未变化
     - 校验 product_id 在 okki_products 存在
@@ -229,7 +229,6 @@ def save_safety_stock(
     business_db = settings.BUSINESS_DB_NAME
     saved: list[int] = []
     failed: list[dict] = []
-    source_int = source_code(source)
 
     for item in items:
         pid = item.get("product_id")
@@ -265,23 +264,21 @@ def save_safety_stock(
             failed.append({"product_id": pid, "reason": "product_id 不存在或已停用"})
             continue
 
-        # UPSERT
-        upsert_sql = """
+        # Column names are fixed here. Manual edits omit planning parameters entirely.
+        trial = item.get("ai_trial")
+        values = {"safety_stock": stock, "source": source_code(trial["source"] if trial else source), "updated_by": updated_by}
+        if trial:
+            values.update(lead_time_days=trial["lead_time_days"], safety_factor=trial["safety_factor"])
+        columns = ", ".join(values)
+        placeholders = ", ".join(f":{column}" for column in values)
+        updates = ", ".join(f"{column} = VALUES({column})" for column in values)
+        upsert_sql = f"""
             INSERT INTO ark_safety_stock
-              (product_id, safety_stock, source, updated_by, updated_at, created_at)
-            VALUES (:product_id, :safety_stock, :source, :updated_by, NOW(), NOW())
-            ON DUPLICATE KEY UPDATE
-              safety_stock   = VALUES(safety_stock),
-              source         = VALUES(source),
-              updated_by     = VALUES(updated_by),
-              updated_at     = NOW()
+              (product_id, {columns}, updated_at, created_at)
+            VALUES (:product_id, {placeholders}, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE {updates}, updated_at = NOW()
         """
-        db.execute(text(upsert_sql), {
-            "product_id": pid,
-            "safety_stock": stock,
-            "source": source_int,
-            "updated_by": updated_by,
-        })
+        db.execute(text(upsert_sql), {"product_id": pid, **values})
         saved.append(pid)
 
     db.commit()

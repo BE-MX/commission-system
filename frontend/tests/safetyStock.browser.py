@@ -268,10 +268,10 @@ def test_late_ai_in_cached_tab(page):
     expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
 
 
-def test_sku_parameters_are_saved_independently_of_ai(page):
+def test_sku_parameters_follow_adopted_ai_and_survive_manual_edits(page):
     page.set_viewport_size({"width": 1600, "height": 1000})
     open_page(page, "safety-config")
-    expect(page.get_by_text("仅用于本次 AI 试算。保存建议时，只更新安全库存阈值。")).to_be_visible()
+    expect(page.get_by_text("采纳 AI 建议时，保存该行阈值和试算参数。手动改阈值时，保留原有参数。")).to_be_visible()
     for label in ("备货周期", "安全系数"):
         header = page.get_by_role("columnheader", name=label, exact=True)
         expect(header).to_be_visible()
@@ -285,14 +285,14 @@ def test_sku_parameters_are_saved_independently_of_ai(page):
 
     expect_saved_parameters()
     expect(third.get_by_text("未设置", exact=True)).to_have_count(2)
-    screenshot(page, "08-sku-parameters")
-
-    for label, value in (("试算备货周期", "75"), ("试算安全系数", "3.25")):
+    def set_trial_value(label, value):
         field = page.get_by_role("spinbutton", name=label, exact=True)
         field.fill(value)
         field.press("Tab")
         expect(field).to_have_value(value)
 
+    set_trial_value("试算备货周期", "18")
+    set_trial_value("试算安全系数", "2.25")
     for index, value in enumerate((51, 52, 53)):
         edit(page, value, index)
     button(page, "保存所有").click()
@@ -303,22 +303,52 @@ def test_sku_parameters_are_saved_independently_of_ai(page):
     manual_payload = calls(page, "/safety")[0]["body"]
     assert set(manual_payload) == {"items"}
     assert [item["safety_stock"] for item in manual_payload["items"]] == [51, 52, 53]
+    assert all("ai_trial" not in item for item in manual_payload["items"])
 
     first.get_by_role("button", name="AI", exact=True).click()
+    expect(page.get_by_text("本次试算参数 18 天，2.25 倍", exact=True)).to_be_visible()
     button(page, "应用建议").click()
     expect(stock(page)).to_have_value("70")
+    expect(first.get_by_text("18 天", exact=True)).to_be_visible()
+    set_trial_value("试算备货周期", "75")
+    set_trial_value("试算安全系数", "3.25")
     button(page, "保存所有").click()
     expect(page.get_by_text("保存 1 条安全库存配置成功")).to_be_visible()
-    expect_saved_parameters()
-    assert set(calls(page, "/safety")[1]["body"]) == {"items"}
+    expect(first.get_by_text("18 天", exact=True)).to_be_visible()
+    expect(first.get_by_text("2.25 倍", exact=True)).to_be_visible()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+    trial_payload = calls(page, "/safety")[1]["body"]["items"][0]["ai_trial"]
+    assert trial_payload == {"lead_time_days": 18, "safety_factor": 2.25, "source": "formula"}
+    screenshot(page, "14-accepted-ai-trial")
 
+    page.get_by_placeholder("搜索产品名或型号").fill("SKU-0")
+    button(page, "查询").click()
+    expect(page.locator(".editable-cell input")).to_have_count(9)
     button(page, "AI 批量生成").click()
-    expect(page.get_by_role("button", name="清除预览")).to_be_visible()
+    expect(first.get_by_text("75 天", exact=True)).to_be_visible()
+    edit(page, 54, 1)
+    expect(second.get_by_text("46 天", exact=True)).to_be_visible()
+    button(page, "保存所有").click()
+    expect(page.get_by_text("保存 9 条安全库存配置成功")).to_be_visible()
+    mixed = calls(page, "/safety")[2]["body"]["items"]
+    assert mixed[0]["ai_trial"] == {"lead_time_days": 75, "safety_factor": 3.25, "source": "formula"}
+    assert mixed[1]["safety_stock"] == 54 and "ai_trial" not in mixed[1]
+    expect(second.get_by_text("2.25 倍", exact=True)).to_be_visible()
+
+    set_trial_value("试算备货周期", "28")
+    button(page, "AI 批量生成").click()
+    expect(first.get_by_text("28 天", exact=True)).to_be_visible()
+    button(page, "清除预览").click()
+    expect(first.get_by_text("75 天", exact=True)).to_be_visible()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+    button(page, "保存所有").click()
+    expect(page.get_by_text("没有需要保存的更改")).to_be_visible()
+    assert len(calls(page, "/safety")) == 3
+
     suggestions = calls(page, "/safety/auto-generate")
-    assert len(suggestions) == 2
-    for call in suggestions:
-        assert (call["body"]["lead_time_days"], call["body"]["safety_factor"]) == (75, 3.25)
-    expect_saved_parameters()
+    assert [(call["body"]["lead_time_days"], call["body"]["safety_factor"]) for call in suggestions] == [
+        (18, 2.25), (75, 3.25), (28, 3.25),
+    ]
 
 
 def test_push(page):
@@ -404,7 +434,7 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(channel="chrome")
         for test in (test_dirty_navigation, test_page_size_reverts_on_close, test_cart_order_preserves_unsaved_threshold,
                      test_conflict_requires_refresh_before_editing_again, test_preview_and_partial_save, test_late_ai_in_cached_tab,
-                     test_sku_parameters_are_saved_independently_of_ai, test_push,
+                     test_sku_parameters_follow_adopted_ai_and_survive_manual_edits, test_push,
                      test_push_stale_status, test_push_failure_remains_retryable, test_generate, test_narrow_dark):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             errors = []

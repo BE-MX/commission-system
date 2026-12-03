@@ -4,12 +4,15 @@ from decimal import Decimal
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.auth.dependencies import get_current_user
 from app.core.database import get_db
+from app.core.config import get_settings
 from app.product_sales import cockpit_service, inventory_snapshot, metrics, radar_service
 from app.product_sales import router as radar_router
 from app.product_sales.radar_service import ShareScope
+from app.stock.models import SafetyStock
 
 TODAY = date(2026, 11, 18)
 ME = ShareScope("self", "u1", None, False, "我")
@@ -139,6 +142,27 @@ def test_item_detail_supports_all_grades(env):
     detail = radar_service.get_item_detail(None, ME, "ALL", {"color": "#1B"}, 90, VERSION, TODAY)
     assert detail["grade"] == "ALL" and detail["grade_label"] == "全部三大类"
     assert detail["summary"]["kg"] == 9.0
+
+
+def test_legacy_cockpit_snapshot_reads_shorter_saved_lead_time(db, monkeypatch):
+    monkeypatch.setattr(get_settings(), "TRANSACTION_MODE", "legacy")
+    monkeypatch.setattr(inventory_snapshot, "_cache", {})
+    monkeypatch.setattr(radar_service, "cached_lines", lambda *args: [])
+    db.connection().connection.driver_connection.create_function("GREATEST", 2, max)
+    db.execute(text("""CREATE TABLE lsordertest.okki_products (
+        product_id INTEGER, name TEXT, cn_name TEXT, model TEXT, color TEXT, size TEXT, unit TEXT
+    )"""))
+    db.execute(text("""CREATE TABLE lsordertest.okki_inventory (
+        product_id INTEGER, enable_count INTEGER, real_count INTEGER, disable_flag INTEGER
+    )"""))
+    db.execute(text("""INSERT INTO lsordertest.okki_products
+        VALUES (101, '天才发帘', '', 'B1天才发帘', '#1B', '18', '20g')"""))
+    db.execute(text("INSERT INTO lsordertest.okki_inventory VALUES (101, 15, 15, 0)"))
+    db.add(SafetyStock(product_id=101, safety_stock=20, lead_time_days=17, safety_factor=2, updated_by=1))
+    db.commit()
+
+    detail = cockpit_service.get_stock_cell_detail(db, "CZ", today=TODAY)
+    assert [(row["product_id"], row["lead_time_days"]) for row in detail["items"]] == [("101", 17)]
 
 
 @pytest.mark.parametrize(

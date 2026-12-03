@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import List, Optional
+from decimal import Decimal
+from typing import Annotated, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from app.semifinished.schemas import CartPlanInput
+
+
+SafetyFactor = Annotated[Decimal, Field(ge=Decimal("0.1"), le=Decimal("10"), decimal_places=2)]
+
+
+class SafetyStockAiTrial(BaseModel):
+    lead_time_days: int = Field(ge=1, le=365)
+    safety_factor: SafetyFactor
+    source: Literal["formula", "tft"]
 
 
 class SafetyStockSaveItem(BaseModel):
@@ -16,6 +26,7 @@ class SafetyStockSaveItem(BaseModel):
     expected_version: int = Field(default=0, ge=0)
     # 乐观锁,带上当前 updated_at,服务端校验未变化才接受
     updated_at: Optional[str] = None
+    ai_trial: SafetyStockAiTrial | None = None
 
 
 class SafetyStockSaveRequest(BaseModel):
@@ -25,7 +36,7 @@ class SafetyStockSaveRequest(BaseModel):
 class AutoGenerateRequest(BaseModel):
     product_ids: Optional[List[int | str]] = None
     lead_time_days: int = Field(default=30, ge=1, le=365)
-    safety_factor: float = Field(default=1.5, ge=0.1, le=10.0)
+    safety_factor: SafetyFactor = Decimal("1.5")
     history_days: int = Field(default=30, ge=7, le=365)
 
 

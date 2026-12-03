@@ -1057,8 +1057,8 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `POST /overview/{product_id}/sync-inventory` — 单产品即时同步小满库存，需 `stock:read` 和 `stock:write`，并在拉取前后重查当前账号权限。只接受正整数小满产品 ID，本地/已转本地或冻结的产品拒绝。按镜像产品 SKU 集合逐项调用实时库存接口，校验每个 SKU 完整仓库列表、精确产品身份、数量及停用状态后，在一个事务内更新/新增该产品 `okki_inventory` 并写 `ark_inventory_sync_logs`；不删除缺失仓库、不将未知当零。返回 `{product_id, inventory_rows, synced_at}`，时间是保守的拉取开始北京时间。拉取期间释放事务，落库前锁定并比较原映射/库存；变化返回409。外部接口异常502、保存异常503；不返回伪成功或自动重试。每个SKU超过100条/返回不完整时拒绝整次同步，当前不做截断保存。成功后前端保持已应用筛选、分页与排序刷新列表和汇总（筛选后末页为空会自动回退有效页）；同步成功但列表刷新失败单独提示。
   - `GET /overview` — 销量备货一览（分页+状态筛选+排序+搜索，型号/类型/尺寸/颜色/克重支持逗号分隔多选；返回项已包含 `stock_status` / `stock_items` / `production_in_transit`，前端无需再调 `/production/stock-status`；另返回 `free_stock`（现货自由库存，可为 null）与 `free_stock_synced_at`（参与计算的最早小满库存同步时间，北京时间）。自由库存合计启用仓库现货，默认仓库扣除尚未被小满承接的待出库保留，不含生产在途；未知提交、缺少 SKU/默认仓库库存/同步时间、原生占库后镜像未刷新时返回 null。仅补充当前页，无远程请求，不支持按该列排序）
   - `GET /safety` — 安全库存列表（用于设置页，型号/类型/尺寸/颜色/克重支持逗号分隔多选；返回项同样含 `stock_status` / `stock_items`）
-  - `POST /safety` — 批量保存安全库存阈值（乐观锁+UPSERT）。保留各规格已保存的备货周期和安全系数，首次设置阈值时沿用 30 天、1.5 倍的默认值。
-  - `POST /safety/auto-generate` — AI 批量生成建议（TFT 微服务预测，服务不可用时公式兜底）。请求中的备货周期和安全系数用于本次试算。
+  - `POST /safety` — 批量保存安全库存阈值（乐观锁+UPSERT）。采纳建议的项携带 `ai_trial`，其中 `lead_time_days`、`safety_factor`、`source`（`formula` 或 `tft`）与阈值一起写入该规格。手动保存省略 `ai_trial`，保留已有周期和系数，首次设置时沿用 30 天、1.5 倍。
+  - `POST /safety/auto-generate` — AI 批量生成建议（TFT 微服务预测，服务不可用时公式兜底）。响应包含本次试算的 `trial_parameters`，供采纳建议时按规格回传。
   - `POST /tft-predict` — 单 SKU TFT 预测（TFT 微服务预测，服务不可用时公式兜底）
   - `GET /daily-report` — 最新日报
   - `GET /daily-report/{date}` — 指定日期日报
@@ -1751,7 +1751,7 @@ LOGO 写接口和 generation 提交使用两个独立 limiter，均按 `invite i
 | PUT | `/mappings` | `product_sales:admin` | body `{items:[{id,status,model,unit_grams}]}`（≤200）；confirmed 必须有型号和克重；ignored 不计重量、不清型号 |
 | GET | `/models` | `product_sales:admin` | 当前产品表型号及其最常见克重，供下拉选择 |
 | GET | `/radar` | `product_sales:read` | `grade`（B1/B3/50，默认 B1）、`dims[]`（spec/color/size 任选 ≥1，默认三者=SKU）、`window`（30/60/90/180，默认 90）、`user_id`/`team`（read_all）；返回三个大类本期/上期 kg（`tabs`）与未归类 kg、全公司口径可信度与可比标记、该大类总览与份额、按维度组合的全部排行行（含名次与上期名次）、涨跌榜各 10 条、24 小时内已生成的大类 AI 分析（`insight`，可能为空）。全公司明细按截止日+映射版本缓存 5 分钟 |
-| GET | `/radar/cockpit` | 任一标签页权限 | 接受 `grade`、`dim`、`window`、`only_mine` 和份额筛选。按当前授权返回 `selection` 或 `macro` 与 `inventory`；详细库存还需 `stock:read` |
+| GET | `/radar/cockpit` | 任一标签页权限 | 接受 `grade`、`dim`、`window`、`only_mine` 和份额筛选。按当前授权返回 `selection` 或 `macro` 与 `inventory`；详细库存还需 `stock:read`。库存快照按当前交易模式读取已保存的备货周期，进程内缓存 5 分钟；多个规格聚合时取最长周期 |
 | GET | `/radar/item` | 任一标签页权限 | `grade` + `spec`/`color`/`size`（至少一个）+ `window`；近 12 个月走势（含可信月标记）、未选维度与国家分布、实际型号列表（客户深链用）、份额；无销量 404 |
 | GET | `/radar/scopes` | 任一标签页权限 + `product_sales:read_all` | 窗口内有销量的团队与业务员，供份额切换；无数据范围权限时返回 403 |
 | POST | `/radar/insight` | 任一标签页权限 | body `{grade,window,refresh?}`；大类 AI 分析（preset `product_sales_grade_insight`，45 秒总超时，失败降级规则摘要），公司口径不含个人份额，按大类+窗口+日期+映射版本存 `ark_product_sales_ai_insights`（dimension=`grade`）24 小时全员复用；同 key 进程内单飞，`refresh` 有 5 分钟冷却（返回 `cooldown_until`），重新分析失败时返回上次结果并标 `refresh_failed` |
