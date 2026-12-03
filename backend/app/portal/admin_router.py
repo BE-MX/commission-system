@@ -107,9 +107,13 @@ def onboarding_catalog(page: int = Query(1, ge=1), page_size: int = Query(20, ge
                        color: str | None = Query(None, max_length=64), length: str | None = Query(None, max_length=32),
                        weight: str | None = Query(None, max_length=32), grade: str | None = Query(None, max_length=32),
                        color_type: str | None = Query(None, max_length=16),
+                       models: list[str] | None = Query(None),
                        actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
     from app.portal.onboarding_service import catalog_options
-    filters = dict(color=color, length=length, weight=weight, grade=grade, color_type=color_type)
+    if models and (len(models) > 200 or any(len(model) > 255 for model in models)):
+        reject("INVALID_INPUT", "标准型号筛选最多 200 个，每个不超过 255 字。", 422)
+    filters = dict(color=color, length=length, weight=weight, grade=grade, color_type=color_type,
+                   models=set(models) if models else None)
     data = catalog_options(db, actor, filters=filters, page=page, page_size=page_size)
     db.commit()
     return ok(data)

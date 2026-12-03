@@ -22,7 +22,7 @@ const { list, total, page, pageSize, loading, searchForm, appliedSearchForm, has
     facets.value = result.facets || {}
     return result
   } catch (e) { if (!disposed && current === sequence) { if ([401, 403, 404].includes(e?.response?.status)) emit('denied', e.response.status); void showError(e?.response?.data?.message || '商品选项读取失败。') }; return { items: [], total: 0 } }
-}, { searchForm: { color: '', length: '', weight: '', grade: '', color_type: '' } })
+}, { searchForm: { models: [], color: '', length: '', weight: '', grade: '', color_type: '' } })
 const filtered = computed(() => Object.values(appliedSearchForm.value).some(value => String(value ?? '').trim()))
 function selected(id) { return props.modelValue.some(item => item.id === id) }
 const MAX_SELECTED = 5000, BATCH = 100

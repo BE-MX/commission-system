@@ -49,9 +49,10 @@ def _grade_order(grade):
 
 
 def facets(all_traits):
-    """下拉选项只列当前范围内实际出现的等级与颜色类型。"""
+    """下拉选项只列当前范围内实际出现的标准型号、等级与颜色类型。"""
     present = {info["color_type"] for info in all_traits}
-    return {"grades": sorted({info["grade"] for info in all_traits if info["grade"]}, key=_grade_order),
+    return {"models": sorted({info["model_name"] for info in all_traits if info.get("model_name")}, key=str.casefold),
+            "grades": sorted({info["grade"] for info in all_traits if info["grade"]}, key=_grade_order),
             "color_types": [kind for kind in COLOR_TYPE_ORDER if kind in present]}
 
 
@@ -60,9 +61,10 @@ def _weight(value):
     return re.sub(r"\s+", "", str(value or "")).lower().removesuffix("g")
 
 
-def matches(row, row_traits, *, color=None, length=None, weight=None, grade=None, color_type=None):
+def matches(row, row_traits, *, color=None, length=None, weight=None, grade=None, color_type=None, models=None):
     standard = row.standard_json or {}
-    return ((not color or color.strip().lower() in str(row.color_name or "").lower())
+    return ((not models or row.display_name in models)
+            and (not color or color.strip().lower() in str(row.color_name or "").lower())
             and (not length or str(standard.get("length") or "").strip() == length.strip())
             and (not weight or _weight(standard.get("weight")) == _weight(weight))
             and (not grade or row_traits["grade"] == grade)
