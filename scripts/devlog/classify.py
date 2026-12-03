@@ -12,6 +12,20 @@ PRIORITY = ["feature", "data", "bug", "improve", "ops", "docs"]
 SHARED_DIRS = {"core", "api", "services", "models", "schemas", "utils", "bootstrap", "schedulers", "tests",
                "components", "composables", "styles", "config", "layout"}
 AGENTS = ("codex", "claude", "kimi", "accio", "antigravity")
+# 所有已部署后端都接受的代理值。新加的代理（如 antigravity）在后端部署前会被整批 422，
+# 采集器遇 422 时把集合外的值退回 unknown 重发一次（collect._push），不依赖部署先后。
+BACKEND_BASELINE_AGENTS = ("codex", "claude", "kimi", "accio", "unknown")
+
+
+def downgrade_new_agents(payload: dict) -> dict | None:
+    """把后端可能还不认识的代理值换成 unknown；没有需要换的就返回 None。"""
+    items = payload.get("items", [])
+    if all(item.get("agent", "unknown") in BACKEND_BASELINE_AGENTS for item in items):
+        return None
+    return {**payload, "items": [
+        item if item.get("agent", "unknown") in BACKEND_BASELINE_AGENTS else {**item, "agent": "unknown"}
+        for item in items
+    ]}
 
 
 def _subject_type(subject: str) -> str:
