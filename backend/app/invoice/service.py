@@ -928,6 +928,8 @@ def _presale_editor_fields(invoice, db, material_state):
     detail = {**editor_amounts(invoice), "presale_history": [
         {"id": item.id, "group_key": group_keys.get(item.group_id), "product_name": item.product_name,
          "product_display": item.product_display, "model": item.model, "color": item.color, "length": item.length,
+         "net_weight_grams": item.net_weight_grams, "curl": item.curl, "price_per_piece": item.price_per_piece,
+         "standard_price": item.standard_price,
          "quantity": shipped[item.id][0], "amount": shipped[item.id][1], "archived": bool(item.presale_archived)}
         for item in invoice.items if item.id in shipped
     ]}
