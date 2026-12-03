@@ -26,7 +26,7 @@ await context.route('**/api/**', async route => {
       items = [old, fresh].filter(x => body.catalog_item_ids.includes(x.id)); version++
       if (mode === 'lost') return route.abort('failed')
       data = { ...access(), items }
-    } else if (path.endsWith('/onboarding/catalog')) { catalogQueries.push(Object.fromEntries(new URL(req.url()).searchParams)); data = { items: [fresh], total: 1, facets: { grades: ['B1', 'B3'], color_types: ['单色', 'TP色'] } } }
+    } else if (path.endsWith('/onboarding/catalog')) { const params = new URL(req.url()).searchParams; catalogQueries.push({ ...Object.fromEntries(params), ...(params.has('models') ? { models: params.getAll('models') } : {}) }); data = { items: [fresh], total: 1, facets: { models: ['Mini Clip In', 'Mini I Tip', 'Published Model'], grades: ['B1', 'B3'], color_types: ['单色', 'TP色'] } } }
     else if (path.endsWith(`/customers/${id}/catalog`)) {
       if (mode === 'scope') return route.fulfill({ status: 404, json: { code: 404, message: '记录不存在或不在当前授权范围内。', data: { error_code: 'RESOURCE_NOT_FOUND' } } })
       data = { ...access(), items }
@@ -49,17 +49,33 @@ async function confirm() {
 }
 try {
   await open()
-  const gradeSelect = dialog().locator('.portal-product-filters .el-select').nth(0)
+  const gradeSelect = dialog().locator('.portal-product-filters .el-select:not(.model-filter)').nth(0)
   await gradeSelect.click(); await page.getByRole('option', { name: 'B1', exact: true }).click()
   await gradeSelect.hover(); await gradeSelect.locator('.el-select__clear').click()
   assert.equal(await dialog().getByText('筛选条件已修改，请先点「搜索商品」再全选。', { exact: true }).count(), 0, 'Clearing back to empty is not a pending change')
   await dialog().getByRole('textbox', { name: '长度', exact: true }).fill('20')
   await dialog().getByRole('textbox', { name: '克重', exact: true }).fill('100g')
-  for (const [nth, option] of [[0, 'B3'], [1, 'TP色']]) { await dialog().locator('.portal-product-filters .el-select').nth(nth).click(); await page.getByRole('option', { name: option, exact: true }).click() }
+  for (const [nth, option] of [[0, 'B3'], [1, 'TP色']]) { await dialog().locator('.portal-product-filters .el-select:not(.model-filter)').nth(nth).click(); await page.getByRole('option', { name: option, exact: true }).click() }
   await dialog().getByText('筛选条件已修改，请先点「搜索商品」再全选。', { exact: true }).waitFor()
   await dialog().getByRole('button', { name: '搜索商品', exact: true }).click()
   await dialog().getByRole('button', { name: '全选筛选结果（1）', exact: true }).waitFor()
   assert.deepEqual(catalogQueries.at(-1), { page: '1', page_size: '20', length: '20', weight: '100g', grade: 'B3', color_type: 'TP色' })
+  const modelSelect = dialog().locator('.portal-product-filters .model-filter')
+  await modelSelect.click(); await page.keyboard.type('mini')
+  assert.deepEqual(await page.locator('.portal-model-filter-popper .el-select-dropdown__item:visible').allInnerTexts(), ['Mini Clip In', 'Mini I Tip'])
+  await page.getByRole('option', { name: 'Mini I Tip', exact: true }).click()
+  await page.keyboard.press('Control+A'); await page.keyboard.type('published'); await page.getByRole('option', { name: 'Published Model', exact: true }).click(); await dialog().locator('.catalog-picker h3').click(); await page.locator('.el-popper.portal-model-filter-popper').waitFor({ state: 'hidden' })
+  await dialog().getByText('筛选条件已修改，请先点「搜索商品」再全选。', { exact: true }).waitFor()
+  await dialog().getByRole('button', { name: '搜索商品', exact: true }).click()
+  await dialog().getByRole('button', { name: '全选筛选结果（1）', exact: true }).waitFor()
+  assert.deepEqual(catalogQueries.at(-1), { page: '1', page_size: '20', length: '20', weight: '100g', grade: 'B3', color_type: 'TP色', models: ['Mini I Tip', 'Published Model'] })
+  await page.screenshot({ animations: 'disabled', path: `${process.env.PORTAL_QA_OUTPUT}/catalog-access-models.png`, fullPage: true })
+  await dialog().locator('.el-pagination .el-select').click(); await page.getByRole('option', { name: '50条/页' }).click()
+  assert.deepEqual(catalogQueries.at(-1), { page: '1', page_size: '50', length: '20', weight: '100g', grade: 'B3', color_type: 'TP色', models: ['Mini I Tip', 'Published Model'] })
+  await modelSelect.hover(); await modelSelect.locator('.el-select__clear').click()
+  await dialog().getByRole('button', { name: '搜索商品', exact: true }).click()
+  await dialog().getByRole('button', { name: '全选筛选结果（1）', exact: true }).waitFor()
+  assert.equal(catalogQueries.at(-1).models, undefined)
   const heights = await dialog().locator('.portal-product-filters > *').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().height)))
   assert.equal(new Set(heights).size, 1, String(heights))
   await dialog().getByText('查看已选规格（1）', { exact: true }).click()

@@ -123,7 +123,7 @@ def validate_creation(db, actor, site, body):
 
 
 def catalog_options(db, actor_id, *, filters=None, page=1, page_size=20):
-    """已发布商品按颜色/长度/克重/等级/颜色类型筛选；等级与颜色类型需推导，全量取出后在内存过滤（站点商品仅千级）。"""
+    """已发布商品按标准型号（多选）/颜色/长度/克重/等级/颜色类型筛选；等级与颜色类型需推导，全量取出后在内存过滤（站点商品仅千级）。"""
     admin.begin(db, actor_id)
     site = admin.site_for_admin(db)
     rows = db.scalars(select(CatalogItem).where(CatalogItem.site_id == site.id, CatalogItem.status == "published")
@@ -136,4 +136,4 @@ def catalog_options(db, actor_id, *, filters=None, page=1, page_size=20):
         "length": (row.standard_json or {}).get("length"), "weight": (row.standard_json or {}).get("weight"),
         "sale_unit": row.sale_unit, "product_kind": row.product_kind, **info} for row, info in matched[start:start + page_size]],
         "total": len(matched), "page": page, "page_size": page_size,
-        "facets": product_traits.facets([info for _, info in described])}
+        "facets": product_traits.facets([{**info, "model_name": row.display_name} for row, info in described])}

@@ -6,16 +6,17 @@ import PortalProductFilters from './PortalProductFilters.vue'
 const props = defineProps({ access: Object, section: String })
 const emit = defineEmits(['close', 'changed'])
 const auth = useAuthStore(), data = ref(null), delivery = ref({}), rows = ref([]), selected = ref([]), batch = ref(''), busy = ref(false), uncertain = ref(false), error = ref('')
-const emptyFilters = () => ({ color: '', length: '', weight: '', grade: '', color_type: '' })
+const emptyFilters = () => ({ models: [], color: '', length: '', weight: '', grade: '', color_type: '' })
 const filters = ref(emptyFilters())
 const invalidPrice = ref(null)
 const filtering = computed(() => Object.values(filters.value).some(value => String(value ?? '').trim()))
 // 克重输入 20 与 20g 视为同一规格
 const normWeight = value => String(value ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(/g$/, '')
 const visibleRows = computed(() => {
-  const { color, length, weight, grade, color_type: colorType } = filters.value
-  const colorTerm = color.trim().toLowerCase(), lengthTerm = length.trim(), weightTerm = normWeight(weight)
-  return rows.value.filter(row => (!colorTerm || String(row.color_name ?? '').toLowerCase().includes(colorTerm))
+  const { models, color, length, weight, grade, color_type: colorType } = filters.value
+  const colorTerm = color.trim().toLowerCase(), lengthTerm = length.trim(), weightTerm = normWeight(weight), modelSet = new Set(models)
+  return rows.value.filter(row => (!modelSet.size || modelSet.has(row.model_name))
+    && (!colorTerm || String(row.color_name ?? '').toLowerCase().includes(colorTerm))
     && (!lengthTerm || String(row.length ?? '').trim() === lengthTerm)
     && (!weightTerm || normWeight(row.weight) === weightTerm)
     && (!grade || row.grade === grade)
