@@ -26,6 +26,7 @@ def test_prices_default_to_standard_then_override_checkout_fingerprint(priced_ca
     assert result["items"][0]["weight"] == items[0].standard_json["weight"]
     assert result["items"][0]["unit_price"] is None
     assert set(result["items"][0]) >= {"grade", "color_type"}
+    assert result["facets"]["models"] == sorted({item.display_name for item in items}, key=str.casefold)
     service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0]))
     ctx.db.commit()
     after = pricing.resolve(ctx.db, ctx.access, items[0], "USD")
@@ -61,6 +62,10 @@ def test_filters_match_exact_length_weight_and_partial_color():
     assert not product_traits.matches(row, info, length="1")
     assert not product_traits.matches(row, info, weight="200g")
     assert not product_traits.matches(row, info, grade="B1")
+    named = SimpleNamespace(display_name="Genius Weft", color_name="#1", standard_json={"length": "18"})
+    assert product_traits.matches(named, info, models={"Genius Weft", "Tape In"}, length="18")
+    assert not product_traits.matches(named, info, models={"Tape In"})
+    assert not product_traits.matches(named, info, models={"Genius Weft"}, length="16")
 
 
 @pytest.mark.parametrize("actor,version,status", [(2,1,404),(3,1,403),(1,0,409)])

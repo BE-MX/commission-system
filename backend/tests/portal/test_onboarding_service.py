@@ -125,7 +125,7 @@ def test_catalog_options_show_published_safe_fields_only(onboarding):
     result = service.catalog_options(ctx.db, 1)
     assert result['total'] == 1
     assert set(result['items'][0]) == {'id','model_name','color_name','length','weight','sale_unit','product_kind','grade','color_type'}
-    assert result['facets'] == {'grades': [], 'color_types': ['其他']}
+    assert result['facets'] == {'models': ['Standard Weft'], 'grades': [], 'color_types': ['其他']}
     assert service.catalog_options(ctx.db, 1, filters={'color': '%'})['total'] == 0
     assert service.catalog_options(ctx.db, 1, filters={'color': 'bla', 'length': '20in', 'weight': '20'})['total'] == 1
     assert service.catalog_options(ctx.db, 1, filters={'length': '20'})['total'] == 0
@@ -137,23 +137,62 @@ def test_catalog_options_filter_grade_color_type_and_paginate(onboarding):
     ctx = onboarding
     PriceColorType.__table__.create(ctx.db.get_bind())
     ctx.db.add(PriceColorType(color_code='rose golden', color_type='balayage'))
-    specs = [('B3天才发帘', '#1', '16'), ('B3天才发帘', '#4T60', '18'), ('B1平型接发', '#2TP2/6', '18'),
-             ('B10铁丝', 'Rose Golden', '20'), ('50%幅度贴发', '#P4/18', '20')]
-    for index, (model, color, length) in enumerate(specs):
+    specs = [('B3天才发帘', '#1', '16', 'Genius Weft'), ('B3天才发帘', '#4T60', '18', 'Genius Weft'),
+             ('B1平型接发', '#2TP2/6', '18', 'flat Weft'), ('B10铁丝', 'Rose Golden', '20', 'I Tip'),
+             ('50%幅度贴发', '#P4/18', '20', 'Tape In')]
+    for index, (model, color, length, name) in enumerate(specs):
         ctx.db.add(CatalogItem(site_id=ctx.site.id, product_kind='hair', source_namespace='okki:test',
             product_id=f'p{index}', sku_id=f's{index}', standard_fingerprint='a'*64,
             standard_json={'model': model, 'color': color, 'length': length, 'weight': '20g'},
-            display_name='Weft', color_name=color, status='published', inventory_unit='g', sale_unit='pack', conversion_factor='20'))
+            display_name=name, color_name=color, status='published', inventory_unit='g', sale_unit='pack', conversion_factor='20'))
     ctx.db.commit()
     result = service.catalog_options(ctx.db, 1, page_size=2)
     assert result['total'] == 5 and len(result['items']) == 2
-    assert result['facets'] == {'grades': ['B1', 'B3', 'B10', '50%幅度'], 'color_types': ['单色', 'P色', 'T色', 'TP色']}
+    assert result['facets'] == {'models': ['flat Weft', 'Genius Weft', 'I Tip', 'Tape In'],
+                                'grades': ['B1', 'B3', 'B10', '50%幅度'], 'color_types': ['单色', 'P色', 'T色', 'TP色']}
     b3 = service.catalog_options(ctx.db, 1, filters={'grade': 'B3'})
     assert sorted(item['color_name'] for item in b3['items']) == ['#1', '#4T60']
     tp = service.catalog_options(ctx.db, 1, filters={'color_type': 'TP色'})
     assert sorted(item['color_name'] for item in tp['items']) == ['#2TP2/6', 'Rose Golden']
     page2 = service.catalog_options(ctx.db, 1, filters={'length': '18'}, page=2, page_size=1)
     assert page2['total'] == 2 and len(page2['items']) == 1
+    picked = service.catalog_options(ctx.db, 1, filters={'models': {'Genius Weft', 'Tape In'}})
+    assert sorted(item['color_name'] for item in picked['items']) == ['#1', '#4T60', '#P4/18']
+    assert picked['facets']['models'] == result['facets']['models']
+    both = service.catalog_options(ctx.db, 1, filters={'models': {'Genius Weft', 'flat Weft'}, 'length': '18'}, page=2, page_size=1)
+    assert both['total'] == 2 and len(both['items']) == 1
+    assert service.catalog_options(ctx.db, 1, filters={'models': {'genius weft'}})['total'] == 0
+
+
+def test_catalog_http_accepts_repeated_models_and_bounds_them(onboarding):
+    import asyncio
+    import httpx
+    from fastapi import FastAPI
+    from app.auth.dependencies import get_current_user
+    from app.core.database import get_db
+    from app.portal import admin_router
+    ctx = onboarding
+    PriceColorType.__table__.create(ctx.db.get_bind())
+    for index, name in enumerate(['Mini I Tip', 'Mini Clip In', 'Tape In']):
+        ctx.db.add(CatalogItem(site_id=ctx.site.id, product_kind='hair', source_namespace='okki:test',
+            product_id=f'h{index}', sku_id=f'h{index}', standard_fingerprint='a'*64, standard_json={'length': '14', 'weight': '20g'},
+            display_name=name, color_name='#1', status='published', inventory_unit='g', sale_unit='pack', conversion_factor='20'))
+    ctx.db.commit()
+    app = FastAPI()
+    app.include_router(admin_router.router, prefix="/api/portal/admin/v1")
+    app.dependency_overrides[get_db] = lambda: ctx.db
+    app.dependency_overrides[get_current_user] = lambda: {"sub": "1"}
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            path = "/api/portal/admin/v1/onboarding/catalog"
+            picked = (await client.get(path, params=[("models", "Mini I Tip"), ("models", "Tape In"), ("weight", "20")])).json()["data"]
+            assert sorted(item["model_name"] for item in picked["items"]) == ["Mini I Tip", "Tape In"]
+            assert picked["facets"]["models"] == ["Mini Clip In", "Mini I Tip", "Tape In"]
+            assert (await client.get(path)).json()["data"]["total"] == 3
+            too_many = await client.get(path, params=[("models", f"m{n}") for n in range(201)])
+            assert too_many.status_code == 422
+            assert (await client.get(path, params={"models": "x" * 256})).status_code == 422
+    asyncio.run(scenario())
 
 
 def test_selected_identity_value_changed_in_place_requires_reselection(onboarding, portal_metadata):

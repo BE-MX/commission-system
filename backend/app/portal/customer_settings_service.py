@@ -75,7 +75,7 @@ def price_view(db, access):
             "standard_price": format(standard, ".4f") if standard is not None else None,
             "unit_price": format(price, ".4f") if price is not None else None})
     return {"row_version": access.row_version, "items": items, "currency": "USD",
-            "facets": facets([{"grade": item["grade"], "color_type": item["color_type"]} for item in items])}
+            "facets": facets(items)}
 
 
 def get_prices(db, actor_id, public_id):
