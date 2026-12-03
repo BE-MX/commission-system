@@ -29,6 +29,22 @@ class UiGateTests(unittest.TestCase):
         self.assertEqual(_vue_metrics('<GlassButton size="sm" />')['non_md_glass_button'], 1)
         self.assertEqual(_vue_metrics('<GlassButton size="small" />')['bad_glass_button_size'], 1)
 
+    def test_column_min_width_fits_header_and_sort_icon(self):
+        metric = lambda tag: _vue_metrics(tag)['narrow_column_header']
+        # 4 CJK chars (52) + sort icon (24) + cell padding and border (49) = 125
+        self.assertEqual(metric('<el-table-column label="可用库存" prop="a" min-width="112" sortable="custom" />'), 1)
+        self.assertEqual(metric('<el-table-column label="可用库存" prop="a" min-width="125" sortable="custom" />'), 0)
+        # SortableTableColumn sorts any data column by default, so prop alone shows the icon.
+        self.assertEqual(metric('<el-table-column label="下单量" prop="qty" min-width="80" />'), 1)
+        self.assertEqual(metric('<el-table-column label="下单量" prop="qty" min-width="90" :sortable="false" />'), 0)
+        # Without a sort icon the header still needs its padding: 52 + 49 = 101.
+        self.assertEqual(metric('<el-table-column label="自由库存" prop="f" min-width="100" :sortable="false" />'), 1)
+        self.assertEqual(metric('<el-table-column label="自由库存" prop="f" min-width="110" :sortable="false" />'), 0)
+        self.assertEqual(metric('<el-table-column label="操作" min-width="80" class-name="table-action-column" />'), 0)
+        self.assertEqual(metric('<el-table-column type="index" label="#" min-width="50" />'), 1)
+        self.assertEqual(metric('<el-table-column type="index" label="#" min-width="64" />'), 0)
+        self.assertEqual(metric('<el-table-column label="30天销量" prop="s" min-width="128" sortable="custom" />'), 0)
+
     def test_shared_feedback_and_validator_implementations_are_scoped(self):
         source = r'ElMessage.error("failed"); const phone = /^1[3-9]\d{9}$/'
         metrics = _js_metrics(source)

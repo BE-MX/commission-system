@@ -391,12 +391,12 @@ Codex 使用用户级技能 `~/.codex/skills/impeccable/SKILL.md`，不把第三
 | 规则 | 说明 |
 |------|------|
 | 不固定 `width` | 全部使用 `min-width` + `max-width` |
-| 下限保证表头完整 | `min-width` 必须 ≥ 表头文字完整显示所需宽度 |
+| 下限保证表头完整 | `min-width` 必须 ≥ 表头文字完整显示所需宽度（含排序图标）**[可门禁]** |
 | 上限防溢出 | `max-width` = `min-width` × 1.3 ~ 2.0 |
 | 纯文本列 | 全部加 `show-overflow-tooltip` |
 | 默认左对齐 | **禁止**使用 `align="center"`，全表左对齐 |
 
-估算公式（13px 字体）：中文每字 ≈ 13px；cell 左右 padding 共 24px；`min-width = 字数 × 13 + 24 + 20(余量)`。
+估算公式（13px/600 表头，2026-12-03 浏览器实测）：中文每字 ≈ 13px、数字与字母 ≈ 8px；单元格内外边距与边框共 49px；可排序列再加排序图标 24px。即 `min-width = 文字宽 + 49 (+ 24)`，4 个汉字的可排序列至少 125。`audit_frontend_ui.py` 的 `narrow_column_header` 按此式检查静态 label + 静态 min-width 的列（存量冻结在债务基线，只许减少）。
 
 **横向滚动（宽表，2026-10-04 起）**
 

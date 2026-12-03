@@ -41,6 +41,7 @@ METRIC_NAMES = (
     'footer_alias', 'static_tag_type', 'bad_value_format', 'deep_el_override',
     'message_calls', 'money_format', 'bad_pagination_sizes', 'bad_page_default',
     'form_label_position', 'bad_glass_button_size', 'non_md_glass_button', 'inline_public_validator',
+    'narrow_column_header',
 )
 DEEP_EL_OVERRIDE = re.compile(r":deep\(\s*\.el-")
 EMPTY_TEXT_ATTR = re.compile(r"\bempty-text\s*=")
@@ -100,6 +101,48 @@ def _dimension_ok(tag: str, name: str, whitelist: set[str]) -> bool:
     return bool(match) and match.group(1) in whitelist
 
 
+# 表头完整（DESIGN.md List Page Spec 列宽规则）：静态 label + 静态 min-width 的列，
+# 下限要容得下表头文字、排序图标和单元格内外边距。实测（13px/600 表头）：th 内边距与边框
+# 加 .cell 左右 12px 共 49px，排序图标 24px；中文每字 13px、数字与拉丁字母约 8px、括号等约 5px。
+HEADER_CELL_CHROME = 49
+HEADER_SORT_CARET = 24
+
+
+def _header_text_width(label: str) -> int:
+    width = 0
+    for char in label:
+        if '\u4e00' <= char <= '\u9fff' or '\uff00' <= char <= '\uffef':
+            width += 13
+        elif char.isalnum():
+            width += 8
+        else:
+            width += 5
+    return width
+
+
+def _column_has_sort_caret(tag: str) -> bool:
+    """Mirror SortableTableColumn: explicit sortable wins; otherwise a data column with a sort source sorts."""
+    if re.search(r''':sortable\s*=\s*(["'])false\1''', tag):
+        return False
+    if re.search(r'(?<![-:\w])sortable(?=[\s=>/])', tag):
+        return True
+    if _attr(tag, 'type') not in (None, 'default'):
+        return False
+    if 'table-action-column' in (_attr(tag, 'class-name') or ''):
+        return False
+    return bool(re.search(r'(?<![-\w])(?::)?(?:prop|property|sort-by|sort-method)\s*=', tag))
+
+
+def _narrow_column_header(tag: str) -> bool:
+    label, min_width = _attr(tag, 'label'), _attr(tag, 'min-width')
+    if not label or not min_width or not min_width.strip().isdigit():
+        return False
+    required = _header_text_width(label) + HEADER_CELL_CHROME
+    if _column_has_sort_caret(tag):
+        required += HEADER_SORT_CARET
+    return int(min_width) < required
+
+
 def _value_format_ok(tag: str) -> bool:
     value = _attr(tag, "value-format")
     if value is None or value.strip() in VALUE_FORMAT_WHITELIST:
@@ -141,6 +184,7 @@ def _vue_metrics(text: str) -> dict[str, int]:
         ),
         "non_md_glass_button": sum(_attr(tag, 'size') not in (None, 'md') for tag in _tags(text, 'GlassButton')),
         "inline_public_validator": len(PUBLIC_VALIDATOR.findall(text)),
+        "narrow_column_header": sum(_narrow_column_header(tag) for tag in _tags(text, 'el-table-column')),
     }
 
 
@@ -221,7 +265,7 @@ def scan() -> tuple[list[str], dict[str, dict[str, int]]]:
                 metrics = _vue_metrics(text)
             if not relative.startswith('frontend/src/'):
                 # PM has its own component sizes/form conventions; do not import main-site rules.
-                for metric in ('bad_pagination_sizes', 'bad_page_default', 'form_label_position', 'bad_glass_button_size', 'non_md_glass_button', 'inline_public_validator'):
+                for metric in ('bad_pagination_sizes', 'bad_page_default', 'form_label_position', 'bad_glass_button_size', 'non_md_glass_button', 'inline_public_validator', 'narrow_column_header'):
                     metrics[metric] = 0
             for metric, entry in exceptions.get(relative, {}).items():
                 if metric not in METRIC_NAMES or not entry.get('reason') or metrics.get(metric, 0) != entry['count']:
@@ -280,9 +324,14 @@ def main() -> int:
         # The first commit that introduces the gate has no historical baseline.
         if previous.returncode == 0:
             previous_baseline = json.loads(previous.stdout)
+            # A metric absent from every entry of the old baseline is being introduced by this
+            # change: its first frozen counts are the bootstrap, like the gate's own first commit.
+            known_metrics = {metric for metrics in previous_baseline.values() for metric in metrics}
             for path, metrics in baseline.items():
                 previous_metrics = previous_baseline.get(path, {})
                 for metric in metric_names:
+                    if metric not in known_metrics:
+                        continue
                     value = int(metrics.get(metric, 0))
                     old_value = int(previous_metrics.get(metric, 0))
                     if value > old_value:
