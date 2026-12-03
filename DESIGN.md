@@ -348,7 +348,7 @@ Codex 使用用户级技能 `~/.codex/skills/impeccable/SKILL.md`，不把第三
 规范条目用以下标注区分执行方式（2026-09-30 起，适用于 List Page Spec 及其后各组件规范节）：
 
 - **[门禁]**：已由 `scripts/audit_frontend_ui.py` / `check_conventions.py` 机器强制，提交即检查。现有表格门禁：`stripe` / `border` / `list-table` 类 / 固定 `width` / `align="center"` / 按钮 `size="small"` / `v-sticky-scrollbar`（宽表悬浮横滚条）
-- **[可门禁]**：可静态判定的条目，已全部接入 `scripts/audit_frontend_ui.py`（2026-09-30，15 项度量）：存量计数冻结进债务基线、变动即报 stale，白名单项按违例计数冻结；标注保留，用于区分其「冻结存量、渐进消化」与 **[门禁]** 「硬失败」的性质差异
+- **[可门禁]**：可静态判定的条目已接入 `scripts/audit_frontend_ui.py`，当前有 21 项度量。存量计数冻结进债务基线，变动即报 stale，白名单项按违例计数冻结；标注保留，用于区分其「冻结存量、渐进消化」与 **[门禁]** 「硬失败」的性质差异
 - **[评审]**：无法静态判定，靠 code review 与 QA 对照本节核查
 
 ### 1. 表格基础
@@ -391,12 +391,12 @@ Codex 使用用户级技能 `~/.codex/skills/impeccable/SKILL.md`，不把第三
 | 规则 | 说明 |
 |------|------|
 | 不固定 `width` | 全部使用 `min-width` + `max-width` |
-| 下限保证表头完整 | `min-width` 必须 ≥ 表头文字完整显示所需宽度 |
+| 下限保证表头完整 | `min-width` 必须 ≥ 表头文字完整显示所需宽度（含排序图标）**[可门禁]** |
 | 上限防溢出 | `max-width` = `min-width` × 1.3 ~ 2.0 |
 | 纯文本列 | 全部加 `show-overflow-tooltip` |
 | 默认左对齐 | **禁止**使用 `align="center"`，全表左对齐 |
 
-估算公式（13px 字体）：中文每字 ≈ 13px；cell 左右 padding 共 24px；`min-width = 字数 × 13 + 24 + 20(余量)`。
+估算公式（13px/600 表头，2026-12-03 浏览器实测）：中文每字 ≈ 13px、数字与字母 ≈ 8px；单元格内外边距与边框共 49px；可排序列再加排序图标 24px。即 `min-width = 文字宽 + 49 (+ 24)`，4 个汉字的可排序列至少 125。`audit_frontend_ui.py` 的 `narrow_column_header` 按此式检查静态 label + 静态 min-width 的列（存量冻结在债务基线，只许减少）。
 
 **横向滚动（宽表，2026-10-04 起）**
 
@@ -741,6 +741,7 @@ token 见 `tokens.css` 的 `--badge-dev-*` / `--badge-assign-*`。
 ## Decisions Log
 | Date | Decision | Rationale |
 |------|----------|-----------|
+| 2026-12-03 | 表头列宽下限按文字宽加 49px 估算，可排序列再加 24px | 「销量备货一览」浏览器走查发现排序图标挤掉列名。49px 含单元格内外边距及边框，`narrow_column_header` 冻结存量并阻止新增违例 |
 | 2026-11-11 | 登录页在航行主题内升级动效：开场光波揭图、航线彗星与抵达脉冲、指针点亮海岸线、文案后方压暗与标签避让、登录卡受光 | 用户要求不改主题内容、把动效和呈现提升一档。原版地图是一张不动的图，入场只有 280ms 淡入，航线是每条 8 个小点；小字压在亮海岸线上难读。新增动效都落在「青岛出发、通达四个市场」这条既有叙事上，不引入新元素。评估过给背景加两团缓慢漂移的暖光，因肉眼几乎不可见却要常驻重合成整个视口而弃用 |
 | 2026-10-04 | 宽表交互规范：全站 `el-table` 统一 `v-sticky-scrollbar` 悬浮横向滚动条并纳入表格硬门禁 | 长表格原生横滚条在表底不可达（要先滚到底、拖条、再滚回）；指令全局注册 + `normalize_list_tables.py` 一次铺满 + `audit_frontend_ui.py` 硬门禁防回流；列宽继续沿用 `min-width`/`max-width` 既有门禁，两者合并为宽表规范 |
 | 2026-10-02 | 科技轻快按钮与操作列组件规范收口 | 主站/PM 按钮 token 对齐；link 深色语义文字、24px/触屏44px、无圆角/阴影/缩放、显式图标；新增 warning tone，静态扫描与浏览器状态验收 |
@@ -752,7 +753,7 @@ token 见 `tokens.css` 的 `--badge-dev-*` / `--badge-assign-*`。
 | 2026-05-01 | 中性色从暖灰切换到冷灰（蓝调） | tokens.css 已落地新调色（页底 #f0f2f7、文字 #1a1a2e、表头 #fafbfe），DESIGN.md 同步对齐；列表页规范从 frontend/DESIGN.md 合并为 List Page Spec 节 |
 | 2026-09-29 | 登录页地图去点阵与经纬网，改渐变光效填色 + 等高线，目标市场海岸线柔光 | 点阵与网格显碎，非目标大陆单调偏暗；目标市场要一眼可辨但不抢标题与登录卡。对比过“光墙”竖向挤出方案，因北欧碎海岸线过密、压标语而弃用 |
 | 2026-07-25 | 整页 Liquid Glass 材质体系（.lg-aurora + .lg-card + --dash-glass-* 令牌） | 工作台首发，配方源自赛事大屏、色调保暖金；含命名/层叠/固定列/性能四条红线（均为当日实翻车教训）；同日推广至发票/备货/售后/物流/设计预约模块 |
-| 2026-09-30 | 组件规范扩容：List Page Spec 增补筛选区/分页/三态三节，新增 Dialog & Form / Status Badge / Feedback / Format / Component Adoption 五个规范节 | 参考 Art Design Pro、vue-pure-admin、Soybean Admin、vben5、shadcn-admin 调研结论（表格之外无统一规范：筛选区 6 种写法并存、dialog 宽度 11 档、裸 ElMessage 497 处、money 格式化 4 份并存）；条目按 [门禁]/[可门禁]/[评审] 三级标注，[可门禁] 项同日扩展进 scripts/audit_frontend_ui.py（债务基线 15 项度量 + 白名单比对，新基线随本行文档一并提交后 check_conventions 门禁生效） |
+| 2026-09-30 | 组件规范扩容：List Page Spec 增补筛选区/分页/三态三节，新增 Dialog & Form / Status Badge / Feedback / Format / Component Adoption 五个规范节 | 参考 Art Design Pro、vue-pure-admin、Soybean Admin、vben5、shadcn-admin 调研结论（表格之外无统一规范：筛选区 6 种写法并存、dialog 宽度 11 档、裸 ElMessage 497 处、money 格式化 4 份并存）；条目按 [门禁]/[可门禁]/[评审] 三级标注，[可门禁] 项同日扩展进 scripts/audit_frontend_ui.py（债务基线 + 白名单比对，新基线随本行文档一并提交后 check_conventions 门禁生效） |
 | 2026-10-01 | 调研剩余四条目处置：工具栏右侧标配/列配置驱动/行密度写入「扩展增强项」试点规范；操作列溢出维持换行方案，不引入 dropdown 收敛 | 操作列换行已有 table-actions.css + tableActions.test.mjs 回归门禁，dropdown 仅放「更多」低频动作；筛选按钮组保持跟随字段末尾（与存量页面一致），不采用右对齐 |
 | 2026-10-01 | 试点条款落地发票页：TableTools 四图标（刷新/列显示/密度/全屏）+ 列配置数组驱动渲染 + 密度三档入 tokens.css | TableTools 暂居 `views/invoice/components/`（晋升流程：回款单采用后升 `components/`）；列显隐与密度持久化于 localStorage 页面键；density 类挂在 list-table 上由 app.css 消费 token；全屏时取消 max-height |
 | 2026-10-01 | 主操作按钮从页头迁入卡片内操作行（左按钮组 + 右 TableTools 四图标），TableTools 晋升全局 components/，列表页结构推广全站 | 用户决策：新建类按钮统一在列表上方、筛选项下方、与四图标同一行；页头只留标题描述。结构类（.table-card>.toolbar/.action-bar/.pager + filter-w 三档）全局化到 app.css |

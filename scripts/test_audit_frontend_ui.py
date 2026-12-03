@@ -1,5 +1,11 @@
 """Negative examples for the UI gate; no browser or production service required."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+
+import audit_frontend_ui
 from audit_frontend_ui import _vue_metrics, _js_metrics, _tags, apply_exceptions, baseline_increases, STICKY_SCROLLBAR
 
 
@@ -29,6 +35,22 @@ class UiGateTests(unittest.TestCase):
         self.assertEqual(_vue_metrics('<GlassButton size="sm" />')['non_md_glass_button'], 1)
         self.assertEqual(_vue_metrics('<GlassButton size="small" />')['bad_glass_button_size'], 1)
 
+    def test_column_min_width_fits_header_and_sort_icon(self):
+        metric = lambda tag: _vue_metrics(tag)['narrow_column_header']
+        # 4 CJK chars (52) + sort icon (24) + cell padding and border (49) = 125
+        self.assertEqual(metric('<el-table-column label="可用库存" prop="a" min-width="112" sortable="custom" />'), 1)
+        self.assertEqual(metric('<el-table-column label="可用库存" prop="a" min-width="125" sortable="custom" />'), 0)
+        # SortableTableColumn sorts any data column by default, so prop alone shows the icon.
+        self.assertEqual(metric('<el-table-column label="下单量" prop="qty" min-width="80" />'), 1)
+        self.assertEqual(metric('<el-table-column label="下单量" prop="qty" min-width="90" :sortable="false" />'), 0)
+        # Without a sort icon the header still needs its padding: 52 + 49 = 101.
+        self.assertEqual(metric('<el-table-column label="自由库存" prop="f" min-width="100" :sortable="false" />'), 1)
+        self.assertEqual(metric('<el-table-column label="自由库存" prop="f" min-width="110" :sortable="false" />'), 0)
+        self.assertEqual(metric('<el-table-column label="操作" min-width="80" class-name="table-action-column" />'), 0)
+        self.assertEqual(metric('<el-table-column type="index" label="#" min-width="50" />'), 1)
+        self.assertEqual(metric('<el-table-column type="index" label="#" min-width="64" />'), 0)
+        self.assertEqual(metric('<el-table-column label="30天销量" prop="s" min-width="128" sortable="custom" />'), 0)
+
     def test_shared_feedback_and_validator_implementations_are_scoped(self):
         source = r'ElMessage.error("failed"); const phone = /^1[3-9]\d{9}$/'
         metrics = _js_metrics(source)
@@ -44,6 +66,34 @@ class UiGateTests(unittest.TestCase):
         self.assertEqual(apply_exceptions('b.vue', {'non_md_glass_button': 1}, exceptions)['non_md_glass_button'], 1)
         self.assertTrue(baseline_increases({'a.vue': {'small_controls': 2}}, {'a.vue': {'small_controls': 1}}))
         self.assertFalse(baseline_increases({'a.vue': {'small_controls': 0}}, {'a.vue': {'small_controls': 1}}))
+
+    def test_write_baseline_bootstraps_new_metric_and_freezes_it_afterward(self):
+        with TemporaryDirectory() as directory:
+            baseline = Path(directory) / 'baseline.json'
+            baseline.write_text('{"a.vue": {"small_controls": 1}}', encoding='utf-8')
+            debt = {
+                'a.vue': {'small_controls': 1, 'narrow_column_header': 1},
+                'b.vue': {'small_controls': 0, 'narrow_column_header': 2},
+            }
+            with (
+                patch.object(audit_frontend_ui, 'BASELINE', baseline),
+                patch.object(audit_frontend_ui, 'scan', side_effect=lambda: ([], debt)),
+                patch('sys.argv', ['audit_frontend_ui.py', '--write-baseline']),
+                patch('sys.stdout'),
+                patch('sys.stderr'),
+            ):
+                debt['b.vue']['small_controls'] = 1
+                self.assertEqual(audit_frontend_ui.main(), 1)
+                self.assertEqual(json.loads(baseline.read_text(encoding='utf-8')), {'a.vue': {'small_controls': 1}})
+
+                debt['b.vue']['small_controls'] = 0
+                self.assertEqual(audit_frontend_ui.main(), 0)
+                frozen = json.loads(baseline.read_text(encoding='utf-8'))
+                self.assertEqual(frozen, debt)
+
+                debt['b.vue']['narrow_column_header'] += 1
+                self.assertEqual(audit_frontend_ui.main(), 1)
+                self.assertEqual(json.loads(baseline.read_text(encoding='utf-8')), frozen)
 
     def test_tag_parser_preserves_quoted_comparisons_and_distinguishes_columns(self):
         self.assertEqual(len(_tags('<el-table v-if="rows.length > 0"><el-table-column /></el-table>', 'el-table')), 1)
