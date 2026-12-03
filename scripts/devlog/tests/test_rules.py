@@ -53,5 +53,6 @@ def test_module_of_counts_domain_dirs():
 
 def test_agent_of():
     assert agent_of("codex/fix-x", "") == "codex"
+    assert agent_of("antigravity/ui-tweak", "") == "antigravity"
     assert agent_of(None, "Claude Opus <noreply@anthropic.com>") == "claude"
     assert agent_of(None, "") == "unknown"

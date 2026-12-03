@@ -1,0 +1,45 @@
+#!/bin/sh
+# Shared ark git gate shim.
+# `python scripts/git_hooks.py install` copies the gate (this shim, its siblings and
+# scripts/git_hooks.py from the main branch) into <git-common-dir>/ark-hooks/, points
+# core.hooksPath there and sets the marker `ark.hooksPinned=true` in the shared git config.
+# - Marker set: only the pinned copy runs, so no checkout, branch switch or detached HEAD changes
+#   the gate; a missing pinned copy blocks.
+# - Marker absent (never installed): run the main worktree's scripts/git_hooks.py and warn.
+hook=$(basename "$0")
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+if [ "$(git config --get ark.hooksPinned 2>/dev/null)" = "true" ]; then
+    pin="$common/ark-hooks"
+    script="$pin/git_hooks.py"
+    if [ -z "$common" ] || [ ! -f "$script" ] || [ ! -f "$pin/manifest.json" ]; then
+        echo "[ark-hooks] blocked: the gate is marked as pinned but $pin is missing or incomplete. Run 'python scripts/git_hooks.py install' in the main worktree." >&2
+        exit 1
+    fi
+else
+    script=""
+    if [ -n "$common" ] && [ "$(basename "$common")" = ".git" ]; then
+        script="$(dirname "$common")/scripts/git_hooks.py"
+    fi
+    if [ -z "$script" ] || [ ! -f "$script" ]; then
+        echo "[ark-hooks] blocked: the gate is not pinned and the main worktree's scripts/git_hooks.py was not found. Run 'python scripts/git_hooks.py install' in the main worktree." >&2
+        exit 1
+    fi
+    echo "[ark-hooks] warning: the gate is not pinned; running the main worktree's scripts/git_hooks.py. Run 'python scripts/git_hooks.py install' in the main worktree." >&2
+fi
+too_old=""
+for candidate in python3 python "py -3"; do
+    ver=$($candidate -c 'import sys; sys.stdout.write("%d %d" % sys.version_info[:2])' 2>/dev/null) || continue
+    major=${ver% *}
+    minor=${ver#* }
+    case "$major$minor" in ''|*[!0-9]*) continue ;; esac
+    if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 10 ]; }; then
+        exec $candidate "$script" "$hook" "$@"
+    fi
+    too_old="${too_old:-$candidate $major.$minor}"
+done
+if [ -n "$too_old" ]; then
+    echo "[ark-hooks] blocked: the $hook gate needs Python 3.10+, found only $too_old. Put Python 3.10+ on PATH and retry." >&2
+else
+    echo "[ark-hooks] blocked: no Python 3.10+ on PATH, so the $hook gate cannot run. Put Python 3.10+ on PATH and retry." >&2
+fi
+exit 1
