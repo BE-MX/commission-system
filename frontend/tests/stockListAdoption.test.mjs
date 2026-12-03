@@ -22,6 +22,7 @@ function execute(t, path, result, modules = {}, props = {}) {
     '@/composables/useAsyncResource': { useAsyncResource }, '@/composables/useTableSort': { useTableSort },
     '@/composables/useListResourceScope': { watchListResourceScope }, '@/composables/useTableView': { useTableView: tableView },
     './composables/useStockOverviewTable': { useStockOverviewTable: tableView },
+    './composables/useProductInventorySync': { useProductInventorySync: () => ({ syncingProducts: new Set(), syncInventory() {} }) },
     './composables/useSafetyConfigTable': { useSafetyConfigTable: tableView },
     './composables/useProductionOrderTables': { useProductionOrderTables: () => ({}) },
     './composables/stockResources': { loadStockFilterOptions: async () => ({}), loadStockProgress: async () => ({}) },
@@ -192,6 +193,19 @@ test('progress read initializes only a 404 and never an expired scope or server 
   await assert.rejects(loader(1, context), /progress failed/); assert.equal(initialized, 0)
   mode = 404; current = false; assert.equal(await loader(1, context), null); assert.equal(initialized, 0)
   current = true; assert.deepEqual(await loader(1, context), { steps: [] }); assert.equal(initialized, 1)
+})
+
+test('progress read shows an unbound process route as not configured instead of a retryable failure', async t => {
+  let initError
+  const loader = execute(t, '../src/views/stock/composables/stockResources.js', 'loadStockProgress', { '@/api/production': {
+    getProgress: async () => { const error = new Error('missing'); error.response = { status: 404 }; throw error },
+    initProgress: async (_id, _force, config) => { assert.equal(config.suppressToast, true); throw initError },
+  } })
+  const context = { signal: new AbortController().signal, isCurrent: () => true }
+  initError = Object.assign(new Error('unbound'), { response: { status: 400, data: { detail: '该产品未绑定工序路线，无法初始化进度' } } })
+  assert.equal(await loader(1, context), null)
+  initError = Object.assign(new Error('local'), { response: { status: 400, data: { detail: '本地生产原工序身份不可重建，请使用本地报工与撤销操作' } } })
+  await assert.rejects(loader(1, context), /local/)
 })
 
 test('cart read retains selectable data on error and reconciles selection only after a current successful reload', async t => {

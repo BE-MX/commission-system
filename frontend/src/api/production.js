@@ -34,8 +34,8 @@ export const updateUserWxId = (userId, wxId) =>
   productionClient.put(`/users/${userId}/wx-id`, { wx_id: wxId })
 
 // ── 进度 ─────────────────────────────────────────────
-export const initProgress = (orderProductId, force = false) =>
-  productionClient.post(`/order-products/${orderProductId}/init-progress`, { force })
+export const initProgress = (orderProductId, force = false, config = {}) =>
+  productionClient.post(`/order-products/${orderProductId}/init-progress`, { force }, config)
 export const getProgress = (orderProductId, config = {}) =>
   productionClient.get(`/order-products/${orderProductId}/progress`, config)
 

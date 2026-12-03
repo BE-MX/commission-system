@@ -119,14 +119,13 @@ test('stock overview preserves explicit column subsets and density without migra
   }
 })
 
-test('stock overview stacks readable stat cards on narrow screens without changing desktop grid', () => {
+test('stock overview keeps three stat cards in one compact row on phones so the table starts on the first screen', () => {
   const styles = readFileSync(new URL('../src/views/stock/stock-overview.css', import.meta.url), 'utf8')
   const mobile = styles.match(/@media \(max-width: 640px\)\s*\{([\s\S]*)\}\s*$/)?.[1] || ''
-  assert.match(styles, /\.stats-row \{ display: grid; grid-template-columns: repeat\(3, 1fr\); gap: 20px; \}/)
-  assert.match(mobile, /\.stats-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/)
-  assert.match(mobile, /\.stat-card\s*\{[^}]*padding:\s*16px;[^}]*gap:\s*12px;/)
-  assert.match(mobile, /\.stat-info\s*\{[^}]*min-width:\s*0;/)
-  assert.match(mobile, /\.stat-card \.status-badge\s*\{[^}]*flex-shrink:\s*0;/)
+  assert.match(styles, /\.stats-row \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); gap: 20px; \}/)
+  assert.match(mobile, /\.stats-row\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/)
+  assert.match(mobile, /\.stat-icon-bg, \.stat-sub, \.stat-badge\s*\{\s*display:\s*none;/)
+  assert.match(styles, /\.stat-info\s*\{[^}]*min-width:\s*0;/)
 })
 
 
@@ -143,16 +142,15 @@ test('stock overview gives sortable core headers enough width and keeps derived 
 })
 
 
-test('stock status filters use native pressed buttons with visible selection and focus', () => {
+test('stock status filters use native pressed buttons that toggle off and never show unloaded counts as zero', () => {
   const source = readFileSync(new URL('../src/views/stock/StockOverview.vue', import.meta.url), 'utf8')
   const styles = readFileSync(new URL('../src/views/stock/stock-overview.css', import.meta.url), 'utf8')
-  const cards = source.match(/<button type="button" class="stat-card lg-card/g) || []
-  assert.equal(cards.length, 3)
-  for (const status of ['shortage', 'warning', 'sufficient']) {
-    assert.match(source, new RegExp(`:class="\\{ 'is-active': filters\\.status\\.includes\\('${status}'\\) \\}"`))
-    assert.match(source, new RegExp(`:aria-pressed="filters\\.status\\.includes\\('${status}'\\)"`))
-  }
-  assert.match(styles, /\.stat-card\.is-active\s*\{[^}]*border-color:\s*var\(--stat-accent\)/)
+  assert.match(source, /<button v-for="card in statCards" :key="card.status" type="button" class="stat-card lg-card"/)
+  for (const status of ['shortage', 'warning', 'sufficient']) assert.match(source, new RegExp(`status: '${status}'`))
+  assert.match(source, /:aria-pressed="isStatusCardActive\(card\.status\)"/)
+  assert.match(source, /filters\.status = isStatusCardActive\(status\) \? \[\] : \[status\]/)
+  assert.match(source, /summaryLoaded \? summary\[`\$\{card\.status\}_count`\] : '—'/)
+  assert.match(styles, /\.stat-card\.is-active\s*\{[^}]*outline:\s*2px solid var\(--stat-solid\)/)
   assert.match(styles, /\.stat-card:focus-visible\s*\{[^}]*outline:/)
   assert.match(source, /class="stat-active-mark"/)
 })
@@ -162,9 +160,11 @@ test('stock detail dialog keeps delivery visible and progress dialog names its b
   const source = readFileSync(new URL('../src/views/stock/StockOverview.vue', import.meta.url), 'utf8')
   const detailTable = source.match(/<el-table v-if="\(currentStockStatusRow\.stock_items[\s\S]*?<\/el-table>/)?.[0] || ''
   const widths = [...detailTable.matchAll(/min-width="(\d+)"/g)].map(match => Number(match[1]))
-  assert.equal(widths.length, 8)
-  assert.ok(widths.reduce((sum, width) => sum + width, 0) <= 720, 'detail columns must fit the 760px dialog content')
-  assert.match(detailTable, /prop="expected_delivery_date"[^>]*min-width="120"/)
+  assert.equal(widths.length, 5)
+  // 760px 弹窗去掉内边距后表格约 678px；各列下限已含排序图标（audit_frontend_ui narrow_column_header）
+  assert.ok(widths.reduce((sum, width) => sum + width, 0) <= 678, 'detail columns must fit the 760px dialog content')
+  assert.match(detailTable, /prop="expected_delivery_date"[^>]*min-width="125"/)
+  assert.ok(detailTable.indexOf('label="操作"') < detailTable.indexOf('label="生产单号"'), 'progress action stays reachable on phones without sticky columns')
   assert.match(source, /<button[^>]*type="button"[^>]*:class="\['stock-status-label'/)
   assert.match(source, /class="progress-context"[\s\S]*currentStockStatusRow\?\.product_name[\s\S]*progressDialogRow\.order_no[\s\S]*progressDialogRow\.batch_no/)
 })
