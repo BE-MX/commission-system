@@ -272,6 +272,7 @@
                 :items="hairItems"
                 :item-groups="form.item_groups"
                 :group-counts="groupCounts"
+                :presale-history="form.presale_history"
                 v-model:active-group-key="activeGroupKey"
                 :quantity-error-row="quantityErrorRow"
                 :is-production="isProduction"

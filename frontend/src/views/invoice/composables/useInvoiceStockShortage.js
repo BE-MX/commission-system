@@ -16,13 +16,14 @@ export function invoiceOutboundStatus(row, snapshot) {
   const shipped = !saved ? 0 : changedProduct ? (previousShipped === 0 ? 0 : null) : previousShipped
   const quantity = numeric(row.quantity)
   const known = allocated != null && shipped != null
-  const quantityLabel = quantity == null ? '—' : quantity
+  const contractQuantity = row.quantity_is_pending && quantity != null && shipped != null ? quantity + shipped : quantity
+  const quantityLabel = contractQuantity == null ? '—' : contractQuantity
   let code = 'unknown'
   let label = '状态待核对'
   if (known && allocated <= 0 && shipped <= 0) {
     code = 'none'
     label = '未加入'
-  } else if (known && quantity > 0 && shipped > 0 && shipped >= quantity) {
+  } else if (known && quantity > 0 && shipped > 0 && shipped >= contractQuantity) {
     code = 'shipped'
     label = `已发货 ${shipped}/${quantityLabel}`
   } else if (known && shipped > 0) {
@@ -51,7 +52,7 @@ export function invoiceStockStatus(row, snapshot) {
   const quantity = numeric(row.quantity)
   const remaining = quantity != null && Number.isSafeInteger(quantity) && quantity > 0
     && shipped != null && Number.isSafeInteger(shipped) && shipped >= 0
-    ? Math.max(0, quantity - shipped) : null
+    ? Math.max(0, row.quantity_is_pending ? quantity : quantity - shipped) : null
   const usable = saved && !changedProduct && entry?.order_available_stock != null
     ? numeric(entry.order_available_stock) : available
   return { available, remaining, shortage: remaining > 0 && usable != null && usable < remaining }

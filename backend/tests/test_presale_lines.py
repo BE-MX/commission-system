@@ -3,7 +3,9 @@ from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 
-from app.invoice.models import Invoice, InvoiceItem
+import pytest
+
+from app.invoice.models import Invoice, InvoiceItem, InvoiceItemGroup
 from app.invoice.settlement_models import ShipmentSettlement, SettlementItem
 from app.invoice import presale_lines
 from app.invoice import service, export_service, settlement_policy, xiaoman_service
@@ -93,7 +95,7 @@ def test_rolling_update_keeps_receipt_and_history_ids(db, monkeypatch):
     previous = (paid.amount, paid.bank_charge, paid.collection_date, paid.attachment_ids[:])
     body = InvoiceUpdate(customer_id=invoice.customer_id, customer_name=invoice.customer_name,
         invoice_date=invoice.invoice_date, order_type="presale", internal_accessory=5, surcharge_amount=2,
-        items=[_item(3,110,id=original.id)])
+        items=[_item(3,110,id=original.id)], expected_presale_shipped={original.id: 2})
     service.update_invoice(db,invoice,body,1,receipt_rows=[{"cash_collection_id":"101",
         "currency":"USD","amount":"1065.00","collect_status":1}]); db.flush()
     assert original.id != presale_lines.current_items(invoice)[0].id
@@ -113,6 +115,118 @@ def test_projection_omits_cancelled_rows_and_uses_actual_shipped_amount(db):
     assert not issues and rows == [{"count":2,"unit_price":100.0,"cost_amount":200.0,
         "product_id":1,"sku_id":2,"unique_id":12}]
     assert bindings[0][0][0] is invoice.items[0]
+
+
+def test_editor_restores_shipped_group_without_exposing_it_as_pending(db):
+    invoice = document(db)
+    original = invoice.items[0]
+    invoice.item_groups.append(InvoiceItemGroup(key="nov11", name="2026-11-11", sort_order=1))
+    original.group = invoice.item_groups[0]
+    settlement(db, invoice, "shipped", 4, 400)
+
+    for archived in (False, True):
+        if archived:
+            presale_lines.prepare_replace(db, invoice)
+        detail = service.serialize_detail(invoice, db, include_receipt=False)
+        assert detail["presale_pending_items"] == []
+        history = detail["presale_history"]
+        assert [(row["id"], row["group_key"], row["quantity"], row["amount"]) for row in history] == [
+            (original.id, "nov11", 4, Decimal("400")),
+        ]
+        assert detail["item_groups"][0]["name"] == "2026-11-11"
+    assert invoice.total_amount == Decimal("400")
+
+
+def test_partial_editor_projects_actual_remaining_net_amount(db):
+    invoice = document(db)
+    item = invoice.items[0]
+    item.discount_amount = Decimal("-12.00")
+    item.total_price = invoice.total_amount = Decimal("388.00")
+    settlement(db, invoice, "shipped", 2, Decimal("193.00"))
+
+    detail = service.serialize_detail(invoice, db, include_receipt=False)
+    row, = detail["presale_pending_items"]
+    assert (row["id"], row["quantity"], row["total_price"], row["discount_amount"]) == (
+        item.id, 2, Decimal("195.00"), Decimal("-5.00"),
+    )
+    assert detail["items"][0]["quantity"] == 4  # Existing shipment consumers use the original quantity.
+    assert detail["presale_history"][0]["quantity"] == 2
+    assert (item.quantity, item.total_price, item.presale_archived) == (4, Decimal("388.00"), 0)
+
+
+def test_saving_unsplit_legacy_rows_keeps_only_the_unshipped_balance(db, monkeypatch):
+    from tests.test_invoice_amounts import _create, _item
+    monkeypatch.setattr(settlement_policy, "require_enabled", lambda: None)
+    invoice = _create(db, [_item(4, 100, discount_amount="-12"), _item(3, 100)], order_type="presale")
+    partial, complete = invoice.items
+    partial.xiaoman_unique_id, complete.xiaoman_unique_id = "12", "13"
+    settlement(db, invoice, "shipped", 2, Decimal("193.00"))
+    row = db.query(ShipmentSettlement).filter_by(invoice_id=invoice.id).one()
+    db.add(SettlementItem(settlement_id=row.id, invoice_item_id=complete.id, quantity=3,
+        line_amount=Decimal("300.00"), snapshot={"order_record_id":"13"}))
+    db.flush()
+    saved = InvoiceUpdate(customer_id=invoice.customer_id, customer_name=invoice.customer_name,
+        invoice_date=invoice.invoice_date, order_type="presale", items=[
+            _item(4, 100, id=partial.id, discount_amount="-12"), _item(3, 100, id=complete.id),
+        ])
+
+    service.update_invoice(db, invoice, saved, 1, receipt_rows=[])
+    db.flush()
+    pending, = presale_lines.current_items(invoice)
+    assert (pending.quantity, pending.total_price, pending.discount_amount, pending.xiaoman_unique_id) == (
+        2, Decimal("195.00"), Decimal("-5.00"), None,
+    )
+    assert invoice.product_amount == Decimal("688.00")
+    assert invoice.total_amount == Decimal("692.00")  # Includes the original batch's packaging and handling.
+    assert (partial.presale_shipped_quantity, complete.presale_shipped_quantity) == (2, 3)
+    assert invoice.xiaoman_removed_lines is None
+
+
+@pytest.mark.parametrize("expected,price,error", [
+    (None, 90, "请刷新订单后修改部分发货"),
+    (1, 100, "预售已发数量已变化"),
+    (2, 100, None),
+])
+def test_partial_save_distinguishes_pending_edits_from_stale_quantity(db, monkeypatch, expected, price, error):
+    from tests.test_invoice_amounts import _create, _item
+    monkeypatch.setattr(settlement_policy, "require_enabled", lambda: None)
+    invoice = _create(db, [_item(4, 100)], order_type="presale")
+    original = invoice.items[0]
+    settlement(db, invoice, "shipped", 2, 200)
+    body = InvoiceUpdate(customer_id=invoice.customer_id, customer_name=invoice.customer_name,
+        invoice_date=invoice.invoice_date, order_type="presale", items=[_item(4, price, id=original.id)],
+        expected_presale_shipped={original.id: expected} if expected else None)
+
+    if error:
+        with pytest.raises(ValueError, match=error):
+            service.update_invoice(db, invoice, body, 1, receipt_rows=[])
+        return
+    service.update_invoice(db, invoice, body, 1, receipt_rows=[])
+    pending, = presale_lines.current_items(invoice)
+    assert (original.presale_shipped_quantity, pending.quantity) == (2, 4)
+
+
+def test_partial_save_keeps_shipped_row_in_its_original_group(db, monkeypatch):
+    from tests.test_invoice_amounts import _create, _item
+    monkeypatch.setattr(settlement_policy, "require_enabled", lambda: None)
+    definitions = [{"key": "nov11", "name": "2026-11-11"}, {"key": "dec03", "name": "2026-12-03"}]
+    invoice = _create(db, [_item(4, 100, group_key="nov11")], order_type="presale", item_groups=definitions)
+    original = invoice.items[0]
+    settlement(db, invoice, "shipped", 2, 200)
+    body = InvoiceUpdate(customer_id=invoice.customer_id, customer_name=invoice.customer_name,
+        invoice_date=invoice.invoice_date, order_type="presale", item_groups=definitions,
+        expected_presale_shipped={original.id: 2}, items=[_item(2, 100, id=original.id, group_key="dec03")])
+
+    service.update_invoice(db, invoice, body, 1, receipt_rows=[])
+    db.flush()
+    detail = service.serialize_detail(invoice, db, include_receipt=False)
+    assert [(row["group_key"], row["quantity"]) for row in detail["presale_history"]] == [("nov11", 2)]
+    assert [(row["group_key"], row["quantity"]) for row in detail["presale_pending_items"]] == [("dec03", 2)]
+    with pytest.raises(ValueError, match="分组包含已发货明细"):
+        service.update_invoice(db, invoice, body.model_copy(update={
+            "item_groups": body.item_groups[1:], "expected_presale_shipped": None,
+            "items": [_item(2, 100, id=detail["presale_pending_items"][0]["id"], group_key="dec03")],
+        }), 1, receipt_rows=[])
 
 
 def test_initial_presale_can_wait_for_product_details(db,monkeypatch):

@@ -503,7 +503,7 @@ cancelled_keep_freight 不占商品数量或活动批次，仅保留原运费应
 - 整笔回款allocation增加 `purpose` 和 `bank_charge`；资金池款不传结算ID，使用订单余额version，V2本批补款使用 `active_settlement.version` 与实际银行手续费，V1维持旧分摊。总金额仍必须与分配完全相等，重复请求不重建。
 - `/api/receipts/order-balance/{id}`、`invoice-summary/{id}` 预售返回 `funding_mode=presale_pool`、`pool_available_amount`、逐款 `pool_balances`（`remaining_amount/remaining_charge/remaining_principal/effective`）以及存在时的 `active_settlement`（含 `funding_version`）。
 - `PATCH /api/receipts/{identity}/presale-purpose`：`receipt:write` 或 `receipt:admin` 加实际订单范围，body `{version,purpose,reason}`，原因至少10字。仅已核验生效、未占用的预售定金/预付货款可改；有活动结算先处理原批。保留金额、费用、日期、凭证和远端ID，记录审计，不重推收款。
-- 预售详情items为当前产品，另返回 `presale_history`（历史实际已发数量金额）和 `ledger_total_amount`。当期导出及金额一致；原产品和结算快照保留。远端未核验、资金不够或引用异常仍阻止出库派发。
+- 预售详情保留 `items` 的原数量供出库结算核对。分批预售的编辑器使用 `presale_pending_items`（只含待发数量和金额），按 `presale_history` 的 `group_key` 展示已发数量和金额。保存部分已发的待发行时，用 `expected_presale_shipped` 按原明细 ID 提交读取到的已发数量。历史出库、资金记录和 `ledger_total_amount` 的统计口径保留。
 - 2026-10-10 本地修复（未部署）：编辑详情增加 `presale_edit_blocked_reason`，无活动批次为 null。活动批次时提前解释主单不能保存/同步；V2 引导独立“登记预售收款”，V1 引导原批次补款。此只读提示不授予收款权限、不替代提交时的状态核验，底部保存不登记新增收款。
 
 ## 临时战报（2026-09-22，迁移 162）

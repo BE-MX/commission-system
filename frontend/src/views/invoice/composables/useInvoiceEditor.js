@@ -42,7 +42,10 @@ import { normalizeAccessoryRow } from './accessoryPricing'
 import { useInvoiceAccessories } from './useInvoiceAccessories'
 import {
   buildInvoicePayload,
+  acceptSavedInvoiceLine,
   emptyInvoiceForm,
+  invoiceEditableItems,
+  presaleHistoryNeedsArchiving,
   invoiceQuantityIssue,
   invoiceRequiredIssues,
   isInvoicePlaceholder,
@@ -128,7 +131,8 @@ export function useInvoiceEditor({ onSaved } = {}) {
   const currentSignature = (payload, receiptStatus) => JSON.stringify(currentPayload(payload, receiptStatus))
   const currentBusinessSignature = (payload, receiptStatus) => invoiceBusinessSignature(currentPayload(payload, receiptStatus))
   const hasOnlyGroupChanges = () => Boolean(
-    form.id && savedSignature.value !== currentSignature()
+    form.id && !presaleHistoryNeedsArchiving(form)
+    && savedSignature.value !== currentSignature()
     && savedBusinessSignature.value === currentBusinessSignature(),
   )
   const hasUnsavedChanges = computed(() => savedSignature.value !== currentSignature()
@@ -405,7 +409,11 @@ export function useInvoiceEditor({ onSaved } = {}) {
       okki_new_deal: data.okki_new_deal ?? 1,
       okki_free_shipping: data.okki_free_shipping ?? (Number(data.shipping_fee || 0) > 0 ? 0 : 1),
       okki_first_return: data.okki_first_return ?? null,
-      items: (data.items || []).map(normalizeLine),
+      items: invoiceEditableItems(data).map(line => ({ ...normalizeLine(line),
+        quantity_is_pending: Array.isArray(data.presale_pending_items)
+          && (data.presale_history || []).some(history => history.id === line.id && history.archived === false),
+      })),
+      presale_history: (data.presale_history || []).map(row => ({ ...row })),
       item_groups_version: data.item_groups_version || null,
     })
     itemGroups.resetItemGroups(data)
@@ -953,17 +961,17 @@ export function useInvoiceEditor({ onSaved } = {}) {
     if (currentSignature() === submittedSignature) resetForm(saved)
     else {
       // Preserve edits made while the request was in flight and keep them dirty.
-      const savedItems = Array.isArray(saved.items) ? saved.items : []
+      const savedItems = invoiceEditableItems(saved)
       const savedPayload = { ...payload, expected_groups_version: saved.item_groups_version || null }
       if (!groupOnly && savedItems.length === submittedRows.length) {
         savedItems.forEach((savedItem, index) => {
           const source = submittedRows[index]
           const current = form.items.find(row => row === source)
           if (current && savedItem.product_kind === source.product_kind) {
-            current.id = savedItem.id
-            current.created_at = savedItem.created_at || current.created_at
+            acceptSavedInvoiceLine(current, savedItem)
           }
         })
+        delete savedPayload.expected_presale_shipped
         savedPayload.items = payload.items.map((item, index) => (
           savedItems[index]?.product_kind === item.product_kind
             ? { ...item, id: savedItems[index].id }
@@ -971,6 +979,8 @@ export function useInvoiceEditor({ onSaved } = {}) {
         ))
       }
       form.id = saved.id
+      form.presale_pending_items = saved.presale_pending_items ?? null
+      form.presale_history = (saved.presale_history || []).map(row => ({ ...row }))
       form.item_groups_version = saved.item_groups_version || null
       loadedUpdatedAt.value = saved.edit_version || null
       loadedGroupVersion.value = saved.item_groups_version || null

@@ -103,5 +103,28 @@ with sync_playwright() as p:
         expect(legacy.get_by_role('button', name='新建分组', exact=True)).to_be_visible()
         assert not errors, errors
         page.close()
+
+        page = browser.new_page(viewport={'width': width, 'height': 1000}, reduced_motion='reduce',
+                                color_scheme='dark' if width == 390 else 'light')
+        page.set_default_timeout(12000)
+        page.goto(f'{URL}?scenario=presale-history')
+        drawer = page.locator('.el-drawer:visible')
+        expect_groups(drawer, ['全部明细 4', '2026-11-11 1', '2026-12-03 3'])
+        drawer.get_by_role('tab', name=re.compile('2026-11-11')).click()
+        expect(drawer.get_by_text('November shipment', exact=True)).to_be_visible()
+        expect(drawer.locator('.line-table .el-table__body tr')).to_have_count(0)
+        expect(drawer.get_by_role('button', name='删除空组', exact=True)).to_have_count(0)
+
+        drawer.get_by_role('tab', name=re.compile('2026-12-03')).click()
+        expect(drawer.get_by_text('November shipment', exact=True)).to_have_count(0)
+        expect(drawer.locator('.line-table .el-table__body tr')).to_have_count(2)
+        expect(drawer.get_by_text('已发 1/3', exact=True)).to_be_visible()
+        drawer.get_by_role('button', name='保存', exact=True).click()
+        page.wait_for_function('invoiceGroupTest.saved.some(call => call.method === "put")')
+        payload = page.evaluate('invoiceGroupTest.saved.at(-1).payload')
+        assert payload['expected_presale_shipped'] == {'2': 1}
+        assert [(row['id'], row['quantity']) for row in payload['items']] == [(2, 2), (3, 4)]
+        assert not page.evaluate('invoiceGroupTest.calls.some(call => call.method === "post" && /sync$/.test(call.url))')
+        page.close()
     browser.close()
-print('PASS: group create/Excel/copy/blank save/reopen/rename/move/delete, local PATCH, outbound grey/unknown, legacy and mobile')
+print('PASS: group editing, local PATCH, shipped history and pending-only save, legacy and mobile')

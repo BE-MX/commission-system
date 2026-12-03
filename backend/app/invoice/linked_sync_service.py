@@ -103,8 +103,9 @@ def current(db, invoice):
 
 def replay(db, invoice, body, actor):
     """Validate the durable original command before reading new external evidence."""
-    # Preserve existing hashes when optional payment identifiers are absent.
-    omitted = {field for field in ("alibaba_order_no", "paypal_invoice_no") if getattr(body.invoice, field, None) is None}
+    # Preserve hashes for commands recorded before these optional fields existed.
+    omitted = {field for field in ("alibaba_order_no", "paypal_invoice_no", "expected_presale_shipped")
+               if getattr(body.invoice, field, None) is None}
     digest = hashlib.sha256(body.model_dump_json(exclude={"invoice": omitted}).encode()).hexdigest()
     existing = db.query(InvoiceLinkedSync).filter_by(request_key=body.request_key).with_for_update().first()
     if existing:
