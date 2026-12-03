@@ -16,6 +16,7 @@ import StatusBadge from '../../../src/components/StatusBadge.vue'
 import DetailDrawer from '../../../src/components/DetailDrawer.vue'
 import SafetyConfig from '../../../src/views/stock/SafetyConfig.vue'
 import DailyReport from '../../../src/views/stock/DailyReport.vue'
+import ProductionOrderManage from '../../../src/views/stock/ProductionOrderManage.vue'
 import * as clients from '../../../src/api/clients'
 import { useAuthStore } from '../../../src/stores/auth'
 import { currentBeijingDate } from '../../../src/utils/datetime'
@@ -25,6 +26,7 @@ import { registerSortableTables } from '../../../src/components/SortableTableCol
 
 const safetyPath = '/stock/safety-config'
 const reportPath = '/stock/daily-report'
+const productionPath = '/stock/production-orders'
 const today = currentBeijingDate()
 const alternateDate = today === '2026-11-28' ? '2026-11-27' : '2026-11-28'
 const rows = Array.from({ length: 25 }, (_, index) => ({
@@ -39,6 +41,16 @@ const rows = Array.from({ length: 25 }, (_, index) => ({
   version: index === 0 ? 3 : undefined,
   updated_at: index === 2 ? null : '2026-11-20T09:00:00',
 }))
+const orderItem = {
+  id: 701, order_id: 501, order_no: 'PO-PROGRESS-001', batch_no: 'PROGRESS',
+  product_name: rows[0].product_name, model: rows[0].model, status: 0,
+  order_qty: 12, received_qty: 9, in_transit_qty: 3,
+}
+const order = { id: orderItem.order_id, order_no: orderItem.order_no, status: 0, item_count: 1, items: [orderItem] }
+Object.assign(rows[0], {
+  stock_status: '备货中',
+  stock_items: [{ ...orderItem, item_id: orderItem.id }],
+})
 const report = {
   report_date: today, shortage_count: 1, warning_count: 0, sufficient_count: 24,
   shortage_skus: [rows[0]], warning_skus: [], dingtalk_sent: false,
@@ -48,9 +60,15 @@ const cartItems = [{ id: 1, product_id: rows[0].product_id, model: rows[0].model
   product_name: rows[0].product_name, order_qty: 5, remark: '' }]
 const state = window.safetyFixture = { calls: [], today, alternateDate, failIds: [], aiDelay: 0,
   generateDelay: 0, sentByScheduler: false, rejectPush: false,
+  progressMode: 'unbound',
+  setPermissions: permissions => { useAuthStore().user = { id: 1, roles: ['fixture'], permissions } },
   simulateThresholdChange: () => { rows[0].safety_stock = 33; rows[0].version += 1 } }
 function envelope(config, data, message = 'ok') {
   return { data: { code: 200, message, data }, status: 200, statusText: 'OK', headers: {}, config }
+}
+function progressFailure(config, status, detail) {
+  const error = Object.assign(new Error(detail), { config, response: { status, data: { detail } } })
+  throw error
 }
 for (const client of Object.values(clients)) {
   if (!client?.defaults) continue
@@ -91,6 +109,23 @@ for (const client of Object.values(clients)) {
       })
     }
     if (url === '/filter-options') return envelope(request, { models: rows.slice(0, 3).map(row => row.model) })
+    if (url === '/production/orders' && method === 'get') return envelope(request, { items: [order], total: 1 })
+    if (url === '/production/orders/501' && method === 'get') return envelope(request, order)
+    if (url === '/production/order-items' && method === 'get') return envelope(request, { items: [orderItem], total: 1 })
+    if (url === '/order-products/701/progress') {
+      if (state.progressMode === 'read-failure') return progressFailure(request, 503, '工序服务暂不可用')
+      if (state.progressMode === 'empty-success') return envelope(request, { steps: [], completion_rate: 0 })
+      if (state.progressMode === 'success') return envelope(request, {
+        order_product_id: 701, completion_rate: 0, completed_steps: 0, total_steps: 1,
+        steps: [{ id: 1, process_name: '配料', step_order: 1, status: 0 }],
+      })
+      return progressFailure(request, 404, '该订单产品无进度记录')
+    }
+    if (url === '/order-products/701/init-progress') {
+      if (state.progressMode === 'not-started') return progressFailure(request, 403, '权限不足')
+      if (state.progressMode === 'no-steps') return progressFailure(request, 400, '工序路线中没有配置任何工序')
+      return progressFailure(request, 400, '该产品未绑定工序路线，无法初始化进度')
+    }
     if (url === '/production/cart' && method === 'get') return envelope(request, { items: [...cartItems], count: cartItems.length })
     if (url === '/production/orders' && method === 'post') {
       const index = cartItems.findIndex(item => body.cart_ids.includes(item.id))
@@ -139,6 +174,8 @@ const router = createRouter({
     { path: '/', redirect: safetyPath },
     { path: safetyPath, component: SafetyConfig, meta: { title: '安全库存设置' } },
     { path: reportPath, component: DailyReport, meta: { title: '安全库存日报' } },
+    { path: productionPath, component: ProductionOrderManage, meta: { title: '生产订单管理' } },
+    { path: '/production/products', component: { render: () => h('p', '产品管理测试页') } },
   ],
 })
 router.afterEach((to, _from, failure) => {
@@ -148,6 +185,7 @@ const app = createApp({ render: () => h('main', { style: 'padding:24px 28px' }, 
   h('nav', { style: 'display:flex;gap:16px;margin-bottom:16px;position:relative;z-index:2' }, [
     h(RouterLink, { to: safetyPath }, () => '安全库存设置'),
     h(RouterLink, { to: reportPath }, () => '安全库存日报'),
+    h(RouterLink, { to: productionPath }, () => '生产订单管理'),
   ]),
   h(RouterView, null, { default: ({ Component }) => h(KeepAlive, null, () => Component) }),
 ]) })

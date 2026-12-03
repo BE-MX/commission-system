@@ -243,51 +243,46 @@
             <div class="progress-panel-header">
               <span class="detail-subtitle">工序进度：{{ item.product_name }}</span>
               <div>
-                <el-button link @click="refreshProgress(item.id)">刷新</el-button>
+                <el-button v-if="progressData[item.id]?.empty !== PROGRESS_EMPTY.NOT_STARTED" link @click="refreshProgress(item.id)">刷新</el-button>
                 <el-button link @click="expandedProgressId = null">收起</el-button>
               </div>
             </div>
-            <ListPageStatus :error="progressResource.errorMessage.value" :loading="progressLoading" :has-data="!!progressResource.data.value?.progress" @retry="progressResource.load()" />
-      <div v-if="progressLoading" style="text-align:center; padding: 20px;">
-              <el-icon class="is-loading" :size="20"><Loading /></el-icon> 加载中...
-            </div>
-            <div v-else-if="progressData[item.id]" class="progress-content">
-              <!-- 进度条 -->
-              <div class="progress-bar-wrap">
-                <el-progress
-                  :percentage="progressData[item.id].completion_rate"
-                  :color="progressColor(progressData[item.id].completion_rate)"
-                  :stroke-width="16"
-                  :text-inside="true"
-                  style="margin-bottom: 12px;"
-                />
-                <span class="progress-summary">
-                  {{ progressData[item.id].completed_steps }}/{{ progressData[item.id].total_steps }} 工序完成
-                  <template v-if="progressData[item.id].all_completed"> 🎉 全部完成</template>
-                </span>
-              </div>
-              <!-- 步骤列表 -->
-              <div class="step-timeline">
-                <div v-for="step in progressData[item.id].steps" :key="step.id" class="step-row" :class="{ completed: step.status === 1, current: step.status === 0 && isCurrentStep(step, progressData[item.id]) }">
-                  <span class="step-icon">
-                    <template v-if="step.status === 1">✅</template>
-                    <template v-else-if="isCurrentStep(step, progressData[item.id])">🔵</template>
-                    <template v-else>⚪</template>
+            <ListPageStatus title="工序进度加载失败" :error="progressResource.errorMessage.value" :loading="progressLoading" @retry="progressResource.load()">
+              <div v-if="progressData[item.id]?.progress?.steps?.length" class="progress-content">
+                <!-- 进度条 -->
+                <div class="progress-bar-wrap">
+                  <el-progress
+                    :percentage="progressData[item.id].progress.completion_rate"
+                    :color="progressColor(progressData[item.id].progress.completion_rate)"
+                    :stroke-width="16"
+                    :text-inside="true"
+                    style="margin-bottom: 12px;"
+                  />
+                  <span class="progress-summary">
+                    {{ progressData[item.id].progress.completed_steps }}/{{ progressData[item.id].progress.total_steps }} 工序完成
+                    <template v-if="progressData[item.id].progress.all_completed"> 🎉 全部完成</template>
                   </span>
-                  <span class="step-order-num">{{ step.step_order }}</span>
-                  <span class="step-process-name">{{ step.process_name }}</span>
-                  <span v-if="step.status === 1" class="step-meta">
-                    {{ formatShortDate(step.completed_at) }} · {{ step.completed_by_user_name || '未知' }}
-                  </span>
-                  <span v-else-if="isCurrentStep(step, progressData[item.id])" class="step-meta">待完成（当前工序）</span>
-                  <span v-else class="step-meta">未到</span>
+                </div>
+                <!-- 步骤列表 -->
+                <div class="step-timeline">
+                  <div v-for="step in progressData[item.id].progress.steps" :key="step.id" class="step-row" :class="{ completed: step.status === 1, current: step.status === 0 && isCurrentStep(step, progressData[item.id].progress) }">
+                    <span class="step-icon">
+                      <template v-if="step.status === 1">✅</template>
+                      <template v-else-if="isCurrentStep(step, progressData[item.id].progress)">🔵</template>
+                      <template v-else>⚪</template>
+                    </span>
+                    <span class="step-order-num">{{ step.step_order }}</span>
+                    <span class="step-process-name">{{ step.process_name }}</span>
+                    <span v-if="step.status === 1" class="step-meta">
+                      {{ formatShortDate(step.completed_at) }} · {{ step.completed_by_user_name || '未知' }}
+                    </span>
+                    <span v-else-if="isCurrentStep(step, progressData[item.id].progress)" class="step-meta">待完成（当前工序）</span>
+                    <span v-else class="step-meta">未到</span>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div v-else class="progress-empty">
-              <span style="color: #909399;">未配置工序路线，请前往产品管理绑定</span>
-              <router-link to="/production/products" style="margin-left: 8px;">去绑定 →</router-link>
-            </div>
+              <StockProgressEmpty v-else-if="progressData[item.id]?.empty" :reason="progressData[item.id].empty" />
+            </ListPageStatus>
           </div>
         </template>
       </div>
@@ -359,46 +354,41 @@
 
     <!-- 工序进度弹窗（明细维度 + 备货弹窗共用） -->
     <el-dialog v-model="progressDialogVisible" title="工序进度" width="640px" @close="expandedProgressId = null">
-      <ListPageStatus :error="progressResource.errorMessage.value" :loading="progressLoading" :has-data="!!progressResource.data.value?.progress" @retry="progressResource.load()" />
-      <div v-if="progressLoading" style="text-align:center; padding: 20px;">
-        <el-icon class="is-loading" :size="20"><Loading /></el-icon> 加载中...
-      </div>
-      <template v-else-if="progressDialogItem && progressData[progressDialogItem.id]">
-        <div style="margin-bottom: 12px; font-weight: 600; color: #1e1e2d;">{{ progressDialogItem.product_name }}</div>
-        <div class="progress-bar-wrap">
-          <el-progress
-            :percentage="progressData[progressDialogItem.id].completion_rate"
-            :color="progressColor(progressData[progressDialogItem.id].completion_rate)"
-            :stroke-width="16"
-            :text-inside="true"
-            style="margin-bottom: 12px;"
-          />
-          <span class="progress-summary">
-            {{ progressData[progressDialogItem.id].completed_steps }}/{{ progressData[progressDialogItem.id].total_steps }} 工序完成
-            <template v-if="progressData[progressDialogItem.id].all_completed"> 🎉 全部完成</template>
-          </span>
-        </div>
-        <div class="step-timeline">
-          <div v-for="step in progressData[progressDialogItem.id].steps" :key="step.id" class="step-row" :class="{ completed: step.status === 1, current: step.status === 0 && isCurrentStep(step, progressData[progressDialogItem.id]) }">
-            <span class="step-icon">
-              <template v-if="step.status === 1">✅</template>
-              <template v-else-if="isCurrentStep(step, progressData[progressDialogItem.id])">🔵</template>
-              <template v-else>⚪</template>
+      <ListPageStatus title="工序进度加载失败" :error="progressResource.errorMessage.value" :loading="progressLoading" @retry="progressResource.load()">
+        <template v-if="dialogProgress?.progress?.steps?.length">
+          <div style="margin-bottom: 12px; font-weight: 600; color: var(--text-primary);">{{ progressDialogItem.product_name }}</div>
+          <div class="progress-bar-wrap">
+            <el-progress
+              :percentage="dialogProgress.progress.completion_rate"
+              :color="progressColor(dialogProgress.progress.completion_rate)"
+              :stroke-width="16"
+              :text-inside="true"
+              style="margin-bottom: 12px;"
+            />
+            <span class="progress-summary">
+              {{ dialogProgress.progress.completed_steps }}/{{ dialogProgress.progress.total_steps }} 工序完成
+              <template v-if="dialogProgress.progress.all_completed"> 🎉 全部完成</template>
             </span>
-            <span class="step-order-num">{{ step.step_order }}</span>
-            <span class="step-process-name">{{ step.process_name }}</span>
-            <span v-if="step.status === 1" class="step-meta">
-              {{ formatShortDate(step.completed_at) }} · {{ step.completed_by_user_name || '未知' }}
-            </span>
-            <span v-else-if="isCurrentStep(step, progressData[progressDialogItem.id])" class="step-meta">待完成（当前工序）</span>
-            <span v-else class="step-meta">未到</span>
           </div>
-        </div>
-      </template>
-      <div v-else class="progress-empty">
-        <span style="color: #909399;">未配置工序路线，请前往产品管理绑定</span>
-        <router-link to="/production/products" style="margin-left: 8px;">去绑定 →</router-link>
-      </div>
+          <div class="step-timeline">
+            <div v-for="step in dialogProgress.progress.steps" :key="step.id" class="step-row" :class="{ completed: step.status === 1, current: step.status === 0 && isCurrentStep(step, dialogProgress.progress) }">
+              <span class="step-icon">
+                <template v-if="step.status === 1">✅</template>
+                <template v-else-if="isCurrentStep(step, dialogProgress.progress)">🔵</template>
+                <template v-else>⚪</template>
+              </span>
+              <span class="step-order-num">{{ step.step_order }}</span>
+              <span class="step-process-name">{{ step.process_name }}</span>
+              <span v-if="step.status === 1" class="step-meta">
+                {{ formatShortDate(step.completed_at) }} · {{ step.completed_by_user_name || '未知' }}
+              </span>
+              <span v-else-if="isCurrentStep(step, dialogProgress.progress)" class="step-meta">待完成（当前工序）</span>
+              <span v-else class="step-meta">未到</span>
+            </div>
+          </div>
+        </template>
+        <StockProgressEmpty v-else-if="dialogProgress?.empty" :reason="dialogProgress.empty" />
+      </ListPageStatus>
     </el-dialog>
 
     <!-- 报表打印预览弹窗 -->
@@ -416,16 +406,17 @@
 import { computed, ref, reactive, watch } from 'vue'
 import { useListPage } from '@/composables/useListPage'
 import { useAsyncResource } from '@/composables/useAsyncResource'
-import { loadStockProgress } from './composables/stockResources'
+import { loadStockProgressState, PROGRESS_EMPTY } from './composables/stockResources'
 import { useRouter } from 'vue-router'
 
-import { Document, CircleClose, CircleCheck, Filter, Loading, RefreshRight } from '@element-plus/icons-vue'
+import { Document, CircleClose, CircleCheck, Filter, RefreshRight } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useTableSort } from '@/composables/useTableSort'
 import { formatBeijingDateTime, formatBeijingShortDateTime } from '@/utils/datetime'
 import StimulsoftViewer from '@/components/StimulsoftViewer.vue'
 import TableTools from '@/components/TableTools.vue'
 import ProductionOrderEditDialog from './components/ProductionOrderEditDialog.vue'
+import StockProgressEmpty from './components/StockProgressEmpty.vue'
 import { useProductionOrderTables } from './composables/useProductionOrderTables'
 import {
   getProductionOrders, getProductionOrderDetail,
@@ -675,11 +666,12 @@ async function deleteItem(row) {
 // ── 工序进度看板 ──────────────────────────
 const expandedProgressId = ref(null)
 const progressData = ref({})
-const progressResource = useAsyncResource(async (itemId, context) => ({ itemId, progress: await loadStockProgress(itemId, context) }))
+const progressResource = useAsyncResource(async (itemId, context) => ({ itemId, state: await loadStockProgressState(itemId, context) }))
 const progressLoading = progressResource.loading
-watch(progressResource.data, result => { if (result) progressData.value[result.itemId] = result.progress })
+watch(progressResource.data, result => { if (result) progressData.value[result.itemId] = result.state })
 const progressDialogVisible = ref(false)
 const progressDialogItem = ref(null)
+const dialogProgress = computed(() => progressData.value[progressDialogItem.value?.id])
 
 function isCurrentStep(step, progress) {
   const firstPending = progress.steps.find(s => s.status === 0)

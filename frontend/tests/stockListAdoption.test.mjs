@@ -27,7 +27,7 @@ function execute(t, path, result, modules = {}, props = {}) {
     './composables/useSafetyConfigTable': { useSafetyConfigTable: tableView },
     './composables/useProductionOrderTables': { useProductionOrderTables: () => ({}) },
     './composables/stockResources': {
-      loadStockFilterOptions: async () => ({}), loadStockProgress: async () => ({}), loadStockProgressState: async () => ({}),
+      loadStockFilterOptions: async () => ({}), loadStockProgressState: async () => ({}),
       PROGRESS_EMPTY: { UNBOUND: 'unbound', NO_STEPS: 'no-steps', NOT_STARTED: 'not-started' },
     },
     './composables/useProductionCart': { useProductionCart: () => ({ cartItems: Vue.ref([]), cartCount: Vue.ref(0), selectedCartIds: Vue.ref([]), loadCart() {} }) },
@@ -189,30 +189,30 @@ test('material selector reads every server page and stops pagination after super
 
 test('progress read initializes only a 404 and never an expired scope or server failure', async t => {
   let mode = 503, current = true, initialized = 0
-  const loader = execute(t, '../src/views/stock/composables/stockResources.js', 'loadStockProgress', { '@/api/production': {
+  const loader = execute(t, '../src/views/stock/composables/stockResources.js', 'loadStockProgressState', { '@/api/production': {
     getProgress: async () => { if (mode) { const error = new Error('progress failed'); error.response = { status: mode }; throw error } return { steps: [] } },
     initProgress: async () => { initialized++; mode = 0 },
   } })
   const context = { signal: new AbortController().signal, isCurrent: () => current }
   await assert.rejects(loader(1, context), /progress failed/); assert.equal(initialized, 0)
   mode = 404; current = false; assert.equal(await loader(1, context), null); assert.equal(initialized, 0)
-  current = true; assert.deepEqual(await loader(1, context), { steps: [] }); assert.equal(initialized, 1)
+  current = true; assert.deepEqual(await loader(1, context), { progress: { steps: [] }, empty: 'no-steps' }); assert.equal(initialized, 1)
 })
 
-test('progress read shows an unbound process route as not configured instead of a retryable failure', async t => {
+test('progress read distinguishes recognized empty states from retryable initialization failures', async t => {
   let initError
-  const loader = execute(t, '../src/views/stock/composables/stockResources.js', 'loadStockProgress', { '@/api/production': {
+  const loader = execute(t, '../src/views/stock/composables/stockResources.js', 'loadStockProgressState', { '@/api/production': {
     getProgress: async () => { const error = new Error('missing'); error.response = { status: 404 }; throw error },
     initProgress: async (_id, _force, config) => { assert.equal(config.suppressToast, true); throw initError },
   } })
   const context = { signal: new AbortController().signal, isCurrent: () => true }
   initError = Object.assign(new Error('unbound'), { response: { status: 400, data: { detail: '该产品未绑定工序路线，无法初始化进度' } } })
-  assert.equal(await loader(1, context), null)
+  assert.deepEqual(await loader(1, context), { progress: null, empty: 'unbound' })
   initError = Object.assign(new Error('local'), { response: { status: 400, data: { detail: '本地生产原工序身份不可重建，请使用本地报工与撤销操作' } } })
   await assert.rejects(loader(1, context), /local/)
-  for (const [status, detail] of [[403, '权限不足'], [400, '工序路线中没有配置任何工序']]) {
+  for (const [status, detail, empty] of [[403, '权限不足', 'not-started'], [400, '工序路线中没有配置任何工序', 'no-steps']]) {
     initError = Object.assign(new Error(detail), { response: { status, data: { detail } } })
-    await assert.rejects(loader(1, context), error => error === initError)
+    assert.deepEqual(await loader(1, context), { progress: null, empty })
   }
 })
 
@@ -221,7 +221,7 @@ function mountStockOverview(t, permissions, production = {}) {
     model: 'B1', product_name: '接发/16寸/黑色/50g', stock_status: '备货中',
     stock_items: [{ item_id: 17, order_no: 'PO-17', batch_no: '02' }],
   }
-  const resources = execute(t, '../src/views/stock/composables/stockResources.js', '{ loadStockFilterOptions, loadStockProgress, loadStockProgressState, PROGRESS_EMPTY }', {
+  const resources = execute(t, '../src/views/stock/composables/stockResources.js', '{ loadStockFilterOptions, loadStockProgressState, PROGRESS_EMPTY }', {
     '@/api/stock': { getFilterOptions: async () => ({ data: {} }) },
     '@/api/production': production,
   })

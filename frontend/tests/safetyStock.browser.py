@@ -429,13 +429,97 @@ def test_narrow_dark(page):
     screenshot(page, "06-narrow-dark")
 
 
+def test_shared_progress_states(page, entry):
+    if entry == "safety":
+        open_page(page, "safety-config")
+        page.locator(".safety-panel .el-table").get_by_text("备货中", exact=True).click()
+        launcher = page.get_by_role("dialog", name="备货明细", exact=True).get_by_role("button", name="进度", exact=True)
+    else:
+        page.goto(f"{FIXTURE}#/stock/production-orders")
+        expect(page).to_have_title("生产订单管理")
+        expect(page.get_by_text("PO-PROGRESS-001", exact=True)).to_be_visible()
+        if entry == "inline":
+            button(page, "详情").click()
+            launcher = page.locator(".el-drawer").get_by_role("button", name="进度", exact=True)
+        else:
+            page.get_by_role("tab", name="按生产单产品明细维度").click()
+            launcher = button(page, "进度")
+
+    panel = (page.locator(".progress-panel") if entry == "inline"
+             else page.get_by_role("dialog", name="工序进度", exact=True))
+    bind = panel.get_by_role("link", name="去产品管理绑定工序路线")
+    retry = panel.get_by_role("button", name="重试加载")
+    base_permissions = ["stock:write", "production:read"]
+
+    def show(mode):
+        page.evaluate("mode => { safetyFixture.progressMode = mode }", mode)
+        launcher.click()
+        expect(panel).to_be_visible()
+
+    def close():
+        if entry == "inline":
+            panel.get_by_role("button", name="收起").click()
+        else:
+            panel.locator(".el-dialog__headerbtn").click()
+        expect(panel).to_be_hidden()
+
+    show("unbound")
+    expect(panel.get_by_text("该产品还没有绑定工序路线", exact=True)).to_be_visible()
+    for permissions in ([], ["production_product:read"], ["production:write"],
+                        ["production_product:read", "production:write"]):
+        page.evaluate("codes => safetyFixture.setPermissions(codes)", base_permissions + permissions)
+        if len(permissions) == 2:
+            expect(bind).to_have_attribute("href", "#/production/products")
+        else:
+            expect(bind).to_have_count(0)
+            expect(panel.get_by_text("请联系生产管理员绑定工序路线")).to_be_visible()
+    close()
+
+    show("not-started")
+    expect(panel.get_by_text("还没有开始记录工序进度", exact=False)).to_be_visible()
+    expect(retry).to_have_count(0)
+    expect(bind).to_have_count(0)
+    expect(panel.get_by_role("button", name="刷新", exact=True)).to_have_count(0)
+    if entry == "safety":
+        screenshot(page, "15-progress-not-started")
+    close()
+
+    show("empty-success" if entry == "modal" else "no-steps")
+    expect(panel.get_by_text("已绑定的工序路线尚未配置工序", exact=True)).to_be_visible()
+    expect(retry).to_have_count(0)
+    expect(bind).to_have_count(0)
+    if entry == "inline":
+        screenshot(page, "16-progress-route-without-steps")
+    close()
+
+    show("read-failure")
+    expect(panel.get_by_text("工序服务暂不可用", exact=True)).to_be_visible()
+    page.evaluate("safetyFixture.progressMode = 'success'")
+    retry.click()
+    expect(panel.get_by_text("配料", exact=True)).to_be_visible()
+    expect(retry).to_have_count(0)
+
+
+def test_safety_progress_dialog(page):
+    test_shared_progress_states(page, "safety")
+
+
+def test_production_progress_dialog(page):
+    test_shared_progress_states(page, "modal")
+
+
+def test_production_progress_inline(page):
+    test_shared_progress_states(page, "inline")
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")
         for test in (test_dirty_navigation, test_page_size_reverts_on_close, test_cart_order_preserves_unsaved_threshold,
                      test_conflict_requires_refresh_before_editing_again, test_preview_and_partial_save, test_late_ai_in_cached_tab,
                      test_sku_parameters_follow_adopted_ai_and_survive_manual_edits, test_push,
-                     test_push_stale_status, test_push_failure_remains_retryable, test_generate, test_narrow_dark):
+                     test_push_stale_status, test_push_failure_remains_retryable, test_generate, test_narrow_dark,
+                     test_safety_progress_dialog, test_production_progress_dialog, test_production_progress_inline):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             errors = []
             page.on("pageerror", lambda error: errors.append(error))

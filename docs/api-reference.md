@@ -1751,7 +1751,7 @@ LOGO 写接口和 generation 提交使用两个独立 limiter，均按 `invite i
 | PUT | `/mappings` | `product_sales:admin` | body `{items:[{id,status,model,unit_grams}]}`（≤200）；confirmed 必须有型号和克重；ignored 不计重量、不清型号 |
 | GET | `/models` | `product_sales:admin` | 当前产品表型号及其最常见克重，供下拉选择 |
 | GET | `/radar` | `product_sales:read` | `grade`（B1/B3/50，默认 B1）、`dims[]`（spec/color/size 任选 ≥1，默认三者=SKU）、`window`（30/60/90/180，默认 90）、`user_id`/`team`（read_all）；返回三个大类本期/上期 kg（`tabs`）与未归类 kg、全公司口径可信度与可比标记、该大类总览与份额、按维度组合的全部排行行（含名次与上期名次）、涨跌榜各 10 条、24 小时内已生成的大类 AI 分析（`insight`，可能为空）。全公司明细按截止日+映射版本缓存 5 分钟 |
-| GET | `/radar/cockpit` | 任一标签页权限 | 接受 `grade`、`dim`、`window`、`only_mine` 和份额筛选。按当前授权返回 `selection` 或 `macro` 与 `inventory`；详细库存还需 `stock:read`。库存快照按当前交易模式读取已保存的备货周期，进程内缓存 5 分钟；多个规格聚合时取最长周期 |
+| GET | `/radar/cockpit` | 任一标签页权限 | 接受 `grade`、`dim`、`window`、`only_mine` 和份额筛选。按当前授权返回 `selection` 或 `macro` 与 `inventory`；详细库存还需 `stock:read` |
 | GET | `/radar/item` | 任一标签页权限 | `grade` + `spec`/`color`/`size`（至少一个）+ `window`；近 12 个月走势（含可信月标记）、未选维度与国家分布、实际型号列表（客户深链用）、份额；无销量 404 |
 | GET | `/radar/scopes` | 任一标签页权限 + `product_sales:read_all` | 窗口内有销量的团队与业务员，供份额切换；无数据范围权限时返回 403 |
 | POST | `/radar/insight` | 任一标签页权限 | body `{grade,window,refresh?}`；大类 AI 分析（preset `product_sales_grade_insight`，45 秒总超时，失败降级规则摘要），公司口径不含个人份额，按大类+窗口+日期+映射版本存 `ark_product_sales_ai_insights`（dimension=`grade`）24 小时全员复用；同 key 进程内单飞，`refresh` 有 5 分钟冷却（返回 `cooldown_until`），重新分析失败时返回上次结果并标 `refresh_failed` |

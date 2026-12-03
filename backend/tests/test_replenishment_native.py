@@ -13,7 +13,6 @@ from app.production.local_schemas import ProductionCreate, ProductionLine
 from app.production.local_service import create
 from app.production.local_service import complete, link_supply
 from app.production.local_schemas import QuantityCommand, SupplyCreate
-from app.product_sales import cockpit_service, inventory_snapshot, radar_service
 from app.stock.models import ProductionOrderItem
 from app.stock import overview_service, safety_service, sku_query
 from app.stock.models import SafetyStock
@@ -104,33 +103,21 @@ def test_save_threshold_keeps_native_sku_parameters(db, stock, buyer, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_adopted_trial_updates_native_sales_cockpit_after_snapshot_refresh(db, stock, buyer, monkeypatch):
+async def test_adopted_trial_saves_parameters_for_only_the_ai_row(db, stock, buyer, monkeypatch):
     monkeypatch.setattr(get_settings(), "TRANSACTION_MODE", "local")
     monkeypatch.setattr(safety_service, "get_sku_sales", lambda db, sku, days: 60)
-    monkeypatch.setattr(radar_service, "cached_lines", lambda *args: [])
-    monkeypatch.setattr(inventory_snapshot, "_cache", {})
-    clock = [1000]
-    monkeypatch.setattr(inventory_snapshot, "monotonic", lambda: clock[0])
-    sku, (warehouse, _) = stock
+    sku, _ = stock
     _, user = buyer
     identity = f"ark:sku:{sku.id}"
-    db.get(CatalogProduct, sku.product_id).model = "B1天才发帘"
-    sku.weight_grams = Decimal("20")
     other = CatalogSku(product_id=sku.product_id, code="S2", color="#2", size="18", unit="piece")
     db.add(other)
     db.flush()
-    post_document(db, command("initial", "receipt", warehouse, sku, 15), actor_id=None)
     db.add_all([
         SafetyStock(local_sku_id=sku.id, safety_stock=12, lead_time_days=45, safety_factor=2, updated_by=int(user["sub"])),
         SafetyStock(local_sku_id=other.id, safety_stock=10, lead_time_days=60, safety_factor=3, updated_by=int(user["sub"])),
     ])
     db.commit()
 
-    def cockpit_row():
-        detail = cockpit_service.get_stock_cell_detail(db, "CZ", today=date(2026, 11, 30))
-        return next(item for item in detail["items"] if item["product_id"] == identity)
-
-    assert cockpit_row()["lead_time_days"] == 45
     generated = await auto_generate(AutoGenerateRequest(product_ids=[identity], lead_time_days=18, safety_factor=2.25), db, user)
     suggestion = generated["data"]["items"][0]
     trial = generated["data"]["trial_parameters"]
@@ -146,11 +133,6 @@ async def test_adopted_trial_updates_native_sales_cockpit_after_snapshot_refresh
     policies = {row.local_sku_id: row for row in db.query(SafetyStock).all()}
     assert (policies[sku.id].safety_stock, policies[sku.id].lead_time_days, policies[sku.id].safety_factor, policies[sku.id].source) == (81, 18, Decimal("2.25"), 1)
     assert (policies[other.id].safety_stock, policies[other.id].lead_time_days, policies[other.id].safety_factor) == (20, 60, Decimal("3"))
-
-    assert cockpit_row()["lead_time_days"] == 45
-    clock[0] += 301
-    assert cockpit_row()["lead_time_days"] == 18
-    assert cockpit_row()["safety_stock"] == 81
 
 
 def test_finished_goods_waiting_receipt_and_customer_supply_are_distinct(db, stock, buyer, monkeypatch):

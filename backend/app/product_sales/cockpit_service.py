@@ -71,7 +71,7 @@ def _grade_match(line: dict, grade: str) -> bool:
 def _inv_index_for_dims(inv_rows: list[dict], grade: str, dims: tuple[str, ...]) -> dict[str, dict]:
     """按当前维度键聚合库存，供选品卡片挂轻量现货状态灯（不泄露具体件数给无库存权限用户）。"""
     buckets: dict[str, dict] = defaultdict(lambda: {
-        "enable_count": 0.0, "in_transit_qty": 0.0, "lead_time_days": 0, "safety_stock": 0, "matched": False,
+        "enable_count": 0.0, "in_transit_qty": 0.0, "lead_time_days": 30, "safety_stock": 0, "matched": False,
     })
     for row in inv_rows:
         if grade == "ALL":
@@ -481,7 +481,7 @@ def _compute_inventory_records(
 
     sku_inv: dict[tuple[str, str, str, str], dict] = defaultdict(lambda: {
         "enable_count": 0.0, "real_count": 0.0, "in_transit_qty": 0.0,
-        "safety_stock": 0, "lead_time_days": 0, "has_urgent": False, "product_id": "",
+        "safety_stock": 0, "lead_time_days": 30, "has_urgent": False, "product_id": "",
     })
     for row in inv_rows:
         g = row.get("grade")

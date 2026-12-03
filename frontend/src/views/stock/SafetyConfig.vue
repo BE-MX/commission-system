@@ -367,34 +367,29 @@
 
     <!-- 工序进度弹窗 -->
     <el-dialog v-model="progressDialogVisible" title="工序进度" width="640px">
-      <ListPageStatus :error="progressResource.errorMessage.value" :loading="progressLoading" :has-data="!!progressData" @retry="progressResource.load()" />
-      <div v-if="progressLoading" style="text-align:center; padding: 20px;">
-        <el-icon class="is-loading" :size="20" style="animation: rotate 1s linear infinite;">⟳</el-icon> 加载中...
-      </div>
-      <template v-else-if="progressDialogRow && progressData">
-        <div style="margin-bottom: 12px; font-weight: 600; color: #1e1e2d;">{{ progressData.order_product_id ? `${progressDialogRow.product_name || progressDialogRow.order_no}` : '' }}</div>
-        <div style="margin-bottom: 12px;">
-          <el-progress :percentage="progressData.completion_rate || 0" :stroke-width="16" :text-inside="true" style="margin-bottom: 12px;" />
-          <span style="font-size: 13px; color: #606266;">
-            {{ progressData.completed_steps || 0 }}/{{ progressData.total_steps || 0 }} 工序完成
-            <template v-if="progressData.all_completed"> 🎉 全部完成</template>
-          </span>
-        </div>
-        <div style="display: flex; flex-direction: column; gap: 4px;">
-          <div v-for="step in (progressData.steps || [])" :key="step.id" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 13px;" :style="{ background: step.status === 1 ? '#f0f9eb' : (step.status === 0 && isCurrentStep(step) ? '#ecf5ff' : 'transparent') }">
-            <span style="width: 20px; text-align: center;">{{ step.status === 1 ? '✅' : (isCurrentStep(step) ? '🔵' : '⚪') }}</span>
-            <span style="width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff;" :style="{ background: step.status === 1 ? '#67c23a' : (isCurrentStep(step) ? '#409eff' : '#c0c4cc') }">{{ step.step_order }}</span>
-            <span style="font-weight: 500; min-width: 80px;">{{ step.process_name }}</span>
-            <span v-if="step.status === 1" style="color: #909399; font-size: 12px;">{{ step.completed_at }} · {{ step.completed_by_user_name || '未知' }}</span>
-            <span v-else-if="isCurrentStep(step)" style="color: #909399; font-size: 12px;">待完成（当前工序）</span>
-            <span v-else style="color: #909399; font-size: 12px;">未到</span>
+      <ListPageStatus title="工序进度加载失败" :error="progressResource.errorMessage.value" :loading="progressResource.loading.value" @retry="progressResource.load()">
+        <template v-if="progressDialogRow && progressData?.steps?.length">
+          <div style="margin-bottom: 12px; font-weight: 600; color: var(--text-primary);">{{ progressData.order_product_id ? `${progressDialogRow.product_name || progressDialogRow.order_no}` : '' }}</div>
+          <div style="margin-bottom: 12px;">
+            <el-progress :percentage="progressData.completion_rate || 0" :stroke-width="16" :text-inside="true" style="margin-bottom: 12px;" />
+            <span style="font-size: 13px; color: var(--text-secondary);">
+              {{ progressData.completed_steps || 0 }}/{{ progressData.total_steps || 0 }} 工序完成
+              <template v-if="progressData.all_completed"> 🎉 全部完成</template>
+            </span>
           </div>
-        </div>
-      </template>
-      <div v-else-if="!progressResource.error.value" style="text-align: center; padding: 16px;">
-        <span style="color: #909399;">未配置工序路线，请前往产品管理绑定</span>
-        <router-link to="/production/products" style="margin-left: 8px;">去绑定 →</router-link>
-      </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div v-for="step in (progressData.steps || [])" :key="step.id" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 13px;" :style="{ background: step.status === 1 ? 'var(--color-success-bg)' : (step.status === 0 && isCurrentStep(step) ? 'var(--color-info-bg)' : 'transparent') }">
+              <span style="width: 20px; text-align: center;">{{ step.status === 1 ? '✅' : (isCurrentStep(step) ? '🔵' : '⚪') }}</span>
+              <span style="width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--text-on-dark);" :style="{ background: step.status === 1 ? 'var(--color-success-text)' : (isCurrentStep(step) ? 'var(--color-info-text)' : 'var(--text-muted)') }">{{ step.step_order }}</span>
+              <span style="font-weight: 500; min-width: 80px;">{{ step.process_name }}</span>
+              <span v-if="step.status === 1" style="color: var(--text-muted); font-size: 12px;">{{ step.completed_at }} · {{ step.completed_by_user_name || '未知' }}</span>
+              <span v-else-if="isCurrentStep(step)" style="color: var(--text-muted); font-size: 12px;">待完成（当前工序）</span>
+              <span v-else style="color: var(--text-muted); font-size: 12px;">未到</span>
+            </div>
+          </div>
+        </template>
+        <StockProgressEmpty v-else-if="progressEmpty" :reason="progressEmpty" />
+      </ListPageStatus>
     </el-dialog>
   </div>
 </template>
@@ -416,11 +411,12 @@ import { useProductionCart } from './composables/useProductionCart'
 import { useSafetyConfigTable } from './composables/useSafetyConfigTable'
 import { parseProductName, sourceLabel, sourceTagType, headerStyle, isCurrentProgressStep } from './safetyConfigPresentation'
 import ProductionOrderDialog from './components/ProductionOrderDialog.vue'
+import StockProgressEmpty from './components/StockProgressEmpty.vue'
 import TableTools from '@/components/TableTools.vue'
 import { useTableSort } from '@/composables/useTableSort'
 import { useListPage } from '@/composables/useListPage'
 import { useAsyncResource } from '@/composables/useAsyncResource'
-import { loadStockFilterOptions, loadStockProgress } from './composables/stockResources'
+import { loadStockFilterOptions, loadStockProgressState } from './composables/stockResources'
 
 
 const authStore = useAuthStore()
@@ -895,9 +891,9 @@ function openStockStatusDialog(row) {
 // ── 工序进度弹窗 ──────────────────────────
 const progressDialogVisible = ref(false)
 const progressDialogRow = ref(null)
-const progressResource = useAsyncResource(loadStockProgress)
-const progressData = progressResource.data
-const progressLoading = progressResource.loading
+const progressResource = useAsyncResource(loadStockProgressState)
+const progressData = computed(() => progressResource.data.value?.progress)
+const progressEmpty = computed(() => progressResource.data.value?.empty)
 
 function isCurrentStep(step) {
   return isCurrentProgressStep(progressData.value, step)

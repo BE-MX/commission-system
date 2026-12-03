@@ -22,7 +22,7 @@ function initFailureReason(error) {
   return null
 }
 
-export async function loadStockProgressState(itemId, { signal, isCurrent }, { showAllEmptyStates = true } = {}) {
+export async function loadStockProgressState(itemId, { signal, isCurrent }) {
   const config = { signal, suppressToast: true, suppressNotFound: true, showLoading: false }
   const read = async () => {
     const result = await getProgress(itemId, config)
@@ -39,16 +39,10 @@ export async function loadStockProgressState(itemId, { signal, isCurrent }, { sh
       await initProgress(itemId, false, { suppressToast: true })
     } catch (initError) {
       const empty = initFailureReason(initError)
-      if (empty && (showAllEmptyStates || empty === PROGRESS_EMPTY.UNBOUND)) return { progress: null, empty }
+      if (empty) return { progress: null, empty }
       throw initError
     }
     if (!isCurrent()) return null
     return read()
   }
-}
-
-// 安全库存设置、生产订单管理仍使用原来的数据契约。
-export async function loadStockProgress(itemId, context) {
-  const state = await loadStockProgressState(itemId, context, { showAllEmptyStates: false })
-  return state?.progress ?? null
 }
