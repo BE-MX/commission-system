@@ -1,8 +1,8 @@
 ## 2026-12-03 Git 门禁：拦截未声明身份与冒名的代理（Claude，分支 claude/hooks-undeclared-agent，待合并）
 
-- 门禁现在拦三类情况：代理会话里没设 `ARK_AGENT`；声明的代理与实际运行的代理不符；无冲突的自动合并提交（新增 pre-merge-commit）。所有 worktree 统一跑主目录的门禁脚本，没有 Python 时钩子直接失败。新增 `antigravity/` 分支前缀。规则见 `AGENTS.md`「Git 门禁」。
-- **合并后要做**：在主目录运行一次 `python scripts/git_hooks.py install`，把 `core.hooksPath` 从相对路径 `.githooks` 改成主目录 `.githooks` 的绝对路径；不做的话，旧 worktree 仍跑自己检出的旧垫片和旧脚本。
-- 调度流水线的提交步骤已同步：用户级 `agent-dispatch` 的 `dispatch.py` 代 Codex 提交时带 `ARK_AGENT_DELEGATOR=claude`（不在仓库里）。
+- 门禁现在拦三类情况：代理会话里没设 `ARK_AGENT`；声明的代理与实际运行的代理不符；无冲突的自动合并提交（新增 pre-merge-commit）。门禁固定在 git 公共目录下的 `ark-hooks/`（install 时从 main 复制并校验，写标记 `ark.hooksPinned=true`），之后所有 worktree 只跑这份，不随切分支变化；缺失或被改动直接拦。install 之前（无标记）跑主目录检出的脚本并提示。钩子要求 Python 3.10+。新增 `antigravity/` 分支前缀。规则见 `AGENTS.md`「Git 门禁」。
+- **合并后要做**：在主目录运行一次 `python scripts/git_hooks.py install`（把 main 上的门禁固定到 `.git/ark-hooks/` 并改 `core.hooksPath`）。不做的话，各 worktree 仍跑自己检出的旧垫片和旧脚本；合并后到 install 之前，用上新垫片的目录跑主目录的脚本并提示尚未固定，不会把提交拦死。**以后门禁（`scripts/git_hooks.py`、`.githooks/`）每次合入 main 都要重新 install**，`status` 与 `git_sweep` 会提示固定版本与 main 不一致。
+- 调度流水线的提交步骤已同步：用户级 `agent-dispatch` 的 `dispatch.py` 代 Codex 提交时带 `ARK_AGENT_DELEGATOR=claude`（不在仓库里）；门禁只在 `<主目录名>-codex-<topic>` worktree 的 `codex/` 分支普通提交上认这个例外，合并与推送不认。
 - **待发布注意事项（开发日志）**：采集器会把 `antigravity/` 分支标成 antigravity。生产后端部署新版本前会以 422 拒收整批；采集器遇 422 时把新代理值退回 unknown 重发一次，不受部署先后影响。后端部署后下一轮采集自动改回 antigravity。
 - 未覆盖：Kimi Code（订阅 403，跑不起来）与 Accio Work（桌面应用）没有核实到运行时特征，只能靠自行声明。本地钩子只防误操作，挡不住刻意绕过的代理，推送的硬限制要靠远端。
 

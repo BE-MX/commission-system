@@ -7,6 +7,7 @@
   4. 已合并可删除的分支
   5. stash
   6. Alembic 迁移编号撞号（跨分支，cerebrum 2026-07-17 教训）
+另外提醒：固定门禁（<git 公共目录>/ark-hooks）缺失、损坏或与 main 上的门禁不一致（需重新 install）。
 
 输出：控制台摘要 + tmp/git-sweep.html 可视化看板。
 
@@ -111,6 +112,7 @@ class Report:
     branches: list[Branch] = field(default_factory=list)
     stashes: list[str] = field(default_factory=list)
     migration_collisions: list[str] = field(default_factory=list)
+    gate_warning: str = ""
 
     # ---- 派生欠账 ----
     @property
@@ -160,7 +162,7 @@ class Report:
         return bool(
             self.dirty_worktrees or self.unpushed_branches or self.deletable_branches
             or self.stashes or self.migration_collisions or self.stale_unmerged
-            or main_drift
+            or main_drift or self.gate_warning
         )
 
 
@@ -238,6 +240,20 @@ def collect_stashes() -> list[str]:
         return []
 
 
+def collect_gate_warning(repo: Path = REPO_ROOT) -> str:
+    """固定门禁有问题（未启用/缺失/损坏/与 main 不一致）时返回提醒文字，正常返回空串。"""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("ark_git_hooks_for_sweep", Path(__file__).with_name("git_hooks.py"))
+        hooks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hooks)
+        ok, lines = hooks.pinned_status(repo)
+    except (Exception, SystemExit) as exc:  # 门禁脚本读不了也要提醒，不让巡检整体失败
+        print(f"[warn] 固定门禁状态读取失败: {exc}", flush=True)
+        return f"固定门禁状态读取失败：{exc}"
+    return "" if ok else "；".join(lines)
+
+
 def collect_migration_collisions(branches: list[Branch]) -> list[str]:
     """跨分支扫 Alembic 迁移编号：同一数字前缀出现 ≥2 个不同文件名即撞号。
     全部文件都已在 main 里的（历史上已解决的撞号）不再报。
@@ -290,6 +306,7 @@ def build_report(do_fetch: bool) -> Report:
         worktrees=worktrees, branches=branches,
         stashes=collect_stashes(),
         migration_collisions=collect_migration_collisions(branches),
+        gate_warning=collect_gate_warning(),
     )
 
 
@@ -305,6 +322,8 @@ def print_console(r: Report) -> None:
             print(f"[!] main 落后 origin/main {m.behind_upstream} 个提交——需要 pull", flush=True)
         else:
             print("[ok] main 与 origin/main 同步", flush=True)
+    if r.gate_warning:
+        print(f"[!] Git 门禁：{r.gate_warning}", flush=True)
 
     if r.dirty_worktrees:
         print("\n-- 未提交改动 --", flush=True)
@@ -409,6 +428,8 @@ def render_html(r: Report) -> str:
     else:
         main_pill = '<span class="pill ok">main 已同步</span>'
     fetch_pill = "" if r.fetch_ok else '<span class="pill danger">fetch 失败·本地缓存</span>'
+    if r.gate_warning:
+        fetch_pill += f'<span class="pill danger">Git 门禁需重新 install：{e(r.gate_warning)}</span>'
 
     tiles = "".join([
         _tile(len(r.dirty_worktrees), "未提交 worktree"),
@@ -495,6 +516,8 @@ def build_notify_markdown(r: Report) -> str:
         lines.append(f"- **main 领先远端 {m.ahead_upstream} 个提交**（待指令 push）")
     if m and m.behind_upstream:
         lines.append(f"- **main 落后远端 {m.behind_upstream} 个提交**（需 pull）")
+    if r.gate_warning:
+        lines.append(f"- **Git 门禁：{r.gate_warning}**")
     if r.dirty_worktrees:
         detail = "；".join(
             f"{Path(w.path).name}[{w.branch or 'detached'}] {w.dirty_total} 个文件"

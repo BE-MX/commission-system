@@ -2,13 +2,19 @@
 """跨代理共享的 Git 门禁（Claude Code / Codex / Kimi / Accio / Antigravity / 人工 通用）。
 
 Claude Code 的 PreToolUse hooks 只约束 Claude 自己；这里把 AGENTS.md 中能机器判定的规则
-下沉到 git 本身，任何代理或人提交、推送时都会经过。由 .githooks/* 的 sh 垫片调用；垫片从 git 公共目录
-找到主 worktree，所有 worktree 统一跑主目录这一份脚本（找不到才退回当前 worktree 并提示）。
-本地钩子只防误操作，挡不住刻意绕过的代理；推送的硬限制要靠远端。
+下沉到 git 本身，任何代理或人提交、推送时都会经过。本地钩子只防误操作，挡不住刻意绕过的代理；
+推送的硬限制要靠远端。
+
+固定门禁：install 把 main 分支上的本脚本与 .githooks/* 垫片复制到 <git 公共目录>/ark-hooks/（附 manifest
+记录来源提交与 sha256），并把 core.hooksPath 指向那里，再在共享 git 配置写标记 ark.hooksPinned=true。
+有标记时垫片只跑固定那份，门禁不随任何 worktree 切分支、游离提交而变；那份缺失或被改动时直接拦，提示重新
+install。没有标记（从未 install，包括合并后、install 前）时垫片跑主目录的 scripts/git_hooks.py 并提示。
+门禁有改动合入 main 后必须重新 install。
+钩子要求 Python 3.10+。
 
 用法：
-    python scripts/git_hooks.py install     # core.hooksPath=<主目录>/.githooks（全部 worktree 生效）
-    python scripts/git_hooks.py status
+    python scripts/git_hooks.py install     # 固定 main 上的门禁并启用（全部 worktree 生效）
+    python scripts/git_hooks.py status      # 显示固定版本、是否与 main 一致、当前身份
     python scripts/git_hooks.py uninstall
 
 身份（identity_errors）：ARK_AGENT 声明代理；未声明但环境里有代理特征（AGENT_MARKERS）的「未声明身份的代理」
@@ -23,17 +29,35 @@ main/master/tag 的删除或非快进（代理对任何分支）须 ARK_PUSH_FOR
 代理不得使用 --no-verify 绕过（AGENTS.md）。
 """
 
+import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+MIN_PYTHON = (3, 10)
+if sys.version_info < MIN_PYTHON:
+    sys.stderr.write(
+        f"[ark-hooks] 拦截：门禁需要 Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+，当前是 "
+        f"{sys.version_info[0]}.{sys.version_info[1]}；请把 3.10+ 放到 PATH 前面后重试\n"
+    )
+    sys.exit(1)
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
-HOOKS_PATH = ".githooks"
+HOOKS_PATH = ".githooks"          # 仓库里垫片的源目录（install 从 main 分支读取）
+SCRIPT_PATH = "scripts/git_hooks.py"
+PIN_DIR_NAME = "ark-hooks"         # 固定门禁目录：<git 公共目录>/ark-hooks
+PIN_SCRIPT = "git_hooks.py"
+MANIFEST = "manifest.json"
+HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-push")
+SOURCE_REF = "main"
+PIN_MARKER = "ark.hooksPinned"    # 共享 git 配置里的「已固定」标记，垫片据此决定只跑固定那份
 ZERO_SHA = "0" * 40
 AGENT_PREFIXES = ("claude", "codex", "kimi", "accio", "antigravity")
 # 代理运行时给子进程设置的环境变量 → 运行时名（None = 通用特征，只说明「是代理」，不说明是哪个）。
@@ -51,9 +75,10 @@ AGENT_MARKERS = (
     ("AI_AGENT", None),
 )
 FALSY_VALUES = ("", "0", "false", "no", "off")
-# 调度流水线（AGENTS.md「调度流水线」）由 Claude 以 ARK_AGENT=codex 代为提交审查过的代码：
-# 提交时另设 ARK_AGENT_DELEGATOR=<调度者运行时>，且检测到的运行时只有这一个，才放行声明不一致。
-# 只对提交生效，推送永不代理。
+# 调度流水线（AGENTS.md「调度流水线」）由 Claude 以 ARK_AGENT=codex 代为提交审查过的代码，提交时带
+# ARK_AGENT_DELEGATOR=claude。例外条件全部满足才放行，见 delegated_dispatch_commit：
+# 普通 pre-commit（不在合并中）、检测到的运行时只有 claude、ARK_AGENT=codex、分支 codex/…、
+# 当前目录是主目录旁的 <主目录名>-codex-<topic> 链接 worktree。pre-merge-commit 与 pre-push 一律不认。
 DELEGATOR_VAR = "ARK_AGENT_DELEGATOR"
 MAIN_OWNER = "claude"
 PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
@@ -85,6 +110,11 @@ def git_ok(repo: Path, *args: str) -> int:
 
 def git_path_exists(repo: Path, name: str) -> bool:
     return (repo / git(repo, "rev-parse", "--git-path", name).strip()).exists()
+
+
+def common_dir(repo: Path) -> Path | None:
+    out = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False).strip()
+    return Path(out) if out else None
 
 
 def current_branch(repo: Path) -> str:
@@ -122,7 +152,37 @@ def detected_runtimes() -> list[str]:
     return found
 
 
-def identity_errors(stage: str) -> list[str]:
+def main_worktree(repo: Path) -> Path | None:
+    """由 git 公共目录推出主 worktree 根目录；裸仓库等推不出时返回 None。"""
+    common = common_dir(repo)
+    return common.parent if common is not None and common.name == ".git" else None
+
+
+def same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def delegated_dispatch_commit(repo: Path, stage: str, agent: str, runtimes: list[str]) -> bool:
+    """agent-dispatch 的 `dispatch commit`：Claude 在 <主目录名>-codex-<topic> worktree 里代 Codex 提交。"""
+    if stage != "pre-commit" or agent != "codex" or runtimes != ["claude"]:
+        return False
+    if os.environ.get(DELEGATOR_VAR, "").strip().lower() != "claude":
+        return False
+    if not current_branch(repo).startswith("codex/") or in_merge(repo) or is_main_worktree(repo):
+        return False
+    main = main_worktree(repo)
+    top = git(repo, "rev-parse", "--show-toplevel", check=False).strip()
+    if main is None or not top:
+        return False
+    top_path = Path(top)
+    prefix = f"{main.name}-codex-"
+    return (
+        top_path.name.lower().startswith(prefix.lower()) and len(top_path.name) > len(prefix)
+        and same_path(top_path.parent, main.parent)
+    )
+
+
+def identity_errors(stage: str, repo: Path) -> list[str]:
     """身份检查，pre-commit / pre-merge-commit / pre-push 共用。
 
     - 未声明 ARK_AGENT：有任一特征 → 未声明身份的代理，阻断；无特征 → 人工，放行。
@@ -130,7 +190,7 @@ def identity_errors(stage: str) -> list[str]:
       Codex 里同时看得到 CLAUDECODE 和 CODEX_THREAD_ID），变量本身不带嵌套先后，所以只有检测到
       唯一一个运行时时才算「最内层可确定」，声明必须等于它；检测到多个时声明须等于其中之一；
       只有通用特征（ORCA_AGENT_SESSION_ID / AI_AGENT）时不比对。
-    - 例外：调度流水线代提交，见 DELEGATOR_VAR。
+    - 例外：调度流水线代提交，见 DELEGATOR_VAR 与 delegated_dispatch_commit。
     """
     agent = agent_name()
     markers = detected_markers()
@@ -139,8 +199,7 @@ def identity_errors(stage: str) -> list[str]:
     runtimes = detected_runtimes()
     if not runtimes or agent in runtimes:
         return []
-    delegator = os.environ.get(DELEGATOR_VAR, "").strip().lower()
-    if stage != "pre-push" and delegator and runtimes == [delegator]:
+    if delegated_dispatch_commit(repo, stage, agent, runtimes):
         return []
     expected = runtimes[0] if len(runtimes) == 1 else "/".join(runtimes) + " 之一"
     return [
@@ -287,7 +346,7 @@ def pre_commit(repo: Path) -> int:
     agent = agent_name()
     merging = in_merge(repo)
     files = staged_files(repo)
-    errors = identity_errors("pre-commit") + check_branch(repo, agent)
+    errors = identity_errors("pre-commit", repo) + check_branch(repo, agent)
     warnings: list[str] = []
     whitespace = check_whitespace(repo)
     # 合并提交带入的是对方分支已提交内容，空白问题只提示，避免合并被旧账卡死
@@ -306,7 +365,7 @@ def pre_commit(repo: Path) -> int:
 
 def pre_merge_commit(repo: Path) -> int:
     """自动生成的合并提交（无冲突的 git merge）不走 pre-commit，在这里补身份与分支检查。"""
-    errors = identity_errors("pre-merge-commit") + check_branch(repo, agent_name())
+    errors = identity_errors("pre-merge-commit", repo) + check_branch(repo, agent_name())
     return report("pre-merge-commit", errors, [])
 
 
@@ -330,7 +389,7 @@ def check_push(repo: Path, agent: str, updates: list[tuple[str, str, str, str]])
     approved = os.environ.get("ARK_PUSH_APPROVED") == "1"
     force_approved = os.environ.get("ARK_PUSH_FORCE_APPROVED") == "1"
     if updates:
-        errors += identity_errors("pre-push")
+        errors += identity_errors("pre-push", repo)
     if agent and agent not in AGENT_PREFIXES:
         errors.append(f"未知 ARK_AGENT={agent}，应为 {'/'.join(AGENT_PREFIXES)}")
     if agent and updates and not approved:
@@ -368,33 +427,138 @@ def report(stage: str, errors: list[str], warnings: list[str]) -> int:
     return 1
 
 
-def main_worktree(repo: Path) -> Path | None:
-    """由 git 公共目录推出主 worktree 根目录；裸仓库等推不出时返回 None。"""
-    out = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False).strip()
-    common = Path(out) if out else None
-    return common.parent if common is not None and common.name == ".git" else None
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def hooks_target(repo: Path) -> str:
-    """主 worktree 的 .githooks 绝对路径：相对路径会让每个 worktree 跑自己检出的旧垫片。"""
-    main = main_worktree(repo)
-    return (main / HOOKS_PATH).as_posix() if main else HOOKS_PATH
+def pin_dir(repo: Path) -> Path | None:
+    common = common_dir(repo)
+    return common / PIN_DIR_NAME if common is not None else None
+
+
+def source_files(repo: Path, ref: str = SOURCE_REF) -> tuple[str, dict[str, bytes]]:
+    """main 分支上的门禁脚本与垫片原文：(提交 sha, {固定目录里的文件名: 内容})。"""
+    commit = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False).strip()
+    if not commit:
+        raise RuntimeError(f"找不到分支 {ref}")
+    files: dict[str, bytes] = {}
+    for name, path in [(PIN_SCRIPT, SCRIPT_PATH)] + [(h, f"{HOOKS_PATH}/{h}") for h in HOOK_NAMES]:
+        result = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=repo, capture_output=True)
+        if result.returncode:
+            raise RuntimeError(f"{ref} 上没有 {path}")
+        files[name] = result.stdout
+    return commit, files
+
+
+def read_manifest(directory: Path) -> dict | None:
+    try:
+        data = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("files"), dict) else None
+
+
+def verify_pinned(directory: Path) -> list[str]:
+    """固定门禁目录的完整性问题；空列表表示完好。"""
+    manifest = read_manifest(directory)
+    if manifest is None:
+        return [f"固定门禁缺少或无法读取 {directory / MANIFEST}"]
+    problems = []
+    for name in (PIN_SCRIPT, *HOOK_NAMES):
+        expected = manifest["files"].get(name)
+        try:
+            actual = sha256((directory / name).read_bytes())
+        except OSError:
+            problems.append(f"固定门禁缺少 {name}")
+            continue
+        if actual != expected:
+            problems.append(f"固定门禁的 {name} 与安装时不一致（已被改动）")
+    return problems
+
+
+def pinned_status(repo: Path) -> tuple[bool, list[str]]:
+    """(是否完好且与 main 一致, 说明行)。git_sweep 也调用它。"""
+    directory = pin_dir(repo)
+    if directory is None:
+        return False, ["推不出 git 公共目录"]
+    current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
+    lines: list[str] = []
+    ok = True
+    if git(repo, "config", "--get", PIN_MARKER, check=False).strip() != "true":
+        ok = False
+        lines.append(f"门禁未固定（{PIN_MARKER} 未设置），钩子在跑主目录检出的脚本；请在主目录运行 install")
+    if not current or not same_path(Path(current) if Path(current).is_absolute() else repo / current, directory):
+        ok = False
+        lines.append(f"core.hooksPath={current or '(未设置)'}，未指向固定门禁 {directory.as_posix()}；请在主目录运行 install")
+    problems = verify_pinned(directory)
+    if problems:
+        return False, lines + problems + ["请在主目录运行 python scripts/git_hooks.py install"]
+    manifest = read_manifest(directory) or {}
+    pinned = str(manifest.get("source_commit", ""))[:8]
+    try:
+        commit, files = source_files(repo)
+    except RuntimeError as error:
+        return False, lines + [f"固定于 {SOURCE_REF}@{pinned}；无法读取当前 {SOURCE_REF}：{error}"]
+    if any(manifest["files"].get(name) != sha256(data) for name, data in files.items()):
+        ok = False
+        lines.append(f"固定门禁（{SOURCE_REF}@{pinned}）与当前 {SOURCE_REF}@{commit[:8]} 的门禁不一致；请在主目录重新运行 install")
+    else:
+        lines.append(f"固定门禁 {SOURCE_REF}@{pinned}，与当前 {SOURCE_REF}@{commit[:8]} 的门禁一致")
+    return ok, lines
 
 
 def install(repo: Path, force: bool) -> int:
+    directory = pin_dir(repo)
+    if directory is None:
+        print("推不出 git 公共目录，未安装")
+        return 1
     current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
-    target = hooks_target(repo)
-    if current and current not in (HOOKS_PATH, target) and not force:
+    main = main_worktree(repo)
+    known = {HOOKS_PATH, directory.as_posix()} | ({(main / HOOKS_PATH).as_posix()} if main else set())
+    if current and current not in known and not force:
         print(f"core.hooksPath 已是 {current}，未覆盖（确认后加 --force）")
         return 1
-    git(repo, "config", "core.hooksPath", target)
-    print(f"已启用：core.hooksPath={target}（本仓库全部 worktree 统一走主目录的门禁）")
+    try:
+        commit, files = source_files(repo)
+    except RuntimeError as error:
+        print(f"安装失败：{error}")
+        return 1
+    staging = directory.with_name(PIN_DIR_NAME + ".new")
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    for name, data in files.items():
+        target = staging / name
+        target.write_bytes(data)
+        if name in HOOK_NAMES:
+            target.chmod(0o755)
+    manifest = {"source_ref": SOURCE_REF, "source_commit": commit,
+                "files": {name: sha256(data) for name, data in files.items()}}
+    (staging / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    problems = verify_pinned(staging)
+    if problems:
+        print("安装失败，复制结果校验不通过：" + "；".join(problems))
+        return 1
+    shutil.rmtree(directory, ignore_errors=True)
+    staging.rename(directory)
+    problems = verify_pinned(directory)
+    if problems:
+        print("安装失败，复制结果校验不通过：" + "；".join(problems))
+        return 1
+    git(repo, "config", "core.hooksPath", directory.as_posix())
+    git(repo, "config", PIN_MARKER, "true")
+    print(f"已启用：固定 {SOURCE_REF}@{commit[:8]} 的门禁到 {directory.as_posix()}（本仓库全部 worktree 生效）")
     return 0
 
 
 def uninstall(repo: Path) -> int:
-    if git(repo, "config", "--get", "core.hooksPath", check=False).strip() in (HOOKS_PATH, hooks_target(repo)):
+    directory = pin_dir(repo)
+    current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
+    main = main_worktree(repo)
+    known = {HOOKS_PATH} | ({directory.as_posix()} if directory else set()) | (
+        {(main / HOOKS_PATH).as_posix()} if main else set())
+    if current in known:
         git(repo, "config", "--unset", "core.hooksPath")
+        git(repo, "config", "--unset", PIN_MARKER, check=False)
         print("已停用 ark git hooks")
     else:
         print("ark git hooks 未启用，无需操作")
@@ -402,13 +566,11 @@ def uninstall(repo: Path) -> int:
 
 
 def status(repo: Path) -> int:
-    current = git(repo, "config", "--get", "core.hooksPath", check=False).strip()
-    target = hooks_target(repo)
-    print(f"core.hooksPath={current or '(未设置)'}; 启用={'是' if current in (HOOKS_PATH, target) else '否'}")
-    if current == HOOKS_PATH and target != HOOKS_PATH:
-        print(f"提示：相对路径会让各 worktree 跑自己的旧垫片；运行 install 改为 {target}")
+    _ok, lines = pinned_status(repo)
+    for line in lines:
+        print(line)
     agent, markers = agent_name(), [var for var, _ in detected_markers()]
-    problems = identity_errors("pre-commit")
+    problems = identity_errors("pre-commit", repo)
     if problems:
         print("身份：" + "；".join(problems))
     elif agent:
@@ -420,12 +582,24 @@ def status(repo: Path) -> int:
     return 0
 
 
+def pinned_self_check() -> list[str]:
+    """以固定门禁身份运行时（脚本旁有 manifest），先核对自身完整性。"""
+    here = Path(__file__).resolve().parent
+    if not (here / MANIFEST).exists():
+        return []
+    return verify_pinned(here)
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 2
     repo = Path.cwd()
     command = argv[0]
+    if command in HOOK_NAMES:
+        broken = pinned_self_check()
+        if broken:
+            return report(command, broken + ["请在主目录重新运行 python scripts/git_hooks.py install"], [])
     if command == "pre-commit":
         return pre_commit(repo)
     if command == "pre-merge-commit":

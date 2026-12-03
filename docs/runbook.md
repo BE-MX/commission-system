@@ -659,7 +659,7 @@ done
 
 开发机由 Claude Code / Codex / Kimi / Accio Work / Antigravity 五个 AI 代理在各自 git worktree 并行开发，协作约定见仓库根 `AGENTS.md`（与 CLAUDE.md 硬约定 22 同步维护）。
 
-- Git 门禁：在主目录运行 `python scripts/git_hooks.py install` 启用共享 pre-commit/pre-merge-commit/pre-push（`core.hooksPath` 指向主目录 `.githooks` 的绝对路径，全部 worktree 统一走主目录脚本）；规则与放行变量见 `AGENTS.md`「Git 门禁」。代理会话里没设 `ARK_AGENT` 会被当作未声明身份的代理，声明与运行时不符也会被拦，提交、合并和推送都适用。
+- Git 门禁：在主目录运行 `python scripts/git_hooks.py install` 启用共享 pre-commit/pre-merge-commit/pre-push（复制 main 上的门禁到 `<git 公共目录>/ark-hooks/` 并让 `core.hooksPath` 指向它，全部 worktree 统一走这份；门禁改动合入 main 后要重新 install，`status` 和 `git_sweep` 会提示版本不一致）；规则与放行变量见 `AGENTS.md`「Git 门禁」。代理会话里没设 `ARK_AGENT` 会被当作未声明身份的代理，声明与运行时不符也会被拦，提交、合并和推送都适用。
 
 - 手动巡检：`python scripts/git_sweep.py --open` — 扫全部 worktree/分支的未提交、未推送、未合并、可删分支、stash、跨分支 Alembic 迁移撞号，生成 `tmp/git-sweep.html` 可视化看板
 - 定时巡检：Windows 计划任务 `LeShine-GitSweep`（每日 18:00，`--notify` 只在有结构性欠账时推钉钉告警群）。重建命令：
