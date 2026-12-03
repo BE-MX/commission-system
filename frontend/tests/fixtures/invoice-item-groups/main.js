@@ -46,8 +46,8 @@ if (presaleHistory) {
     items: [line(2, 'b', 'Partial shipment', 3), line(3, 'b', 'New item', 4)],
     presale_pending_items: [line(2, 'b', 'Partial shipment', 2), line(3, 'b', 'New item', 4)],
     presale_history: [
-      { id: 1, group_key: 'a', product_name: 'November shipment', quantity: 5, amount: 150, archived: true },
-      { id: 2, group_key: 'b', product_name: 'Partial shipment', quantity: 1, amount: 30, archived: false },
+      { id: 1, group_key: 'a', product_name: 'November shipment', product_display: 'November shipment', model: 'M1', color: '#1B', length: '18', net_weight_grams: '100g', curl: 'Straight', price_per_piece: 30, standard_price: 30, quantity: 5, amount: 150, archived: true },
+      { id: 2, group_key: 'b', product_name: 'Partial shipment', product_display: 'Partial shipment', model: 'M1', color: '#1B', length: '18', quantity: 1, amount: 30, archived: false },
     ],
   }
 }

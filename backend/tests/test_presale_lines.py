@@ -120,6 +120,8 @@ def test_projection_omits_cancelled_rows_and_uses_actual_shipped_amount(db):
 def test_editor_restores_shipped_group_without_exposing_it_as_pending(db):
     invoice = document(db)
     original = invoice.items[0]
+    original.net_weight_grams = "20g"
+    original.standard_price = Decimal("110.00")
     invoice.item_groups.append(InvoiceItemGroup(key="nov11", name="2026-11-11", sort_order=1))
     original.group = invoice.item_groups[0]
     settlement(db, invoice, "shipped", 4, 400)
@@ -133,6 +135,9 @@ def test_editor_restores_shipped_group_without_exposing_it_as_pending(db):
         assert [(row["id"], row["group_key"], row["quantity"], row["amount"]) for row in history] == [
             (original.id, "nov11", 4, Decimal("400")),
         ]
+        assert (history[0]["net_weight_grams"], history[0]["price_per_piece"], history[0]["standard_price"]) == (
+            "20g", Decimal("100.00"), Decimal("110.00"),
+        )
         assert detail["item_groups"][0]["name"] == "2026-11-11"
     assert invoice.total_amount == Decimal("400")
 

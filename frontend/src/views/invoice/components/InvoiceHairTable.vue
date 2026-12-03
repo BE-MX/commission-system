@@ -77,181 +77,229 @@
             <el-empty :image-size="96" :description="onlyShortage ? '暂无已确认库存不足的产品' : '暂无产品明细'" />
           </ListPageStatus>
         </template>
-        <el-table-column type="selection" min-width="42" fixed />
+        <el-table-column type="selection" min-width="42" fixed :selectable="selectableRow" />
         <el-table-column label="#" type="index" :index="indexBase" min-width="48" fixed />
         <el-table-column v-if="isProduction" label="产品" min-width="190" prop="product_display" sortable="custom">
           <template #default="{ row }">
-            <el-select v-model="row.product_display" filterable allow-create default-first-option placeholder="系列描述，可输入" @change="onCustomFieldChange(row)">
-              <el-option v-for="value in entryOptions.displays" :key="value" :label="value" :value="value" />
-            </el-select>
-            <el-text v-if="row.stock_warning" type="warning">{{ row.stock_warning }}</el-text>
+            <span v-if="isHistory(row)">{{ row.product_display || row.product_name || '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-select v-model="row.product_display" filterable allow-create default-first-option placeholder="系列描述，可输入" @change="onCustomFieldChange(row)">
+                <el-option v-for="value in entryOptions.displays" :key="value" :label="value" :value="value" />
+              </el-select>
+              <el-text v-if="row.stock_warning" type="warning">{{ row.stock_warning }}</el-text>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="(showOptionalCols || !isProduction) && !collapseSpecs" label="型号" min-width="120" prop="model" sortable="custom">
           <template #default="{ row }">
-            <el-select v-if="isProduction" v-model="row.model" filterable allow-create clearable default-first-option placeholder="可选" @change="onCustomFieldChange(row)">
-              <el-option v-for="value in entryOptions.models" :key="value" :label="value" :value="value" />
-            </el-select>
-            <el-select v-else v-model="row.model" filterable placeholder="Model" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
-              <template v-for="group in lineOptionGroups(row.options, 'models')" :key="group.label">
-                <el-option-group v-if="group.label" :label="group.label">
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
-                </el-option-group>
-                <template v-else>
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+            <span v-if="isHistory(row)">{{ row.model ?? '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-select v-if="isProduction" v-model="row.model" filterable allow-create clearable default-first-option placeholder="可选" @change="onCustomFieldChange(row)">
+                <el-option v-for="value in entryOptions.models" :key="value" :label="value" :value="value" />
+              </el-select>
+              <el-select v-else v-model="row.model" filterable placeholder="Model" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
+                <template v-for="group in lineOptionGroups(row.options, 'models')" :key="group.label">
+                  <el-option-group v-if="group.label" :label="group.label">
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </el-option-group>
+                  <template v-else>
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </template>
                 </template>
-              </template>
-            </el-select>
+              </el-select>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="!collapseSpecs" label="色号" min-width="120" prop="color" sortable="custom">
           <template #default="{ row }">
-            <el-select v-if="isProduction" v-model="row.color" filterable allow-create default-first-option placeholder="Color" @change="onCustomFieldChange(row)">
-              <el-option v-for="value in entryOptions.colors" :key="value" :label="value" :value="value" />
-            </el-select>
-            <el-select v-else v-model="row.color" filterable placeholder="Color" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
-              <template v-for="group in lineOptionGroups(row.options, 'colors')" :key="group.label">
-                <el-option-group v-if="group.label" :label="group.label">
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
-                </el-option-group>
-                <template v-else>
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+            <span v-if="isHistory(row)">{{ row.color ?? '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-select v-if="isProduction" v-model="row.color" filterable allow-create default-first-option placeholder="Color" @change="onCustomFieldChange(row)">
+                <el-option v-for="value in entryOptions.colors" :key="value" :label="value" :value="value" />
+              </el-select>
+              <el-select v-else v-model="row.color" filterable placeholder="Color" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
+                <template v-for="group in lineOptionGroups(row.options, 'colors')" :key="group.label">
+                  <el-option-group v-if="group.label" :label="group.label">
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </el-option-group>
+                  <template v-else>
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </template>
                 </template>
-              </template>
-            </el-select>
+              </el-select>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="!collapseSpecs" label="长度" min-width="95" prop="length" sortable="custom">
           <template #default="{ row }">
-            <el-select v-if="isProduction" v-model="row.length" filterable allow-create default-first-option placeholder="Length" @change="onCustomFieldChange(row)">
-              <el-option v-for="value in entryOptions.sizes" :key="value" :label="value" :value="value" />
-            </el-select>
-            <el-select v-else v-model="row.length" filterable placeholder="Length" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
-              <template v-for="group in lineOptionGroups(row.options, 'sizes')" :key="group.label">
-                <el-option-group v-if="group.label" :label="group.label">
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
-                </el-option-group>
-                <template v-else>
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+            <span v-if="isHistory(row)">{{ row.length ?? '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-select v-if="isProduction" v-model="row.length" filterable allow-create default-first-option placeholder="Length" @change="onCustomFieldChange(row)">
+                <el-option v-for="value in entryOptions.sizes" :key="value" :label="value" :value="value" />
+              </el-select>
+              <el-select v-else v-model="row.length" filterable placeholder="Length" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
+                <template v-for="group in lineOptionGroups(row.options, 'sizes')" :key="group.label">
+                  <el-option-group v-if="group.label" :label="group.label">
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </el-option-group>
+                  <template v-else>
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </template>
                 </template>
-              </template>
-            </el-select>
+              </el-select>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="!collapseSpecs" label="克重" min-width="105" prop="net_weight_grams" sortable="custom">
           <template #default="{ row }">
-            <el-select v-if="isProduction" v-model="row.net_weight_grams" filterable allow-create default-first-option placeholder="Unit" @change="onCustomFieldChange(row)">
-              <el-option v-for="value in entryOptions.units" :key="value" :label="value" :value="value" />
-            </el-select>
-            <el-select v-else v-model="row.net_weight_grams" filterable placeholder="Unit" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
-              <template v-for="group in lineOptionGroups(row.options, 'units')" :key="group.label">
-                <el-option-group v-if="group.label" :label="group.label">
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
-                </el-option-group>
-                <template v-else>
-                  <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+            <span v-if="isHistory(row)">{{ row.net_weight_grams ?? '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-select v-if="isProduction" v-model="row.net_weight_grams" filterable allow-create default-first-option placeholder="Unit" @change="onCustomFieldChange(row)">
+                <el-option v-for="value in entryOptions.units" :key="value" :label="value" :value="value" />
+              </el-select>
+              <el-select v-else v-model="row.net_weight_grams" filterable placeholder="Unit" @visible-change="visible => visible && loadLineOptions(row)" @change="onLineFilterChange(row)">
+                <template v-for="group in lineOptionGroups(row.options, 'units')" :key="group.label">
+                  <el-option-group v-if="group.label" :label="group.label">
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </el-option-group>
+                  <template v-else>
+                    <el-option v-for="value in group.options" :key="value" :label="value" :value="value" />
+                  </template>
                 </template>
-              </template>
-            </el-select>
+              </el-select>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="isProduction" label="半成品库存" min-width="240" prop="semifinished_summary" sortable="custom">
           <template #default="{ row }">
-            <div class="semifinished-cell">
-              <el-checkbox v-model="row.semifinished_enabled" :disabled="row.semifinished_loading" @change="enabled => onSemifinishedToggle(row, enabled)">自动使用</el-checkbox>
-              <template v-if="row.semifinished_enabled">
-                <div v-for="item in row.semifinished_plan" :key="item.material_id" class="semifinished-line">
-                  <span>{{ item.size && item.color_code ? `${item.size}/${item.color_code}` : `物料 #${item.material_id}` }}</span>
-                  <el-input-number class="line-number-input" v-model="item.quantity_grams" :min="0.001" :precision="3" :controls="false" />
-                  <small>g · 可用 {{ item.available_grams == null ? '--' : Number(item.available_grams).toLocaleString() }}g</small>
-                </div>
-                <el-button link type="primary" :loading="row.semifinished_loading" @click="loadSemifinished(row)">重新计算</el-button>
-              </template>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="!isProduction" :label="collapseSpecs ? '产品名称' : '匹配'" :width="collapseSpecs ? undefined : 150" :min-width="collapseSpecs ? 230 : undefined" prop="product_name" sortable="custom">
-          <template #default="{ row }">
-            <!-- 规格列可见时 Product_name 只是重复，单元格给状态、名称悬停看；
-                 规格列收起后它是唯一能区分行的信息，必须完整显示 -->
-            <el-tooltip :disabled="collapseSpecs || !row.product_name" :content="row.product_name || ''" placement="top">
-              <div :class="['product-cell', row.product_name ? 'is-matched' : 'is-pending']">
-                <StatusBadge v-if="row.matching" size="small" type="info" effect="plain">匹配中</StatusBadge>
-                <span v-else-if="collapseSpecs" class="product-name">{{ row.product_name || '待匹配' }}</span>
-                <template v-else>
-                  <span aria-hidden="true">{{ row.product_name ? '已匹配' : '待匹配' }}</span>
-                  <span class="sr-only">{{ row.product_name || '待匹配' }}</span>
+            <span v-if="isHistory(row)">—</span>
+            <template v-else-if="isEditable(row)">
+              <div class="semifinished-cell">
+                <el-checkbox v-model="row.semifinished_enabled" :disabled="row.semifinished_loading" @change="enabled => onSemifinishedToggle(row, enabled)">自动使用</el-checkbox>
+                <template v-if="row.semifinished_enabled">
+                  <div v-for="item in row.semifinished_plan" :key="item.material_id" class="semifinished-line">
+                    <span>{{ item.size && item.color_code ? `${item.size}/${item.color_code}` : `物料 #${item.material_id}` }}</span>
+                    <el-input-number class="line-number-input" v-model="item.quantity_grams" :min="0.001" :precision="3" :controls="false" />
+                    <small>g · 可用 {{ item.available_grams == null ? '--' : Number(item.available_grams).toLocaleString() }}g</small>
+                  </div>
+                  <el-button link type="primary" :loading="row.semifinished_loading" @click="loadSemifinished(row)">重新计算</el-button>
                 </template>
               </div>
-            </el-tooltip>
-            <el-text v-if="row.stock_warning" type="warning">{{ row.stock_warning }}</el-text>
+            </template>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isProduction" :label="collapseSpecs || visibleItems.some(isHistory) ? '产品名称' : '匹配'" :width="collapseSpecs ? undefined : 150" :min-width="collapseSpecs ? 230 : undefined" prop="product_name" sortable="custom">
+          <template #default="{ row }">
+            <span v-if="isHistory(row)">{{ row.product_display || row.product_name || '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <!-- 规格列可见时 Product_name 只是重复，单元格给状态、名称悬停看；
+                   规格列收起后它是唯一能区分行的信息，必须完整显示 -->
+              <el-tooltip :disabled="collapseSpecs || !row.product_name" :content="row.product_name || ''" placement="top">
+                <div :class="['product-cell', row.product_name ? 'is-matched' : 'is-pending']">
+                  <StatusBadge v-if="row.matching" size="small" type="info" effect="plain">匹配中</StatusBadge>
+                  <span v-else-if="collapseSpecs" class="product-name">{{ row.product_name || '待匹配' }}</span>
+                  <template v-else>
+                    <span aria-hidden="true">{{ row.product_name ? '已匹配' : '待匹配' }}</span>
+                    <span class="sr-only">{{ row.product_name || '待匹配' }}</span>
+                  </template>
+                </div>
+              </el-tooltip>
+              <el-text v-if="row.stock_warning" type="warning">{{ row.stock_warning }}</el-text>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="自由可用" min-width="110">
           <template #default="{ row }">
-            <span :class="['stock-count', { 'is-shortage': stockStatus(row).shortage }]">{{ stockStatus(row).available ?? '待核对' }}</span>
-            <el-text v-if="stockStatus(row).shortage" type="danger" size="small">库存不足</el-text>
+            <span v-if="isHistory(row)">—</span>
+            <template v-else-if="isEditable(row)">
+              <span :class="['stock-count', { 'is-shortage': stockStatus(row).shortage }]">{{ stockStatus(row).available ?? '待核对' }}</span>
+              <el-text v-if="stockStatus(row).shortage" type="danger" size="small">库存不足</el-text>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="showOptionalCols" label="Curl" min-width="110" prop="curl" sortable="custom">
           <template #default="{ row }">
-            <el-select v-model="row.curl" clearable placeholder="可选">
-              <el-option v-for="value in CURL_OPTIONS" :key="value" :label="value" :value="value" />
-            </el-select>
+            <span v-if="isHistory(row)">{{ row.curl ?? '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-select v-model="row.curl" clearable placeholder="可选">
+                <el-option v-for="value in CURL_OPTIONS" :key="value" :label="value" :value="value" />
+              </el-select>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="标准价" min-width="110" align="right" prop="standard_price" sortable="custom">
           <template #default="{ row }">
-            <span v-if="row.pricing">取价中</span>
-            <span v-else-if="row.matching">—</span>
-            <span v-else-if="row.standard_price != null" class="std-price">
-              {{ money(row.standard_price) }}
-              <el-tooltip v-if="row.color_type_source === 'inferred'" content="该色号未登记色型映射，价格按命名规则推断的色型取得，请人工核对">
-                <StatusBadge size="small" type="warning" effect="plain">色型推断</StatusBadge>
-              </el-tooltip>
-            </span>
-            <StatusBadge v-else size="small" type="warning" effect="plain">无标准价</StatusBadge>
+            <span v-if="isHistory(row)">{{ row.standard_price == null ? '—' : preciseMoney(row.standard_price) }}</span>
+            <template v-else-if="isEditable(row)">
+              <span v-if="row.pricing">取价中</span>
+              <span v-else-if="row.matching">—</span>
+              <span v-else-if="row.standard_price != null" class="std-price">
+                {{ money(row.standard_price) }}
+                <el-tooltip v-if="row.color_type_source === 'inferred'" content="该色号未登记色型映射，价格按命名规则推断的色型取得，请人工核对">
+                  <StatusBadge size="small" type="warning" effect="plain">色型推断</StatusBadge>
+                </el-tooltip>
+              </span>
+              <StatusBadge v-else size="small" type="warning" effect="plain">无标准价</StatusBadge>
+            </template>
           </template>
         </el-table-column>
         <el-table-column v-if="showDiscountCol" label="折扣" min-width="100" prop="discount_amount" sortable="custom">
-          <template #default="{ row }"><el-input-number v-model="row.discount_amount" :precision="2" :controls="false" class="line-discount-input line-number-input" @change="onLineDiscountChange(row)" /></template>
+          <template #default="{ row }">
+            <span v-if="isHistory(row)">—</span>
+            <template v-else-if="isEditable(row)"><el-input-number v-model="row.discount_amount" :precision="2" :controls="false" class="line-discount-input line-number-input" @change="onLineDiscountChange(row)" /></template>
+          </template>
         </el-table-column>
         <el-table-column label="客户价" min-width="130" align="right" prop="price_per_piece" sortable="custom" :fixed="pinColumns ? 'right' : false">
           <template #default="{ row }">
-            <!-- 手改只用底色提示，整格留给数字；标准价与被两位显示藏住的小数位在悬停里对照 -->
-            <el-tooltip :disabled="!priceHint(row)" :content="priceHint(row)" placement="top">
-              <div :class="['price-cell', row.price_source === 'manual' ? 'is-manual' : '']">
-                <!-- blur 也要提交：重输同样的两位值时 EP 不触发 change，行合计会停在旧值 -->
-                <el-input-number class="line-price-input" v-model="row.price_per_piece" :min="0" :precision="2" :controls="false" :disabled="row.matching || row.pricing" :aria-label="row.price_source === 'manual' ? '客户价（已手改）' : '客户价'" @change="onPriceInput(row)" @blur="onPriceInput(row)" />
-              </div>
-            </el-tooltip>
+            <span v-if="isHistory(row)">{{ row.price_per_piece == null ? '—' : preciseMoney(row.price_per_piece) }}</span>
+            <template v-else-if="isEditable(row)">
+              <!-- 手改只用底色提示，整格留给数字；标准价与被两位显示藏住的小数位在悬停里对照 -->
+              <el-tooltip :disabled="!priceHint(row)" :content="priceHint(row)" placement="top">
+                <div :class="['price-cell', row.price_source === 'manual' ? 'is-manual' : '']">
+                  <!-- blur 也要提交：重输同样的两位值时 EP 不触发 change，行合计会停在旧值 -->
+                  <el-input-number class="line-price-input" v-model="row.price_per_piece" :min="0" :precision="2" :controls="false" :disabled="row.matching || row.pricing" :aria-label="row.price_source === 'manual' ? '客户价（已手改）' : '客户价'" @change="onPriceInput(row)" @blur="onPriceInput(row)" />
+                </div>
+              </el-tooltip>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="数量" min-width="96" prop="quantity" sortable="custom" :fixed="pinColumns ? 'right' : false">
           <template #default="{ row }">
-            <el-input-number class="line-number-input" v-model="row.quantity" :ref="input => { if (row === quantityErrorRow) quantityInput = input }" :class="{ 'quantity-error': row === quantityErrorRow }" :min="1" :precision="0" :controls="false" @change="onQuantityChange(row)" />
-            <el-text v-if="row === quantityErrorRow" type="danger" size="small">请填写正整数数量</el-text>
+            <span v-if="isHistory(row)">{{ row.quantity ?? '—' }}</span>
+            <template v-else-if="isEditable(row)">
+              <el-input-number class="line-number-input" v-model="row.quantity" :ref="input => { if (row === quantityErrorRow) quantityInput = input }" :class="{ 'quantity-error': row === quantityErrorRow }" :min="1" :precision="0" :controls="false" @change="onQuantityChange(row)" />
+              <el-text v-if="row === quantityErrorRow" type="danger" size="small">请填写正整数数量</el-text>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="出库状态" min-width="150">
           <template #default="{ row }">
-            <el-tooltip :disabled="!outboundStatus(row).references.length" placement="top">
-              <template #content>
-                <div v-for="reference in outboundStatus(row).references" :key="`${reference.id}-${reference.quantity}`">
-                  {{ reference.number || reference.id }} · {{ reference.state === 'shipped' ? '已发货' : '已生成' }} · 数量 {{ reference.quantity }}
-                </div>
-              </template>
-              <StatusBadge size="small" :type="outboundBadgeType(outboundStatus(row).code)" effect="plain">
-                {{ outboundStatus(row).label }}
-              </StatusBadge>
-            </el-tooltip>
+            <StatusBadge v-if="isHistory(row)" size="small" type="success" effect="plain">已发货</StatusBadge>
+            <template v-else-if="isEditable(row)">
+              <el-tooltip :disabled="!outboundStatus(row).references.length" placement="top">
+                <template #content>
+                  <div v-for="reference in outboundStatus(row).references" :key="`${reference.id}-${reference.quantity}`">
+                    {{ reference.number || reference.id }} · {{ reference.state === 'shipped' ? '已发货' : '已生成' }} · 数量 {{ reference.quantity }}
+                  </div>
+                </template>
+                <StatusBadge size="small" :type="outboundBadgeType(outboundStatus(row).code)" effect="plain">
+                  {{ outboundStatus(row).label }}
+                </StatusBadge>
+              </el-tooltip>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="小计" min-width="110" align="right" prop="total_price" sortable="custom" :fixed="pinColumns ? 'right' : false">
-          <template #default="{ row }">{{ money(row.total_price) }}</template>
+          <template #default="{ row }">
+            <span v-if="isHistory(row)">{{ row.amount == null ? '—' : money(row.amount) }}</span>
+            <template v-else-if="isEditable(row)">{{ money(row.total_price) }}</template>
+          </template>
         </el-table-column>
         <el-table-column class-name="table-action-column" label="操作" min-width="56" fixed="right">
-          <template #default="{ row }"><el-button link type="danger" aria-label="删除产品" @click="$emit('remove', row)"><el-icon><Delete /></el-icon></el-button></template>
+          <template #default="{ row }">
+            <span v-if="isHistory(row)" />
+            <template v-else-if="isEditable(row)"><el-button link type="danger" aria-label="删除产品" @click="$emit('remove', row)"><el-icon><Delete /></el-icon></el-button></template>
+          </template>
         </el-table-column>
       </el-table>
     </div>
@@ -267,21 +315,6 @@
         background
       />
     </div>
-    <template v-if="visibleHistory.length">
-      <h3>历史已发货明细</h3>
-      <el-table :data="visibleHistory" border class="list-table" max-height="400" v-sticky-scrollbar>
-        <el-table-column label="产品 / 规格" min-width="240">
-          <template #default="{ row }">
-            <strong>{{ row.product_display || row.product_name }}</strong>
-            <div>{{ [row.model, row.color, row.length].filter(Boolean).join(' / ') }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="quantity" label="已发数量" min-width="110" align="right" />
-        <el-table-column label="已发商品款" min-width="130" align="right">
-          <template #default="{ row }">{{ money(row.amount) }}</template>
-        </el-table-column>
-      </el-table>
-    </template>
   </section>
 </template>
 
@@ -347,15 +380,24 @@ const pasteDisabledReason = computed(() => canAppendToGroup.value
 const outboundFilter = ref('all')
 const groupItems = computed(() => props.activeGroupKey === ALL_ITEM_GROUPS
   ? props.items : props.items.filter(row => row.group_key === props.activeGroupKey))
-const visibleHistory = computed(() => props.activeGroupKey === ALL_ITEM_GROUPS
-  ? props.presaleHistory : props.presaleHistory.filter(row => row.group_key === props.activeGroupKey))
-const visibleItems = computed(() => filteredItems.value.filter(row =>
+// History is a display projection, never part of the editable row collection.
+const historyRow = Symbol('shipped-history')
+const isHistory = row => Boolean(row[historyRow])
+const editableRows = computed(() => new Set(props.items))
+const isEditable = row => editableRows.value.has(row)
+const selectableRow = row => isEditable(row)
+const historyItems = computed(() => (props.presaleHistory || []).map(row => ({
+  ...row, total_price: row.amount, [historyRow]: true,
+})))
+const visibleItems = computed(() => [...historyItems.value, ...filteredItems.value].filter(row =>
   (props.activeGroupKey === ALL_ITEM_GROUPS || row.group_key === props.activeGroupKey)
-  && (outboundFilter.value === 'all' || outboundStatus(row).code === outboundFilter.value)))
+  && (!isHistory(row) || !onlyShortage.value)
+  && (outboundFilter.value === 'all' || (isHistory(row) ? 'shipped' : outboundStatus(row).code) === outboundFilter.value)))
 function outboundBadgeType(code) {
   return ({ shipped: 'success', partial: 'warning', unknown: 'warning', allocated: 'info', none: 'info' })[code] || 'info'
 }
 function lineRowClass({ row }) {
+  if (isHistory(row)) return 'shipped-history-row'
   return [stockStatus(row).shortage ? 'stock-shortage-row' : '', outboundStatus(row).linked ? 'outbound-linked-row' : '']
     .filter(Boolean).join(' ')
 }
@@ -373,8 +415,9 @@ const pagedItems = computed(() => sortedItems.value.slice((page.value - 1) * pag
 const indexBase = computed(() => (page.value - 1) * pageSize.value + 1)
 const lineTable = ref(null)
 const itemsRef = computed(() => props.items)
+const editablePagedItems = computed(() => pagedItems.value.filter(row => !isHistory(row)))
 const { selectedCount, onSelect, onSelectAll, clearSelection, takeSelected } =
-  useLineSelection(lineTable, itemsRef, pagedItems, visibleItems)
+  useLineSelection(lineTable, itemsRef, editablePagedItems, visibleItems)
 
 async function removeSelected() {
   try {
