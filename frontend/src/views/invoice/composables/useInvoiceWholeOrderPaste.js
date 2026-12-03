@@ -1,37 +1,7 @@
 // 整单粘贴（2026-09-23）：把 Excel 发票整段内容（如 C6:I23）一次性解析为
-// 客户/联系方式/收货地址 + 折扣/包装/运费/手续费 + 付款方式/快递渠道。
-// 产品明细行不在此解析，继续走「从 Excel 粘贴」（InvoicePasteImport）。
+// 客户/联系方式/收货地址 + 折扣/包装/运费/手续费 + 付款方式/快递渠道 + 产品明细。
 import { EXPRESS_CHANNEL_OPTIONS, PAYMENT_METHOD_OPTIONS } from './invoiceSettlement.js'
-import { mapCells, resolveHeaderMapping } from './useInvoicePasteImport.js'
-
-// 引号感知 TSV 解析：Excel 复制时含换行/制表符的单元格（如 Delivery address 的
-// 多行地址）会用双引号包裹，内部 " 转义为 ""。朴素 split('\n') 会把地址截成两行。
-function tokenizeClipboard(text) {
-  const rows = []
-  let row = []
-  let cell = ''
-  let inQuotes = false
-  const pushCell = () => { row.push(cell); cell = '' }
-  const pushRow = () => {
-    pushCell()
-    if (row.some(value => value.trim())) rows.push(row)
-    row = []
-  }
-  const src = String(text || '')
-  for (let index = 0; index < src.length; index += 1) {
-    const char = src[index]
-    if (inQuotes) {
-      if (char === '"') {
-        if (src[index + 1] === '"') { cell += '"'; index += 1 } else inQuotes = false
-      } else cell += char
-    } else if (char === '"' && cell === '') inQuotes = true
-    else if (char === '\t') pushCell()
-    else if (char === '\n') pushRow()
-    else if (char !== '\r') cell += char
-  }
-  pushRow()
-  return rows
-}
+import { mapCells, resolveHeaderMapping, tokenizeInvoiceClipboard } from './useInvoicePasteImport.js'
 
 function parseAmount(value) {
   const cleaned = String(value ?? '').replace(/[$¥,\s]/g, '')
@@ -104,7 +74,7 @@ function findProductHeaderIndex(rows) {
 }
 
 export function parseWholeOrderClipboard(text) {
-  const rows = tokenizeClipboard(text)
+  const rows = tokenizeInvoiceClipboard(text).map(({ cells }) => cells)
   if (!rows.length) throw new Error('请先粘贴 Excel 整单内容')
   const result = {
     customer_name: '', contact_phone: '', contact_email: '', delivery_address: '',

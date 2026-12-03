@@ -43,6 +43,22 @@ test('prefers Product over the composed Product_name column in historical templa
 })
 
 
+test('keeps quoted multiline Excel product names in their original rows and columns', () => {
+  const result = parseInvoiceClipboard([
+    'Product\tWeight\tCurl\tColor\tLength\tQuantity\tUnit Price\tTotal Price (USD)',
+    '"Genius Weft\nDouble Drawn"\t100g\t"Body\tWave"\t#1B\t18"\t2\t36.00\t72.00',
+    '\t\t\t\t\t\t\t',
+    '"Genius Weft\r\nExtra ""Fine"""\t50g\tStraight\t#2\t20\t3\t25.00\t75.00',
+  ].join('\r\n'))
+
+  assert.deepEqual(result.rows, [
+    { source_row: 2, product: 'Genius Weft\nDouble Drawn', length: '18"', color: '#1B', weight: '100g', quantity: '2', unit_price: '36.00' },
+    { source_row: 4, product: 'Genius Weft\r\nExtra "Fine"', length: '20', color: '#2', weight: '50g', quantity: '3', unit_price: '25.00' },
+  ])
+  assert.deepEqual(result.ignoredHeaders, ['Curl', 'Total Price (USD)'])
+})
+
+
 test('accepts six columns without a header and reports positional recognition', () => {
   const result = parseInvoiceClipboard(
     'Standard Double Drawn Genius Weft\t18\t#1B\t100g\t2\t36.00',

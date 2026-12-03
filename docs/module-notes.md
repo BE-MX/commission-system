@@ -851,7 +851,7 @@ frontend/src/
 - 发票 SKU 身份统一来自 `okki_product_skus`，通过 `product_id` 关联 `okki_products`；页面匹配、属性匹配、粘贴/截图导入、保存校验和通用产品解析使用相同来源，并保留停用过滤。`okki_inventory` 只表达仓库库存，不能用于判断 SKU 是否存在：已建 SKU 但没有库存记录的产品仍应可匹配（2026-09-17）。按 SKU 汇总未停用仓库行的 `real_count`，无记录或总量不大于 0 只提示确认交期，不阻止页面下单、Excel 导入或保存；不会把库存数量当 SKU 身份条件。
 
 - 前端只负责解析剪贴板文本和交互，后端 `invoice/import_service.py` 必须重新校验并批量匹配；`POST /api/invoice/import/preview` 需要 `invoice:write`，且保持零写入。
-- 标准输入为 Product / Length / Color / Weight / Quantity / Unit Price 六列，兼容历史模板别名和无表头标准顺序；空行忽略，单批最多 200 行，错误必须带原 Excel 行号。
+- 标准输入为 Product / Length / Color / Weight / Quantity / Unit Price 六列，兼容历史模板别名和无表头标准顺序；空行忽略，单批最多 200 行，错误行号按复制区域的 Excel 行计数。明细粘贴与整单粘贴共用剪贴板解析，保留带引号单元格内的换行和制表符。
 - 产品匹配使用 `Product` 首段 + 颜色 + 长度 + 克重的规范化组合键；库存单无唯一产品/SKU时阻断，生产单可由用户显式选择作为定制产品，禁止静默降级。
 - Excel Unit Price 是本次成交价，预览和最终保存都不得被系统价覆盖；仅同币种展示客户价差，跨币种不换汇、不比较数值。
 - `batch_fingerprint` 只存在当前前端编辑会话，用于阻止重复追加；预检与「加入当前发票」都不保存，最终仍走原发票保存、校验和 OKKI 推单链路。

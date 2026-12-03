@@ -69,11 +69,54 @@ export function mapCells(cells, mapping, sourceRow) {
   ])
 }
 
+export function tokenizeInvoiceClipboard(text) {
+  const rows = []
+  const source = String(text || '')
+  // Excel wraps cells containing line breaks or tabs in quotes and doubles inner quotes.
+  const quotedCell = /"((?:[^"]|"")*)"(?=[\t\r\n]|$)/y
+  let sourceRow = 1
+  let cells = []
+  let cell = ''
+
+  function pushCell() {
+    cells.push(cell)
+    cell = ''
+  }
+
+  function pushRow() {
+    pushCell()
+    if (cells.some(value => value.trim())) rows.push({ sourceRow, cells })
+    cells = []
+    sourceRow += 1
+  }
+
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]
+    if (char === '"' && cell === '') {
+      quotedCell.lastIndex = index
+      const match = quotedCell.exec(source)
+      if (match) {
+        cell = match[1].replaceAll('""', '"')
+        index = quotedCell.lastIndex - 1
+        continue
+      }
+    }
+
+    if (char === '\t') {
+      pushCell()
+    } else if (char === '\n' || char === '\r') {
+      if (char === '\r' && source[index + 1] === '\n') index += 1
+      pushRow()
+    } else {
+      cell += char
+    }
+  }
+  pushRow()
+  return rows
+}
+
 export function parseInvoiceClipboard(text) {
-  const lines = String(text || '')
-    .split(/\r?\n/)
-    .map((line, index) => ({ sourceRow: index + 1, cells: line.split('\t') }))
-    .filter(entry => entry.cells.some(cell => cell.trim()))
+  const lines = tokenizeInvoiceClipboard(text)
   if (!lines.length) throw new Error('请先粘贴 Excel 明细')
 
   const mapping = resolveHeaderMapping(lines[0].cells)
