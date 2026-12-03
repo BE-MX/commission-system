@@ -158,7 +158,7 @@ def save_safety(
     db: Session = Depends(get_db),
     user: dict = Depends(require_permission("stock:write")),
 ):
-    """批量保存安全库存"""
+    """批量保存安全库存阈值，保留各规格已有的备货周期和安全系数。"""
     user_id = int(user.get("sub") or user.get("user_id") or 0)
     if not user_id:
         raise HTTPException(status_code=401, detail="无法识别当前用户")
@@ -169,8 +169,6 @@ def save_safety(
     result = service.save_safety_stock(
         db=db,
         items=[i.model_dump() for i in req.items],
-        lead_time_days=req.lead_time_days,
-        safety_factor=req.safety_factor,
         source=service.SOURCE_MANUAL,
         updated_by=user_id,
     )

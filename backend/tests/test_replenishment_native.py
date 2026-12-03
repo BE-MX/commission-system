@@ -16,6 +16,8 @@ from app.production.local_schemas import QuantityCommand, SupplyCreate
 from app.stock.models import ProductionOrderItem
 from app.stock import overview_service, safety_service, sku_query
 from app.stock.models import SafetyStock
+from app.stock.router import save_safety
+from app.stock.schemas import SafetyStockSaveRequest
 from app.trade.projection_service import project_invoice
 from tests.test_inventory_local import stock, command
 from tests.test_invoice_commerce import buyer, draft, action
@@ -45,10 +47,10 @@ async def test_native_replenishment_scope_versions_and_pending(db, stock, buyer,
         project_invoice(db, invoice.id)
         identity = f"ark:sku:{sku.id}"
         result = safety_service.save_safety_stock(db, [{"product_id": identity, "safety_stock": 12,
-            "expected_version": 0}], 30, 1.5, "manual", int(user["sub"]))
+            "expected_version": 0}], "manual", int(user["sub"]))
         assert result["saved"] == [identity]
         stale = safety_service.save_safety_stock(db, [{"product_id": identity, "safety_stock": 100,
-            "expected_version": 0}], 30, 1.5, "manual", int(user["sub"]))
+            "expected_version": 0}], "manual", int(user["sub"]))
         assert len(stale["failed"]) == 1
         production = create(db, ProductionCreate(request_key="replenish", batch_no="NATIVE",
             items=[ProductionLine(local_sku_id=sku.id, quantity=4)]), user)
@@ -70,6 +72,32 @@ async def test_native_replenishment_scope_versions_and_pending(db, stock, buyer,
         assert db.query(SafetyStock).filter_by(local_sku_id=sku.id).one().safety_stock == 12
     finally:
         event.remove(db.get_bind(), "before_cursor_execute", reject_mirror)
+
+
+def test_save_threshold_keeps_native_sku_parameters(db, stock, buyer, monkeypatch):
+    monkeypatch.setattr(get_settings(), "TRANSACTION_MODE", "local")
+    sku, _ = stock
+    _, user = buyer
+    identity = f"ark:sku:{sku.id}"
+
+    def write(threshold, version):
+        request = SafetyStockSaveRequest.model_validate({
+            # Older pages may still send these request fields.
+            "lead_time_days": 90,
+            "safety_factor": 4,
+            "items": [{"product_id": identity, "safety_stock": threshold, "expected_version": version}],
+        })
+        return save_safety(request, db, user)["data"]
+
+    assert write(12, 0)["saved_count"] == 1
+    policy = db.query(SafetyStock).filter_by(local_sku_id=sku.id).one()
+    assert (policy.safety_stock, policy.lead_time_days, policy.safety_factor) == (12, 30, Decimal("1.50"))
+    policy.lead_time_days, policy.safety_factor = 47, Decimal("2.25")
+    db.commit()
+
+    assert write(20, 0)["saved_count"] == 0
+    assert write(24, 1)["saved_count"] == 1
+    assert (policy.safety_stock, policy.lead_time_days, policy.safety_factor, policy.version) == (24, 47, Decimal("2.25"), 2)
 
 
 def test_finished_goods_waiting_receipt_and_customer_supply_are_distinct(db, stock, buyer, monkeypatch):

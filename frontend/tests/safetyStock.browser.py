@@ -194,6 +194,59 @@ def test_late_ai_in_cached_tab(page):
     expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
 
 
+def test_sku_parameters_are_saved_independently_of_ai(page):
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    open_page(page, "safety-config")
+    expect(page.get_by_text("仅用于本次 AI 试算。保存建议时，只更新安全库存阈值。")).to_be_visible()
+    for label in ("备货周期", "安全系数"):
+        header = page.get_by_role("columnheader", name=label, exact=True)
+        expect(header).to_be_visible()
+        assert header.locator(".cell").evaluate("(cell) => cell.scrollWidth <= cell.clientWidth")
+    first, second, third = [page.locator(".el-table__body tr").filter(has_text=f"SKU-0{index}") for index in (1, 2, 3)]
+
+    def expect_saved_parameters():
+        for row, days, factor in ((first, "45 天", "2 倍"), (second, "46 天", "2.25 倍")):
+            expect(row.get_by_text(days, exact=True)).to_be_visible()
+            expect(row.get_by_text(factor, exact=True)).to_be_visible()
+
+    expect_saved_parameters()
+    expect(third.get_by_text("未设置", exact=True)).to_have_count(2)
+    screenshot(page, "08-sku-parameters")
+
+    for label, value in (("试算备货周期", "75"), ("试算安全系数", "3.25")):
+        field = page.get_by_role("spinbutton", name=label, exact=True)
+        field.fill(value)
+        field.press("Tab")
+        expect(field).to_have_value(value)
+
+    for index, value in enumerate((51, 52, 53)):
+        edit(page, value, index)
+    button(page, "保存所有").click()
+    expect(page.get_by_text("保存 3 条安全库存配置成功")).to_be_visible()
+    expect(third.get_by_text("30 天", exact=True)).to_be_visible()
+    expect(third.get_by_text("1.5 倍", exact=True)).to_be_visible()
+    expect_saved_parameters()
+    manual_payload = calls(page, "/safety")[0]["body"]
+    assert set(manual_payload) == {"items"}
+    assert [item["safety_stock"] for item in manual_payload["items"]] == [51, 52, 53]
+
+    first.get_by_role("button", name="AI", exact=True).click()
+    button(page, "应用建议").click()
+    expect(stock(page)).to_have_value("70")
+    button(page, "保存所有").click()
+    expect(page.get_by_text("保存 1 条安全库存配置成功")).to_be_visible()
+    expect_saved_parameters()
+    assert set(calls(page, "/safety")[1]["body"]) == {"items"}
+
+    button(page, "AI 批量生成").click()
+    expect(page.get_by_role("button", name="清除预览")).to_be_visible()
+    suggestions = calls(page, "/safety/auto-generate")
+    assert len(suggestions) == 2
+    for call in suggestions:
+        assert (call["body"]["lead_time_days"], call["body"]["safety_factor"]) == (75, 3.25)
+    expect_saved_parameters()
+
+
 def test_push(page):
     open_page(page, "daily-report")
     today = page.evaluate("safetyFixture.today")
@@ -258,7 +311,8 @@ def test_narrow_dark(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")
-        for test in (test_dirty_navigation, test_preview_and_partial_save, test_late_ai_in_cached_tab, test_push,
+        for test in (test_dirty_navigation, test_preview_and_partial_save, test_late_ai_in_cached_tab,
+                     test_sku_parameters_are_saved_independently_of_ai, test_push,
                      test_push_stale_status, test_generate, test_narrow_dark):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             errors = []

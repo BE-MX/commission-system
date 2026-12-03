@@ -53,7 +53,7 @@ def test_different_empty_policies_do_not_lock_unique_index_gaps(mysql_engine, po
     def write(identity):
         with Session(mysql_engine) as db:
             gate.wait(timeout=10)
-            return save(db, [{"product_id": identity, "safety_stock": 10, "expected_version": 0}], 30, 1.5, "manual", 1)
+            return save(db, [{"product_id": identity, "safety_stock": 10, "expected_version": 0}], "manual", 1)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(write, policies))
     assert all(len(result["saved"]) == 1 and not result["failed"] for result in results)
@@ -61,13 +61,13 @@ def test_different_empty_policies_do_not_lock_unique_index_gaps(mysql_engine, po
 
 def test_reversed_batches_lock_catalog_in_one_order(mysql_engine, policies):
     with Session(mysql_engine) as db:
-        save(db, [{"product_id": identity, "safety_stock": 10, "expected_version": 0} for identity in policies], 30, 1.5, "manual", 1)
+        save(db, [{"product_id": identity, "safety_stock": 10, "expected_version": 0} for identity in policies], "manual", 1)
     gate = Barrier(2)
     def write(values):
         with Session(mysql_engine) as db:
             gate.wait(timeout=10)
             return save(db, [{"product_id": identity, "safety_stock": amount, "expected_version": 1}
-                            for identity, amount in values], 30, 1.5, "manual", 1)
+                            for identity, amount in values], "manual", 1)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(write, [[(policies[0], 20), (policies[1], 20)], [(policies[1], 30), (policies[0], 30)]]))
     assert sorted(len(result["saved"]) for result in results) == [0, 2]
@@ -113,7 +113,7 @@ def test_native_query_collation_and_daily_json(mysql_engine, policies, projectio
         project_invoice(db, invoice_id)
         db.commit()
     with Session(mysql_engine) as db:
-        save(db, [{"product_id": policies[0], "safety_stock": 10, "expected_version": 0}], 30, 1.5, "manual", 1)
+        save(db, [{"product_id": policies[0], "safety_stock": 10, "expected_version": 0}], "manual", 1)
         result = query(db)
         row = next(row for row in result["items"] if row["product_id"] == policies[0])
         assert row["sales_30d"] == 3 and row["status"] == "shortage"

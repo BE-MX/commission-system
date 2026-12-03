@@ -212,13 +212,11 @@ def query_safety_stock_list(
 def save_safety_stock(
     db: Session,
     items: list[dict],
-    lead_time_days: int,
-    safety_factor: float,
     source: str,
     updated_by: int,
 ) -> dict:
     """
-    批量保存,返回 {saved: [pids], failed: [{product_id, reason}]}
+    批量保存阈值，保留已配置的周期和系数，首次写入使用表默认值。
     - items 元素: {product_id, safety_stock, updated_at?(乐观锁)}
     - 乐观锁: 若 items 携带 updated_at,服务端校验未变化
     - 校验 product_id 在 okki_products 存在
@@ -226,7 +224,7 @@ def save_safety_stock(
     """
     if settings.TRANSACTION_MODE == "local":
         from app.stock.local_query_service import save
-        return save(db, items, lead_time_days, safety_factor, source, updated_by)
+        return save(db, items, source, updated_by)
     business_db = settings.BUSINESS_DB_NAME
     saved: list[int] = []
     failed: list[dict] = []
@@ -269,12 +267,10 @@ def save_safety_stock(
         # UPSERT
         upsert_sql = """
             INSERT INTO ark_safety_stock
-              (product_id, safety_stock, lead_time_days, safety_factor, source, updated_by, updated_at, created_at)
-            VALUES (:product_id, :safety_stock, :lead_time_days, :safety_factor, :source, :updated_by, NOW(), NOW())
+              (product_id, safety_stock, source, updated_by, updated_at, created_at)
+            VALUES (:product_id, :safety_stock, :source, :updated_by, NOW(), NOW())
             ON DUPLICATE KEY UPDATE
               safety_stock   = VALUES(safety_stock),
-              lead_time_days = VALUES(lead_time_days),
-              safety_factor  = VALUES(safety_factor),
               source         = VALUES(source),
               updated_by     = VALUES(updated_by),
               updated_at     = NOW()
@@ -282,8 +278,6 @@ def save_safety_stock(
         db.execute(text(upsert_sql), {
             "product_id": pid,
             "safety_stock": stock,
-            "lead_time_days": lead_time_days,
-            "safety_factor": safety_factor,
             "source": source_int,
             "updated_by": updated_by,
         })

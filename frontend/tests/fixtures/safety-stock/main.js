@@ -32,8 +32,12 @@ const rows = Array.from({ length: 25 }, (_, index) => ({
   product_name: `示例发帘/${18 + index}/自然色/20g`,
   model: `SKU-${String(index + 1).padStart(2, '0')}`,
   sales_30d: 48, avg_daily_sales_30d: 1.6, enable_count: 8, production_in_transit: 3,
-  safety_stock: index + 10, lead_time_days: 45 + index, safety_factor: 2,
-  source: 'manual', version: index === 0 ? 3 : undefined, updated_at: '2026-11-20T09:00:00',
+  safety_stock: index === 2 ? 0 : index + 10,
+  lead_time_days: index === 2 ? 30 : 45 + index,
+  safety_factor: index === 2 ? 1.5 : 2 + index / 4,
+  source: index === 2 ? '' : 'manual',
+  version: index === 0 ? 3 : undefined,
+  updated_at: index === 2 ? null : '2026-11-20T09:00:00',
 }))
 const report = {
   report_date: today, shortage_count: 1, warning_count: 0, sufficient_count: 24,
@@ -66,8 +70,7 @@ for (const client of Object.values(clients)) {
           failed.push({ product_id: item.product_id, reason: '安全库存配置已变化，请刷新后重试' })
         } else {
           Object.assign(row, {
-            safety_stock: item.safety_stock, source: 'manual', lead_time_days: body.lead_time_days,
-            safety_factor: body.safety_factor, updated_at: '2026-11-29T09:00:00',
+            safety_stock: item.safety_stock, source: 'manual', updated_at: '2026-11-29T09:00:00',
             version: row.version === undefined ? undefined : row.version + 1,
           })
         }

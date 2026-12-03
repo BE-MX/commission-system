@@ -259,7 +259,7 @@ def filter_options(db):
         "weights": [weight_text(sku) for product, sku in rows]}.items()}
 
 
-def save(db, items, lead_time_days, safety_factor, source, updated_by):
+def save(db, items, source, updated_by):
     from app.inventory.service import _validate_skus
     saved, failed = [], []
     parsed = []
@@ -292,7 +292,6 @@ def save(db, items, lead_time_days, safety_factor, source, updated_by):
                 expected = item.get("expected_version", 0)
                 if expected == 0:
                     row = SafetyStock(local_sku_id=identity_id, version=0, safety_stock=item["safety_stock"],
-                        lead_time_days=lead_time_days, safety_factor=Decimal(str(safety_factor)),
                         source=source_code(source), updated_by=updated_by)
                     try:
                         with db.begin_nested():
@@ -308,8 +307,7 @@ def save(db, items, lead_time_days, safety_factor, source, updated_by):
                                     .execution_options(populate_existing=True)) if known_id is not None else None
                     if row is None or row.version != expected:
                         raise ValueError("安全库存配置已变化，请刷新后重试")
-                row.safety_stock, row.lead_time_days = item["safety_stock"], lead_time_days
-                row.safety_factor, row.source = Decimal(str(safety_factor)), source_code(source)
+                row.safety_stock, row.source = item["safety_stock"], source_code(source)
                 row.updated_by, row.version = updated_by, row.version + 1
                 db.flush()
             saved.append(identity)

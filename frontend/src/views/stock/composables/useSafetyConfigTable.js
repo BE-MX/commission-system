@@ -15,6 +15,8 @@ const columnDefs = [
   { key: 'production-in-transit', label: '生产在途' },
   { key: 'stock-status', label: '备货状态' },
   { key: 'safety-stock', label: '安全库存阈值' },
+  { key: 'lead-time-days', label: '备货周期' },
+  { key: 'safety-factor', label: '安全系数' },
   { key: 'avg-daily-sales', label: '日均销量' },
   { key: 'suggested-qty', label: '建议备货量' },
 ]

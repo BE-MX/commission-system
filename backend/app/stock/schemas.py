@@ -19,8 +19,6 @@ class SafetyStockSaveItem(BaseModel):
 
 
 class SafetyStockSaveRequest(BaseModel):
-    lead_time_days: int = Field(default=30, ge=1, le=365)
-    safety_factor: float = Field(default=1.5, ge=0.1, le=10.0)
     items: List[SafetyStockSaveItem]
 
 

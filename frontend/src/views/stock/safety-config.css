@@ -6,16 +6,18 @@
 /* 内容压到极光之上。点名内容块，不能用 > :not(.lg-aurora) 通配——
    el-drawer/el-dialog 默认就地渲染（append-to-body=false），通配会覆盖
    .el-overlay 的 position: fixed，抽屉/弹窗打开后看不见 */
-.safety-config-page .global-params-card,
+.safety-config-page .ai-params-card,
 .safety-config-page .ai-preview-banner,
 .safety-config-page .safety-panel {
   position: relative;
   z-index: 1;
 }
 
-/* 全局参数卡：玻璃质感由 .lg-card 提供，这里只留布局 */
-.global-params-card { padding: 24px; }
-.params-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+/* AI 试算参数卡：玻璃质感由 .lg-card 提供，这里只留布局 */
+.ai-params-card { padding: 24px; }
+.params-header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 20px; }
+.params-heading { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 600; color: var(--text-primary); }
+.params-hint { margin: 0; font-size: 13px; color: var(--text-secondary); }
 .params-row { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; padding: 16px; background: linear-gradient(135deg, #faf8f3, #f5f0e6); border-radius: 12px; }
 .param-item { display: flex; align-items: center; gap: 10px; }
 .param-label { font-size: 13px; font-weight: 500; color: #666; }
@@ -108,7 +110,6 @@
 .selected-products-preview { display: flex; flex-wrap: wrap; gap: 4px; }
 
 @media (max-width: 768px) {
-  .params-header, .params-header > div { flex-wrap: wrap; gap: 12px; }
   .param-item { flex-wrap: wrap; }
   .param-divider { display: none; }
   .param-formula { min-width: 0; overflow-wrap: anywhere; }

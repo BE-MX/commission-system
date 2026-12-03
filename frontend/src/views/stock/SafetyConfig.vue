@@ -7,19 +7,19 @@
       <div class="lg-aurora__blob lg-aurora__blob--peach" />
     </div>
 
-    <!-- 全局参数 -->
-    <div class="global-params-card lg-card">
+    <!-- 本次 AI 试算参数 -->
+    <div class="ai-params-card lg-card">
       <div class="params-header">
-        <div style="display:flex;align-items:center;gap:12px;">
+        <div class="params-heading">
           <el-icon :size="20" color="#d4af6e"><Setting /></el-icon>
-          <span style="font-size:17px;font-weight:600;color:#1e1e2d;">全局参数配置</span>
-          <StatusBadge size="small" type="info" effect="plain">应用于所有 SKU</StatusBadge>
+          <span>AI 试算参数</span>
         </div>
+        <p class="params-hint">仅用于本次 AI 试算。保存建议时，只更新安全库存阈值。</p>
       </div>
       <div class="params-row">
         <div class="param-item">
           <label class="param-label">备货周期</label>
-          <el-input-number v-model="globalParams.lead_time_days" :min="7" :max="180" :step="1" controls-position="right" />
+          <el-input-number v-model="aiParams.lead_time_days" aria-label="试算备货周期" :min="7" :max="180" :step="1" controls-position="right" />
           <span class="param-unit">天</span>
           <el-tooltip content="从下单到货物入库的平均周期">
             <el-icon class="info-icon"><QuestionFilled /></el-icon>
@@ -28,7 +28,7 @@
         <div class="param-divider" />
         <div class="param-item">
           <label class="param-label">安全系数</label>
-          <el-input-number v-model="globalParams.safety_factor" :min="1" :max="5" :step="0.1" :precision="2" controls-position="right" />
+          <el-input-number v-model="aiParams.safety_factor" aria-label="试算安全系数" :min="1" :max="5" :step="0.1" :precision="2" controls-position="right" />
           <span class="param-unit">倍</span>
           <el-tooltip content="安全系数越高，安全库存越保守">
             <el-icon class="info-icon"><QuestionFilled /></el-icon>
@@ -38,7 +38,7 @@
         <div class="param-formula">
           <el-icon :size="16" color="#d4af6e"><InfoFilled /></el-icon>
           <span class="formula-text">
-            公式：<code>safety_stock = avg_daily_sales × {{ globalParams.lead_time_days }} × {{ globalParams.safety_factor }}</code>
+            公式估算：<code>日均销量 × {{ aiParams.lead_time_days }} 天 × {{ aiParams.safety_factor }}</code>
           </span>
         </div>
       </div>
@@ -174,6 +174,12 @@
               <StatusBadge v-if="row._dirty" size="small">未保存</StatusBadge>
             </div>
           </template>
+        </el-table-column>
+        <el-table-column v-if="visibleKeys.includes('lead-time-days')" label="备货周期" min-width="120">
+          <template #default="{ row }">{{ row.updated_at ? `${row.lead_time_days} 天` : '未设置' }}</template>
+        </el-table-column>
+        <el-table-column v-if="visibleKeys.includes('safety-factor')" label="安全系数" min-width="120">
+          <template #default="{ row }">{{ row.updated_at ? `${row.safety_factor} 倍` : '未设置' }}</template>
         </el-table-column>
         <el-table-column v-if="visibleKeys.includes('avg-daily-sales')" label="日均销量" min-width="90" prop="avg_daily_sales_30d" sortable="custom">
           <template #default="{ row }">
@@ -457,7 +463,7 @@ const aiDialogVisible = ref(false)
 const aiSuggestion = ref(null)
 const currentAiRow = ref(null)
 
-const globalParams = reactive({ lead_time_days: 30, safety_factor: 1.5 })
+const aiParams = reactive({ lead_time_days: 30, safety_factor: 1.5 })
 
 const aiPreviewCount = computed(() => tableData.value.filter(r => r._aiGenerated).length)
 const pendingRows = computed(() => tableData.value.filter(row => row._dirty))
@@ -588,8 +594,7 @@ async function aiGenerateSingle(row) {
   try {
     const res = await autoGenerateSafety({
       product_ids: [row.product_id],
-      lead_time_days: globalParams.lead_time_days,
-      safety_factor: globalParams.safety_factor,
+      ...aiParams,
       history_days: 30,
     })
     if (scope !== aiRequestScope || loading.value || saveLoading.value || !tableData.value.includes(row)) return
@@ -632,8 +637,7 @@ async function aiBatchGenerate() {
     const visibleIds = sourceRows.map(r => r.product_id)
     const res = await autoGenerateSafety({
       product_ids: visibleIds,
-      lead_time_days: globalParams.lead_time_days,
-      safety_factor: globalParams.safety_factor,
+      ...aiParams,
       history_days: 30,
     })
     if (scope !== aiRequestScope || loading.value || saveLoading.value || tableData.value !== sourceRows) return
@@ -673,8 +677,6 @@ async function saveAll({ refresh = true } = {}) {
   saveLoading.value = true
   try {
     const payload = {
-      lead_time_days: globalParams.lead_time_days,
-      safety_factor: globalParams.safety_factor,
       items: dirtyItems.map(r => ({
         product_id: r.product_id,
         safety_stock: r.safety_stock,
