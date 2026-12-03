@@ -5,12 +5,13 @@ python frontend/tests/safetyStock.browser.py [screenshot-directory]
 """
 import re
 import sys
+from os import environ
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 
-ORIGIN = "http://127.0.0.1:3768"
+ORIGIN = f"http://127.0.0.1:{environ.get('SAFETY_STOCK_TEST_PORT', '3768')}"
 FIXTURE = f"{ORIGIN}/tests/fixtures/safety-stock/"
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 
@@ -63,6 +64,21 @@ def choose_alternate_date(page):
     date_input.press("Enter")
     expect(page.get_by_text("筛选条件已修改，查询后生效。")).to_be_visible()
     return alternate
+
+
+def select_page_size(page, size):
+    page.locator(".el-pagination__sizes .el-select").click()
+    page.get_by_role("option", name=f"{size}条/页").click()
+
+
+def submit_cart_order(page):
+    button(page, "购物车").click()
+    item = page.locator(".cart-drawer").get_by_role("row").filter(has_text="SKU-01")
+    item.locator(".el-checkbox").click()
+    button(page, "生成生产订单").click()
+    page.get_by_placeholder("请输入批次号").fill("TEST-PRODUCTION-01")
+    button(page, "提交").click()
+    expect(page.get_by_text("生产订单创建成功")).to_be_visible()
 
 
 def test_dirty_navigation(page):
@@ -131,12 +147,70 @@ def test_dirty_navigation(page):
     expect(model(page, "SKU-21")).to_be_visible()
 
     edit(page, 70)
-    page.locator(".el-pagination__sizes .el-select").click()
-    page.get_by_role("option", name="50条/页").click()
+    select_page_size(page, 50)
     expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
     button(page, "放弃修改").click()
     expect(model(page, "SKU-25")).to_be_visible()
     expect(page.locator(".editable-cell input")).to_have_count(25)
+
+
+def test_page_size_reverts_on_close(page):
+    open_page(page, "safety-config")
+    edit(page, 42)
+    select_page_size(page, 50)
+    expect(page.get_by_text("安全库存尚未保存", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator(".el-pagination__sizes")).to_contain_text("20条/页")
+    expect(page.locator(".editable-cell input")).to_have_count(20)
+    expect(stock(page)).to_have_value("42")
+    screenshot(page, "09-page-size-restored")
+
+    select_page_size(page, 50)
+    button(page, "放弃修改").click()
+    expect(page.locator(".el-pagination__sizes")).to_contain_text("50条/页")
+    expect(page.locator(".editable-cell input")).to_have_count(25)
+
+
+def test_cart_order_preserves_unsaved_threshold(page):
+    open_page(page, "safety-config")
+    edit(page, 42)
+    reads = len(calls(page, "/safety", "get"))
+    submit_cart_order(page)
+    expect(page.locator(".el-message--info")).to_contain_text("未保存的安全库存修改已保留")
+    assert len(calls(page, "/production/orders")) == 1
+    assert len(calls(page, "/safety", "get")) == reads
+    expect(page.locator(".cart-drawer")).to_contain_text("购物车为空")
+    page.locator(".el-drawer__close-btn").click()
+    expect(stock(page)).to_have_value("42")
+    screenshot(page, "10-cart-order-retains-draft")
+
+    button(page, "保存所有").click()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+    expect(model(page, "SKU-01").locator("xpath=ancestor::tr").locator(".in-transit-value")).to_have_text("8")
+
+
+def test_conflict_requires_refresh_before_editing_again(page):
+    open_page(page, "safety-config")
+    page.evaluate("safetyFixture.simulateThresholdChange()")
+    edit(page, 42)
+    button(page, "保存所有").click()
+    reason = page.get_by_text("安全库存配置已变化，请刷新列表后重新填写，再保存。", exact=False)
+    expect(reason).to_be_visible()
+    screenshot(page, "12-conflict-refresh-and-reenter")
+
+    edit(page, 43)
+    expect(reason).to_have_count(0)
+    button(page, "保存所有").click()
+    expect(reason).to_be_visible()
+    assert [call["body"]["items"][0]["expected_version"] for call in calls(page, "/safety")] == [3, 3]
+
+    button(page, "刷新").click()
+    button(page, "放弃修改").click()
+    expect(stock(page)).to_have_value("33")
+    edit(page, 44)
+    button(page, "保存所有").click()
+    expect(page.get_by_text("未保存", exact=True)).to_have_count(0)
+    assert calls(page, "/safety")[2]["body"]["items"][0]["expected_version"] == 4
 
 
 def test_preview_and_partial_save(page):
@@ -266,9 +340,9 @@ def test_push(page):
     assert [call["params"]["report_date"] for call in calls(page, "/daily-report/push")] == [today]
     expect(page.get_by_placeholder("选择日期")).to_have_value(alternate)
     button(page, "推送钉钉").click()
-    expect(page.get_by_text(f"{today} 的日报已推送钉钉。")).to_be_visible()
+    expect(page.locator(".el-message--info")).to_contain_text(f"{today} 的日报已推送钉钉。")
     assert len(calls(page, "/daily-report/push")) == 1
-    screenshot(page, "04-duplicate-push")
+    screenshot(page, "11-duplicate-push-info")
 
 
 def test_push_stale_status(page):
@@ -277,8 +351,25 @@ def test_push_stale_status(page):
     today = page.evaluate("safetyFixture.today")
     button(page, "推送钉钉").click()
     button(page, "确定推送钉钉").click()
-    expect(page.get_by_text(f"{today} 的日报已推送钉钉", exact=True)).to_be_visible()
+    expect(page.locator(".el-message--info")).to_contain_text(f"{today} 的日报已推送钉钉。")
     expect(page.get_by_text("已发送", exact=True)).to_be_visible()
+
+
+def test_push_failure_remains_retryable(page):
+    open_page(page, "daily-report")
+    page.evaluate("safetyFixture.rejectPush = true")
+    button(page, "推送钉钉").click()
+    button(page, "确定推送钉钉").click()
+    expect(page.locator(".el-message--error")).to_contain_text("未获钉钉确认，请核对通知配置和接收人后重试。")
+    expect(page.get_by_text("未发送", exact=True)).to_be_visible()
+    expect(button(page, "推送钉钉")).to_be_enabled()
+    screenshot(page, "13-push-failure-unmarked")
+
+    page.evaluate("safetyFixture.rejectPush = false")
+    button(page, "推送钉钉").click()
+    button(page, "确定推送钉钉").click()
+    expect(page.get_by_text("已发送", exact=True)).to_be_visible()
+    assert len(calls(page, "/daily-report/push")) == 2
 
 
 def test_generate(page):
@@ -311,9 +402,10 @@ def test_narrow_dark(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")
-        for test in (test_dirty_navigation, test_preview_and_partial_save, test_late_ai_in_cached_tab,
+        for test in (test_dirty_navigation, test_page_size_reverts_on_close, test_cart_order_preserves_unsaved_threshold,
+                     test_conflict_requires_refresh_before_editing_again, test_preview_and_partial_save, test_late_ai_in_cached_tab,
                      test_sku_parameters_are_saved_independently_of_ai, test_push,
-                     test_push_stale_status, test_generate, test_narrow_dark):
+                     test_push_stale_status, test_push_failure_remains_retryable, test_generate, test_narrow_dark):
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             errors = []
             page.on("pageerror", lambda error: errors.append(error))

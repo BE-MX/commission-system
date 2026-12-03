@@ -295,7 +295,7 @@ def push_daily_report_endpoint(
 ):
     """手动触发钉钉推送(日报不存在时先自动生成)"""
     from app.stock.scheduler import generate_stock_daily_report_sync
-    from app.stock.daily_report_service import push_daily_report_once
+    from app.stock.daily_report_service import DailyReportDeliveryError, push_daily_report_once
 
     target_date = report_date_value or beijing_today()
 
@@ -309,7 +309,11 @@ def push_daily_report_endpoint(
     if not rec:
         raise HTTPException(status_code=500, detail="日报生成失败")
 
-    if not push_daily_report_once(db, target_date):
+    try:
+        sent = push_daily_report_once(db, target_date)
+    except DailyReportDeliveryError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not sent:
         raise HTTPException(status_code=409, detail=f"{target_date} 的日报已推送钉钉")
 
     return _ok(

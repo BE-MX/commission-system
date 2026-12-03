@@ -95,7 +95,9 @@ def test_save_threshold_keeps_native_sku_parameters(db, stock, buyer, monkeypatc
     policy.lead_time_days, policy.safety_factor = 47, Decimal("2.25")
     db.commit()
 
-    assert write(20, 0)["saved_count"] == 0
+    conflict = write(20, 0)
+    assert conflict["saved_count"] == 0
+    assert "刷新列表后重新填写" in conflict["failed_items"][0]["reason"]
     assert write(24, 1)["saved_count"] == 1
     assert (policy.safety_stock, policy.lead_time_days, policy.safety_factor, policy.version) == (24, 47, Decimal("2.25"), 2)
 

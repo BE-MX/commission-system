@@ -174,7 +174,7 @@
 </template>
 
 <script setup>
-import { confirmDanger, isFeedbackCancelled, msgError, msgSuccess, msgSuccessText } from '@/utils/feedback'
+import { confirmDanger, isFeedbackCancelled, msgError, msgInfo, msgSuccess, msgSuccessText } from '@/utils/feedback'
 import { ref, onMounted, computed } from 'vue'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 
@@ -245,7 +245,7 @@ async function pushDingTalk() {
   const date = report?.report_date
   if (!date) return
   if (report.dingtalk_sent) {
-    msgError(`${date} 的日报已推送钉钉。`)
+    msgInfo(`${date} 的日报已推送钉钉。`)
     return
   }
 
@@ -260,8 +260,12 @@ async function pushDingTalk() {
     }
   } catch (err) {
     if (isFeedbackCancelled(err)) return
+    if (err.response?.status === 409) {
+      msgInfo(`${date} 的日报已推送钉钉。`)
+      if (reportData.value?.report_date === date) await reportResource.load()
+      return
+    }
     msgError(errorMessage(err, '推送日报失败'), err)
-    if (err.response?.status === 409 && reportData.value?.report_date === date) await reportResource.load()
   } finally {
     pushLoading.value = false
   }

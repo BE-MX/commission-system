@@ -12,7 +12,7 @@ from app.customer.models import CustomerOrder, CustomerOrderItem
 from app.inventory.models import StockBalance, Warehouse
 from app.invoice.models import InvoiceItem
 from app.stock.models import ProductionOrder, ProductionOrderItem, SafetyStock
-from app.stock.constants import calc_suggested_qty, source_label, source_code
+from app.stock.constants import SAFETY_STOCK_CONFLICT_MESSAGE, calc_suggested_qty, source_label, source_code
 
 
 def local_resource_predicate(db, sku, warehouse=None):
@@ -300,13 +300,13 @@ def save(db, items, source, updated_by):
                     except IntegrityError:
                         if db.scalar(select(SafetyStock.id).where(SafetyStock.local_sku_id == identity_id).with_for_update()) is None:
                             raise
-                        raise ValueError("安全库存配置已变化，请刷新后重试") from None
+                        raise ValueError(SAFETY_STOCK_CONFLICT_MESSAGE) from None
                 else:
                     known_id = db.scalar(select(SafetyStock.id).where(SafetyStock.local_sku_id == identity_id))
                     row = db.scalar(select(SafetyStock).where(SafetyStock.id == known_id).with_for_update()
                                     .execution_options(populate_existing=True)) if known_id is not None else None
                     if row is None or row.version != expected:
-                        raise ValueError("安全库存配置已变化，请刷新后重试")
+                        raise ValueError(SAFETY_STOCK_CONFLICT_MESSAGE)
                 row.safety_stock, row.source = item["safety_stock"], source_code(source)
                 row.updated_by, row.version = updated_by, row.version + 1
                 db.flush()

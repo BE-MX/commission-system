@@ -54,7 +54,7 @@ export function triggerDailyReport(params) {
 }
 
 export function pushDailyReport(params) {
-  return stockApi.post('/daily-report/push', null, { params, loadingText: '推送中...', timeout: 60000 })
+  return stockApi.post('/daily-report/push', null, { params, loadingText: '推送中...', timeout: 60000, suppressToast: true })
 }
 
 // ── 生产单购物车 ──────────────────────────────────────────

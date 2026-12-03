@@ -44,7 +44,11 @@ const report = {
   shortage_skus: [rows[0]], warning_skus: [], dingtalk_sent: false,
 }
 const reports = new Map([[today, report]])
-const state = window.safetyFixture = { calls: [], today, alternateDate, failIds: [], aiDelay: 0, generateDelay: 0, sentByScheduler: false }
+const cartItems = [{ id: 1, product_id: rows[0].product_id, model: rows[0].model,
+  product_name: rows[0].product_name, order_qty: 5, remark: '' }]
+const state = window.safetyFixture = { calls: [], today, alternateDate, failIds: [], aiDelay: 0,
+  generateDelay: 0, sentByScheduler: false, rejectPush: false,
+  simulateThresholdChange: () => { rows[0].safety_stock = 33; rows[0].version += 1 } }
 function envelope(config, data, message = 'ok') {
   return { data: { code: 200, message, data }, status: 200, statusText: 'OK', headers: {}, config }
 }
@@ -67,7 +71,7 @@ for (const client of Object.values(clients)) {
           failed.push({ product_id: item.product_id, reason: 'SKU 不存在或已停用，请刷新' })
         } else if ((row.version !== undefined && row.version !== item.expected_version)
           || (row.version === undefined && row.updated_at !== item.updated_at)) {
-          failed.push({ product_id: item.product_id, reason: '安全库存配置已变化，请刷新后重试' })
+          failed.push({ product_id: item.product_id, reason: '安全库存配置已变化，请刷新列表后重新填写，再保存。' })
         } else {
           Object.assign(row, {
             safety_stock: item.safety_stock, source: 'manual', updated_at: '2026-11-29T09:00:00',
@@ -84,7 +88,14 @@ for (const client of Object.values(clients)) {
       })) })
     }
     if (url === '/filter-options') return envelope(request, { models: rows.slice(0, 3).map(row => row.model) })
-    if (url === '/production/cart') return envelope(request, { items: [], count: 0 })
+    if (url === '/production/cart' && method === 'get') return envelope(request, { items: [...cartItems], count: cartItems.length })
+    if (url === '/production/orders' && method === 'post') {
+      const index = cartItems.findIndex(item => body.cart_ids.includes(item.id))
+      if (index < 0) throw new Error('没有选中的模拟购物车明细')
+      const [ordered] = cartItems.splice(index, 1)
+      rows.find(row => row.product_id === ordered.product_id).production_in_transit += ordered.order_qty
+      return envelope(request, { order_no: 'PO-TEST-001' }, '生产订单创建成功')
+    }
     const date = params?.report_date || today
     if (url === '/daily-report/generate' && method === 'post') {
       await new Promise(resolve => setTimeout(resolve, state.generateDelay))
@@ -97,6 +108,12 @@ for (const client of Object.values(clients)) {
         const error = new Error(`${date} 的日报已推送钉钉`)
         error.config = request
         error.response = { status: 409, data: { detail: error.message } }
+        throw error
+      }
+      if (state.rejectPush) {
+        const error = new Error(`${date} 的日报未获钉钉确认，请核对通知配置和接收人后重试。`)
+        error.config = request
+        error.response = { status: 502, data: { detail: error.message } }
         throw error
       }
       reports.set(date, { ...report, report_date: date, dingtalk_sent: true })

@@ -1,6 +1,8 @@
 """备货管理 — 安全库存日报 (写入 / 查询 / 推送标记 / 接收人列表)"""
 
-from datetime import date, datetime
+import asyncio
+import logging
+from datetime import date
 from app.core.time import beijing_now
 from typing import Optional
 
@@ -8,6 +10,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.stock.models import StockDailyReport
+
+logger = logging.getLogger("stock.daily_report")
+
+
+class DailyReportDeliveryError(RuntimeError):
+    """DingTalk did not confirm accepting the daily report summary."""
 
 
 def upsert_daily_report(
@@ -99,7 +107,7 @@ def push_daily_report_once(db: Session, report_date_value: date) -> bool:
         return False
 
     try:
-        push_daily_report(
+        accepted = push_daily_report(
             db, report_date_value, rec.shortage_skus or [], rec.warning_skus or [],
             {
                 "shortage_count": rec.shortage_count,
@@ -107,6 +115,8 @@ def push_daily_report_once(db: Session, report_date_value: date) -> bool:
                 "sufficient_count": rec.sufficient_count,
             },
         )
+        if not accepted:
+            raise DailyReportDeliveryError(f"{report_date_value} 的日报未获钉钉确认，请核对通知配置和接收人后重试。")
         rec.dingtalk_sent = 1
         rec.sent_at = beijing_now()
         db.commit()
@@ -212,24 +222,22 @@ def push_daily_report(
     shortage_skus: list[dict],
     warning_skus: list[dict],
     summary: dict,
-) -> None:
-    """同步包装异步钉钉推送。在 scheduler 或 FastAPI 端点中调用。"""
-    import asyncio
-    import logging
-
-    from app.dingtalk.work_notify import get_work_notifier
+) -> bool:
+    """在同步入口等待钉钉确认接收日报摘要。"""
+    from app.dingtalk.work_notify import get_work_notifier, worknotice_configured
     from app.utils.shortlink import generate_short_link
     from app.core.config import get_settings
 
-    logger = logging.getLogger("stock.daily_report")
-    settings = get_settings()
     recipients = get_stock_recipients(db)
     if not recipients:
-        logger.warning("没有符合条件的钉钉接收人,跳过推送")
-        return
+        logger.warning("库存日报 date=%s 没有符合条件的钉钉接收人", target_date)
+        return False
+    if not worknotice_configured():
+        logger.warning("库存日报 date=%s 的钉钉工作通知未配置", target_date)
+        return False
 
     # 生成短链(指向日报页)
-    base = settings.SHORT_LINK_BASE_URL.rstrip("/")
+    base = get_settings().SHORT_LINK_BASE_URL.rstrip("/")
     full_url = f"{base}{DAILY_REPORT_URL_TEMPLATE.format(date=target_date.isoformat())}"
     short_link = generate_short_link(full_url)
 
@@ -240,17 +248,16 @@ def push_daily_report(
     # 紧缺预警
     alert_messages = _build_shortage_alerts(shortage_skus, short_link)
 
-    async def _send_all():
-        # 摘要
-        await notifier.send_to_users(recipients, "📦 库存安全日报", summary_md)
-        # 逐条/合并预警
+    async def _send_all() -> bool:
+        if not await notifier.send_to_users(recipients, "📦 库存安全日报", summary_md):
+            return False
+        # 摘要已经被接收。单条预警失败不应导致重发整份日报。
         for title, body in alert_messages:
-            await notifier.send_to_users(recipients, title, body)
+            try:
+                await notifier.send_to_users(recipients, title, body)
+            except Exception as exc:
+                logger.warning("库存日报预警发送失败 date=%s: %s", target_date, type(exc).__name__)
+                print(f"[stock.daily_report] 预警发送失败 date={target_date}: {type(exc).__name__}", flush=True)
+        return True
 
-    # 在当前事件循环中执行
-    try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(_send_all())
-    except RuntimeError:
-        # 不在事件循环里, 自己跑一个
-        asyncio.run(_send_all())
+    return asyncio.run(_send_all())

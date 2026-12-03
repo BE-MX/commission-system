@@ -104,7 +104,7 @@
         />
       </div>
       <ListPageStatus v-if="listState.hasData.value" :error="listState.errorMessage.value" :loading="loading" :has-data="true" :data-page="listState.dataPage.value" @retry="loadData" />
-      <el-alert v-if="saveFailures.length" title="以下 SKU 未保存，可核对原因后重试。" type="error" :closable="false">
+      <el-alert v-if="saveFailures.length" title="以下 SKU 未保存，请查看原因。" type="error" :closable="false">
         <ul>
           <li v-for="row in saveFailures" :key="row.product_id">
             {{ row.model || row.product_name || 'SKU' }}（{{ row.product_id }}）{{ row._saveError }}
@@ -204,7 +204,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination :current-page="pagination.page" :page-size="pagination.page_size" :total="pagination.total" :disabled="saveLoading"
+      <el-pagination :key="paginationKey" :current-page="pagination.page" :page-size="pagination.page_size" :total="pagination.total" :disabled="saveLoading"
         :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" class="pager"
         @update:page-size="handleSizeChange" @update:current-page="handlePageChange" />
     </div>
@@ -449,6 +449,7 @@ const listState = useListPage(fetchStockList, { searchForm: initialFilters, sort
 const filters = listState.searchForm
 const loading = listState.loading; const tableData = listState.list
 const pagination = reactive({ total: listState.total, page: listState.page, page_size: listState.pageSize })
+const paginationKey = ref(0)
 
 const hasActiveFilters = computed(() => Boolean(
   filters.keyword || filters.model.length || filters.product_type.length ||
@@ -482,6 +483,7 @@ function markDirty(row, value) {
   row.safety_stock = value
   row._dirty = true
   row._aiGenerated = false
+  row._saveError = ''
   row.source = 'manual'
 }
 
@@ -544,7 +546,12 @@ const confirmListChange = action => async (...args) => {
 const loadData = confirmListChange(listState.fetchList)
 const applyFilters = confirmListChange(listState.handleSearch)
 const handlePageChange = confirmListChange(listState.handlePageChange)
-const handleSizeChange = confirmListChange(listState.handleSizeChange)
+async function handleSizeChange(size) {
+  if (size === listState.pageSize.value) return
+  if (await confirmPendingChanges()) return listState.handleSizeChange(size)
+  // Element Plus otherwise keeps the draft size in its dropdown.
+  paginationKey.value += 1
+}
 const resetFilters = confirmListChange(() => {
   resetSort()
   visibleSort = { prop: null, order: null }
@@ -622,6 +629,7 @@ function applyAiSuggestion() {
     currentAiRow.value.source = aiSuggestion.value.source
     currentAiRow.value._dirty = true
     currentAiRow.value._aiGenerated = true
+    currentAiRow.value._saveError = ''
   } else {
     msgWarning('建议值为空，未应用')
   }
@@ -653,6 +661,7 @@ async function aiBatchGenerate() {
           source: s.source,
           _dirty: true,
           _aiGenerated: true,
+          _saveError: '',
         }
       }
       return row
@@ -847,7 +856,11 @@ async function confirmGenerateOrder() {
       })
       if (ok) {
         generateOrderDialogVisible.value = false
-        listState.refreshUpdate()
+        if (pendingRows.value.length) {
+          msgInfo('未保存的安全库存修改已保留。保存后可查看最新在途数量。')
+        } else {
+          await listState.refreshUpdate()
+        }
       }
     } finally {
       generatingOrder.value = false

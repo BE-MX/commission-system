@@ -35,6 +35,8 @@ SOURCE_FORMULA = "formula"
 SOURCE_TFT = "tft"
 SOURCE_INSUFFICIENT = "insufficient_data"
 
+SAFETY_STOCK_CONFLICT_MESSAGE = "安全库存配置已变化，请刷新列表后重新填写，再保存。"
+
 
 # ── 状态计算 ──────────────────────────────────────────────
 

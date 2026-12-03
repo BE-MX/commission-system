@@ -1063,7 +1063,7 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `GET /daily-report` — 最新日报
   - `GET /daily-report/{date}` — 指定日期日报
   - `POST /daily-report/generate` — 手动触发日报（管理员）
-  - `POST /daily-report/push` — 手动触发日报钉钉推送（管理员，日报不存在时先自动生成）。手动推送与定时推送共用同日防重检查，已推送返回 409。
+  - `POST /daily-report/push` — 手动触发日报钉钉推送（管理员，日报不存在时先自动生成）。手动推送与定时推送共用同日防重检查。钉钉确认接收摘要后标记为已推送，同日再次推送返回 409。未配置通知、无接收人或摘要被拒绝时返回 502，保留重试机会。
   - **生产订单**（`production:read/write/admin`，子路径 `/production/*`）
     - `GET /production/cart` — 购物车列表（角标数据源）
     - `POST /production/cart` — 加入购物车（已存在则更新数量，user_id + product_id 唯一）

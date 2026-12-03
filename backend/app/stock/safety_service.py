@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.stock._filters import name_filter_clauses
 from app.stock.constants import (
+    SAFETY_STOCK_CONFLICT_MESSAGE,
     VALID_ORDER_FILTER, TFT_SERVICE_ENABLED, TFT_SERVICE_URL,
     SOURCE_FORMULA, SOURCE_TFT, SOURCE_INSUFFICIENT,
     source_code, source_label,
@@ -252,7 +253,7 @@ def save_safety_stock(
                 server_ts = existing["updated_at"].isoformat()
                 # 客户端传的可能是 ISO 字符串,与 isoformat 比较
                 if server_ts != client_updated_at:
-                    failed.append({"product_id": pid, "reason": "数据已被他人修改,请刷新后重试"})
+                    failed.append({"product_id": pid, "reason": SAFETY_STOCK_CONFLICT_MESSAGE})
                     continue
 
         # 校验产品存在
