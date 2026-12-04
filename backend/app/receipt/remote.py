@@ -181,22 +181,22 @@ class OrderExchangeRateMismatch(OrderReadbackMismatch):
 
 
 ORDER_EXCHANGE_RATE_LABELS = {
-    "exchange_rate": "兑人民币汇率（exchange_rate）",
-    "exchange_rate_usd": "兑美元汇率（exchange_rate_usd）",
+    "exchange_rate": "兑人民币汇率",
+    "exchange_rate_usd": "兑美元汇率",
 }
 
 
 def order_exchange_rates(detail, *, stage):
     rates = {}
     for field, label in ORDER_EXCHANGE_RATE_LABELS.items():
-        if field not in detail:
-            # OKKI's official USD detail omits exchange_rate_usd. The edit API
-            # documents the USD-to-USD rate as 100 in OKKI's scaled units.
+        value = detail.get(field)
+        if value is None:
+            # The order edit API (api-3478252) defines the USD-to-USD rate
+            # as 100 in OKKI's scaled units.
             if field == "exchange_rate_usd" and detail.get("currency") == "USD":
                 rates[field] = 100
                 continue
             raise OrderExchangeRateMismatch(f"小满{stage}缺少{label}，请人工核对原单")
-        value = detail[field]
         try:
             number = Decimal(str(value))
         except (InvalidOperation, ValueError, TypeError) as error:
@@ -213,10 +213,24 @@ def verify_order_exchange_rates(detail, sent_payload, *, stage="回读"):
         return
     expected = order_exchange_rates(sent_payload, stage="原发送记录")
     actual = order_exchange_rates(detail, stage=stage)
+    differences = []
+    corrections = []
     for field, label in ORDER_EXCHANGE_RATE_LABELS.items():
-        if Decimal(str(actual[field])) != Decimal(str(expected[field])):
-            raise OrderExchangeRateMismatch(
-                f"小满{stage}{label}为 {actual[field]}，与本次更新前记录的 {expected[field]} 不一致，请人工核对原单")
+        current_rate = Decimal(str(actual[field]))
+        sent_rate = Decimal(str(expected[field]))
+        if current_rate == sent_rate:
+            continue
+        # The API multiplies rates by 100. Show the values users work with.
+        current_display, sent_display = f"{current_rate / 100:f}", f"{sent_rate / 100:f}"
+        if stage == "回读":
+            differences.append(f"小满原单{label}已变为 {current_display}，方舟推送的是 {sent_display}")
+            corrections.append(f"将{label}改回 {sent_display}")
+        else:
+            differences.append(f"小满{stage}{label}为 {current_display}，首次推送时是 {sent_display}")
+    if differences:
+        action = (f"请在小满{'、'.join(corrections)} 后，再回方舟确认（核实原订单更新结果）"
+                  if corrections else "请人工核对小满原单")
+        raise OrderExchangeRateMismatch("。".join([*differences, action]))
 
 
 def verify_order_reference(detail, order_id):

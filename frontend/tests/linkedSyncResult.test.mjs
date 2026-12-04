@@ -49,6 +49,17 @@ test('accepted update with failed verification shows the difference without offe
   assert.ok(!html.includes('继续未完成的同步'))
 })
 
+test('accepted update shows both amount and exchange rate differences with the recovery instruction', async () => {
+  const rateDifference = '小满原单兑人民币汇率已变为 7.113，方舟推送的是 7.103'
+  const instruction = '请在小满将兑人民币汇率改回 7.103 后，再回方舟确认（核实原订单更新结果）'
+  const html = await renderResult('uncertain', {
+    order: { status: 'failed', category: 'amount_mismatch', message: [reasons.amount_mismatch, rateDifference, instruction].join('。') },
+  })
+  assert.ok(html.includes(reasons.amount_mismatch))
+  assert.ok(html.includes(rateDifference))
+  assert.ok(html.includes(instruction))
+})
+
 for (const [category, message] of [
   ['negative_original_addition', '小满原单附加费为 -2.25（低于 0），方舟不会自动覆盖，请人工核对后处理'],
   ['invalid_original_addition', '小满附加费金额格式异常，请人工核对原单'],

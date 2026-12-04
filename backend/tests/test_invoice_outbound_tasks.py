@@ -336,7 +336,7 @@ def test_auth_rejected_update_rechecks_original_order_before_retry(db, monkeypat
     monkeypatch.setattr(okki_client, "_post_json", rejected)
     result = order_sync_queue.execute(db, task["id"])
     assert result["status"] == "uncertain" and result["category"] == category
-    assert ("-2.25" if category == "negative_original_addition" else "710") in result["message"]
+    assert ("-2.25" if category == "negative_original_addition" else "首次推送时是 7.1") in result["message"]
     assert calls == ["GET", "POST", "GET"]
     logs = db.query(InvoiceSyncLog).filter_by(invoice_id=invoice_id, action="update").all()
     assert len(logs) == 1 and not logs[0].success
@@ -355,7 +355,13 @@ def test_auth_rejected_update_rechecks_original_order_before_retry(db, monkeypat
      {"exchange_rate": 780, "exchange_rate_usd": "112.6"}, "exchange_rate_usd"),
     ("USD", {"exchange_rate_usd": 100}, None, "exchange_rate"),
     ("EUR", {"exchange_rate": 780}, None, "exchange_rate_usd"),
-    ("USD", {"exchange_rate": 710, "exchange_rate_usd": None}, None, "exchange_rate_usd"),
+    ("USD", {"exchange_rate": 710, "exchange_rate_usd": None},
+     {"exchange_rate": 710, "exchange_rate_usd": None}, None),
+    ("EUR", {"exchange_rate": 780, "exchange_rate_usd": None}, None, "exchange_rate_usd"),
+    ("EUR", {"exchange_rate": 780, "exchange_rate_usd": 112.5}, {"exchange_rate": 780}, "exchange_rate_usd"),
+    ("EUR", {"exchange_rate": 780, "exchange_rate_usd": 112.5},
+     {"exchange_rate": 780, "exchange_rate_usd": None}, "exchange_rate_usd"),
+    ("USD", {"exchange_rate": None}, None, "exchange_rate"),
     ("USD", {"exchange_rate": "NaN"}, None, "exchange_rate"),
     ("USD", {"exchange_rate": 0}, None, "exchange_rate"),
     ("USD", {"exchange_rate": -710}, None, "exchange_rate"),
@@ -395,12 +401,15 @@ def test_update_preserves_original_order_exchange_rates(db, monkeypatch, no_reco
     else:
         assert calls == ["GET", "POST", "GET"]
         assert sent[0]["exchange_rate"] == original_rates["exchange_rate"]
-        assert sent[0]["exchange_rate_usd"] == original_rates.get("exchange_rate_usd", 100)
+        expected_usd = original_rates.get("exchange_rate_usd")
+        assert sent[0]["exchange_rate_usd"] == (100 if expected_usd is None else expected_usd)
         if error_field:
             assert result["okki_accepted"] is True and result["category"] == "readback_needs_review"
             assert invoice.sync_status == "sync_uncertain" and facts.unresolved(db, invoice)
     if error_field:
-        assert f"（{error_field}）" in result["message"] and "人工核对" in result["message"]
+        label = "兑人民币汇率" if error_field == "exchange_rate" else "兑美元汇率"
+        assert label in result["message"]
+        assert "人工核对" in result["message"] or "再回方舟确认" in result["message"]
 
 
 def test_manual_confirmation_uses_frozen_exchange_rates(db, monkeypatch, no_reconcile):
@@ -427,7 +436,7 @@ def test_manual_confirmation_uses_frozen_exchange_rates(db, monkeypatch, no_reco
     db.commit()
     monkeypatch.setattr(sync_recovery.lifecycle_remote, "read", lambda *args: dict(evidence))
     resolution = {"resolution": "confirm_existing", "reason": "已独立核对小满原单两种汇率及金额"}
-    with pytest.raises(HTTPException, match="兑人民币汇率.*711.3.*710.3"):
+    with pytest.raises(HTTPException, match=r"兑人民币汇率已变为 7\.113.*改回 7\.103 后，再回方舟确认"):
         sync_recovery.resolve(db, invoice_id, {"id": 1}, **resolution)
     assert db.get(Invoice, invoice_id).sync_status == "sync_uncertain"
     db.rollback()

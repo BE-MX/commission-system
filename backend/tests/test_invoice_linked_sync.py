@@ -141,6 +141,87 @@ def test_current_linked_order_readback_failure_stops_at_failed_step(db, order, m
     assert not results
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_eur_linked_sync_keeps_rates_and_reports_all_readback_differences(db, order, monkeypatch, changed):
+    from app.auth.models import ArkUser, ArkUserExternalBinding
+    from app.core.config import get_settings
+    from app.invoice import linked_execution, okki_client, service
+    from app.invoice.models import XiaomanSettings
+    from app.receipt import receipt_index
+    from tests.authority_helpers import seed_authority
+
+    order.currency = "EUR"
+    order.status, order.sync_status = "ready", "not_synced"
+    add_valid_item(db, order, remote_item_id="321")
+    service._refresh_invoice_totals(order)
+    row = operation(db, order)
+    identity, invoice_id = row.id, order.id
+    seed_authority(db, 1, "invoice:sync", "invoice:read", "invoice:read_all")
+    db.get(ArkUser, 1).okki_department_id = 0
+    db.add(ArkUserExternalBinding(ark_user_id=1, provider="okki", external_account_id="456",
+                                  binding_status="active", is_primary=True))
+    db.add(XiaomanSettings(id=1, default_order_status="1", default_currency="USD"))
+    db.commit()
+    monkeypatch.setattr(get_settings(), "OKKI_OUTBOUND_AUTO_ENABLED", False)
+    monkeypatch.setattr(okki_client, "ensure_access_token", lambda *args, **kwargs: "isolated-token")
+
+    original = {"order_id": "123", "company_id": "101", "currency": "EUR", "create_time": "2026-09-18 10:00:00",
+                "amount": "100.00", "addition_cost_amount": 0, "exchange_rate": "788.125", "exchange_rate_usd": "114.375"}
+    sent, calls = [], []
+
+    def read_detail(path, token, *, context, params):
+        assert not db.in_transaction()
+        assert path == "/v1/invoices/order/info" and params == {"order_id": "123"}
+        calls.append("GET")
+        if not sent:
+            return original
+        return {**original, "product_list": sent[0]["product_list"],
+                **({"amount": "101.00", "exchange_rate": "789.125", "exchange_rate_usd": "115.375"} if changed else {})}
+
+    def post(path, token, payload, *, context):
+        assert not db.in_transaction()
+        assert path == "/v1/invoices/order/push"
+        calls.append("POST")
+        sent.append(payload)
+        return {"order_id": "123", "product_list": payload["product_list"]}
+
+    def downstream_read(_db, path, params):
+        assert not db.in_transaction()
+        calls.append(path)
+        if path == "/v1/invoices/outbound/list":
+            return {"list": [], "count": 0}
+        assert path == "/v1/invoices/order/info" and params == {"order_id": "123"}
+        return {**original, "product_list": sent[0]["product_list"]}
+
+    monkeypatch.setattr(okki_client, "_get_json", read_detail)
+    monkeypatch.setattr(okki_client, "_post_json", post)
+    monkeypatch.setattr(remote, "read", downstream_read)
+    monkeypatch.setattr(remote, "order_snapshot", read_order_snapshot)
+    monkeypatch.setattr(receipt_index, "verified_rows", lambda *_: [
+        {"order_id": "123", "cash_collection_id": "456", "currency": "EUR", "collect_status": 1, "amount": "25"},
+    ])
+    row, invoice, user = linked_execution.run(db, invoice_id, identity, {"sub": "1"})
+    assert calls[:3] == ["GET", "POST", "GET"] and len(sent) == 1
+    for field in ("order_id", "currency", "exchange_rate", "exchange_rate_usd"):
+        assert str(sent[0][field]) == original[field]
+    result = _linked_result(row, invoice, user)
+    if not changed:
+        assert result["steps"]["order"]["status"] == "done"
+        assert "/v1/invoices/outbound/list" in calls
+        assert result["steps"]["receipt"]["status"] == "done"
+        assert row.steps["receipt"]["balance"]["effective_amount"] == "25"
+        assert invoice.sync_status == "synced" and invoice.linked_sync_id is None
+        return
+    step = result["steps"]["order"]
+    assert row.status == "uncertain" and step["status"] == "failed" and step["category"] == "amount_mismatch"
+    assert "小满订单金额 101.00 与方舟 100.00 不一致" in step["message"]
+    assert "兑人民币汇率已变为 7.89125，方舟推送的是 7.88125" in step["message"]
+    assert "兑美元汇率已变为 1.15375，方舟推送的是 1.14375" in step["message"]
+    assert "再回方舟确认" in step["message"]
+    assert calls == ["GET", "POST", "GET"]
+    assert result["steps"]["outbound"]["status"] == result["steps"]["receipt"]["status"] == "pending"
+
+
 @pytest.mark.parametrize(("category", "field"), [
     ("negative_original_addition", "附加费"),
     ("invalid_original_exchange_rate", "汇率"),
@@ -175,10 +256,11 @@ def operation(db, order, status="pending"):
     return row
 
 
-def add_valid_item(db, order):
+def add_valid_item(db, order, *, remote_item_id=None):
     db.add(InvoiceItem(invoice_id=order.id, sort_order=1, product_kind="hair", item_type="stock",
         product_id=1, sku_id=1, product_name="Product", product_display="Product", net_weight_grams="20g",
-        color="1", length="20", quantity=1, price_per_piece=Decimal("100"), total_price=Decimal("100")))
+        color="1", length="20", quantity=1, price_per_piece=Decimal("100"), total_price=Decimal("100"),
+        xiaoman_unique_id=remote_item_id))
     db.commit()
 
 

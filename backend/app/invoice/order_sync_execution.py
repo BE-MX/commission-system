@@ -263,8 +263,17 @@ def read_accepted_order(db, api_token, attempt, observation, post_data, *, comme
             total = remote.money(contract["total_amount"]) - remote.money(contract["surcharge_amount"] or 0)
         else:
             total = sum((Decimal(str(row["cost_amount"])) for row in sent), addition)
-        remote.verify_order_amounts(data, total, addition=addition if "addition_cost_amount" in payload else None)
-        remote.verify_order_exchange_rates(data, payload)
+        discrepancies = []
+        try:
+            remote.verify_order_amounts(data, total, addition=addition if "addition_cost_amount" in payload else None)
+        except remote.OrderAmountMismatch as error:
+            discrepancies.append(error)
+        try:
+            remote.verify_order_exchange_rates(data, payload)
+        except remote.OrderExchangeRateMismatch as error:
+            discrepancies.append(error)
+        if discrepancies:
+            return None, {"category": discrepancies[0].category, "message": "。".join(map(str, discrepancies))}
         if commercial:
             verify_accepted_products(attempt, data, sent)
         return (data if commercial else post_data), None
