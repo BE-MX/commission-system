@@ -604,6 +604,11 @@ frontend/src/
 
 ## 展会 AI 试戴（expo）
 
+**零售商城试戴返回**
+
+- 商城打开方舟 `/expo/retail` 时，通过链接片段传入当前商城的返回地址。试戴页仅接受 `https://mall.leshine.cloud`、`https://leshine-wig-platform.pages.dev` 和 `localhost`、`127.0.0.1` 的 HTTP 或 HTTPS 开发地址，路径须为 `/retail` 或其子路径。没有可用返回地址时仍回到旧 Pages 商城，兼容直接打开试戴页的旧入口。
+- 方舟后端通过 `EXPO_RETAIL_GRANT_INTROSPECTION_URL` 向商城服务核验和绑定试戴资格。新旧商城入口共用同一 Pages 服务，默认走 Pages 直连，浏览器返回地址不会改变该请求的目标。
+
 **生图提示词页面配置（2026-09-07，139 迁移）**
 
 - 当前入口为「展会营销 → 生图提示词」(`/expo/prompt-versions`，expo:admin)。创建、复制、编辑、启停、设默认和未保存内容预览均在此完成；试戴两条路径共用动态风格选择器。详情见 `docs/requirements/2026-09-07-expo-prompt-versions.md`。
