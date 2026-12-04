@@ -11,6 +11,7 @@ LIMITS = [
     (r'/api/expo/(sessions|scenes/[^/]+/image|upload/[^/]+|wigs/upload-photo|hair-colors/upload-swatch|beautify-prompt-versions/[0-9]+/preview)', 21),
     (r'/api/(knowledge/libraries/[0-9]+/assets|card/admin/attachments)', 11),
     (r'/api/insight/cases/upload', 6),
+    (r'/api/portal/admin/v1/settings/contact-images', 6),
 ]
 
 

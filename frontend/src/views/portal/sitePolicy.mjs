@@ -1,3 +1,106 @@
+const WHATSAPP_HOSTS = new Set(['wa.me', 'www.wa.me', 'api.whatsapp.com'])
+const INSTAGRAM_HOSTS = new Set(['instagram.com', 'www.instagram.com', 'm.instagram.com', 'instagr.am', 'www.instagr.am'])
+const INSTAGRAM_RESERVED = new Set('p reel reels stories explore accounts share direct tv channel about legal privacy terms directory nametag _n'.split(' '))
+const HAS_CONTROL = /[\p{Cc}\p{Cf}]/u
+const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+function socialUrl(raw, hosts, message) {
+  if (HAS_CONTROL.test(raw) || raw.includes('\\')) throw new Error(message)
+  const value = raw.trim()
+  const input = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value
+  // URL rewrites dot segments and removes default ports. Validate the original path and authority.
+  const [, authority = '', path = ''] = /^https?:\/\/([^/?#]+)([^?#]*)/i.exec(input) || []
+  if (!hosts.has(authority.toLowerCase())) throw new Error(message)
+  const url = new URL(input)
+  return { host: url.hostname, path, params: new URLSearchParams(url.search) }
+}
+
+function whatsappLink(raw) {
+  if (!raw) return {}
+  const invalid = '只接受 WhatsApp 官方链接（wa.me/号码、wa.me/message/…、wa.me/qr/…）。'
+  const { host, path, params } = socialUrl(raw, WHATSAPP_HOSTS, invalid)
+  const route = path.replace(/\/$/, '')
+  let phone
+  if (host === 'api.whatsapp.com') {
+    if (route.toLowerCase() !== '/send') throw new Error(invalid)
+    phone = (params.get('phone') || '').trim()
+  } else {
+    const short = /^\/(message|qr)\/([A-Za-z0-9]{6,32})$/i.exec(route)
+    if (short) return { link: 'https://wa.me/' + short[1].toLowerCase() + '/' + short[2] }
+    phone = route.replace(/^\//, '')
+  }
+  if (!/^\+?[1-9][0-9]{6,14}$/.test(phone)) throw new Error(invalid)
+  const number = '+' + phone.replace(/^\+/, '')
+  const rawText = params.get('text') || ''
+  const text = rawText.trim()
+  if (HAS_CONTROL.test(rawText) || [...text].length > 100) throw new Error('预填消息最多 100 字，且不能含换行等控制字符。')
+  const link = text ? 'https://wa.me/' + number.slice(1) + '?text=' + encodeURIComponent(text) : null
+  if (link?.length > 300) throw new Error('链接最多 300 个字符，请缩短预填消息。')
+  return { number, link }
+}
+
+export function normalizeWhatsappInput(rawNumber, rawLink) {
+  if (HAS_CONTROL.test(rawNumber || '') || HAS_CONTROL.test(rawLink || '')) throw new Error('号码和链接不能含控制字符。')
+  const numberInput = rawNumber?.trim() || ''
+  const linkInput = rawLink?.trim() || ''
+  let linked = whatsappLink(linkInput)
+  let number = numberInput.replace(/[\s()-]/g, '') || null
+  let notice = ''
+  if (/[/:\\]/.test(numberInput)) {
+    const pasted = whatsappLink(numberInput)
+    if (!pasted.link) {
+      number = pasted.number
+      notice = '这条链接就是号码，已留在号码框。'
+    } else {
+      if (linkInput) throw new Error('链接框已有内容，请直接在链接框修改。')
+      linked = pasted
+      number = null
+      notice = '已把链接移到链接框。'
+    }
+  }
+  if (number && !/^\+[1-9][0-9]{6,14}$/.test(number)) throw new Error('号码请写成 + 国家码 + 号码，如 +8613800000000。')
+  if (number && linked.number && number !== linked.number) throw new Error('链接里的号码和号码框不一致。')
+  if (!notice && linked.number && !linked.link) notice = '这条链接就是号码，已移到号码框。'
+  if (!notice && linked.link && linked.link !== linkInput) notice = '已整理 WhatsApp 链接。'
+  number ||= linked.number || null
+  const link = linked.link || null
+  const href = link || (number ? 'https://wa.me/' + number.slice(1) : null)
+  return { number, link, href, notice }
+}
+
+export function normalizeInstagramInput(raw) {
+  if (HAS_CONTROL.test(raw || '')) throw new Error('Instagram 账号或主页链接不能含控制字符。')
+  let value = raw?.trim() || ''
+  if (!value) return null
+  if (INSTAGRAM_HOSTS.has(value.toLowerCase()) || /[/:\\]/.test(value)) {
+    const invalid = '只接受 Instagram 账号或官方个人主页链接。'
+    const { path } = socialUrl(value, INSTAGRAM_HOSTS, invalid)
+    const profile = /^\/(?:_u\/)?([^/]+)\/?$/i.exec(path)
+    if (!profile) throw new Error(invalid)
+    value = profile[1]
+  } else {
+    value = value.replace(/^@/, '')
+  }
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(value) || value.startsWith('.') || value.endsWith('.') || value.includes('..')) throw new Error('Instagram 账号最多 30 位，只能含字母、数字、点和下划线，点不能首尾出现或连续。')
+  value = value.toLowerCase()
+  if (INSTAGRAM_RESERVED.has(value)) throw new Error('请填写 Instagram 个人主页账号。')
+  return value
+}
+
+function contactPayload(row) {
+  const { number: whatsapp, link: whatsapp_link } = normalizeWhatsappInput(row.whatsapp, row.whatsapp_link)
+  const instagram = normalizeInstagramInput(row.instagram)
+  const whatsapp_qr = row.whatsapp_qr?.trim().toLowerCase() || null
+  const instagram_qr = row.instagram_qr?.trim().toLowerCase() || null
+  const user_id = String(row.user_id || ''), display_name = row.display_name.trim()
+  const approved = row.approved === true, email = row.email?.trim() || null
+  if (!/^[1-9][0-9]{0,19}$/.test(user_id) || !display_name || display_name.length > 100 || /[<>\p{C}]/u.test(display_name)) throw new Error('请选择员工并填写对外称呼。')
+  if (approved && !email && !whatsapp && !whatsapp_link && !instagram) throw new Error('请为获准名片至少填写一个联系渠道')
+  if ((whatsapp_qr && !whatsapp && !whatsapp_link) || (instagram_qr && !instagram)) throw new Error('上传了二维码，请同时填写对应的号码、链接或账号')
+  if ([whatsapp_qr, instagram_qr].some(id => id && !UUID.test(id))) throw new Error('二维码标识无效，请重新上传。')
+  return { user_id, display_name, approved, email, whatsapp, whatsapp_link, instagram, whatsapp_qr, instagram_qr }
+}
+
 export function sitePolicyPayload(form) {
   const name = form.name.trim(), reason = form.reason.trim()
   if (!name || name.length > 100 || !reason || reason.length > 500) throw new Error('请填写站点名称和 1–500 字的操作原因。')
@@ -21,9 +124,8 @@ export function sitePolicyPayload(form) {
   const defaultCode = form.default_payment_term_code || null
   if (terms.length ? !terms.some(x => x.code === defaultCode) : defaultCode !== null) throw new Error('请选择已配置的默认付款条件。')
   if (form.status === 'enabled' && !terms.length) throw new Error('启用前必须配置并确认付款条件。')
-  const contacts = (form.sales_contacts || []).map(row => ({ user_id: String(row.user_id || ''), display_name: row.display_name.trim(), approved: row.approved === true, email: row.email?.trim() || null, whatsapp: row.whatsapp?.trim() || null }))
+  const contacts = (form.sales_contacts || []).map(contactPayload)
   if (contacts.length > 200 || new Set(contacts.map(row => row.user_id)).size !== contacts.length) throw new Error('员工对外名片不能重复，最多 200 项。')
-  if (contacts.some(row => !/^[1-9][0-9]{0,19}$/.test(row.user_id) || !row.display_name || row.display_name.length > 100 || /[<>\p{C}]/u.test(row.display_name) || row.approved && !row.email && !row.whatsapp)) throw new Error('请选择员工、填写对外称呼，并为获准名片填写联系渠道。')
   const enabled = form.auto_fees_enabled === true
   // Empty tiers are allowed only while disabled; the server then keeps the business default tiers.
   const auto_fees = !enabled && !String(form.shipping_tiers || '').trim() ? { enabled } : { enabled, shipping_tiers: parseTiers(form.shipping_tiers) }

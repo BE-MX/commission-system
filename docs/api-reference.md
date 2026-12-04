@@ -2360,6 +2360,8 @@ PATCH白名单：name、status（enabled/disabled）、reason、policy。域名�
 
 站点启停会撤销当前会话、预登录与未消费OTP，重新启用后须重新取得 bootstrap 并使用密码登录。策略变化提升policy_version并使有效报价expired；不改写已确认的订单/付款快照。每次更新记录审计。报价使用策略及版本快照，详见下文“报价快照”；生产设置与经营验收见交接文档。
 
+站点 `policy.sales_contacts` 可保存 WhatsApp 号码、白名单链接、Instagram 账号与两种站点内二维码引用。客户 `GET /api/portal/v1/sales-contact` 返回当前负责人的获准名片、公开联系方式和版本化二维码地址。图片管理为 `POST /api/portal/admin/v1/settings/contact-images`（5 MiB 表单上传）及 `GET /api/portal/admin/v1/settings/contact-images/{id}`（同站点 PNG 预览），均需实时 `portal_site:admin`。客户 `GET /api/portal/v1/sales-contact/qr/{kind}?v=<版本>` 每次核对会话、当前负责人、批准状态和二维码版本。字段与错误码见[获准业务员名片接口](requirements/2026-09-30-customer-order-portal/03-api-contract.md#获准业务员名片实施增量2026-10-03)。
+
 
 ### 门户认证清理与业务通知
 
@@ -2605,7 +2607,7 @@ PATCH 请求为 catalog_item_ids（必填UUID数组，最多5000、无重复）�
 
 ### 客户门户站点设置管理端接入（2026-10-03）
 
-`/portal/settings`已消费既有GET/PATCH `/api/portal/admin/v1/settings`，权限portal_site:admin；PATCH保持原白名单SiteUpdate和If-Match契约，未新增服务端字段或接口。未配置站点version0；未知PATCH不重发，重新GET核对当前设置。金额百分比保持字符串，域名/密钥/币种不可编辑。
+`/portal/settings` 使用 GET/PATCH `/api/portal/admin/v1/settings`，权限为 `portal_site:admin`。PATCH 使用 SiteUpdate 白名单和 If-Match。名片中的对外联系方式与二维码接口见上方「站点设置与经营策略」。未配置站点版本为 0，PATCH 结果未知时通过 GET 核对当前设置。金额与百分比使用字符串，域名、密钥及币种由部署配置管理。
 
 
 ## 商品导入来源预览与结果恢复（2026-10-03）

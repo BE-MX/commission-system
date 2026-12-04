@@ -5,6 +5,7 @@ const [origin, modulePath, executablePath, output] = process.argv.slice(2)
 let input = ''; for await (const part of process.stdin) input += part
 const seed = JSON.parse(input)
 const { chromium } = createRequire(import.meta.url)(modulePath)
+const { toBuffer } = createRequire(import.meta.url)('qrcode')
 const browser = await chromium.launch({ executablePath, headless: true })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
 const page = await context.newPage(), errors = []
@@ -39,14 +40,57 @@ try {
   await choices.nth(selectedIndex).click()
   await page.getByRole('textbox', { name: '对外称呼 1', exact: true }).fill('April LeShine')
   await page.getByRole('textbox', { name: '对外邮箱 1', exact: true }).fill('april@example.com')
-  await page.getByRole('textbox', { name: 'WhatsApp 1', exact: true }).fill('+8613800000000')
+  const number = page.getByRole('textbox', { name: 'WhatsApp 号码 1', exact: true })
+  const link = page.getByRole('textbox', { name: 'WhatsApp 链接 1', exact: true })
+  const instagram = page.getByRole('textbox', { name: 'Instagram 1', exact: true })
+  const feedback = page.locator('.channel-feedback')
+  await link.fill('wa.me/8613800000000?src=qr')
+  await link.press('Tab')
+  assert.equal(await number.inputValue(), '+8613800000000')
+  assert.equal(await link.inputValue(), '')
+  await feedback.filter({ hasText: '这条链接就是号码，已移到号码框。' }).waitFor()
+  await number.fill('wa.me/message/AbC123xyz?src=qr')
+  await number.press('Tab')
+  assert.equal(await number.inputValue(), '')
+  assert.equal(await link.inputValue(), 'https://wa.me/message/AbC123xyz')
+  await number.fill('wa.me/qr/OtherCode?src=qr')
+  await number.press('Tab')
+  assert.equal(await number.inputValue(), 'wa.me/qr/OtherCode?src=qr')
+  assert.equal(await link.inputValue(), 'https://wa.me/message/AbC123xyz')
+  await feedback.filter({ hasText: '链接框已有内容' }).waitFor()
+  await number.fill('+8613800000000')
+  await number.press('Tab')
+  assert.equal(await page.locator('.channel-notice').count(), 0, 'Canonical value on blur adds no notice')
+  await instagram.fill('instagram.com/_U/April.L?igsh=tracking')
+  await instagram.press('Tab')
+  assert.equal(await instagram.inputValue(), 'april.l')
+  await feedback.filter({ hasText: '客户点击打开 https://www.instagram.com/april.l/' }).waitFor()
+  const whatsappQr = page.locator('.qr-upload').filter({ has: page.getByRole('button', { name: /WhatsApp 二维码/ }) })
+  const picker = whatsappQr.locator('input[type=file]')
+  await whatsappQr.locator('img[src^="data:image/png"]').waitFor()
+  await picker.setInputFiles({ name: 'too-large.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) })
+  await feedback.filter({ hasText: '不能超过 5 MB' }).waitFor()
+  await picker.setInputFiles({ name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('not an image') })
+  await feedback.filter({ hasText: '请上传有效的 PNG' }).waitFor()
+  const qrFile = { name: 'contact.png', mimeType: 'image/png', buffer: await toBuffer('https://wa.me/message/AbC123xyz') }
+  await picker.setInputFiles(qrFile)
+  await whatsappQr.locator('img[src^="blob:"]').waitFor()
+  await page.getByRole('button', { name: '移除 WhatsApp 上传' }).click()
+  await whatsappQr.locator('img[src^="data:image/png"]').waitFor()
+  await picker.setInputFiles(qrFile)
+  await whatsappQr.locator('img[src^="blob:"]').waitFor()
   await page.locator('.el-checkbox').filter({ hasText: '批准此名片' }).click()
   const saved = await save('Approve customer contact')
   assert.equal(saved.policy_version, seed.policyVersion)
-  assert.deepEqual(saved.policy.sales_contacts, [{ user_id: String(seed.actor), display_name: 'April LeShine', email: 'april@example.com', whatsapp: '+8613800000000', approved: true }])
+  const uploadedId = saved.policy.sales_contacts[0].whatsapp_qr
+  assert.match(uploadedId, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(saved.policy.sales_contacts, [{ user_id: String(seed.actor), display_name: 'April LeShine',
+    email: 'april@example.com', whatsapp: '+8613800000000', whatsapp_link: 'https://wa.me/message/AbC123xyz',
+    instagram: 'april.l', whatsapp_qr: uploadedId, instagram_qr: null, approved: true }])
   await page.reload()
   await page.getByRole('textbox', { name: '对外称呼 1', exact: true }).waitFor()
   assert.equal(await page.getByRole('textbox', { name: '对外称呼 1', exact: true }).inputValue(), 'April LeShine')
+  await whatsappQr.locator('img[src^="blob:"]').waitFor()
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 })
     assert.ok(await page.locator('.portal-settings').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -60,7 +104,11 @@ try {
   await page.getByRole('textbox', { name: '对外称呼 1', exact: true }).waitFor()
   assert.equal(await page.locator('.el-checkbox').filter({ hasText: '批准此名片' }).getByRole('checkbox').isChecked(), false)
   assert.deepEqual(errors, [])
-  const report = { status: 'pass', apiInterceptions: 0, sameNameCandidates: sameName.length, checks: ['real employee login', 'employee selection', 'approved contact save', 'persistent readback', '1440/390/320', 'withdraw and readback', 'commercial policy unchanged'] }
+  const report = { status: 'pass', apiInterceptions: 0, sameNameCandidates: sameName.length, checks: [
+    'real employee login', 'employee selection', 'paste normalization and conflict', 'automatic preview',
+    'invalid and oversized uploads', 'QR upload, preview and removal', 'approved contact save',
+    'persistent readback', '1440/390/320', 'withdraw and readback', 'commercial policy unchanged',
+  ] }
   await writeFile(output + '/contacts-report.json', JSON.stringify(report))
   console.log(JSON.stringify(report))
 } finally { await browser.close() }

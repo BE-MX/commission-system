@@ -119,6 +119,19 @@ export const portalAdminApi = {
     const response = await portalAdminClient.get('/settings', { signal, showLoading: false, suppressToast: true })
     return response.data
   },
+  async uploadContactImage(kind, file, signal) {
+    const body = new FormData()
+    body.append('kind', kind)
+    body.append('file', file)
+    const response = await portalAdminClient.post('/settings/contact-images', body, { signal, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async contactImageBlob(id, signal) {
+    const response = await portalAdminClient.get(`/settings/contact-images/${encodeURIComponent(id)}`, {
+      signal, responseType: 'blob', showLoading: false, suppressToast: true,
+    })
+    return response.data
+  },
   async updateSiteSettings(body, version) {
     if (!Number.isSafeInteger(version) || version < 0) throw new Error('无效站点版本，请重新读取。')
     const response = await portalAdminClient.patch('/settings', body, { headers: { 'If-Match': `"${version}"` }, showLoading: false, suppressToast: true })

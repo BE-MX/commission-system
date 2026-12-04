@@ -154,10 +154,13 @@ def test_bad_public_route_rolls_back(site, monkeypatch):
     path, command, request = site
     original = path.read_bytes()
     prepared = routing.execute(request)
-    monkeypatch.setattr(routing, "healthy", Mock(side_effect=[None, RuntimeError("wrong service")]))
+    probe = Mock(side_effect=[None] + [RuntimeError("wrong service")] * 5)
+    monkeypatch.setattr(routing, "healthy", probe)
+    monkeypatch.setattr(routing.time, "sleep", Mock())
     with pytest.raises(RuntimeError, match="wrong service"):
         routing.execute({**request, **prepared, "action": "activate"})
     assert path.read_bytes() == original
+    assert probe.call_count == 6
 
 
 
@@ -220,7 +223,7 @@ def test_certificate_drift_blocks_before_any_config_write(site, tmp_path, monkey
     command.assert_not_called()
 
 
-@pytest.mark.parametrize('path,minimum', [('/api/assets/upload',501),('/api/assets/7/version',501),('/api/customer-media/batches/2/assets',501),('/api/training/3/files',301),('/api/aftersales/cases/7/evidence',201),('/api/pm/materials/1/versions',51),('/api/design/requests/1/attachments',21),('/api/knowledge/libraries/2/assets',11),('/api/insight/cases/upload',6)])
+@pytest.mark.parametrize('path,minimum', [('/api/assets/upload',501),('/api/assets/7/version',501),('/api/customer-media/batches/2/assets',501),('/api/training/3/files',301),('/api/aftersales/cases/7/evidence',201),('/api/pm/materials/1/versions',51),('/api/design/requests/1/attachments',21),('/api/knowledge/libraries/2/assets',11),('/api/insight/cases/upload',6),('/api/portal/admin/v1/settings/contact-images',6)])
 def test_attachment_upload_budget_covers_business_limit(path,minimum):
     import sys
     sys.path.insert(0,str(DEPLOY))
@@ -231,6 +234,7 @@ def test_attachment_upload_budget_covers_business_limit(path,minimum):
     assert '127.0.0.1:8001' in snippet('cloud')
     assert not any(re.fullmatch(pattern,'/api/receipts') for pattern,_ in LIMITS)
     assert not any(re.fullmatch(pattern,'/api/customer-media/batches/2/assets/unrelated') for pattern,_ in LIMITS)
+    assert not any(re.fullmatch(pattern,'/api/portal/admin/v1/settings') for pattern,_ in LIMITS)
 
 @pytest.mark.parametrize('local_body,cloud_header,passes', [(b'same','cos',True),(b'changed','cos',False),(b'same',None,False)])
 def test_office_durable_asset_requires_identical_cloud_bytes(monkeypatch,local_body,cloud_header,passes):

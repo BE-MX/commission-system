@@ -1,6 +1,9 @@
 """Strict wire inputs. Browser requests cannot supply authoritative prices or owners."""
 
+import re
+import unicodedata
 from typing import Annotated, Literal
+from urllib.parse import parse_qsl, quote, urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, StrictInt, field_validator, model_validator
@@ -283,6 +286,102 @@ class PaymentTerm(PortalInput):
         return self
 
 
+_WHATSAPP_HOSTS = {"wa.me", "www.wa.me", "api.whatsapp.com"}
+_INSTAGRAM_HOSTS = {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"}
+_INSTAGRAM_RESERVED = set(
+    "p reel reels stories explore accounts share direct tv channel about legal privacy terms directory nametag _n".split()
+)
+
+
+def _has_control(text):
+    return any(unicodedata.category(char) in {"Cc", "Cf"} for char in text)
+
+
+def _social_url(raw, hosts):
+    if "\\" in raw or _has_control(raw):
+        raise ValueError("Contact links cannot contain backslashes or control characters")
+    value = raw.strip()
+    url = urlsplit(value if re.match(r"^[a-z][a-z0-9+.-]*:", value, re.I) else "https://" + value)
+    # Compare the full authority so even empty or default ports and userinfo are rejected.
+    if url.scheme not in {"http", "https"} or url.netloc.lower() not in hosts:
+        raise ValueError("Use an official WhatsApp or Instagram address")
+    return url
+
+
+def _whatsapp_number(raw):
+    if not re.fullmatch(r"\+?[1-9][0-9]{6,14}", raw):
+        raise ValueError("Use an international WhatsApp number")
+    return "+" + raw.lstrip("+")
+
+
+def normalize_whatsapp(number: str | None, link: str | None) -> tuple[str | None, str | None]:
+    if number is not None and _has_control(number):
+        raise ValueError("WhatsApp numbers cannot contain control characters")
+    number = (number or "").strip() or None
+    if number and not re.fullmatch(r"\+[1-9][0-9]{6,14}", number):
+        raise ValueError("Use an international WhatsApp number starting with +")
+    if not link or (not link.strip() and not _has_control(link)):
+        return number, None
+    url = _social_url(link, _WHATSAPP_HOSTS)
+    path = url.path.removesuffix("/")
+    query = parse_qsl(url.query, keep_blank_values=True)
+
+    def parameter(name):
+        return next((value for key, value in query if key == name), "")
+
+    if url.hostname == "api.whatsapp.com":
+        if path.lower() != "/send":
+            raise ValueError("Use the official WhatsApp send address")
+        linked_number = _whatsapp_number(parameter("phone").strip())
+    else:
+        short = re.fullmatch(r"/(message|qr)/([A-Za-z0-9]{6,32})", path, re.I | re.ASCII)
+        if short:
+            return number, f"https://wa.me/{short[1].lower()}/{short[2]}"
+        linked_number = _whatsapp_number(path.removeprefix("/"))
+    if number and number != linked_number:
+        raise ValueError("The WhatsApp number and link must match")
+    text = parameter("text")
+    if _has_control(text) or len(text.strip()) > 100:
+        raise ValueError("WhatsApp message must be at most 100 characters with no control characters")
+    text = text.strip()
+    if not text:
+        return linked_number, None
+    encoded = quote(text, safe="-_.!~*'()")
+    normalized = f"https://wa.me/{linked_number[1:]}?text={encoded}"
+    if len(normalized) > 300:
+        raise ValueError("WhatsApp link must be at most 300 characters")
+    return linked_number, normalized
+
+
+def normalize_instagram(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    if _has_control(raw):
+        raise ValueError("Instagram accounts cannot contain control characters")
+    value = raw.strip()
+    if not value:
+        return None
+    if value.lower() in _INSTAGRAM_HOSTS or any(char in value for char in "/:\\"):
+        path = _social_url(value, _INSTAGRAM_HOSTS).path
+        match = re.fullmatch(r"/(?:_u/)?([^/]+)/?", path, re.I | re.ASCII)
+        if not match:
+            raise ValueError("Use an Instagram profile address")
+        value = match[1]
+    else:
+        value = value.removeprefix("@")
+    if not re.fullmatch(r"[a-zA-Z0-9._]{1,30}", value):
+        raise ValueError("Use an Instagram handle of at most 30 letters, digits, dots or underscores")
+    value = value.lower()
+    if value in _INSTAGRAM_RESERVED or value.startswith(".") or value.endswith(".") or ".." in value:
+        raise ValueError("Use a personal Instagram profile handle")
+    return value
+
+
+_ContactText = Annotated[str, StringConstraints(strict=True)]
+_ContactImageId = Annotated[str, StringConstraints(strict=True,
+    pattern=r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")]
+
+
 class SalesContact(PortalInput):
     user_id: StableId
     display_name: ShortText
@@ -290,14 +389,34 @@ class SalesContact(PortalInput):
     email: Annotated[str, StringConstraints(strict=True, max_length=254,
         pattern=r"^[A-Za-z0-9.!#$%&'*+/=^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$")] | None = None
     whatsapp: Annotated[str, StringConstraints(strict=True, pattern=r"^\+[1-9][0-9]{6,14}$")] | None = None
+    whatsapp_link: _ContactText | None = None
+    instagram: _ContactText | None = None
+    whatsapp_qr: _ContactImageId | None = None
+    instagram_qr: _ContactImageId | None = None
+
+    @field_validator("email", "whatsapp", "whatsapp_link", "instagram", "whatsapp_qr", "instagram_qr", mode="before")
+    @classmethod
+    def normalize_optional(cls, value):
+        if not isinstance(value, str):
+            return value
+        if _has_control(value):
+            raise ValueError("Contact details cannot contain control characters")
+        return value.strip() or None
 
     @model_validator(mode="after")
     def validate_contact(self):
-        import unicodedata
         if any(unicodedata.category(c).startswith("C") for c in self.display_name) or any(c in self.display_name for c in "<>"):
             raise ValueError("Contact display name must be plain text")
-        if self.approved and not (self.email or self.whatsapp):
+        self.whatsapp, self.whatsapp_link = normalize_whatsapp(self.whatsapp, self.whatsapp_link)
+        self.instagram = normalize_instagram(self.instagram)
+        if self.whatsapp_qr:
+            self.whatsapp_qr = self.whatsapp_qr.lower()
+        if self.instagram_qr:
+            self.instagram_qr = self.instagram_qr.lower()
+        if self.approved and not (self.email or self.whatsapp or self.whatsapp_link or self.instagram):
             raise ValueError("Approve at least one outward contact channel")
+        if (self.whatsapp_qr and not (self.whatsapp or self.whatsapp_link)) or (self.instagram_qr and not self.instagram):
+            raise ValueError("An uploaded QR image requires a matching contact channel")
         return self
 
 

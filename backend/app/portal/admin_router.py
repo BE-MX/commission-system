@@ -3,9 +3,9 @@ import re
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
@@ -20,13 +20,15 @@ from app.portal.schemas import (PortalInput, CatalogImageInput, NotificationRetr
 
 
 class AdminRoute(APIRoute):
+    request_type = "application/json"
+
     def get_route_handler(self):
         handler = super().get_route_handler()
         async def guarded(request):
             try:
                 require_enabled()
-                if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
-                    reject("INVALID_INPUT", "请使用 JSON 格式提交。", 415)
+                if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != self.request_type:
+                    reject("INVALID_INPUT", "请求格式不符合要求。", 415)
                 response = await handler(request)
             except (PortalError, RequestValidationError, HTTPException) as error:
                 if isinstance(error, PortalError):
@@ -51,7 +53,12 @@ class AdminRoute(APIRoute):
         return guarded
 
 
+class AdminUploadRoute(AdminRoute):
+    request_type = "multipart/form-data"
+
+
 router = APIRouter(route_class=AdminRoute)
+contact_upload_router = APIRouter(route_class=AdminUploadRoute)
 
 
 def expected_version(if_match: str | None = Header(default=None, alias="If-Match")):
@@ -329,6 +336,24 @@ def get_settings(actor=Depends(_require_portal_employee), db: Session = Depends(
     data = read_settings(db, actor)
     db.commit()
     return ok(data)
+
+
+@contact_upload_router.post("/settings/contact-images")
+def upload_contact_image(file: UploadFile, kind: Literal["whatsapp", "instagram"] = Form(...),
+                         actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    # The service rechecks portal_site:admin under the portal authority lock.
+    from app.portal.contact_image_service import upload
+    return ok(upload(db, actor, kind, file.file))
+
+
+router.include_router(contact_upload_router)
+
+
+@router.get("/settings/contact-images/{public_id}")
+def read_contact_image(public_id: UUID, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.contact_image_service import admin_image
+    return Response(admin_image(db, actor, public_id), media_type="image/png",
+        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"})
 
 
 @router.patch("/settings")

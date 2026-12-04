@@ -16,7 +16,7 @@ from app.auth import router as auth_router, service as auth_service, utils
 from app.auth.models import ArkUser
 from app.core.database import get_db
 from app.portal import admin_router, admin_service, site_service
-from app.portal.models import CustomerAccess, Site, Quote, AuditEvent
+from app.portal.models import CustomerAccess, Site, Quote, AuditEvent, ContactImage
 from test_mysql_browser import employee_server
 
 
@@ -66,9 +66,16 @@ def test_real_mysql_admin_contact_browser(request, monkeypatch):
     with Session(ctx.engine) as db:
         site = db.get(Site, site_id)
         assert site.policy_version == seed['policyVersion']
-        assert site.policy_json['sales_contacts'][0]['approved'] is False
+        contact = site.policy_json['sales_contacts'][0]
+        assert contact['approved'] is False
+        assert contact['whatsapp_link'] == 'https://wa.me/message/AbC123xyz' and contact['instagram'] == 'april.l'
+        uploaded = db.scalar(select(ContactImage).where(ContactImage.public_id == contact['whatsapp_qr']))
+        assert uploaded is not None and uploaded.site_id == site_id and uploaded.content.startswith(b'\x89PNG\r\n\x1a\n')
         assert db.scalar(select(Quote).where(Quote.access_id == ctx.access_id)).status == 'valid'
         events = db.scalars(select(AuditEvent).where(AuditEvent.object_public_id == site_public_id,
             AuditEvent.action == 'site_updated')).all()
         assert len(events) == 2
+        image_events = db.scalars(select(AuditEvent).where(AuditEvent.object_public_id == uploaded.public_id,
+            AuditEvent.action == 'contact_image_uploaded')).all()
+        assert len(image_events) == 1
     print(json.dumps(report))

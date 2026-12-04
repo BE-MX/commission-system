@@ -7,12 +7,15 @@ import { msgError, msgSuccess } from '@/utils/feedback'
 import { statusDictionary } from '@/utils/status'
 import { createAccessMutation } from './customerAccess.mjs'
 import { formatTiers, sitePolicyPayload } from './sitePolicy.mjs'
+import SalesContactEditor from './SalesContactEditor.vue'
 
 const SITE_STATE = statusDictionary([['enabled', '站点已启用', 'success'], ['disabled', '站点已停用', 'warning']])
 
 const auth = useAuthStore(), current = ref(null), loading = ref(false), state = ref('idle'), error = ref(''), notice = ref(''), confirmed = ref(false)
 const form = reactive({ name: '', status: 'disabled', quote_valid_minutes: 15, proposal_hours: '24, 48', payment_terms: [], sales_contacts: [], default_payment_term_code: null, auto_fees_enabled: false, shipping_tiers: '300=40.00, 600=48.00, 800=56.00, 1000=64.00, 1300=72.00, 1600=80.00, 1800=88.00, 2000=96.00', reason: '' })
 const errorSummary = ref(null), noticeSummary = ref(null)
+const contactUploads = ref(0)
+const contactKeys = new WeakMap()
 let generation = 0, sequence = 0, controller, disposed = false, errorSequence = 0
 const mutation = createAccessMutation(async operation => {
   const result = await portalAdminApi.updateSiteSettings(operation.body, operation.version)
@@ -57,7 +60,7 @@ async function load(recovery = false) {
   } finally { if (identity === generation && request === sequence) loading.value = false }
 }
 async function save() {
-  if (locked.value || !confirmed.value || !current.value) return
+  if (locked.value || contactUploads.value || !confirmed.value || !current.value) return
   let body
   try { body = sitePolicyPayload(form) } catch (e) { void showError(message(e)); return }
   const identity = generation
@@ -67,11 +70,20 @@ async function save() {
     const result = await promise
     if (identity !== generation || !result) return
     state.value = mutation.state; current.value = { ...result, id: result.public_id }; confirmed.value = false; form.reason = ''
+    form.sales_contacts = structuredClone(result.policy.sales_contacts)
     msgSuccess('保存站点配置'); notice.value = '站点配置已保存。客户访问仍受部署功能开关、账号、目录与价格等条件共同控制。'
     void focusNotice(identity)
   } catch (e) { if (identity === generation) { state.value = mutation.state; if ([401, 403, 404].includes(e?.response?.status)) clear(); void showError(message(e)) } }
 }
 function removeTerm(index) { if (!locked.value) form.payment_terms.splice(index, 1) }
+function contactKey(contact) {
+  if (!contactKeys.has(contact)) contactKeys.set(contact, Symbol())
+  return contactKeys.get(contact)
+}
+function addContact() {
+  form.sales_contacts.push({ user_id: '', display_name: '', email: '', whatsapp: '', whatsapp_link: null,
+    instagram: null, whatsapp_qr: null, instagram_qr: null, approved: false })
+}
 function beforeUnload(event) { if (locked.value) { event.preventDefault(); event.returnValue = '' } }
 watch(() => [auth.accessToken, auth.user], () => { clear(); error.value = ''; notice.value = '' })
 window.addEventListener('beforeunload', beforeUnload)
@@ -115,14 +127,13 @@ onMounted(() => load())
           <el-form-item label="运费阶梯（克重上限=运费 USD，按总克重≤上限取第一档）" class="tiers"><el-input v-model="form.shipping_tiers" aria-label="运费阶梯" type="textarea" :rows="2" maxlength="600" placeholder="300=40.00, 600=48.00, 800=56.00" /></el-form-item>
         </div>
         <div class="settings-card"><h3>获准对外展示的业务员名片</h3><p class="card-hint">客户只可查看当前负责人的获准名片。这里单独填写对外信息，不读取员工账号的邮箱和手机号；取消批准后，下次客户读取将隐藏名片。</p>
-          <article v-for="(contact, index) in form.sales_contacts" :key="index" class="payment-term">
-            <div class="field-grid"><el-form-item label="方舟员工"><el-select v-model="contact.user_id" filterable :aria-label="`名片员工 ${index + 1}`"><el-option v-for="employee in current.contact_employee_options || []" :key="employee.id" :value="employee.id" :label="employee.name" /></el-select></el-form-item><el-form-item label="对外称呼（英文）"><el-input v-model="contact.display_name" :aria-label="`对外称呼 ${index + 1}`" maxlength="100" /></el-form-item></div>
-            <div class="field-grid"><el-form-item label="对外邮箱"><el-input v-model="contact.email" :aria-label="`对外邮箱 ${index + 1}`" maxlength="254" /></el-form-item><el-form-item label="WhatsApp（含国家码）"><el-input v-model="contact.whatsapp" :aria-label="`WhatsApp ${index + 1}`" placeholder="+8613800000000" maxlength="16" /></el-form-item></div>
-            <div class="term-actions"><el-checkbox v-model="contact.approved">批准此名片对所属客户展示</el-checkbox><GlassButton variant="ghost" left-icon="Delete" :disabled="locked" @click="form.sales_contacts.splice(index, 1)">移除此名片</GlassButton></div>
-          </article>
-          <GlassButton variant="outline" left-icon="Plus" :disabled="locked || form.sales_contacts.length >= 200" @click="form.sales_contacts.push({ user_id: '', display_name: '', email: '', whatsapp: '', approved: false })">添加业务员名片</GlassButton>
+          <SalesContactEditor v-for="(contact, index) in form.sales_contacts" :key="contactKey(contact)"
+            v-model="form.sales_contacts[index]" :index="index + 1" :employees="current.contact_employee_options || []"
+            :configured="current.configured" :disabled="locked" @remove="form.sales_contacts.splice(index, 1)"
+            @uploading="delta => contactUploads += delta" />
+          <GlassButton variant="outline" left-icon="Plus" :disabled="locked || form.sales_contacts.length >= 200" @click="addContact">添加业务员名片</GlassButton>
         </div>
-        <div class="settings-card save-card"><el-form-item label="操作原因" required><el-input v-model="form.reason" aria-label="站点操作原因" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item><el-checkbox v-model="confirmed">我已核对启停、报价失效和付款条件对客户的影响</el-checkbox><div class="save"><GlassButton v-permission="'portal_site:admin'" :loading="state === 'sending'" :disabled="locked || !confirmed" variant="primary" left-icon="Check" @click="save">保存站点配置</GlassButton></div></div>
+        <div class="settings-card save-card"><el-form-item label="操作原因" required><el-input v-model="form.reason" aria-label="站点操作原因" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item><el-checkbox v-model="confirmed">我已核对启停、报价失效和付款条件对客户的影响</el-checkbox><div class="save"><GlassButton v-permission="'portal_site:admin'" :loading="state === 'sending'" :disabled="locked || contactUploads > 0 || !confirmed" variant="primary" left-icon="Check" @click="save">保存站点配置</GlassButton></div></div>
       </el-form>
     </div>
   </section>
@@ -130,6 +141,7 @@ onMounted(() => load())
 
 <style scoped src="./portal-page.css"></style>
 <style scoped>
+.portal-settings .portal-aurora { inset-inline: 0; }
 .settings-body { max-width: 1040px; }
 .settings-card { position: relative; margin-bottom: 16px; padding: 20px 24px; border: 1px solid var(--dash-glass-border); border-radius: var(--dash-card-radius); background: var(--dash-glass-bg); box-shadow: var(--dash-glass-shadow), var(--dash-glass-highlight); }
 .settings-card h3 { margin: 0 0 12px; font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--text-primary); }
@@ -139,7 +151,6 @@ onMounted(() => load())
 .status-line { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
 .payment-term { border-bottom: 1px solid var(--border-color); padding: 14px 0; margin-bottom: 14px; }
-.term-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .el-select { width: 100%; } .default-term, .tiers { margin-top: 18px; }
 .el-alert { margin-bottom: 14px; } .el-alert:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .save { display: flex; justify-content: flex-end; margin-top: 16px; }
