@@ -5,10 +5,9 @@ from pathlib import Path
 
 from static_sync import remote_python
 from storage_upload_routes import snippet as upload_snippet
+from release_scope import routing_targets
 
 HERE = Path(__file__).resolve().parent
-TARGETS = [("cloud", "ubuntu@154.8.205.162"), ("office", "root@119.28.107.92"), ("hair", "root@119.28.107.92"), ("video", "root@119.28.107.92")]
-TARGETS.insert(1, ('cloud-ip', 'ubuntu@154.8.205.162'))
 
 
 def remote(host, request, source=HERE):
@@ -18,9 +17,10 @@ def remote(host, request, source=HERE):
     return json.loads(result.stdout)
 
 
-def prepare(source=HERE):
+def prepare(source=HERE, *, include_singapore=False):
     prepared = []
-    for region, host in TARGETS:
+    for target in routing_targets(source, 'storage', include_singapore, '存储路由'):
+        region, host = target['region'], target['host']
         template = 'cloud' if region == 'cloud-ip' else region
         snippet = (source / "nginx" / f"storage-public-{template}.conf").read_text()
         snippet += '\n' + upload_snippet(region)
@@ -34,7 +34,7 @@ def activate(item, source=HERE):
     return remote(item["host"], {**item["payload"], "action": "activate"}, source)
 
 
-def execute(prepare_only, probe_plan):
+def execute(prepare_only, probe_plan, *, include_singapore=False):
     import publish
 
     with publish.deployment_lock():
@@ -45,7 +45,7 @@ def execute(prepare_only, probe_plan):
         record = publish.STATE / "storage-routing.json"
         publish.atomic_json(record, journal)
         try:
-            prepared = prepare()
+            prepared = prepare(include_singapore=include_singapore)
             for item in prepared:
                 item['payload']['probes'] = probes
             journal.update(status="prepared", prepared=prepared)

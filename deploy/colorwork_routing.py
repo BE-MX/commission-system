@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 from static_sync import remote_python
+from release_scope import routing_targets
 
 HERE = Path(__file__).resolve().parent
-TARGETS = [("cloud", "ubuntu@154.8.205.162"), ("office", "root@119.28.107.92")]
 
 
 def remote(host, request, source=HERE):
@@ -16,9 +16,10 @@ def remote(host, request, source=HERE):
     return json.loads(result.stdout)
 
 
-def prepare(source=HERE):
+def prepare(source=HERE, *, include_singapore=False):
     prepared = []
-    for region, host in TARGETS:
+    for target in routing_targets(source, 'colorwork', include_singapore, '色块路由'):
+        region, host = target['region'], target['host']
         snippet = (source / "nginx" / f"colorwork-{region}.conf").read_text()
         payload = {"region": region, "snippet": snippet, "action": "prepare"}
         result = remote(host, payload, source)
@@ -30,7 +31,7 @@ def activate(item, source=HERE):
     return remote(item["host"], {**item["payload"], "action": "activate"}, source)
 
 
-def execute(prepare_only):
+def execute(prepare_only, *, include_singapore=False):
     import publish
 
     with publish.deployment_lock():
@@ -38,7 +39,7 @@ def execute(prepare_only):
         record = publish.STATE / "colorwork-routing.json"
         publish.atomic_json(record, journal)
         try:
-            prepared = prepare()
+            prepared = prepare(include_singapore=include_singapore)
             journal.update(status="prepared", prepared=prepared)
             publish.atomic_json(record, journal)
             if not prepare_only:

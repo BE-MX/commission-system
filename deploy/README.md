@@ -2,19 +2,19 @@
 
 ## 内贸跟进录音上传
 
-录音上传端点 `POST /api/domestic-followup/recordings` 业务上限 200 MiB，代理放宽到 201m 留 multipart 开销。北京 `ark-cloud.conf` 两个主域 server 直接转发本机 `127.0.0.1:8001`，录音写共享 COS；办公室 `.work`（frp 隧道入口）对该端点直接回 413，避免大文件压垮共享隧道（见 runbook Q9）。内网用户经 `lan.leshine.cloud`（Caddy 未设请求体上限）直达办公室 8001。仅精确匹配上传端点，`/recordings/{id}`、`transcript.txt` 等读取接口仍走通用 `/api/` 规则。取得路由变更授权后，用 `deploy.bat --followup-recording-routing-only --prepare-only` 核对两端候选，激活去掉 `--prepare-only`。
+录音上传端点 `POST /api/domestic-followup/recordings` 业务上限 200 MiB，代理放宽到 201m 留 multipart 开销。北京 `ark-cloud.conf` 两个主域 server 直接转发本机 `127.0.0.1:8001`，录音写共享 COS；办公室 `.work`（frp 隧道入口）对该端点直接回 413，避免大文件压垮共享隧道（见 runbook Q9）。内网用户经 `lan.leshine.cloud`（Caddy 未设请求体上限）直达办公室 8001。仅精确匹配上传端点，`/recordings/{id}`、`transcript.txt` 等读取接口仍走通用 `/api/` 规则。取得路由变更授权后，用 `deploy.bat --followup-recording-routing-only --prepare-only` 核对北京候选，加 `--include-singapore` 才纳入 `.work`；激活去掉 `--prepare-only`。
 
 ## 工厂到货拍照核对
 
 P1 的图片保存在办公室 `CommissionSystem` 的 `FACTORY_INBOUND_STORAGE_ROOT`，默认 `D:/WORKSOURCE/factory-inbound`。为该账号授予私有目录读写权限。功能默认关闭，授权发布后将 `FACTORY_INBOUND_ENABLED=true` 仅配置到办公室实例。迁移由常规发布流程执行。
 
-路由沿用两地办公室通道。取得路由变更授权后，用 `deploy.bat --factory-inbound-routing-only --prepare-only` 核对两端候选，正式激活使用相同入口去掉 `--prepare-only`。整个 `/api/factory-inbound` 前缀经本机 8002 转发，7 MiB 代理限制为 6 MiB 业务限制预留 multipart 开销。上线验收需覆盖北京、新加坡和办公室内网的鉴权上传、识别与原图读取。
+路由沿用两地办公室通道。取得路由变更授权后，用 `deploy.bat --factory-inbound-routing-only --prepare-only` 核对北京候选，加 `--include-singapore` 才纳入 `.work`，激活去掉 `--prepare-only`。整个 `/api/factory-inbound` 前缀经本机 8002 转发，7 MiB 代理限制为 6 MiB 业务限制预留 multipart 开销。上线验收需覆盖本次公网目标和办公室内网的鉴权上传、识别与原图读取。
 
 2026-11-13 办公室主入口与受限反向隧道已切到北京，原新加坡通道保留。分阶段命令、配置备份和精确回退见[办公室公网入口迁移](office-beijing-ingress.md)。小程序审核/发布及 PDA 安装独立记录，不由服务器发布自动完成。
 
 ## 2026-11-13 色块路由探测中断恢复
 
-`deploy.bat --recover-routing-activation PLAN --prepare-only` 只接受已审查的 `c090e6d2` / `2214cf999d394ecf85506c62aad1be20` 发布及两份失败回执的固定 SHA256。schema262 已完成、两地应用已健康；从受管控制候选传 `--live-root` 与控制候选完整 `--revision`，去掉 `--prepare-only` 接续路由、种子、五个静态目标、原出库与邮件基线和关联 writer。不会重复 DDL 或应用重启；任何中途失败必须重新审查现场，不能直接重复执行或删回执。原候选业务制品与基线保持绑定，清理仍另行登记待维护。
+`deploy.bat --recover-routing-activation PLAN --include-singapore --prepare-only` 只接受已审查的 `c090e6d2` / `2214cf999d394ecf85506c62aad1be20` 发布及两份失败回执的固定 SHA256。schema262 已完成、两地应用已健康；从受管控制候选传 `--live-root` 与控制候选完整 `--revision`，去掉 `--prepare-only` 接续原范围内的路由、种子、五个静态目标、原出库与邮件基线和关联 writer。不会重复 DDL 或应用重启；任何中途失败必须重新审查现场，不能直接重复执行或删回执。原候选业务制品与基线保持绑定，清理仍另行登记待维护。
 
 色块健康探测固定注册服务器地址，同时保留 HTTPS 域名、SNI 和证书校验，不跟随重定向或使用代理，避免多地址 DNS 把新加坡检查发到北京。它验证指定发布目标；公网 DNS 和各访问入口仍需单独验收。
 
@@ -35,9 +35,9 @@ deploy\deploy.bat --static-retention-only --live-root D:/commission-system --rev
 deploy\deploy.bat --candidate-retention-only --live-root D:/commission-system --revision <controller-full-SHA> --no-pull --prepare-only
 ```
 
-两入口沿用发布锁、固定干净候选、路径摘要、引用与保留期保护。云端范围的静态清理不触碰办公室；办公室候选维护仅适用于已有办公室成功发布。`--inline-maintenance` 保留需要同步收尾的用法；应用验收已成功而清理失败时，应处理维护回执，不因此重启或回滚应用。
+两入口沿用发布锁、固定干净候选、路径摘要、引用与保留期保护。静态清理默认跳过新加坡，明确授权后加 `--include-singapore` 才覆盖 `leshine.work`。云端发布的静态清理范围限于云端；办公室候选维护要求已有办公室成功发布。`--inline-maintenance` 沿用应用发布选定的范围。应用验收已成功而清理失败时，按维护回执处理。
 
-**优先恢复服务**：既有 `--recover-office-readiness <reviewed-plan.json>` 可加 `--restore-service-only`。它保留固定检查点、schema/协议/静态/服务命令核验，只恢复并验证旧服务，不接续发布、不恢复其他 writer 或调度；输出 `release_status=pending` 和 `resume_plan`。后续核验现场后用同一入口传输出计划、不带该开关接续原 revision/release_id；已运行服务不重复启动。该入口只适用于符合其原 no-DDL 条件的失败检查点，不是通用启动命令。
+**优先恢复服务**：既有 `--recover-office-readiness <reviewed-plan.json>` 可加 `--restore-service-only`。它保留固定检查点、schema/协议/静态/服务命令核验，只恢复并验证旧服务；输出 `release_status=pending` 和 `resume_plan`。后续核验现场后，用同一入口传入输出计划，去掉 `--restore-service-only`，接续原 revision/release_id 与发布范围。原发布包含新加坡时，接续命令必须加 `--include-singapore`。该入口仅适用于原发布未执行 DDL 的失败检查点。
 
 新增 `<office|beijing>-service-events-<revision>.json` 记录北京时间的 stop-requested、start-requested、http-ready 及回滚阶段。它们是命令发起/健康确认时间，不能冒充外部探测得到的精确中断时长；结合原 timings 和服务日志复盘。事件记录失败只告警，不阻止恢复。
 
@@ -86,7 +86,7 @@ $record.steps | Sort-Object elapsed_ms -Descending | Select-Object key,status,el
 
 ## 2026-10-12 办公室启动等待中断接续
 
-`deploy.bat --recover-office-activation PLAN --prepare-only` 仅核验已审查的 c797c45e 候选、schema186、原 release_id b68389384a5e4e8b8f69bf4223f0ee8e、全部停止 writer 和 installed_paused 出库回执。计划固定包含 revision 与 release_id；去掉 prepare-only 接续同次发布，不重跑 DDL、不回退旧代码、不生成新的发布身份。
+`deploy.bat --recover-office-activation PLAN --include-singapore --prepare-only` 仅核验已审查的 c797c45e 候选、schema186、原 release_id b68389384a5e4e8b8f69bf4223f0ee8e、全部停止 writer 和 installed_paused 出库回执。计划固定包含 revision 与 release_id；去掉 prepare-only 接续同次发布及原目标范围，不重跑 DDL、不回退旧代码、不生成新的发布身份。
 
 从包含恢复入口的受管控制候选启动时，使用 `--live-root D:/commission-system --revision <控制候选完整SHA> --no-pull`。业务代码仍为计划内 c797c45e。Office 当前新安装在共享锁内等待最多300秒并核验真实健康；启动失败停止并确认。之后接续北京、路由/静态、原身份出库、邮件及原 writer/维护基线；阶段与回执即时保存，归档原事故记录。既有成功记录或已发生恢复尝试不能冒充首次现场，结果未知先只读核实。
 
@@ -101,17 +101,18 @@ OpenClaw、MCP、中继及配套同步已于 2026-09-26 统一到北京 `leshine
 
 ## Windows 远程更新界面
 
-操作者电脑可运行 `ArkDeploy.exe`，通过办公室 SSH 由原 `deploy.bat` 完成全环境发布，显示逐项自检、固定候选版本与改动文件、真实组件进度、更新后健康检查及错误诊断。构建与使用见 [桌面更新中心](desktop/README.md)。该入口不新增公网服务，不绕过原迁移、锁与恢复规则；准备成功只代表候选就绪，完整更新及后检都有独立结果。
+操作者电脑可运行 `ArkDeploy.exe`，通过办公室 SSH 由 `deploy.bat` 完成发布，显示逐项自检、固定候选版本与改动文件、真实组件进度、更新后健康检查及错误诊断。默认发布办公室和北京，获得授权后可勾选「同时更新新加坡」。构建与使用见 [桌面更新中心](desktop/README.md)。该入口沿用发布锁、迁移及恢复流程；准备和激活分别出具结果。
 
 桌面进度协议由 `desktop_events.py` 提供，只在带有效桌面 run id 的子进程中输出，普通命令行行为不变。桌面运行证据位于 `.deploy_state/desktop/`；断线恢复使用本轮 run id，不读取旧成功标记推断本轮结果。办公室 SSH 与逐项只读自检已实测；进度协议安装、真实发布和 SSH 断线保活演练尚未完成，首次使用需将本次部署器改动按正常流程集成到服务器。
 
-`deploy.bat` 默认在办公室已安装 NSSM 服务的仓库运行。先在候选 worktree 准备源码、依赖、主站和 PM 制品，再切换办公室服务、北京后端和已登记的云静态站。完整目标清单见 `platforms.json`；未纳管服务和未开通域名会明确列出，不计作已更新。
+`deploy.bat` 默认在办公室已安装 NSSM 服务的仓库运行。先在候选 worktree 准备源码、依赖、主站和内网 PM 制品，再发布办公室应用及静态文件、北京后端和已登记的北京静态站。`leshine.work`、`pm.leshine.work` 及新加坡路由仅在明确授权并传入 `--include-singapore` 时纳入。准备和激活使用相同参数，默认日志打印「已跳过新加坡」及所跳过的目标。完整登记见 `platforms.json`。
 
 ```powershell
-deploy\deploy.bat                           # 跟踪分支的最新提交；办公室服务 + 已登记云目标
+deploy\deploy.bat                           # 跟踪分支的最新提交；办公室和北京
 deploy\deploy.bat --no-pull                 # 使用当前已提交、审查的 HEAD
 deploy\deploy.bat --cloud-only --no-pull    # 明确只处理云端，不代表办公室已更新
 deploy\deploy.bat --cloud-only --no-pull --prepare-only # 准备并校验，暂不切换
+deploy\deploy.bat --include-singapore --prepare-only   # 已获授权时，把新加坡纳入候选
 deploy\deploy.bat --revision <full-commit-sha> --migration-credentials <protected-file> --prepare-only
 ```
 
@@ -125,7 +126,7 @@ deploy\deploy.bat --revision <full-commit-sha> --migration-credentials <protecte
 
 ## COS 公网文件路由
 
-`deploy.bat --storage-routing-only <probes.json> --prepare-only` 仅准备五个入口的Nginx候选（两主域、北京平板IP、hair、video）并验证语法，不改变线上流量。去掉prepare-only前必须完成应用、schema、历史引用和域配置切换；探针JSON为各公开命名空间的真实已迁移文件URL相对路径列表，空列表仅允许准备。切换失败按站回滚，跨站已完成记录保留在`.deploy_state/storage-routing.json`。该入口只调整公开文件和封闭色块机器网关，办公室业务API、LAN上传归属与Scheduler保持原配置。
+`deploy.bat --storage-routing-only <probes.json> --prepare-only` 准备北京主域和平板 IP 的 Nginx 候选并验证语法。加 `--include-singapore` 同时准备 `leshine.work`、`hair.leshine.work` 和 `video.leshine.work`。去掉 `--prepare-only` 前必须完成应用、schema、历史引用和域配置切换。探针 JSON 为各公开命名空间的真实已迁移文件 URL 相对路径列表，空列表仅允许准备。切换失败按站回滚，完成范围记在 `.deploy_state/storage-routing.json`。该入口只调整公开文件和封闭色块机器网关。
 
 源码发布制品仍不包含uploads或其他业务数据。用户授权的COS历史迁移使用独立清单及SHA256回执；代码发布成功不等于数据迁移和实际手机验收完成。
 
@@ -147,14 +148,14 @@ deploy\deploy.bat --revision <full-commit-sha> --migration-credentials <protecte
 
 ### 出库检验视频（迁移 152）
 
-发布时先通过上述统一入口部署包含迁移 152 的后端与 PC 制品，再启用两站视频上传路由并更新小程序。旧小程序默认编辑版本为 0，无法编辑已撤回单据，应使用新版后再启用撤回操作。
+发布时先通过统一入口部署后端与 PC 制品，再启用视频上传路由并更新小程序。需要在两站启用时，准备和激活都加 `--include-singapore`。旧小程序默认编辑版本为 0，无法编辑已撤回单据，应使用新版后再启用撤回操作。
 
 ```powershell
 deploy\deploy.bat --shipping-video-routing-only --prepare-only
 deploy\deploy.bat --shipping-video-routing-only
 ```
 
-该专用入口只接受可选的 `--prepare-only`，普通应用发布不会自动执行它。它在新加坡/北京现有站点增加视频上传精确路径：Nginx 请求上限 101m（含表单开销），应用单视频上限 100 MiB，上传超时 300 秒。保留各站现有后端归属及凭证/色块路由；视频依旧存于各后端私有存储，不迁移媒体或扩大其他 API 的限制。使用独立 shipping-video 状态目录和日志，候选检查隔离 Nginx 临时目录，激活前校验配置摘要，失败自动恢复配置。路由准备和激活属于生产操作，须按本次目标环境取得部署授权；本轮仅交付代码，未执行生产操作。
+该专用入口支持 `--prepare-only` 和 `--include-singapore`。默认仅处理北京，经明确授权后可同时处理新加坡。它增加视频上传精确路径：Nginx 请求上限 101m（含表单开销），应用单视频上限 100 MiB，上传超时 300 秒。视频依旧存于各后端私有存储。使用独立 shipping-video 状态目录和日志，候选检查隔离 Nginx 临时目录，激活前校验配置摘要，失败自动恢复配置。路由准备和激活须按目标环境取得部署授权。
 
 双击或右键「以管理员身份运行」时，发布结束会保留窗口，按任意键关闭；失败时先查看上方 `DEPLOY FAILED` 或 Python 启动错误，再处理具体原因。窗口关闭本身不代表部署成功。入口从 PATH 定位 Git，并优先使用该安装自带的 `usr/bin/ssh.exe`，避免系统 OpenSSH 在非交互 Python 子进程中挂起；无需手动调整 PATH。无人值守调用前设置 `DEPLOY_NO_PAUSE=1`（PowerShell：`$env:DEPLOY_NO_PAUSE='1'`），跳过等待并保留发布程序的退出码。
 
@@ -292,13 +293,13 @@ backend\.venv\Scripts\python.exe -m pytest deploy/tests -q
 生产排障先直接读取配置文件、worker 账号、目录元数据及日志，不把 `nginx -T` 当成无副作用读取。恢复目录权限属于生产操作，先获得授权、记录原属主/模式并核对实际路径和 worker；不递归修改业务目录，不使用 777。用超过缓冲区大小的匿名请求检查传输层时，预期到达后端并返回鉴权失败，不能将其当作真实充值审核成功。
 
 
-`deploy\deploy.bat --voucher-routing-only --prepare-only` 仅准备新加坡、北京的两个凭证路由并执行独立 Nginx 语法检查，不切换流量。经授权后移除 `--prepare-only` 应用；不与普通应用发布、迁移、`--revision` 或 `--cloud-only` 混用。此专项使用当前工作目录中的路由脚本及配置，执行前必须完成 diff 审查。
+`deploy\deploy.bat --voucher-routing-only --prepare-only` 准备北京的两个凭证路由并执行独立 Nginx 语法检查。加 `--include-singapore` 才同时准备新加坡；经授权后移除 `--prepare-only` 应用。此专项使用当前工作目录中的路由脚本及配置，执行前必须完成 diff 审查。
 
 - 新加坡 `/api/domestic/customers/{id}/recharges` 和 `/api/domestic/customer-requests/{id}/voucher` 保持办公室 `127.0.0.1:8002` 隧道；北京同路径直接走当前 `127.0.0.1:8001` 后端，取消 `.cloud → .work → 办公室` 的历史转发。专项覆盖 `ark-cloud.conf` 中两个主域 server；独立平板 IP 配置原本直连北京，不在此专项修改范围。
 - 各入口后端保留原始 URI、表单和用户 Authorization，执行相同的归属/审核权限、文件类型及大小检查。`domestic` 必须已启用并纳管 COS，数据库保存逻辑键，原件存入共享 COS，鉴权后用有容量预算的本机缓存读取。其他内贸 API 不变；此专项不迁移对象、不修改数据库或应用代码。
 - 请求体限额 21MiB（后端文件上限20MiB），上传与响应均关闭 Nginx buffering，凭证禁止缓存，充值禁止 upstream 自动重试；读写超时 300 秒。`.cloud` 充值不再依赖办公室隧道；`.work` 保持原有业务入口归属。
 - 准备和激活均先验证北京正在运行的 `ark-backend` 服务身份，继承该进程环境，拒绝配置/相关代码晚于服务启动或检查期间重启。以 `ubuntu` 服务账号显式只读查询全部历史凭证键，逐一 COS HEAD 验证大小和 SHA256 元数据，抽样下载三个校验摘要，并检查容量预算下缓存可写；任何失败阻断北京切换。探针不写业务记录或 COS 对象，不证明生产 PUT 权限或满上限上传成功。
-- 两机都准备成功后，先切新加坡再切北京；激活前及检查后核对配置摘要，漂移则阻断。每台切换前备份至该机 `/etc/nginx/.ark-backups/domestic-voucher/`；全局 `nginx -t` 或 reload 失败且配置仍为本次候选时恢复原文件。如遇外部并发修改，保留备份并拒绝覆盖。状态写在本地 `.deploy_state/voucher-routing.json`；北京失败时新加坡可能已生效，按 `completed` 核对实际范围。
+- 选定目标都准备成功后开始切换；纳入新加坡时先切新加坡再切北京。激活前及检查后核对配置摘要，漂移则阻断。每台切换前备份至该机 `/etc/nginx/.ark-backups/domestic-voucher/`；全局 `nginx -t` 或 reload 失败且配置仍为本次候选时恢复原文件。如遇外部并发修改，保留备份并拒绝覆盖。按 `.deploy_state/voucher-routing.json` 的 `completed` 核对实际范围。
 - 准备验证片段语法、目标文件结构和 COS 就绪；完整运行配置在激活时检查。发布后检查匿名大请求能到后端鉴权，再由用户正常提交验证 pending、审核前余额不变、两入口私有凭证可读；没有凭证的记录保持404。禁止为了探活制造真实充值或审批。
 - 历史文件缺失、无校验元数据或未完成 COS 纳管时，先另行处理迁移和验证。修改路由不会自动找回缺失文件。2026-10-10 用户授权后两站已激活，切换时 81 个历史凭证 HEAD、3 次下载 SHA256 校验通过，匿名大请求及转发日志核验通过；审计见[附件路由检查](../docs/reports/2026-10-10-attachment-routing-audit.md)。
 
@@ -306,14 +307,14 @@ backend\.venv\Scripts\python.exe -m pytest deploy/tests -q
 - `pm.leshine.cloud` 尚缺 DNS/TLS，已列为 pending；不得未开通就显示成功。
 - hair/video 权威源码仍在本仓库之外；独立 MCP、同步器、中继、OpenClaw、n8n 和终端安装分别列出，不盲目升级 latest。
 - 办公室服务器实际远程更新、内网 DNS 和办公室直连北京隧道，需要可用的办公室管理入口才能完成。
-- `--cloud-only` 若发现新加坡前端有变化，会等待对应办公室后端发布并列为 deferred；不提前上线依赖旧 API 的新页面。完全一致的页面可核验并接入受管目录。
+- 使用 `--cloud-only --include-singapore` 时，有变化的新加坡前端会列为 deferred，等待对应办公室后端发布。完全一致的页面可核验并接入受管目录。
 - `tls_setup.py` 用于已有域名的 ACME 路径与证书路径调整；正式配置切换前先 `nginx -t`，每次备份到服务器受限目录。新发型站配置见 `nginx/hair.leshine.cloud.conf`。
 
 ## 库存色块内部模块
 
 北京后端发布同时纳管 colorwork-workbench：浏览器使用方舟 `/api/colorwork/workbench/`，不使用子域名。
-完整发布和 `--cloud-only` 均准备两站 `/api/colorwork/` 路由；北京模块激活并通过 readiness 后，
-先切北京再切新加坡，使 `.work` 的 SSO、会话、文件全部落北京。办公室 8787 属于 WhatsApp Connector，
+完整发布和 `--cloud-only` 默认准备北京 `/api/colorwork/` 路由。加 `--include-singapore` 时，在北京模块通过就绪检查并激活北京路由后，再激活新加坡 `.work` 路由，
+使 `.work` 的 SSO、会话、文件全部落北京。办公室 8787 属于 WhatsApp Connector，
 不得用它承接色块工作台。两个入口仍使用既有方舟 Bearer 鉴权，工作台使用路径受限 Cookie。
 局域网直连办公室不会经过这两条 Nginx 路由，需更新办公室后端代码：Windows 默认使用
 `COLORWORK_GATEWAY_ORIGIN=https://leshine.cloud` 代理 SSO 与工作台，Linux 默认使用本地运行服务。
@@ -324,7 +325,7 @@ backend\.venv\Scripts\python.exe -m pytest deploy/tests -q
 26MiB 请求上限覆盖 25MiB JPG 和 8MiB PSD 分片；禁用 upstream 重试与缓存，SSO 请求不写访问日志。
 
 已有健康北京模块时，可用 `deploy\deploy.bat --colorwork-routing-only --prepare-only` 单独准备路由，
-正式应用去掉 `--prepare-only`。此入口不安装模块，不支持与普通发布参数混用；北京模块未就绪时在改配置前阻断。
+正式应用去掉 `--prepare-only`，授权纳入新加坡时两个阶段都加 `--include-singapore`。北京模块未就绪时在改配置前阻断。
 准备期只生成候选并检查 Nginx 语法，不 reload；正式切换前复核原配置摘要，失败恢复原文件并重载。
 路由备份在各服务器 `/etc/nginx/.ark-backups/colorwork/`，专项状态在本地 `.deploy_state/colorwork-routing.json`。
 每站激活后核验真实域名 readiness；新加坡失败时北京可能已切换，按 `completed` 查看实际完成范围。
@@ -381,7 +382,7 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 
 ## 回款固定办公室入口
 
-`deploy/deploy.bat --receipt-routing-only --prepare-only`预检，去掉`--prepare-only`正式应用。两站`/api/receipts`及其子路径统一到办公室，保留用户鉴权、关闭缓存和上游重试；北京使用校验证书的HTTPS连接新加坡入口。网关11MiB覆盖multipart开销，后端仍严格限制每张10MiB。先归集并核对历史凭证SHA256，保留来源备份，切换后再核对新增文件。此模式通过入口路由固定存储，但订单保存 `/api/invoice` 仍在北京运行，因此北京必须配置 `RECEIPT_STORAGE_PROXY_URL=https://leshine.work`，使凭证绑定识别办公室主存储；办公室该配置必须留空，负责真实文件存在性校验。不能因回款入口已代理而清空北京配置，否则已上传截图会在保存订单时误报文件缺失。局域网入口须直达办公室。
+`deploy/deploy.bat --receipt-routing-only --prepare-only` 预检北京路由，加 `--include-singapore` 才纳入新加坡，去掉 `--prepare-only` 正式应用。两站 `/api/receipts` 及其子路径统一到办公室，保留用户鉴权、关闭缓存和上游重试；北京使用校验证书的 HTTPS 连接新加坡入口。网关 11 MiB 覆盖 multipart 开销，后端仍严格限制每张 10 MiB。先归集并核对历史凭证 SHA256，保留来源备份，切换后再核对新增文件。订单保存 `/api/invoice` 仍在北京运行，北京必须配置 `RECEIPT_STORAGE_PROXY_URL=https://leshine.work` 以识别办公室主存储；办公室该配置留空，负责文件存在性校验。局域网入口须直达办公室。
 
 回款核验私有索引位于 `backend/data/receipt-index`，与凭证一样不作为代码制品覆盖或复制。首次全量核验后后续请求增量刷新，重启保留。办公室该目录仅授予SYSTEM、Administrators、服务维护账户访问；云端文件权限0600。损坏可自动重建，但重建耗时数分钟；部署不得通过清空业务data目录来更新代码。应用与小满时间须保持同步（增量重叠60秒）。
 
@@ -394,7 +395,7 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 
 ## COS 生产切换入口
 
-`deploy.bat --storage-maintenance PLAN [--prepare-only]` 独立记录 API 与办公室 LAN 维护状态；计划包含 attempt、action（freeze/restore）。恢复只移除本轮维护规则，保留期间新增的路由。
+`deploy.bat --storage-maintenance PLAN --include-singapore [--prepare-only]` 独立记录北京、新加坡和办公室 LAN 的维护状态。计划包含 attempt、action（freeze/restore）；该切换窗口需要覆盖全部写入入口，恢复时按同一范围移除本轮维护规则。
 
 `deploy.bat --storage-cutover PLAN [--prepare-only]` 分 prepare、stop、configure、register、start 五步，固定实际发布 revision 与维护 attempt。配置和共享引用登记前，两机文件写入服务必须停止；最终回执 SHA 和域/来源矩阵固定证据。register 只由办公室在一个数据库事务中执行；start 要求登记完成记录、运行配置及 Colorwork 配置一致。保留原件、受限环境备份和 R2 未完成分片；不可删除状态日志强行重跑，产生新云文件后不可直接改回本地存储。
 
@@ -402,7 +403,7 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 
 `--storage-routing-only` 切换公开文件与上传入口，新加坡到北京仍启用 TLS 校验，链深度为3。Nginx reload 后短暂等待新 worker 接管。办公室原件保留，局域网上传先持久化原件与队列，再由后台同步 COS。
 
-`--finalize-release PLAN` 仅恢复已经完成办公室/北京后端激活与 schema 升级、但后续静态发布失败的已记录发布；重新核对日志、revision、tracked 状态及受管候选，不重复DDL。
+`--finalize-release PLAN --include-singapore` 仅恢复已经完成办公室/北京后端激活与 schema 升级、但后续原范围静态发布失败的已记录发布；重新核对日志、revision、tracked 状态及受管候选，不重复DDL。
 
 
 ### 色块服务与北京后端的启动顺序
@@ -422,8 +423,8 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 本次专项恢复入口（仅匹配上述事故）：
 
 ```bat
-deploy\deploy.bat --recover-colorwork-start-order PLAN_JSON --prepare-only
-deploy\deploy.bat --recover-colorwork-start-order PLAN_JSON
+deploy\deploy.bat --recover-colorwork-start-order PLAN_JSON --include-singapore --prepare-only
+deploy\deploy.bat --recover-colorwork-start-order PLAN_JSON --include-singapore
 ```
 
 计划内容为 `{"revision":"d021ece8b5fbe261fe95cb6f48ef87def85fedfc"}`。
@@ -473,7 +474,7 @@ deploy\deploy.bat --recover-colorwork-start-order PLAN_JSON
 
 ## WhatsApp业务号API路由
 
-`deploy/deploy.bat --whatsapp-routing-only --prepare-only` 准备两站路由并检查Nginx语法，保持线上流量。获得生产切换授权后移除 `--prepare-only` 激活；专项不可与其他发布动作混用。
+`deploy/deploy.bat --whatsapp-routing-only --prepare-only` 准备北京路由并检查 Nginx 语法，加 `--include-singapore` 才纳入新加坡。获得生产切换授权后移除 `--prepare-only` 激活，保留所选范围。
 
 办公室持有唯一业务号connector，北京回环8787属于色块服务。云端 `/api/whatsapp(?:/|$)` 经验证TLS的新加坡入口透传原URI和Authorization至办公室后端，涵盖关联、状态、同步和AI助手；独立 `/api/whatsapp-translation` 不受影响。关闭重试、缓存及访问日志，不复制凭据、不启动第二个connector、不迁移数据库。沿用受管路由摘要防漂移、备份及失败恢复；服务器备份在 `/etc/nginx/.ark-backups/whatsapp/`，本地状态在 `.deploy_state/whatsapp-routing.json`。激活前核验办公室后端和connector健康；真实扫码和历史同步另需业务验收证据。
 

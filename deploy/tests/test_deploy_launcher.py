@@ -34,7 +34,7 @@ def test_launcher_keeps_result_visible_and_preserves_exit_code(tmp_path, exit_co
     if unattended:
         env["DEPLOY_NO_PAUSE"] = "1"
     process = subprocess.Popen(
-        f'"{env["COMSPEC"]}" /d /c ""{launcher}" --no-pull --migration-credentials "protected file.txt""',
+        f'"{env["COMSPEC"]}" /d /c ""{launcher}" --no-pull --migration-credentials "protected file.txt" --include-singapore"',
         cwd=Path(env["SYSTEMROOT"]) / "System32",
         env=env,
         stdin=subprocess.PIPE,
@@ -60,7 +60,7 @@ def test_launcher_keeps_result_visible_and_preserves_exit_code(tmp_path, exit_co
     result = subprocess.CompletedProcess(process.args, process.returncode, prefix + stdout, stderr)
     assert result.returncode == exit_code, result.stdout + result.stderr
     assert "PUBLISHER_ARGS=" + json.dumps([
-        "--no-pull", "--migration-credentials", "protected file.txt",
+        "--no-pull", "--migration-credentials", "protected file.txt", "--include-singapore",
     ]) in result.stdout
     assert ("Deployment failed." in result.stdout) == bool(exit_code)
     assert (PROMPT in result.stdout) == (not unattended)

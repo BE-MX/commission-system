@@ -200,7 +200,7 @@ def execute(plan_path, prepare_only=False):
         p.atomic_json(state / 'publish-current.json', journal)
         from static_retention_release import run as retain_static
         try:
-            summary['static_retention'] = retain_static(live, source, include_office=True)
+            summary['static_retention'] = retain_static(live, source, include_office=True, include_singapore=True)
         except Exception as error:
             journal['static_retention_error'] = type(error).__name__ + ': ' + str(error)
             p.atomic_json(state / 'publish-current.json', journal)

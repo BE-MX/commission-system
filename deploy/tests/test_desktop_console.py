@@ -28,7 +28,8 @@ def root(tmp_path):
     (root / "deploy").mkdir(parents=True)
     (root / "deploy/deploy.bat").write_text("echo harmless fixture")
     (root / "deploy/desktop_events.py").write_text("PROTOCOL = 1")
-    (root / "deploy/publish.py").write_text("from desktop_events import emit")
+    (root / "deploy/publish.py").write_text("from desktop_events import emit\nparser.add_argument(INCLUDE_SINGAPORE)")
+    (root / 'deploy/release_scope.py').write_text("INCLUDE_SINGAPORE = '--include-singapore'")
     return root
 
 
@@ -128,17 +129,20 @@ def test_dead_worker_does_not_delete_active_lock(root, monkeypatch):
 
 
 @pytest.mark.parametrize("exit_code,result,status", [(0, "prepared", "prepared"), (1, "prepared", "failed"), (0, None, "unknown"), (0, "succeeded", "unknown")])
-def test_worker_requires_exit_code_and_current_terminal_receipt(root, monkeypatch, exit_code, result, status):
-    path = record(root, "starting")
+@pytest.mark.parametrize('include_singapore', [False, True])
+def test_worker_requires_exit_code_and_current_terminal_receipt(root, monkeypatch, exit_code, result, status, include_singapore):
+    path = record(root, "starting", include_singapore=include_singapore)
     lock = root / ".deploy_state/desktop/active.lock"
     lock.write_text(RUN)
-    event = dict(protocol=1, run_id=RUN, kind="result", status=result, revision=REVISION)
+    event = dict(protocol=1, run_id=RUN, kind="result", status=result, revision=REVISION, include_singapore=include_singapore)
     process = Mock(stdout=io.StringIO(host.PREFIX + json.dumps(event) + "\n" if result else "old success log\n"))
     process.wait.return_value = exit_code
-    monkeypatch.setattr(host.subprocess, "Popen", Mock(return_value=process))
+    spawn = Mock(return_value=process)
+    monkeypatch.setattr(host.subprocess, "Popen", spawn)
     monkeypatch.setattr(host, "configure_path", lambda: None)
     monkeypatch.setattr(host, "process_identity", lambda _: 123)
     host.worker(root, RUN)
+    assert ('--include-singapore' in spawn.call_args.args[0]) is include_singapore
     assert host.read(path / "operation.json")["status"] == status
     assert lock.exists() == (status == "unknown")
 
@@ -150,12 +154,26 @@ def test_failed_activation_precheck_does_not_start_engine(root, monkeypatch):
     host.atomic(path / "operation.json", data)
     monkeypatch.setattr(host, "configure_path", lambda: None)
     monkeypatch.setattr(host, "process_identity", lambda _: 123)
-    monkeypatch.setattr(host, "probe", lambda _: {"ready": False, "checks": []})
+    monkeypatch.setattr(host, "probe", lambda *_args, **_kwargs: {"ready": False, "checks": []})
     spawn = Mock()
     monkeypatch.setattr(host.subprocess, "Popen", spawn)
     host.worker(root, RUN)
     spawn.assert_not_called()
     assert host.read(path / "operation.json")["status"] == "failed"
+
+
+@pytest.mark.parametrize('include_singapore', [False, True])
+def test_deploy_rejects_scope_change_after_prepare(root, include_singapore):
+    record(root, include_singapore=not include_singapore)
+    with pytest.raises(ValueError, match='发布范围'):
+        host.start(root, {'run_id': 'd' * 32, 'mode': 'deploy', 'prepared_run': RUN,
+                          'include_singapore': include_singapore}, {})
+
+
+def test_protocol_rejects_publisher_without_singapore_scope(root):
+    (root / 'deploy/publish.py').write_text('from desktop_events import emit')
+    with pytest.raises(RuntimeError, match='尚未支持新加坡选项'):
+        checks.protocol(root)
 
 
 def test_redacts_credentials_without_erasing_error_evidence():
@@ -228,12 +246,14 @@ def test_public_api_requires_real_auth_contract(monkeypatch, code, body, success
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows detached process contract")
-def test_detached_fake_deploy_persists_result_and_is_idempotent(root):
+@pytest.mark.parametrize('include_singapore', [False, True])
+def test_detached_fake_deploy_persists_result_and_is_idempotent(root, include_singapore):
     fake = root / "fake.py"
-    fake.write_text('import json,os\nprint("ARK_DEPLOY_EVENT " + json.dumps(dict(protocol=1,run_id=os.environ["ARK_DESKTOP_RUN_ID"],kind="result",status="prepared",revision="' + REVISION + '")),flush=True)\n')
-    (root / "deploy/deploy.bat").write_text('@echo off\n"' + sys.executable + '" "' + str(fake) + '"\nexit /b %ERRORLEVEL%\n')
+    fake.write_text('import json,os,sys\nprint("ARK_DEPLOY_EVENT " + json.dumps(dict(protocol=1,run_id=os.environ["ARK_DESKTOP_RUN_ID"],kind="result",status="prepared",revision="' + REVISION + '",include_singapore="--include-singapore" in sys.argv)),flush=True)\n')
+    (root / "deploy/deploy.bat").write_text('@echo off\n"' + sys.executable + '" "' + str(fake) + '" %*\nexit /b %ERRORLEVEL%\n')
     sources = {name: base64.b64encode((DEPLOY / "desktop" / (name + ".py")).read_bytes()).decode() for name in ("desktop_host", "desktop_checks")}
-    request = {"run_id": RUN, "mode": "prepare"}
+    sources['release_scope'] = base64.b64encode((DEPLOY / 'release_scope.py').read_bytes()).decode()
+    request = {"run_id": RUN, "mode": "prepare", 'include_singapore': include_singapore}
     host.start(root, request, sources)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -243,5 +263,6 @@ def test_detached_fake_deploy_persists_result_and_is_idempotent(root):
         time.sleep(0.1)
     assert result["status"] == "prepared", result
     assert result["revision"] == REVISION
+    assert result['include_singapore'] is include_singapore
     assert not (root / ".deploy_state/desktop/active.lock").exists()
     assert host.start(root, request, sources)["status"] == "prepared"

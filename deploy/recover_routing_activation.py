@@ -144,7 +144,7 @@ def execute(plan_path, prepare_only=False):
                 raise RuntimeError('Outbound mode or target changed')
             context['_baseline'], context['_mode_floor'] = dict(original['baseline']), original['mode']
             phase('routing')
-            for route in colorwork_routing.prepare(controller):
+            for route in colorwork_routing.prepare(controller, include_singapore=True):
                 result = colorwork_routing.activate(route, controller)
                 completed = 'colorwork-routing:' + result['region']
                 if completed not in journal['completed']:

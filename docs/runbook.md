@@ -79,7 +79,7 @@ R2工作台迁移按对象元数据重组已完成分片，校验每片MD5、完
 
 色块发布入口仅在colorwork域启用时向受保护的`.dev.vars`注入回环网关地址及专用派生密钥；不得将COS密钥交给workerd。首次切换要冻结旧分片写入，再核对未完成upload ID是否已存在同名完成对象；旧上传保留R2状态，新分片使用独立暂存键，COS失败保留暂存对象用于重试。
 
-公网文件路由使用 `deploy.bat --storage-routing-only <probes.json> --prepare-only`。准备只写受限候选与检查文件，不重载Nginx；激活需每个重定向命名空间的真实迁移文件探针，要求200和应用产生的`X-Ark-Storage: cos`，不跟随重定向。先验证北京，再验证各实际域名；单站失败恢复该站原配置，已经成功的前序站点保留并记入journal。此入口不修改业务API归属。展会平板IP入口独立验收，沿用现有自签证书作为唯一信任证书，保持CERT_REQUIRED；准备后证书摘要变化则阻断。平板APK证书pinning配置不变。
+公网文件路由使用 `deploy.bat --storage-routing-only <probes.json> --prepare-only`。默认覆盖北京主域和平板 IP；经授权加 `--include-singapore` 才纳入新加坡三站。准备只写受限候选与检查文件，激活需每个重定向命名空间的真实迁移文件探针，要求 HTTP 200 和应用产生的 `X-Ark-Storage: cos`，不跟随重定向。依次验证选定入口；单站失败恢复该站原配置，已经成功的前序站点保留并记入日志。展会平板 IP 入口独立验收，沿用现有自签证书作为唯一信任证书，保持 CERT_REQUIRED；准备后证书摘要变化则阻断。
 
 ## 站点 AI 网关接入与核查
 
@@ -1100,7 +1100,7 @@ grep "job completed" logs\service.log | tail -20
 
 ## 云端展会实例（北京 154.8.205.162 / leshine.cloud；2026-07-22 为展会搭建，现为生产后端 + Agent 宿主）
 
-> 节名沿用历史叫法（代码注释按此名引用，勿改名）。2026-07-22 当天 `leshine.cloud` 因未备案被拦的记录已过时：2026-09-05 起备案通过、正式启用。**发布只走 `deploy\deploy.bat`**，它同时切办公室与北京后端及北京静态站；早期「开发机 `git push cloud` → 服务器 git pull」的手工链路已作废，见本节末尾「布局与发布」。
+> 节名沿用历史叫法（代码注释按此名引用，勿改名）。2026-09-05 起 `leshine.cloud` 备案通过、正式启用。**发布只走 `deploy\deploy.bat`**，默认更新办公室与北京。只有获得明确授权并指定 `--include-singapore` 时才准备和更新新加坡，见本节末尾「布局与发布」。
 
 北京轻量服务器（文档规格 4C8G/12M，Ubuntu 24.04）运行方舟后端及静态站。2026-09-05 用户确认 `leshine.cloud` 备案通过，已验证 `leshine.cloud`、`www.leshine.cloud`、`hair.leshine.cloud`、`media.leshine.cloud` 标准 HTTPS 正常。主域、发型站及素材站已改为 Let's Encrypt 自动续期，当前证书到期日 2026-12-04；证书位于 `/etc/letsencrypt/live/<域名>/`，续期后执行 Nginx 配置检查与 reload。旧 IP 入口仍服务已有终端，但新入口优先使用正式域名。新加坡 `.work` 保留既有二维码与海外入口。数据库继续共享北京 RDS，业务原件尚未迁移：办公室文件仍归办公室，北京客户素材仍在 `/data/customer-media`。北京 `.env` 中 `SCHEDULER_ENABLED=false`、`WHATSAPP_AUTO_SYNC_ENABLED=false`、`TFT_SERVICE_ENABLED=false`；不得随此发布把后台任务迁成双活。具体已上线与待办见 [本次实施记录](requirements/2026-09-05-deployment-adjustment-implementation.md)。
 
@@ -1281,7 +1281,7 @@ grep "job completed" logs\service.log | tail -20
     （防与办公室实例定时任务双跑）下刻意的设计，不是遗漏
 - **布局与发布（2026-11-09 按 deploy/README.md、deploy/platforms.json 更正）**：
   - 服务 `ark-backend`（systemd，uvicorn 单 worker，127.0.0.1:8001，Nginx 反代）；`sudo systemctl status ark-backend` 可只读查看。主站静态目标 `/var/www/ark-dist`（`leshine.cloud`），素材门户、客户下单门户等其他北京目标以 `deploy/platforms.json` 为准。
-  - **发布只走办公室安装目录的 `deploy\deploy.bat`**（只动云端用 `--cloud-only --no-pull`，先 `--prepare-only` 预检）。它把缺失的 Git 对象传到北京 `repo.git` 的独立 `deploy/<SHA>` 引用，在候选目录准备依赖与制品，统一做一次 schema 检查，再切换北京后端和静态站并核验健康；失败按 `deploy/README.md` 的恢复规则处理。
+  - **发布只走办公室安装目录的 `deploy\deploy.bat`**。先加 `--prepare-only` 预检，仅发布北京时用 `--cloud-only --no-pull`。授权包含新加坡时，准备和激活均加 `--include-singapore`；桌面更新中心勾选「同时更新新加坡」。日志会列出跳过的新加坡目标。它把缺失的 Git 对象传到北京 `repo.git` 的独立 `deploy/<SHA>` 引用，在候选目录准备依赖与制品，统一做 schema 检查，切换后核验健康；失败按 `deploy/README.md` 恢复。
   - ⛔ 已作废、不要再用：开发机 `git push cloud main` → 服务器 `git pull && systemctl restart ark-backend`，以及手工 `tar | rsync --delete` 覆盖 `/var/www/ark-dist`。这条旧链路绕过 schema 检查、制品校验和回滚，也会破坏受管的静态目录符号链接与版本保留。
   - 早期手工阶段代码在 `/home/ubuntu/commission-system`，日志 `logs/service.log`；现行运行目录与日志位置以部署回执和 `deploy/README.md` 为准。
 - 素材：`uploads/expo/`（wigs/hair_colors/scenes/results）2026-07-22 从开发机同步；**切流量前需与办公室生产核对增量**
@@ -1372,7 +1372,7 @@ grep "job completed" logs\service.log | tail -20
    ```
 4. **数据库**：`alembic upgrade head`（073_pm_hub；若 codex 073/074 先合入，先把本迁移 down_revision 改指 074）→ `python scripts/seed_pm.py` 预置项目/白名单/35 项材料/5 条 workshop 任务
 5. **.env 可选配置**：`PM_TOKEN_SECRET`（留空回退 JWT_SECRET_KEY，生产建议独立随机串）、`PM_TOKEN_EPOCH`（默认 1，+1 全员重签）、`PM_MAX_UPLOAD_MB`（默认 50）、`PM_FILE_SIGN_TTL_SECONDS`（默认 300）
-6. **部署**：deploy.bat 已含 frontend-pm 构建 + SCP（/var/www/pm/dist，marker 增量，失败留标重试）；资料文件备份已由 backup-uploads.bat 覆盖（backend/data → backend_data）。2026-07-21 起同段额外产出**内网入口构建** `frontend-pm/dist-lan`（`--base=/pm/`），由本机后端托管在 `/pm/`——内网访问 `http://192.168.101.193:8001/pm/`，大文件上传直连后端绕开 frp 隧道；两份构建同步产出，PM_CHANGED 跳过时两边一致陈旧不漂移。注意 bat 里 `--base=/pm/` 只能在 cmd 环境跑，Git Bash 会把 `/pm/` 改写成 MSYS 路径
+6. **部署**：办公室发布构建内网 PM 站 `frontend-pm/dist-lan`（`--base=/pm/`），由本机后端在 `/pm/` 托管，大文件上传直达办公室。经授权添加 `--include-singapore` 时，部署器另将 `frontend-pm` 制品增量同步到 `pm.leshine.work` 的 `/var/www/pm/dist`。资料文件由 `backup-uploads.bat` 备份（`backend/data` → `backend_data`）。在 cmd 环境运行带 `--base=/pm/` 的构建命令，避免 Git Bash 把 `/pm/` 改写为 MSYS 路径。
 7. **限速启用 IP 维度的前置（红线，2026-07-18 审查发现）**：不仅要 Nginx 设 X-Forwarded-For + uvicorn 开 `--proxy-headers`，**更前置的是先关闭后端 8002 端口的公网直连**。当前 frps 把 8002 以 `0.0.0.0` 暴露公网、明文 HTTP 可达，任何人 `curl -H 'X-Forwarded-For: 伪造IP' http://<服务器>:8002/api/pm/entry` 就能绕过 Nginx 直打后端并伪造 XFF——此时启用 IP 限速/IP 审计等于给攻击者递了伪造入口。修复：frps 代理端口绑 `127.0.0.1`（Nginx 本就 proxy 到 127.0.0.1:8002，零影响）或安全组封 8002 公网入站，仅放行 localhost。**主应用 MCP 从 2026-08-12 起由主站 `/mcp/` 反代到 8002，配置源为 `deploy/nginx/ark-main-mcp-location.conf`；社媒客户 `/mcp/social-customer/` 仍是云端 8100 独立服务，不走 8002。**
 
 ### 主应用 MCP 公网入口

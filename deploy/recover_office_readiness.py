@@ -47,6 +47,10 @@ def execute(plan_path, args):
             raise RuntimeError('Failed release journal changed')
         validate(plan, journal, p.marker('office-success'),
             p.run(['git', 'rev-parse', 'HEAD'], cwd=live, capture=True))
+        if not restore_only and journal.get('include_singapore', True) != getattr(args, 'include_singapore', False):
+            from release_scope import ScopeSelectionError, require_singapore
+            require_singapore(getattr(args, 'include_singapore', False), '原发布包含新加坡')
+            raise ScopeSelectionError('原发布跳过新加坡；请去掉 --include-singapore 后继续')
         if receipt.exists():
             raise RuntimeError('Recovery already attempted; inspect its receipt before retrying')
         legacy_receipt = state / ('office-readiness-recovery-' + plan['release_id'] + '.json')

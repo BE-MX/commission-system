@@ -25,7 +25,7 @@ def checkpoint(tmp_path, monkeypatch):
         'AppParameters': '-m uvicorn app.main:app --host 0.0.0.0 --port 8001'}
     outbound = dict(status='installed_paused', mode='legacy', revision='b'*40, release_id='c'*32,
         database_fingerprint='d'*64, baseline={'active': True, 'enabled': True})
-    journal = dict(status='failed', completed=[], scope='office-and-cloud', revision='b'*40,
+    journal = dict(status='failed', completed=[], scope='office-and-cloud', include_singapore=False, revision='b'*40,
         release_id='c'*32, outbound=outbound, mail_worker={'baseline': {'was_active': False, 'was_enabled': False}})
     raw = json.dumps(journal).encode()
     (state / 'publish-current.json').write_bytes(raw)
@@ -74,6 +74,23 @@ def test_restores_only_office_and_resumes_original_binding(checkpoint):
     saved = json.loads(next(c.state.glob('office-readiness-recovery-*.json')).read_text())
     assert saved['original'] == c.journal
     assert saved['original']['outbound']['baseline'] == {'active': True, 'enabled': True}
+
+
+@pytest.mark.parametrize('original,requested', [(False, True), (True, False), (None, False)])
+def test_resume_rejects_scope_change_before_service_start(checkpoint, original, requested):
+    c = checkpoint
+    if original is None:
+        del c.journal['include_singapore']
+    else:
+        c.journal['include_singapore'] = original
+    raw = json.dumps(c.journal).encode()
+    (c.state / 'publish-current.json').write_bytes(raw)
+    c.path.write_text(json.dumps(dict(c.plan, journal_sha256=hashlib.sha256(raw).hexdigest())))
+    c.args.include_singapore = requested
+    with pytest.raises(RuntimeError, match='--include-singapore'):
+        recovery.execute(c.path, c.args)
+    assert not c.running[0]
+    c.publish.assert_not_called()
 
 
 @pytest.mark.parametrize('failure', ['schema', 'protocol', 'static', 'journal'])

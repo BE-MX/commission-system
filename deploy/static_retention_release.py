@@ -7,17 +7,19 @@ import office_static_retention
 import static_sync
 from static_retention import atomic_json
 from desktop_events import step
+from release_scope import targets_for_scope
 
 
-def run(live, source, prepare_only=False, include_office=True):
+def run(live, source, prepare_only=False, include_office=True, *, include_singapore=False):
     live, source = Path(live), Path(source)
     state = live / '.deploy_state'
     journal = json.loads((state / 'publish-current.json').read_text(encoding='utf-8'))
     if journal.get('status') != 'succeeded':
         raise RuntimeError('Static retention refuses an unfinished application release')
     inventory = json.loads((source / 'deploy/platforms.json').read_text(encoding='utf-8-sig'))
-    targets = [target for target in inventory['static_targets'] if target['component'] == 'frontend']
-    results = {'status': 'prepared', 'completed': [], 'targets': {}}
+    targets = targets_for_scope((target for target in inventory['static_targets'] if target['component'] == 'frontend'),
+                                include_singapore, '旧静态资源清理', config=inventory)
+    results = {'status': 'prepared', 'include_singapore': include_singapore, 'completed': [], 'targets': {}}
     if include_office:
         print('RETENTION PREVIEW office: validating manifests and deletion trees', flush=True)
         from office_release import health
@@ -67,7 +69,7 @@ def run(live, source, prepare_only=False, include_office=True):
 
 
 def execute(args, live, source, deployment_lock):
-    allowed = {'static_retention_only', 'prepare_only', 'revision', 'live_root', 'no_pull'}
+    allowed = {'static_retention_only', 'prepare_only', 'revision', 'live_root', 'no_pull', 'include_singapore'}
     if any(value for key, value in vars(args).items() if key not in allowed):
         raise RuntimeError('Static retention only accepts a pinned candidate and --prepare-only')
     import subprocess
@@ -79,7 +81,8 @@ def execute(args, live, source, deployment_lock):
         from schema_release import check_recovery
         check_recovery()
         current = json.loads((Path(live) / '.deploy_state/publish-current.json').read_text(encoding='utf-8'))
-        result = run(live, source, args.prepare_only, include_office=current.get('scope') != 'cloud-only')
+        result = run(live, source, args.prepare_only, include_office=current.get('scope') != 'cloud-only',
+                     include_singapore=args.include_singapore)
         if not args.prepare_only:
             from maintenance_status import complete
             complete(Path(live) / '.deploy_state', 'static_retention', result)

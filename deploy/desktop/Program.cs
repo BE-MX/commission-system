@@ -11,7 +11,7 @@ namespace ArkDeploy {
             if (args.Length == 2 && args[0] == "--self-test") return SelfTest.Run(args[1]);
             bool demo = args.Length > 0 && (args[0] == "--demo" || args[0] == "--screenshot");
             try {
-                var form = new ConsoleForm(demo);
+                var form = new ConsoleForm(demo, Array.IndexOf(args, "--include-singapore") >= 0);
                 if (demo) form.Shown += delegate {
                     form.ShowDemo();
                     if (args.Length == 2 && args[0] == "--screenshot") {

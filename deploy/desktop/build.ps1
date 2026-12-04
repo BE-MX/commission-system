@@ -19,6 +19,7 @@ $theme | ConvertTo-Json | Set-Content -LiteralPath $themePath -Encoding UTF8
 $executable = Join-Path $OutputDirectory 'ArkDeploy.exe'
 $arguments = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/utf8output', ('/out:' + $executable), '/reference:System.dll', '/reference:System.Core.dll', '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll', ('/resource:' + $themePath + ',theme'))
 foreach ($name in @('desktop_host', 'desktop_checks')) { $arguments += '/resource:' + (Join-Path $PSScriptRoot ($name + '.py')) + ',' + $name }
+$arguments += '/resource:' + (Join-Path $PSScriptRoot '../release_scope.py') + ',release_scope'
 $arguments += Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object FullName
 & $compiler $arguments
 if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }

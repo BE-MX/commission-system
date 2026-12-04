@@ -1,6 +1,6 @@
 # 主站前端资源保留与清理
 
-统一入口 `deploy/deploy.bat` 在应用发布成功后自动清理主站前端。范围仅为办公室 `frontend/dist` 和 `.deploy_state/office-previous-frontend-<数字>`，以及 `platforms.json` 中两个 `component=frontend` 的云主站。PM、媒体、上传、数据库、源码工作树和构建缓存不在此次清理范围。
+应用发布成功后可通过 `deploy/deploy.bat --static-retention-only` 清理主站前端。默认范围为办公室 `frontend/dist` 与 `.deploy_state/office-previous-frontend-<数字>`，以及北京云主站。授权后加 `--include-singapore` 才清理 `leshine.work`。发布选择 `--inline-maintenance` 时，清理沿用本次发布范围。
 
 ## 保留策略
 

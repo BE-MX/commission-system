@@ -18,26 +18,37 @@ namespace ArkDeploy {
         TextBox port = new TextBox { Text = "2233" }, identityFile = new TextBox { Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh/ark_office") };
         Label headline, status, office, cloud, work, stepCount;
         Button inspect, prepare, deploy, resume, export;
+        CheckBox includeSingapore = new CheckBox { Text = "同时更新新加坡", AutoSize = true, Margin = new Padding(4, 8, 0, 0) };
         ListView checks, steps;
         RichTextBox plan, log, diagnosis;
         ProgressBar progress;
         TabControl tabs;
         Timer poll;
-        bool busy, active, ready, demo;
+        bool busy, active, ready, demo, preparedSingapore;
         string runId = "", preparedId = "", preparedRevision = "", preparedConnection = "";
         Dictionary<string, object> last = new Dictionary<string, object>();
         string stateFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LeShine/DeployConsole/session.json");
-        public ConsoleForm(bool demonstration) {
+        public ConsoleForm(bool demonstration, bool updateSingapore = false) {
             demo = demonstration;
             Text = "LeShine · 方舟更新中心"; Width = 1220; Height = 900; MinimumSize = new Size(920, 680);
             StartPosition = FormStartPosition.CenterScreen; Font = new Font("Microsoft YaHei UI", 10); BackColor = Theme.Background; ForeColor = Theme.Text;
             AutoScaleMode = AutoScaleMode.Dpi;
             Build();
+            includeSingapore.Checked = updateSingapore;
+            plan.Text = "本次范围：" + ReleaseScope(updateSingapore) + "。准备候选后，这里会列出固定版本、改动文件与数据库迁移。";
             if (!demo) LoadSession();
             host.TextChanged += delegate { InvalidatePreparation(); };
             root.TextChanged += delegate { InvalidatePreparation(); };
             port.TextChanged += delegate { InvalidatePreparation(); };
             identityFile.TextChanged += delegate { InvalidatePreparation(); };
+            includeSingapore.CheckedChanged += delegate {
+                ready = false; checks.Items.Clear(); UpdateCards();
+                if (preparedId.Length == 0 || preparedSingapore != includeSingapore.Checked) {
+                    preparedId = ""; preparedRevision = "";
+                    plan.Text = "本次范围：" + ReleaseScope(includeSingapore.Checked) + "。请重新自检并准备候选。";
+                }
+                status.Text = "请按所选范围自检。"; Buttons();
+            };
             inspect.Click += async delegate { await Inspect(); };
             prepare.Click += async delegate { await StartRelease("prepare"); };
             deploy.Click += async delegate { await StartRelease("deploy"); };
@@ -87,10 +98,9 @@ namespace ArkDeploy {
             progress = new ProgressBar { Dock = DockStyle.Top, Height = 5, Style = ProgressBarStyle.Continuous, Margin = new Padding(0, 7, 0, 0) };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 7, 0, 0), WrapContents = false };
             inspect = ActionButton("1  只读自检", false); prepare = ActionButton("2  准备候选版本", false); deploy = ActionButton("3  确认并更新", true); resume = ActionButton("恢复任务", false); export = ActionButton("导出报告", false);
-            actions.Controls.AddRange(new Control[] { inspect, prepare, deploy, resume, export }); layout.Controls.Add(actions, 0, 5);
+            actions.Controls.AddRange(new Control[] { inspect, prepare, deploy, resume, export, includeSingapore }); layout.Controls.Add(actions, 0, 5);
             var footer = new Panel { Dock = DockStyle.Fill }; footer.Controls.Add(progress);
             footer.Controls.Add(new Label { Text = "准备阶段会获取源码、构建并上传候选制品；确认更新后才切换线上服务。阶段完成数不等于耗时百分比。", AutoSize = true, ForeColor = Theme.Muted, Location = new Point(0, 17) }); layout.Controls.Add(footer, 0, 6);
-            plan.Text = "准备候选后，会在这里列出固定版本、改动文件与数据库迁移。\n\n本次范围：办公室应用与静态文件、北京后端和色块服务、已登记云静态站、已登记出库轮询器。\n\n其他独立服务只检查状态；小程序发布、平板 APK 安装不属于本次更新。";
             diagnosis.Text = "报错时显示失败步骤、日志证据与处理建议。未知原因会明确标注，程序不会自动删除锁、回滚数据库或重复发布。";
         }
         Label Card(TableLayoutPanel parent, int column, string title, string subtitle) {
@@ -109,14 +119,20 @@ namespace ArkDeploy {
         void AddTab(string name, Control control) { var page = new TabPage(name) { Padding = new Padding(10) }; page.Controls.Add(control); tabs.TabPages.Add(page); }
         Button ActionButton(string text, bool primary) { return new Button { Text = text, AutoSize = true, Height = 35, Padding = new Padding(10, 0, 10, 0), Margin = new Padding(0, 0, 10, 0), FlatStyle = FlatStyle.Flat, BackColor = primary ? Theme.Gold : Color.White, ForeColor = primary ? Color.White : Theme.Text }; }
         Connection Current() { return new Connection { Host = host.Text.Trim(), Root = root.Text.Trim(), Port = port.Text.Trim(), IdentityFile = identityFile.Text.Trim() }; }
+        static bool IncludesSingapore(IDictionary<string, object> data) {
+            object value; return data.TryGetValue("include_singapore", out value) && Object.Equals(value, true);
+        }
+        static string ReleaseScope(bool singapore) {
+            return singapore ? "办公室、北京和新加坡的受管目标" : "办公室和北京的受管目标（跳过新加坡）";
+        }
         void InvalidatePreparation() {
             ready = false; preparedId = ""; preparedRevision = ""; runId = ""; last = new Dictionary<string, object>();
             checks.Items.Clear(); steps.Items.Clear(); UpdateCards(); plan.Text = "连接配置已改变，请重新自检和准备候选。"; log.Clear(); diagnosis.Clear();
             status.Text = "连接配置已改变；尚未取得此服务器的检查或更新结果。"; stepCount.Text = "尚未发起任务"; Buttons();
         }
         void Buttons() {
-            host.Enabled = root.Enabled = port.Enabled = identityFile.Enabled = !busy && !active;
-            inspect.Enabled = !busy && !active; prepare.Enabled = !busy && !active && ready; deploy.Enabled = !busy && !active && preparedId.Length > 0 && preparedConnection == Current().Key;
+            host.Enabled = root.Enabled = port.Enabled = identityFile.Enabled = includeSingapore.Enabled = !busy && !active;
+            inspect.Enabled = !busy && !active; prepare.Enabled = !busy && !active && ready; deploy.Enabled = !busy && !active && preparedId.Length > 0 && preparedConnection == Current().Key && preparedSingapore == includeSingapore.Checked;
             resume.Enabled = !busy; export.Enabled = !busy; progress.Style = busy || active ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
         }
         void SetBusy(bool value) { busy = value; Buttons(); }
@@ -138,16 +154,18 @@ namespace ArkDeploy {
                 pair.Label.ForeColor = failed > 0 ? Theme.Danger : Theme.Muted;
             }
         }
-        async Task Inspect() {
+        async Task Inspect(bool? releaseScope = null) {
             SetBusy(true); ready = false; checks.Items.Clear(); UpdateCards(); tabs.SelectedIndex = 0;
-            status.Text = "正在逐项检查办公室与两处云环境…";
+            bool singapore = releaseScope ?? includeSingapore.Checked;
+            status.Text = "正在检查" + ReleaseScope(singapore) + "…";
             SaveSession();
             try {
-                var report = await Request(new Dictionary<string, object> { { "action", "probe" } }, true);
+                var report = await Request(new Dictionary<string, object> { { "action", "probe" }, { "include_singapore", singapore } }, true);
                 checks.Items.Clear(); foreach (var row in Json.Rows(report, "checks")) AddCheck(row);
                 ready = report.ContainsKey("ready") && (bool)report["ready"];
                 bool released = Json.Text(last, "status") == "succeeded" && Json.Text(last, "mode") == "deploy";
                 status.Text = released ? (ready ? "更新成功；受管服务必要检查通过，关联服务状态见列表。" : "发布回执成功，但更新后检查有异常；请查看失败项。") : Json.Text(last, "status") == "failed" ? "本轮发布未完成；已刷新自检，请结合失败步骤与诊断处理。" : ready ? "必要检查通过，可以准备候选版本。关联服务的未知状态仍需关注。" : "存在未通过的必要检查，请先处理对应问题。";
+                ready = ready && singapore == includeSingapore.Checked;
                 stepCount.Text = "检查于 " + Json.Text(report, "checked_at");
                 SaveSession();
             } catch (Exception error) { ShowError(error); }
@@ -156,14 +174,14 @@ namespace ArkDeploy {
         async Task StartRelease(string mode) {
             if (demo) return;
             if (mode == "deploy") {
-                string confirmation = "固定版本：" + preparedRevision + "\n\n范围：办公室、leshine.cloud、leshine.work 与已登记关联组件。\n将由办公室统一入口切换服务，按候选检查结果执行必要数据库迁移。\n\n请确认已查看「更新内容」与迁移列表，开始本次更新？";
+                string confirmation = "固定版本：" + preparedRevision + "\n\n范围：" + ReleaseScope(preparedSingapore) + "。\n将由办公室统一入口切换服务，按候选检查结果执行必要数据库迁移。\n\n请确认已查看「更新内容」与迁移列表，开始本次更新？";
                 if (MessageBox.Show(confirmation, "确认生产更新", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             }
             SetBusy(true); ready = false;
             runId = Guid.NewGuid().ToString("N"); active = true; SaveSession();
             steps.Items.Clear(); log.Clear(); diagnosis.Clear(); status.Text = mode == "prepare" ? "正在远程准备候选版本…" : "已发起远程更新；服务器将重新自检后执行。"; tabs.SelectedIndex = 2;
             try {
-                var request = new Dictionary<string, object> { { "action", "start" }, { "run_id", runId }, { "mode", mode } };
+                var request = new Dictionary<string, object> { { "action", "start" }, { "run_id", runId }, { "mode", mode }, { "include_singapore", includeSingapore.Checked } };
                 if (mode == "deploy") request["prepared_run"] = preparedId;
                 var result = await Request(request, false); RenderRun(result);
             } catch (Exception error) { active = false; preparedId = ""; ShowError(error); status.Text = "发起结果待核实。请恢复同一任务，勿重新发起更新。"; }
@@ -177,7 +195,7 @@ namespace ArkDeploy {
                 if (runId.Length > 0) request["run_id"] = runId;
                 var result = await Request(request, false); RenderRun(result); SaveSession();
                 if (!active && Json.Text(result, "mode") == "deploy" && (Json.Text(result, "status") == "succeeded" || Json.Text(result, "status") == "failed")) {
-                    SetBusy(false); await Inspect(); return;
+                    SetBusy(false); await Inspect(IncludesSingapore(result)); return;
                 }
             } catch (Exception error) { active = false; ready = false; preparedId = ""; ShowError(error); status.Text = "连接中断或状态未知；办公室任务可能仍在运行，请恢复任务。"; }
             finally { SetBusy(false); }
@@ -199,13 +217,13 @@ namespace ArkDeploy {
                 var schema = events.LastOrDefault(e => Json.Text(e, "kind") == "schema");
                 text.AppendLine("\n数据库目标：" + (schema == null ? "尚未核验" : Json.Text(schema, "target")));
                 if (schema != null) text.AppendLine("待执行迁移：" + Json.Encode(schema["pending"]));
-                text.AppendLine("\n更新范围：办公室应用及静态文件、北京后端和色块服务、主站和 PM 等已登记静态站、已登记出库轮询器。\n独立服务只检查状态；小程序审核发布、平板 APK、扩展浏览器安装另行处理。");
+                text.AppendLine("\n更新范围：" + ReleaseScope(IncludesSingapore(result)) + "。\n独立服务只检查状态；小程序审核发布、平板 APK、扩展浏览器安装另行处理。");
                 plan.Text = text.ToString();
             }
             log.Text = Json.Text(result, "log");
             diagnosis.Text = "本轮任务：" + runId + "\n状态：" + StatusText(state) + "\n\n";
             object reasons; if (result.TryGetValue("diagnosis", out reasons)) foreach (object reason in (System.Collections.IEnumerable)reasons) diagnosis.AppendText(Convert.ToString(reason) + "\n\n");
-            if (state == "prepared") { preparedId = runId; preparedRevision = Json.Text(result, "revision"); preparedConnection = Current().Key; tabs.SelectedIndex = 1; status.Text = "候选准备通过，尚未切换。请查看更新内容后确认。"; }
+            if (state == "prepared") { preparedId = result.ContainsKey("include_singapore") ? runId : ""; preparedSingapore = IncludesSingapore(result); preparedRevision = Json.Text(result, "revision"); preparedConnection = Current().Key; tabs.SelectedIndex = 1; status.Text = preparedId.Length > 0 ? "候选准备通过，尚未切换。请查看更新内容后确认。" : "历史候选缺少发布范围，请重新准备。"; }
             else if (state == "succeeded") { preparedId = ""; status.Text = "部署器回执成功；正在核验更新后服务状态…"; }
             else if (state == "failed" || state == "unknown") { preparedId = ""; ready = false; tabs.SelectedIndex = 3; status.Text = "本轮" + StatusText(state) + "；请查看诊断。已完成步骤不会被当作整体成功。"; }
             else if (active) status.Text = "远程任务进行中 · " + runId.Substring(0, 8) + " · 可关闭窗口后恢复查看";

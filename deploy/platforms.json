@@ -1,4 +1,24 @@
 {
+  "opt_in_hosts": {
+    "singapore": ["root@119.28.107.92", "singapore"]
+  },
+  "routing_targets": {
+    "colorwork": [
+      {"region": "cloud", "host": "ubuntu@154.8.205.162", "domain": "leshine.cloud"},
+      {"region": "office", "host": "root@119.28.107.92", "domain": "leshine.work"}
+    ],
+    "storage": [
+      {"region": "cloud", "host": "ubuntu@154.8.205.162", "domain": "leshine.cloud"},
+      {"region": "cloud-ip", "host": "ubuntu@154.8.205.162", "domain": "154.8.205.162"},
+      {"region": "office", "host": "root@119.28.107.92", "domain": "leshine.work"},
+      {"region": "hair", "host": "root@119.28.107.92", "domain": "hair.leshine.work"},
+      {"region": "video", "host": "root@119.28.107.92", "domain": "video.leshine.work"}
+    ],
+    "voucher": [
+      {"region": "office", "host": "root@119.28.107.92", "domain": "leshine.work"},
+      {"region": "cloud", "host": "ubuntu@154.8.205.162", "domain": "leshine.cloud"}
+    ]
+  },
   "static_targets": [
     {
       "component": "frontend",

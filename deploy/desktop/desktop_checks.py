@@ -50,7 +50,8 @@ def configure_path():
             os.environ["PATH"] = str(ssh_bin) + os.pathsep + os.environ.get("PATH", "")
 
 
-def probe(root):
+def probe(root, *, include_singapore=False):
+    from release_scope import targets_for_scope
     configure_path()
     rows = []
 
@@ -88,21 +89,24 @@ def probe(root):
     check("办公室服务器", "后端与数据库", lambda: http("http://127.0.0.1:" + (port.group(1) if port else missing("无法识别服务端口")) + "/health", True))
 
     inventory = json.loads((root / "deploy/platforms.json").read_text(encoding="utf-8-sig"))
-    for group, host, units in (("leshine.cloud", HOSTS["beijing"], ["nginx", "ark-backend", "ark-colorwork"]),
-                               ("leshine.work", HOSTS["singapore"], ["nginx", "frps"])):
+    sites = [("leshine.cloud", HOSTS["beijing"], ["nginx", "ark-backend", "ark-colorwork"])]
+    if include_singapore:
+        sites.append(("leshine.work", HOSTS["singapore"], ["nginx", "frps"]))
+    for group, host, units in sites:
         for unit in units:
             check(group, unit, lambda host=host, unit=unit: running(command(["ssh", *SSH, host, "systemctl is-active " + unit], root), "active"))
     check("leshine.cloud", "后端与数据库", lambda: cloud_health(root))
     check("leshine.cloud", "北京到办公室的业务隧道", lambda: cloud_health(root, "beijing", 8002))
-    check("leshine.work", "新加坡到办公室的业务隧道", lambda: cloud_health(root, "singapore", 8002))
-    for domain in ("leshine.cloud", "leshine.work"):
+    if include_singapore:
+        check("leshine.work", "新加坡到办公室的业务隧道", lambda: cloud_health(root, "singapore", 8002))
+    for domain, _, _ in sites:
         check(domain, "公网 API 路由与鉴权", lambda domain=domain: public_api(domain))
-    for target in inventory.get("static_targets", []):
+    for target in targets_for_scope(inventory.get('static_targets', []), include_singapore, '', config=inventory, log=False):
         domain = target["domain"]
         if not re.fullmatch(r"[a-z0-9.-]+\.leshine\.(?:work|cloud)|leshine\.(?:work|cloud)", domain):
             raise ValueError("未登记的公开域名")
         check("leshine.work" if domain.endswith("work") else "leshine.cloud", domain, lambda domain=domain: http("https://" + domain + "/"))
-    for item in inventory.get("external_services", []):
+    for item in targets_for_scope(inventory.get('external_services', []), include_singapore, '', config=inventory, log=False):
         if item["name"] == "frps":
             continue
         group = {"office": "办公室服务器", "beijing": "leshine.cloud", "singapore": "leshine.work"}.get(item["host"], item["host"])
@@ -192,9 +196,14 @@ def running(actual, expected):
 
 
 def protocol(root):
+    from release_scope import INCLUDE_SINGAPORE
     source = root / "deploy/desktop_events.py"
-    if not source.exists() or "from desktop_events import" not in (root / "deploy/publish.py").read_text(encoding="utf-8"):
+    publisher = (root / "deploy/publish.py").read_text(encoding="utf-8")
+    if not source.exists() or "from desktop_events import" not in publisher:
         raise RuntimeError("服务器部署器尚未包含桌面进度协议；请先集成本次 deploy 改动，不能用历史成功记录替代")
+    scope = root / 'deploy/release_scope.py'
+    if 'parser.add_argument(INCLUDE_SINGAPORE' not in publisher or not scope.is_file() or INCLUDE_SINGAPORE not in scope.read_text(encoding='utf-8'):
+        raise RuntimeError('服务器部署器尚未支持新加坡选项；请先更新办公室部署入口')
     return "统一 deploy.bat；桌面进度协议 v1"
 
 

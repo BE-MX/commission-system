@@ -105,7 +105,7 @@ def execute(request):
         outputs = p.build_frontends()
         if p.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture=True):
             raise RuntimeError('Source changed while preparing finalization')
-        for item in colorwork_routing.prepare():
+        for item in colorwork_routing.prepare(include_singapore=True):
             result = colorwork_routing.activate(item)
             journal['completed'].append('colorwork-routing:' + result['region'])
             p.atomic_json(p.STATE / 'publish-current.json', journal)

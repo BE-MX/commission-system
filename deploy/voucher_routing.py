@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 from static_sync import remote_python
+from release_scope import routing_targets
 
 HERE = Path(__file__).resolve().parent
-TARGETS = [("office", "root@119.28.107.92"), ("cloud", "ubuntu@154.8.205.162")]
 
 
 def remote(host, request):
@@ -16,7 +16,7 @@ def remote(host, request):
     return json.loads(result.stdout)
 
 
-def execute(prepare_only, feature="voucher"):
+def execute(prepare_only, feature="voucher", *, include_singapore=False):
     import publish
 
     with publish.deployment_lock():
@@ -27,7 +27,8 @@ def execute(prepare_only, feature="voucher"):
         publish.atomic_json(record, journal)
         try:
             prepared = []
-            for region, host in TARGETS:
+            for target in routing_targets(HERE, 'voucher', include_singapore, feature + ' 路由'):
+                region, host = target['region'], target['host']
                 prefix = "domestic-voucher" if feature == "voucher" else feature
                 snippet = (HERE / "nginx" / f"{prefix}-{region}.conf").read_text()
                 payload = {"region": region, "snippet": snippet, "action": "prepare", "feature": feature}
@@ -36,7 +37,7 @@ def execute(prepare_only, feature="voucher"):
             journal.update(status="prepared", prepared=[item[2] for item in prepared])
             publish.atomic_json(record, journal)
             if not prepare_only:
-                # Prepare both sites before activation; keep partial completion explicit.
+                # Prepare every selected site before activation.
                 for host, payload, result in prepared:
                     activated = remote(host, {**payload, **result, "action": "activate"})
                     journal["completed"].append(activated)

@@ -23,7 +23,7 @@
 
 ### 发布
 
-- 只用 `deploy/deploy.bat` 候选发布入口（目标、增量传输、迁移与恢复见 `deploy/README.md`，拓扑见 `docs/architecture.md`）。历史 `git push cloud` 不是发布入口（`cloud` remote 还在，别用）。
+- 只用 `deploy/deploy.bat` 候选发布入口。默认发布办公室和北京，获亮哥明确授权后加 `--include-singapore`。目标、增量传输、迁移与恢复见 `deploy/README.md`，拓扑见 `docs/architecture.md`。历史 `git push cloud` 不是发布入口（`cloud` remote 还在，别用）。
 - 服务器上**只能用 deploy.bat**，手动 uvicorn 会抢端口；Scheduler 保持单活。
 - **「已合入 main」≠「已部署」**。生产状态以 `docs/handoff.md` 里日期最新的一条**全局**发布记录（含已部署 commit）为准。找的时候注意三点：条目不严格按时间排，顶部常是待发布的本地候选，不能只看第一条；状态用词不统一（已发布 / 已全局发布 / 已部署 / 生产已完成），不要按某个固定词搜；只发一台或一个组件的专项发布（如「办公室已发布」、仅连接器）不代表全局版本。
 - Agent 服务归属：OpenClaw 及后续新增 Agent、MCP、Agent 中继统一部署在北京 `leshine.cloud`（`154.8.205.162`），在 `deploy/platforms.json` 登记服务管理器、健康入口和数据库 writer，按 `deploy/agent-cloud-migration.md` 的单活与回滚规则切换；不能在新加坡重新启用已迁服务。

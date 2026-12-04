@@ -127,9 +127,11 @@ def start(root, request, sources):
     mode = request.get("mode")
     if mode not in ("prepare", "deploy"):
         raise ValueError("Invalid release mode")
+    include_singapore = requested_scope(request)
     if path.exists():
         existing = read(path / "operation.json")
-        if existing["mode"] != mode or existing.get("prepared_run") != request.get("prepared_run"):
+        if (existing["mode"] != mode or existing.get("prepared_run") != request.get("prepared_run")
+                or existing.get('include_singapore', False) != include_singapore):
             raise ValueError("Run id already belongs to a different request")
         return summarize(path)
     protocol(root)
@@ -139,6 +141,8 @@ def start(root, request, sources):
         prepared = summarize(run_path(root, request.get("prepared_run")))
         if prepared["status"] != "prepared":
             raise ValueError("更新必须引用成功准备的任务")
+        if prepared.get('include_singapore') is not include_singapore:
+            raise ValueError('准备记录的发布范围与本次选择不一致；请重新准备候选')
         revision = prepared.get("revision")
         if not SHA.fullmatch(revision or ""):
             raise ValueError("准备记录中没有固定的完整 revision")
@@ -155,13 +159,13 @@ def start(root, request, sources):
             stream.write(run_id)
         path.mkdir(parents=True)
         record = dict(run_id=run_id, mode=mode, status="starting", revision=revision,
-                      prepared_run=request.get("prepared_run"))
+                      prepared_run=request.get("prepared_run"), include_singapore=include_singapore)
         atomic(path / "operation.json", record)
         atomic(state / "current.json", {"run_id": run_id})
         digest = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
         folder = state / "tools" / digest
         folder.mkdir(parents=True, exist_ok=True)
-        for name in ("desktop_host", "desktop_checks"):
+        for name in ("desktop_host", "desktop_checks", "release_scope"):
             (folder / (name + ".py")).write_bytes(base64.b64decode(sources[name], validate=True))
         args = [sys.executable, "-X", "utf8", str(folder / "desktop_host.py"), "--worker", str(root), run_id]
         with (path / "worker.log").open("wb") as output:
@@ -181,25 +185,30 @@ def start(root, request, sources):
 
 
 def worker(root, run_id):
+    from release_scope import INCLUDE_SINGAPORE
     path = run_path(root, run_id)
     record = read(path / "operation.json")
+    include_singapore = record.get('include_singapore', False)
     record.update(status="running", pid=os.getpid(), process_identity=process_identity(os.getpid()))
     atomic(path / "operation.json", record)
     child_started = False
     child_finished = False
     try:
         configure_path()
+        protocol(root)
         # Activation checks are repeated on the publishing machine immediately
         # before invoking its normal engine, even if the GUI was disconnected.
         if record["mode"] == "deploy":
             with (path / "output.log").open("a", encoding="utf-8") as log:
                 import contextlib
                 with contextlib.redirect_stdout(log):
-                    report = probe(root)
+                    report = probe(root, include_singapore=include_singapore)
             atomic(path / "preflight.json", report)
             if not report["ready"]:
                 raise RuntimeError("更新前复核未通过；请执行自检查看失败项")
         arguments = " --prepare-only" if record["mode"] == "prepare" else " --no-pull --revision " + record["revision"]
+        if include_singapore:
+            arguments += ' ' + INCLUDE_SINGAPORE
         environment = dict(os.environ, DEPLOY_NO_PAUSE="1", PYTHONUTF8="1", PYTHONUNBUFFERED="1", ARK_DESKTOP_RUN_ID=run_id)
         process = subprocess.Popen('"' + os.environ.get("COMSPEC", "cmd.exe") + '" /d /s /c ""' + str(root / "deploy/deploy.bat") + '"' + arguments + '"',
                                    cwd=root, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -226,6 +235,8 @@ def worker(root, run_id):
             child_finished = True
         expected = "prepared" if record["mode"] == "prepare" else "succeeded"
         if code == 0 and result and result.get("status") == expected and SHA.fullmatch(result.get("revision", "")):
+            if result.get('include_singapore') is not include_singapore:
+                raise RuntimeError('部署回执的新加坡范围与已确认范围不一致')
             if record["mode"] == "deploy" and result["revision"] != record["revision"]:
                 raise RuntimeError("部署回执版本与已确认版本不一致")
             record.update(status=expected, revision=result["revision"], exit_code=code)
@@ -244,11 +255,18 @@ def worker(root, run_id):
             lock.unlink()
 
 
+def requested_scope(request):
+    include_singapore = request.get('include_singapore', False)
+    if type(include_singapore) is not bool:
+        raise ValueError('新加坡发布选项必须为布尔值')
+    return include_singapore
+
+
 def dispatch(request, sources):
     root = root_path(request.get("root"))
     action = request.get("action")
     if action == "probe":
-        return probe(root)
+        return probe(root, include_singapore=requested_scope(request))
     if action == "status":
         run_id = request.get("run_id")
         if not run_id:

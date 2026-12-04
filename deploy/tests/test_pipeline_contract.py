@@ -184,6 +184,42 @@ def test_publish_preserves_pantone_seed_and_only_marks_success_after_activation(
     assert json.loads((pipeline.state / "publish-success.json").read_text())["revision"] == "a" * 40
 
 
+@pytest.mark.parametrize('cloud_only', [False, True])
+@pytest.mark.parametrize('include_singapore', [False, True])
+def test_publisher_respects_singapore_scope_from_pinned_inventory(pipeline, monkeypatch, capsys, cloud_only, include_singapore):
+    from pathlib import Path
+    from release_scope import inventory
+    deploy = Path(publish.__file__).resolve().parent
+    root = publish.ROOT / 'deploy'
+    config = inventory(deploy)
+    # Simulate a pinned older candidate without the controller's scope metadata.
+    old_inventory = {**inventory(root), 'static_targets': config['static_targets']}
+    (root / 'platforms.json').write_text(json.dumps(old_inventory))
+    pipeline.args.cloud_only = cloud_only
+    pipeline.args.include_singapore = include_singapore
+    paths = {item['component']: pipeline.state / item['component'] for item in old_inventory['static_targets']}
+    publish.build_frontends.return_value = paths
+    compare = Mock(return_value={'missing': []})
+    monkeypatch.setattr(static_sync, 'remote', compare)
+    monkeypatch.setattr(static_sync, 'manifest', Mock(return_value={}))
+    static_sync.prepare.side_effect = lambda dist, host, root, transfer, domain: {
+        'target': host, 'request': {'root': root, 'host': domain}, 'bytes': 0}
+    publish.publish(pipeline.args)
+    summary = json.loads((pipeline.state / 'publish-success.json').read_text())
+    journal = json.loads((pipeline.state / 'publish-current.json').read_text())
+    assert summary['include_singapore'] is journal['include_singapore'] is include_singapore
+    prepared = {call.args[-1] for call in static_sync.prepare.call_args_list}
+    expected = {'leshine.cloud', 'media.leshine.cloud', 'shop.leshine.cloud'}
+    if include_singapore:
+        expected |= {'leshine.work', 'pm.leshine.work'}
+    assert prepared == expected
+    assert {call.args[0]['request']['host'] for call in pipeline.activate.call_args_list} == expected
+    assert compare.call_count == (2 if cloud_only and include_singapore else 0)
+    assert pipeline.office_activate.called is not cloud_only
+    assert colorwork_routing.prepare.call_args.kwargs['include_singapore'] is include_singapore
+    assert ('已跳过新加坡：静态站 leshine.work、pm.leshine.work' in capsys.readouterr().out) is not include_singapore
+
+
 @pytest.mark.parametrize("prepare_only", [True, False])
 def test_desktop_protocol_matches_actual_scope_and_terminal_state(pipeline, monkeypatch, capsys, prepare_only):
     monkeypatch.setenv("ARK_DESKTOP_RUN_ID", "a" * 32)

@@ -98,7 +98,7 @@ def simulated(tmp_path, monkeypatch):
     modules={'publish':p,'schema_release':schema,'office_release':SimpleNamespace(health=lambda *a:None),
         'cloud_backend':cloud,'okki_outbound_release':outbound,
         'mail_worker_release':SimpleNamespace(prepare=lambda *a:{},invoke=lambda *a:{'status':a[1]}),
-        'colorwork_routing':SimpleNamespace(prepare=lambda *a:[],activate=Mock()),
+        'colorwork_routing':SimpleNamespace(prepare=lambda *a, **kw: [],activate=Mock()),
         'static_sync':static}
     def retention(*args,**kwargs):
         assert json.loads((state/'publish-current.json').read_text())['status']=='succeeded'

@@ -28,10 +28,18 @@ namespace ArkDeploy {
                 Assert(Transport.Quote("a\\") == "\"a\\\\\"", "Trailing slash quoting failed");
                 results.Add("PASS Windows argument quoting");
                 using (var form = new ConsoleForm(true)) {
+                    var singapore = Field<CheckBox>(form, "includeSingapore");
+                    Assert(!singapore.Checked, "Singapore is selected by default");
                     Assert(!Field<Button>(form, "deploy").Enabled, "Deploy enabled without preparation");
                     var render = typeof(ConsoleForm).GetMethod("RenderRun", BindingFlags.Instance | BindingFlags.NonPublic);
-                    render.Invoke(form, new object[] { Json.Decode("{\"status\":\"prepared\",\"run_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"revision\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"events\":[]}") });
+                    var prepared = Json.Decode("{\"status\":\"prepared\",\"run_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"revision\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"include_singapore\":false,\"events\":[]}");
+                    render.Invoke(form, new object[] { prepared });
                     Assert(Field<Button>(form, "deploy").Enabled, "Prepared result cannot deploy");
+                    singapore.Checked = true;
+                    Assert(!Field<Button>(form, "deploy").Enabled, "Scope change retained prepared authorization");
+                    prepared["include_singapore"] = true;
+                    render.Invoke(form, new object[] { prepared });
+                    Assert(Field<Button>(form, "deploy").Enabled, "Explicit Singapore preparation cannot deploy");
                     Field<TextBox>(form, "host").Text = "different-office";
                     Assert(!Field<Button>(form, "deploy").Enabled, "Changing server retained prepared authorization");
                     render.Invoke(form, new object[] { Json.Decode("{\"status\":\"failed\",\"run_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"events\":[{\"kind\":\"step\",\"key\":\"office\",\"label\":\"Office\",\"status\":\"succeeded\"},{\"kind\":\"step\",\"key\":\"cloud\",\"label\":\"Cloud\",\"status\":\"failed\"}]}") });
@@ -39,7 +47,7 @@ namespace ArkDeploy {
                     render.Invoke(form, new object[] { Json.Decode("{\"status\":\"succeeded\",\"mode\":\"deploy\",\"run_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"events\":[]}") });
                     Field<TextBox>(form, "root").Text = "D:/different-repo";
                     Assert(Field<Dictionary<string, object>>(form, "last").Count == 0, "Old server success retained on new connection");
-                    results.Add("PASS prepare gating, connection invalidation, partial failure presentation");
+                    results.Add("PASS prepare gating, Singapore scope, connection invalidation, partial failure presentation");
                 }
                 results.Add("PASS embedded Python sources and theme loaded"); File.WriteAllLines(output, results); return 0;
             } catch (Exception error) { results.Add("FAIL " + error); File.WriteAllLines(output, results); return 1; }

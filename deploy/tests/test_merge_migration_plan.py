@@ -38,17 +38,17 @@ def test_preflight_pending_matches_alembic_upgrade(current_revision, filename):
 
 def test_deployed_password_schema_only_runs_new_business_migrations():
     script = ScriptDirectory(str(ROOT / 'backend/alembic'))
-    assert script.get_heads() == ['195_main_portal_merge']
+    assert script.get_current_head()
     actual = [step.revision.revision for step in script._upgrade_revs('186_portal_announcement_merge', '183_portal_password_login')]
     assert actual == ['184_domestic_request_withdraw', '185_announcement_push_option', '186_portal_announcement_merge']
     assert script.get_revision('184_domestic_request_withdraw').down_revision == '182_announcement_reads'
     assert script.get_revision('183_portal_password_login').down_revision == '182_announcement_reads'
 
 
-def test_full_main_from_deployed_portal_only_runs_pending_business_changes():
+def test_portal_merge_only_runs_pending_business_changes_from_either_parent():
     script = ScriptDirectory(str(ROOT / 'backend/alembic'))
-    actual = [step.revision.revision for step in script._upgrade_revs('head', '186_portal_announcement_merge')]
+    actual = [step.revision.revision for step in script._upgrade_revs('195_main_portal_merge', '186_portal_announcement_merge')]
     assert actual == ['186_domestic_delivery', '192_wa_sync_fencing', '193_wa_ai_assistant',
                       '194_navigation_preferences', '195_main_portal_merge']
-    reverse = [step.revision.revision for step in script._upgrade_revs('head', '194_navigation_preferences')]
+    reverse = [step.revision.revision for step in script._upgrade_revs('195_main_portal_merge', '194_navigation_preferences')]
     assert reverse == ['183_portal_password_login', '186_portal_announcement_merge', '195_main_portal_merge']

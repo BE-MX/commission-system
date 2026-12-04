@@ -16,6 +16,7 @@ import cloud_backend
 import static_sync
 from desktop_events import emit, step, timing_session, enabled as desktop_enabled
 from runtime_root import resolve_live_root
+from release_scope import INCLUDE_SINGAPORE, ScopeSelectionError, require_singapore, targets_for_scope
 
 ROOT = resolve_live_root(sys.argv[1:], __file__)
 STATE = ROOT / ".deploy_state"
@@ -190,6 +191,7 @@ def build_lan():
 
 def publish(args):
     global ROOT
+    include_singapore = getattr(args, 'include_singapore', False)
     recover_168 = getattr(args, "recover_migration_168", False)
     if recover_168 and (args.cloud_only or not args.revision or args.recover_migration_149 or args.recover_migration_151):
         raise RuntimeError("Recovery 168 requires a pinned full release")
@@ -226,6 +228,8 @@ def publish(args):
         if recover_168:
             office["recover_168"] = True
         inventory = json.loads((ROOT / "deploy/platforms.json").read_text(encoding="utf-8-sig"))
+        static_targets = targets_for_scope(inventory['static_targets'], include_singapore,
+                                          '静态站', config=inventory)
         import okki_outbound_release as outbound_release
         outbound_targets = [item for item in inventory.get('external_services', [])
                             if item.get('name') == 'ark-okki-outbound-poller']
@@ -242,12 +246,14 @@ def publish(args):
         scope = 'cloud-only' if args.cloud_only else 'office-and-cloud'
         release_id = (previous_release.get('release_id') if previous_release.get('revision') == revision
                       and previous_release.get('scope') == scope
+                      and previous_release.get('include_singapore', True) == include_singapore
                       and previous_release.get('status') != 'succeeded' else None) or uuid.uuid4().hex
         if recovery_original:
             release_id = recovery_original["release_id"]
         timings['release_id'] = release_id
         journal = {"revision": revision, "release_id": release_id,
-                   "scope": scope, "status": "preparing", "completed": [], "deferred": []}
+                   "scope": scope, "include_singapore": include_singapore,
+                   "status": "preparing", "completed": [], "deferred": []}
         outbound_revision = recovery_original["revision"] if recovery_original else revision
         if recovery_original:
             journal["recovery_original"] = recovery_original
@@ -256,7 +262,7 @@ def publish(args):
         journal['outbound'] = outbound['receipt']
         atomic_json(STATE / "publish-current.json", journal)
         outputs = step("build", "构建已登记站点与浏览器扩展", build_frontends,
-                       include_portal=any(target["component"] == "frontend-portal" for target in inventory["static_targets"]))
+                       include_portal=any(target["component"] == "frontend-portal" for target in static_targets))
         if office:
             lan = step('build-pm-lan', '构建内网 PM 站', build_lan)
             step("office-static", "准备办公室静态文件与内网 PM 站", stage_static, {**{name: dist for name, dist in outputs.items() if name in {"frontend", "frontend-pm"}}, "pm-lan": lan}, office)
@@ -268,10 +274,11 @@ def publish(args):
             journal['mail_worker'] = mail_worker['receipt']
             atomic_json(STATE / 'publish-current.json', journal)
         import colorwork_routing
-        colorwork_routes = step("routing-prepare", "校验色块路由配置", colorwork_routing.prepare, ROOT / "deploy")
+        colorwork_routes = step("routing-prepare", "校验色块路由配置", colorwork_routing.prepare, ROOT / "deploy",
+                               include_singapore=include_singapore)
         targets = []
         outputs["customer-media"] = outputs["frontend"] / "customer-media"
-        for target in inventory["static_targets"]:
+        for target in static_targets:
             if args.cloud_only and target.get("backend_owner") == "office":
                 files = static_sync.manifest(outputs[target["component"]])
                 comparison = static_sync.remote(target["host"], {"action": "plan", "root": target["root"], "manifest": files})
@@ -287,7 +294,7 @@ def publish(args):
             journal["status"] = "prepared"
             atomic_json(STATE / "publish-current.json", journal)
             print("Prepared and verified; no service or live static pointer activated.")
-            emit("result", status="prepared", revision=revision)
+            emit("result", status="prepared", revision=revision, include_singapore=include_singapore)
             return
         journal["status"] = "activating"
         atomic_json(STATE / "publish-current.json", journal)
@@ -335,7 +342,7 @@ def publish(args):
         if office:
             step('maintenance-resume', '全部制品验收后恢复数据库事件和镜像定时同步', schema_release.resume_maintenance, office)
             schema_release.complete(office)
-        summary = {"revision": revision, "scope": "cloud-only" if args.cloud_only else "office-and-cloud",
+        summary = {"revision": revision, "scope": scope, "include_singapore": include_singapore,
                    "schema": backend["schema"], "transfer_bytes": sum(item["bytes"] for item in prepared),
                    "deferred": journal["deferred"], "outbound": journal['outbound'],
                    "unmanaged_services": [dict(name=item['name'], status='not_deployed')
@@ -375,7 +382,8 @@ def publish(args):
             from static_retention_release import run as retain_static
             try:
                 summary['static_retention'] = step('static-retention', '清理过期前端资源与回滚备份',
-                                                   retain_static, live, ROOT, include_office=bool(office))
+                                                   retain_static, live, ROOT, include_office=bool(office),
+                                                   include_singapore=include_singapore)
                 complete_maintenance(STATE, 'static_retention', summary['static_retention'])
             except Exception as error:
                 journal['static_retention_error'] = type(error).__name__ + ': ' + str(error)
@@ -404,6 +412,7 @@ def publish(args):
                 'candidate_retention': summary.get('candidate_retention')})
             print('APPLICATION VERIFIED; retention deferred to managed maintenance entrypoints', flush=True)
         emit("result", status="succeeded", revision=revision, completed=journal["completed"],
+             include_singapore=include_singapore,
              unmanaged_services=summary["unmanaged_services"], deferred=journal["deferred"])
         print("CLOUD RELEASE COMPLETED (office not included)" if args.cloud_only else "MANAGED APPLICATION RELEASE COMPLETED")
         print(json.dumps(summary), flush=True)
@@ -444,6 +453,7 @@ if __name__ == "__main__":
     parser.add_argument('--sales-agent-reuse-model', action='store_true', help='Revalidate the unchanged protected cloud model saved by the preceding pause')
     parser.add_argument('--sales-agent-runtime-revision', help='Full SHA of the existing prepared sales runtime')
     parser.add_argument("--cloud-only", action="store_true")
+    parser.add_argument(INCLUDE_SINGAPORE, action="store_true", help="Explicitly include Singapore deployment targets")
     parser.add_argument("--no-pull", action="store_true")
     parser.add_argument("--revision", help="Pin a reviewed full commit SHA; fetch still runs unless --no-pull")
     parser.add_argument("--live-root", help="Installed checkout for a pinned deployer under its .deploy_state/sources")
@@ -508,8 +518,8 @@ if __name__ == "__main__":
         if getattr(args, 'restore_service_only', False) and not getattr(args, 'recover_office_readiness', None):
             raise RuntimeError('--restore-service-only requires --recover-office-readiness PLAN')
         if args.whatsapp_routing_only and any(value for key, value in vars(args).items()
-                                               if key not in {"whatsapp_routing_only", "prepare_only"}):
-            raise RuntimeError("WhatsApp routing only accepts --prepare-only")
+                                               if key not in {"whatsapp_routing_only", "prepare_only", "include_singapore"}):
+            raise RuntimeError("WhatsApp routing only accepts --prepare-only and --include-singapore")
         if (args.sales_agent_model_config or args.sales_agent_runtime_revision or args.sales_agent_reuse_model) and not args.sales_agent_stage:
             raise RuntimeError('Sales parameters require --sales-agent-stage')
         if args.sales_agent_stage:
@@ -556,7 +566,7 @@ if __name__ == "__main__":
             from okki_sync_release import execute
             execute(args.okki_sync_only, args.prepare_only)
             sys.exit(0)
-        if args.recover_migration_168 and any(value for key, value in vars(args).items() if key not in {"recover_migration_168", "prepare_only", "revision", "live_root", "no_pull", "migration_credentials"}):
+        if args.recover_migration_168 and any(value for key, value in vars(args).items() if key not in {"recover_migration_168", "prepare_only", "revision", "live_root", "no_pull", "migration_credentials", "include_singapore"}):
             raise RuntimeError("Recovery 168 only accepts a pinned full release")
         if args.mail_worker_stage:
             if any(value for key, value in vars(args).items() if key not in {'mail_worker_stage', 'revision', 'live_root', 'no_pull'}):
@@ -583,8 +593,9 @@ if __name__ == "__main__":
             from agent_cloud_migration import execute
             execute(args.agent_cloud_migration)
         elif args.recover_colorwork_start_order:
-            if any(value for key, value in vars(args).items() if key not in {'recover_colorwork_start_order', 'prepare_only'}):
-                raise RuntimeError('Start-order recovery only accepts --prepare-only')
+            if any(value for key, value in vars(args).items() if key not in {'recover_colorwork_start_order', 'prepare_only', 'include_singapore'}):
+                raise RuntimeError('Start-order recovery only accepts --prepare-only and --include-singapore')
+            require_singapore(args.include_singapore, '色块启动顺序恢复')
             from recover_colorwork_order import execute
             execute(args.recover_colorwork_start_order, args.prepare_only)
         elif args.storage_cutover:
@@ -593,13 +604,14 @@ if __name__ == "__main__":
             from storage_cutover import execute
             execute(args.storage_cutover, args.prepare_only)
         elif args.recover_office_readiness:
-            if any(value for key, value in vars(args).items() if key not in {'recover_office_readiness', 'restore_service_only', 'prepare_only', 'live_root', 'revision', 'no_pull'}):
+            if any(value for key, value in vars(args).items() if key not in {'recover_office_readiness', 'restore_service_only', 'prepare_only', 'live_root', 'revision', 'no_pull', 'include_singapore'}):
                 raise RuntimeError('Readiness recovery requires only its pinned controller and reviewed plan')
             from recover_office_readiness import execute
             print(json.dumps(execute(args.recover_office_readiness, args)), flush=True)
         elif args.recover_routing_activation:
-            if any(value for key, value in vars(args).items() if key not in {'recover_routing_activation', 'prepare_only', 'live_root', 'revision', 'no_pull'}):
+            if any(value for key, value in vars(args).items() if key not in {'recover_routing_activation', 'prepare_only', 'live_root', 'revision', 'no_pull', 'include_singapore'}):
                 raise RuntimeError('Routing recovery cannot be combined with other release actions')
+            require_singapore(args.include_singapore, '历史色块路由及静态站发布恢复')
             from recover_routing_activation import execute
             print(json.dumps(execute(args.recover_routing_activation, args.prepare_only)), flush=True)
         elif args.recover_outbound_activation:
@@ -608,42 +620,45 @@ if __name__ == "__main__":
             from recover_outbound_activation import execute
             print(json.dumps(execute(args.recover_outbound_activation, args.prepare_only)), flush=True)
         elif args.recover_office_activation:
-            if any(value for key, value in vars(args).items() if key not in {'recover_office_activation', 'prepare_only', 'live_root', 'revision', 'no_pull'}):
+            if any(value for key, value in vars(args).items() if key not in {'recover_office_activation', 'prepare_only', 'live_root', 'revision', 'no_pull', 'include_singapore'}):
                 raise RuntimeError('Office recovery only accepts its pinned controller and reviewed plan')
+            require_singapore(args.include_singapore, '历史办公室激活后的色块路由及静态站恢复')
             from recover_office_activation import execute
             if marker('publish-current').get('recovery', {}).get('phase') == 'outbound-activate':
                 from recover_release_completion import execute
             print(json.dumps(execute(args.recover_office_activation, args.prepare_only)), flush=True)
         elif args.finalize_release:
-            if any(value for key, value in vars(args).items() if key not in {'finalize_release', 'prepare_only'}):
-                raise RuntimeError('Release finalization only accepts --prepare-only')
+            if any(value for key, value in vars(args).items() if key not in {'finalize_release', 'prepare_only', 'include_singapore'}):
+                raise RuntimeError('Release finalization only accepts --prepare-only and --include-singapore')
+            require_singapore(args.include_singapore, '历史色块路由及静态站发布收尾')
             from release_finalize_dispatch import execute
             execute(args.finalize_release, args.prepare_only)
         elif args.storage_maintenance:
-            if any(value for key, value in vars(args).items() if key not in {'storage_maintenance', 'prepare_only'}):
-                raise RuntimeError('Storage maintenance only accepts --prepare-only')
+            if any(value for key, value in vars(args).items() if key not in {'storage_maintenance', 'prepare_only', 'include_singapore'}):
+                raise RuntimeError('Storage maintenance only accepts --prepare-only and --include-singapore')
+            require_singapore(args.include_singapore, 'COS 切换维护窗口')
             from storage_maintenance import execute
             execute(args.storage_maintenance, args.prepare_only)
         elif args.storage_routing_only:
-            if any(value for key, value in vars(args).items() if key not in {"storage_routing_only", "prepare_only"}):
-                raise RuntimeError('Storage routing only accepts --prepare-only')
+            if any(value for key, value in vars(args).items() if key not in {"storage_routing_only", "prepare_only", "include_singapore"}):
+                raise RuntimeError('Storage routing only accepts --prepare-only and --include-singapore')
             from storage_routing import execute
-            execute(args.prepare_only, args.storage_routing_only)
+            execute(args.prepare_only, args.storage_routing_only, include_singapore=args.include_singapore)
         elif args.factory_inbound_routing_only:
-            if any(value for key, value in vars(args).items() if key not in {"factory_inbound_routing_only", "prepare_only"}):
-                raise RuntimeError("Factory inbound routing only accepts --prepare-only")
+            if any(value for key, value in vars(args).items() if key not in {"factory_inbound_routing_only", "prepare_only", "include_singapore"}):
+                raise RuntimeError("Factory inbound routing only accepts --prepare-only and --include-singapore")
             from voucher_routing import execute
-            execute(args.prepare_only, feature="factory-inbound")
+            execute(args.prepare_only, feature="factory-inbound", include_singapore=args.include_singapore)
         elif args.followup_recording_routing_only:
-            if any(value for key, value in vars(args).items() if key not in {"followup_recording_routing_only", "prepare_only"}):
-                raise RuntimeError("Follow-up recording routing only accepts --prepare-only")
+            if any(value for key, value in vars(args).items() if key not in {"followup_recording_routing_only", "prepare_only", "include_singapore"}):
+                raise RuntimeError("Follow-up recording routing only accepts --prepare-only and --include-singapore")
             from voucher_routing import execute
-            execute(args.prepare_only, feature="followup-recording")
+            execute(args.prepare_only, feature="followup-recording", include_singapore=args.include_singapore)
         elif args.receipt_routing_only:
-            if any(value for key, value in vars(args).items() if key not in {"receipt_routing_only", "prepare_only"}):
-                raise RuntimeError("Receipt routing only accepts --prepare-only")
+            if any(value for key, value in vars(args).items() if key not in {"receipt_routing_only", "prepare_only", "include_singapore"}):
+                raise RuntimeError("Receipt routing only accepts --prepare-only and --include-singapore")
             from voucher_routing import execute
-            execute(args.prepare_only, feature="receipt")
+            execute(args.prepare_only, feature="receipt", include_singapore=args.include_singapore)
         elif args.okki_outbound_only:
             if any(value for key, value in vars(args).items() if key not in {"okki_outbound_only", "prepare_only"}):
                 raise RuntimeError("Outbound-only accepts only --prepare-only")
@@ -661,22 +676,22 @@ if __name__ == "__main__":
             execute(args.office_lan_https, args.prepare_only)
         elif args.whatsapp_routing_only:
             from voucher_routing import execute
-            execute(args.prepare_only, feature="whatsapp")
+            execute(args.prepare_only, feature="whatsapp", include_singapore=args.include_singapore)
         elif args.shipping_video_routing_only:
             if args.colorwork_routing_only or args.voucher_routing_only or args.migrate_only or args.cloud_only or args.no_pull or args.revision or args.recover_migration_149 or args.recover_migration_151 or args.migration_credentials:
                 raise RuntimeError("Shipping video routing only accepts --prepare-only")
             from voucher_routing import execute
-            execute(args.prepare_only, feature="shipping-video")
+            execute(args.prepare_only, feature="shipping-video", include_singapore=args.include_singapore)
         elif args.colorwork_routing_only:
             if args.voucher_routing_only or args.migrate_only or args.cloud_only or args.no_pull or args.revision or args.recover_migration_149 or args.recover_migration_151 or args.migration_credentials:
                 raise RuntimeError("Colorwork routing only accepts --prepare-only")
             from colorwork_routing import execute
-            execute(args.prepare_only)
+            execute(args.prepare_only, include_singapore=args.include_singapore)
         elif args.voucher_routing_only:
             if args.migrate_only or args.cloud_only or args.no_pull or args.revision or args.recover_migration_149 or args.recover_migration_151 or args.migration_credentials:
                 raise RuntimeError("Voucher routing only accepts --prepare-only")
             from voucher_routing import execute
-            execute(args.prepare_only)
+            execute(args.prepare_only, include_singapore=args.include_singapore)
         elif args.recover_invoice_166:
             if any(value for key, value in vars(args).items()
                    if key not in {"recover_invoice_166", "prepare_only", "migration_credentials"}):
@@ -697,6 +712,9 @@ if __name__ == "__main__":
         else:
             publish(args)
     except Exception as error:
+        if isinstance(error, ScopeSelectionError):
+            print(str(error), file=sys.stderr, flush=True)
+            sys.exit(1)
         if getattr(locals().get('args'), 'whatsapp_connector_only', None):
             print('CONNECTOR RELEASE FAILED: ' + str(error), file=sys.stderr, flush=True)
             sys.exit(1)

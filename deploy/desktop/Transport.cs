@@ -70,8 +70,8 @@ namespace ArkDeploy {
             connection.Validate();
             request["root"] = connection.Root;
             var sources = new Dictionary<string, string>();
-            foreach (string name in new [] { "desktop_checks", "desktop_host" }) sources[name] = Convert.ToBase64String(Encoding.UTF8.GetBytes(Resource(name)));
-            string bootstrap = "import sys,json,base64,types\np=json.load(sys.stdin)\nfor n in ('desktop_checks','desktop_host'):\n m=types.ModuleType(n);sys.modules[n]=m;exec(compile(base64.b64decode(p['sources'][n]),n+'.py','exec'),m.__dict__)\nsys.modules['desktop_host'].main(p['request'],p['sources'])\n";
+            foreach (string name in new [] { "release_scope", "desktop_checks", "desktop_host" }) sources[name] = Convert.ToBase64String(Encoding.UTF8.GetBytes(Resource(name)));
+            string bootstrap = "import sys,json,base64,types\np=json.load(sys.stdin)\nfor n in ('release_scope','desktop_checks','desktop_host'):\n m=types.ModuleType(n);m.__file__=p['request']['root']+'/deploy/'+n+'.py';sys.modules[n]=m;exec(compile(base64.b64decode(p['sources'][n]),n+'.py','exec'),m.__dict__)\nsys.modules['desktop_host'].main(p['request'],p['sources'])\n";
             string remote = "\"" + connection.Root.Replace('\\', '/').TrimEnd('/') + "/backend/.venv/Scripts/python.exe\" -X utf8 -c \"import sys,base64;exec(base64.b64decode(sys.stdin.readline()))\"";
             string options = connection.Port.Length > 0 ? " -p " + connection.Port : "";
             if (connection.IdentityFile.Length > 0) options += " -o IdentitiesOnly=yes -i " + Quote(connection.IdentityFile);
