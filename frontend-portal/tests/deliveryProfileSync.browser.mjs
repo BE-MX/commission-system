@@ -17,6 +17,7 @@ for (const width of [1440, 375]) {
   await context.route('**/api/portal/v1/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname
     const send = (data, status = 200) => route.fulfill({ status, json: { code: status, message: 'OK', data } })
+    if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
     if (path.endsWith('/session')) return send(identity)
     if (path.endsWith('/sales-contact')) return send({ assigned: false })
     if (path.endsWith('/catalog/families')) return send({ items: [], ungrouped_count: 0, catalog_version: 1 })

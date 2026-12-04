@@ -230,7 +230,7 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - `GET /catalog/families/{code}`：variants 为工艺档×长度×颜色组合，含客户价、availability、`stock_display`、color_code/color_label/color_type、swatch_url、unit_weight_grams。不存在/停用/无授权 404，编码不合法 422。
 - `GET /catalog/families/{code}/availability`：仅库存字段，供前端每 30 秒轮询，不做价格计算。
 - `GET /catalog/swatches/{swatch_id}/image?version=`：仅当客户持有该颜色的已发布授权商品时返回图片。
-- 目录与详情新增 `stock_display`：仅 available 时给出，按销售单位扣除无货阈值后的可售数，≥100 显示 `"100+"`，否则精确整数；不返回原始库存。
+- 目录、详情和产品族库存刷新提供 `stock_display`，按销售单位分档，有货时 100 件起返回 `"100+"`，低于 100 返回精确数值的字符串。仅有下单及价格权限的客户可读 `max_order_qty`，字段定义见下文的购物车库存校验。
 
 自动运费与付款手续费（2026-10-19 开发中，`auto_fees.enabled=false` 时全部保持旧行为）：
 - `GET /api/portal/v1/ordering-terms`：付款方式（code/label/display_text/surcharge_percent）、默认方式、auto_fees 开关与运费阶梯。
@@ -2418,16 +2418,17 @@ PORTAL_OKKI_NAMESPACE必须是部署中Ark OKKI镜像的实际source_account_key
 配置含展示名、颜色名、库存/销售单位、精确换算、安全余量、最小量/步长和原因；标准属性/价格不可由请求覆盖。源namespace固定为PORTAL_OKKI_NAMESPACE。所有变更同事务更新有效授权客户目录版本、失效valid报价和写审计，历史快照保留。源变更需要重新导入，重复首次导入409且不新建第二条。管理端HTTP已验证，UI、图片、真实库存来源和报价写入仍待实现。
 
 
-### 客户下单门户：报价快照
+### 客户下单门户：购物车库存校验与报价快照
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
+| POST | /api/portal/v1/cart/validate-quantity | 客户会话、同源 JSON、CSRF、写开关及下单和价格权限。接收公开 `item_id` 和改动后的合计 `quantity`，按当前授权和库存校验，成功返回 `max_order_qty` |
 | POST | /api/portal/v1/quotes | 真实客户会话、同源JSON、CSRF、PORTAL_WRITES_ENABLED及can_order+can_view_price；201创建服务端报价 |
 | GET | /api/portal/v1/quotes/{quote_id} | 当前创建账号/access/membership三重范围及view_price；404不暴露其他账号报价 |
 
 创建只接收授权item_id/整数quantity、delivery、PO和remark；精确标准SKU复核，按当前标准资料和客户规则计价，按可信库存观测核验换算、MOQ、step与余量。保存不可变标准/展示/价格来源/库存/权限/经营版本快照。付款条件取站点默认受控选项；费用pending，各项费用与total为null，不生成PI。公共响应不返回原始库存数量、标准身份或规则指纹；GET只读原快照并检查摘要，不重新定价。报价行同时返回min_order_qty和step_qty，来自已校验的不可变inventory_snapshot.min_qty/step_qty；不公开inventory_snapshot整体或源库存数量，当前提交规则仍服务端复查。到期状态按now>=expires_at判定；expires_at在hash前规范为秒精度，匹配现有MySQL DATETIME。
 
-当前生产load_observations仍为空，库存不可核实会返回INVENTORY_UNAVAILABLE/503，不写报价。测试注入可信观测仅用于隔离验证，不能当作真实库存已接通。现适配只允许本地数据库镜像读取；未来远程库存必须在授权锁外预取再核验，不在锁内执行外部I/O。
+购物车仍保存在浏览器内存，校验入口不创建报价或预占库存。`max_order_qty` 以销售单位计量，低于 100 时返回整数，`0` 表示达不到下单要求，100 起只返回 `"100+"`。库存不可确认时，目录上限为 `null`，校验与报价返回 `503 INVENTORY_UNAVAILABLE`。报价行显示该快照的分档上限，旧报价无上限时为 `null`。校验、报价、首次提交或复购超量时返回 `409 STOCK_CHANGED`，`issues` 列出超量商品的公开 `item_id` 与分档上限。上限在 `"100+"` 档时，文案提示减少数量。
 
 
 ### 客户下单门户：幂等提交与结果回查

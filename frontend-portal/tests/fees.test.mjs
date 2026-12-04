@@ -37,10 +37,11 @@ test('weights and surcharge labels are readable', () => {
 test('payment method is sent with the quote and changing it discards the review', async () => {
   const calls = []
   const api = { session: { me: { account_public_id: 'a' }, capabilities: { place_order: true } }, subscribe: () => () => {},
+    async validateQuantity() { return { max_order_qty: '100+' } },
     async quote(body) { calls.push(body); return { ...body, quote_id: 'q', content_hash: 'a'.repeat(64), currency: 'USD', status: 'valid', expires_at: '2026-09-30T12:10:00', items: [{}] } } }
   const submission = createSubmission({ api, storage: null, newKey: () => 'k' })
   const checkout = createCheckout({ api, submission, now: () => Date.parse('2026-09-30T04:00:00Z') })
-  checkout.add({ item_id: 'i', unit_price: '1.0000', availability: 'available', min_order_qty: 1, step_qty: 1 }, 1)
+  await checkout.add({ item_id: 'i', unit_price: '1.0000', availability: 'available', min_order_qty: 1, step_qty: 1 }, 1)
   for (const [field, value] of Object.entries({ contact_name: 'B', phone: '123456', address_line1: 'A', country_code: 'GB' })) checkout.delivery(field, value)
   await checkout.quote()
   assert.equal('payment_term_code' in calls[0], false)

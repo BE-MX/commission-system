@@ -18,7 +18,7 @@ from app.portal import auth_service as service
 from app.portal.errors import PortalError, reject
 from app.portal.action_receipt_queries import ActionReceiptQuery
 from app.portal.schemas import (PasswordLogin, PortalInput, CustomerQuoteInput, SubmitInput, ReasonInput, DeliveryProfileInput,
-    AcceptInput, ReorderInput, AccessRequestInput, ChallengeInput, ActivatePasswordInput)
+    AcceptInput, ReorderInput, AccessRequestInput, ChallengeInput, ActivatePasswordInput, QuoteLine)
 from app.portal.security import require_origin
 
 
@@ -268,6 +268,21 @@ def ordering_terms(request: Request, client_ip=Depends(_require_portal_proxy), d
     principal, _ = service.authenticate(db, request.cookies.get(cookie_name("session")))
     data = quote_service.ordering_terms(principal)
     db.commit()
+    return ok(data)
+
+
+@router.post("/cart/validate-quantity")
+def validate_cart_quantity(body: QuoteLine, request: Request,
+                           client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):
+    # Customer-only session and current ordering permission; the draft lives in the browser.
+    from app.portal import quote_service
+    try:
+        data = quote_service.validate_cart_quantity(db, request.cookies.get(cookie_name("session")),
+                                                   request.headers.get("x-portal-csrf"), body)
+        db.commit()
+    except PortalError:
+        db.rollback()
+        raise
     return ok(data)
 
 

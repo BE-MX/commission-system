@@ -3,7 +3,7 @@ import ProductImage from './ProductImage.vue'
 import SelectionPanel from './SelectionPanel.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { unitPrice as price, beijingTime } from '../presentation.mjs'
-import { minimumQuantity } from '../state/checkout.mjs'
+import { additionalQuantity, additionalStockLabel, minimumQuantity, stockLimitFrom } from '../state/checkout.mjs'
 import { colorGroups, formatGrams, gradeOptions, lengthOptions, mergeAvailability, resolveSelection, stepQuantity, stockLabel } from '../state/family.mjs'
 const POLL_MS = 30000
 const props = defineProps({ api: { type: Object, required: true }, session: { type: Object, required: true },
@@ -28,7 +28,8 @@ watch(purchaseDock, (element, previous, onCleanup) => {
 let controller, pollController, timer, disposed = false
 const selection = computed(() => resolveSelection(variants.value, wanted.value))
 const variant = computed(() => selection.value.variant)
-const canOrder = computed(() => props.session.capabilities.place_order && variant.value?.availability === 'available' && variant.value.unit_price != null && minimumQuantity(variant.value) !== null)
+const additional = computed(() => variant.value ? additionalQuantity(variant.value, props.state.lines) : null)
+const canOrder = computed(() => props.session.capabilities.place_order && variant.value?.unit_price != null && minimumQuantity(variant.value) !== null)
 const lineGrams = computed(() => variant.value ? Number(variant.value.unit_weight_grams) * (Number(quantity.value) || 0) : null)
 
 async function load() {
@@ -58,13 +59,20 @@ function step(direction) {
   const item = variant.value
   quantity.value = stepQuantity(quantity.value, item.step_qty, minimumQuantity(item), direction); addError.value = null
 }
-function add() {
+async function add() {
+  const item = variant.value
   addError.value = null
   try {
-    props.checkout.add(variant.value, quantity.value)
-    added.value = `${variant.value.grade_label} · ${variant.value.length}" · ${variant.value.color_code} added.`
-    quantity.value = minimumQuantity(variant.value)
-  } catch (problem) { addError.value = problem }
+    if (!await props.checkout.add(item, quantity.value) || item.item_id !== variant.value?.item_id) return
+    const limit = props.checkout.state.lines.find(line => line.item_id === item.item_id).max_order_qty
+    variants.value = variants.value.map(row => row.item_id === item.item_id ? { ...row, max_order_qty: limit } : row)
+    added.value = `${item.grade_label} · ${item.length}" · ${item.color_code} added.`
+    quantity.value = minimumQuantity(item)
+  } catch (problem) {
+    const limit = stockLimitFrom(problem, item.item_id)
+    if (limit !== undefined) variants.value = variants.value.map(row => row.item_id === item.item_id ? { ...row, max_order_qty: limit } : row)
+    if (item.item_id === variant.value?.item_id && problem.code !== 'STALE_SCOPE') addError.value = problem
+  }
 }
 onMounted(() => { load(); timer = setInterval(poll, POLL_MS); document.addEventListener('visibilitychange', poll) })
 onBeforeUnmount(() => { disposed = true; clearInterval(timer); document.removeEventListener('visibilitychange', poll); controller?.abort(); pollController?.abort() })
@@ -96,9 +104,9 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer); document.removeEv
       <div class="family-purchase-dock-inner">
         <p :class="['stock-state', variant.availability]" role="status"><span aria-hidden="true">●</span> {{ stockLabel(variant) }}<span v-if="variant.inventory_observed_at" class="muted"> · checked {{ beijingTime(variant.inventory_observed_at) }}</span></p>
         <div v-if="canOrder" class="family-purchase">
-          <div class="purchase-row"><div class="stepper"><button type="button" class="icon-button" aria-label="Decrease quantity" :disabled="Number(quantity) <= minimumQuantity(variant)" @click="step(-1)">−</button><label><span class="sr-only">Quantity</span><input v-model="quantity" type="number" inputmode="numeric" :min="minimumQuantity(variant)" :step="variant.step_qty" max="10000" @input="addError = null" /></label><button type="button" class="icon-button" aria-label="Increase quantity" @click="step(1)">+</button></div>
-          <button type="button" class="button primary" @click="add">Add to selection</button></div>
-          <p class="small muted">{{ variant.sale_unit }} · minimum {{ variant.min_order_qty }}, in steps of {{ variant.step_qty }} · {{ formatGrams(lineGrams) }}</p>
+          <div class="purchase-row"><div class="stepper"><button type="button" class="icon-button" aria-label="Decrease quantity" :disabled="state.checkingQuantity || Number(quantity) <= minimumQuantity(variant)" @click="step(-1)">−</button><label><span class="sr-only">Quantity</span><input v-model="quantity" type="number" inputmode="numeric" :min="minimumQuantity(variant)" :step="variant.step_qty" max="10000" :disabled="state.checkingQuantity" @input="addError = null" /></label><button type="button" class="icon-button" aria-label="Increase quantity" :disabled="state.checkingQuantity || Number(quantity) + variant.step_qty > 10000" @click="step(1)">+</button></div>
+          <button type="button" class="button primary" :disabled="state.checkingQuantity" @click="add">{{ additional === 0 || variant.availability !== 'available' ? 'Check stock and add' : 'Add to selection' }}</button></div>
+          <p class="small muted">{{ variant.sale_unit }} · minimum {{ variant.min_order_qty }}, in steps of {{ variant.step_qty }} · {{ formatGrams(lineGrams) }}<span v-if="additional !== null"> · {{ additionalStockLabel(additional) }}</span></p>
           <p v-if="addError" class="alert error small" role="alert">{{ addError.message }}</p>
           <p v-if="added" class="added-note small" role="status"><span aria-hidden="true">✓</span> {{ added }}</p>
         </div>

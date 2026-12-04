@@ -216,6 +216,7 @@ export function createPortalClient({ fetchImpl = globalThis.fetch.bind(globalThi
     families: signal => request('/catalog/families', { signal }),
     family: (code, signal) => request(`/catalog/families/${familyCode(code)}`, { signal }),
     familyAvailability: (code, signal) => request(`/catalog/families/${familyCode(code)}/availability`, { signal }),
+    validateQuantity: (item_id, quantity) => request('/cart/validate-quantity', { method: 'POST', body: { item_id, quantity } }),
     quote: body => request('/quotes', { method: 'POST', body }),
     orderingTerms: signal => request('/ordering-terms', { signal }),
     deliveryProfile: signal => request('/delivery-profile', { signal }),

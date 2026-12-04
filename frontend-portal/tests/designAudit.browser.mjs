@@ -18,6 +18,7 @@ try {
   await context.route('**/api/portal/v1/**', async route => {
    const path = new URL(route.request().url()).pathname
    const send = (data, status = 200) => route.fulfill({ status, json: { code: status, message: status >= 400 ? 'Please try again.' : 'OK', data } })
+   if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
    if (path.endsWith('/session') && unavailable) return send({ error_code: 'SERVICE_UNAVAILABLE' }, 503)
    if (path.endsWith('/session')) return send(signedIn ? identity : { error_code: 'AUTH_REQUIRED' }, signedIn ? 200 : 401)
    if (path.endsWith('/bootstrap')) return send({ csrf_token: 'test', expires_in: 600 })

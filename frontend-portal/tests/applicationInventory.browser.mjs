@@ -56,7 +56,12 @@ try {
  if (scenario === 'stale') {
   const denied = await buyer.request.post(api + '/quotes', { headers: { Origin:origin, 'X-Portal-CSRF':verified.csrf_token }, data: { items:[{ item_id:seed.itemId,quantity:3 }], delivery,customer_po:'',remark:'' } })
   assert.equal(denied.status(),503); const failure = await denied.json(); assert.equal(failure.data.error_code,'INVENTORY_UNAVAILABLE')
-  await interaction.click(dialog.getByRole('button', { name:'Back to collection', exact:true }), 'stock-back')
+  const checked = page.waitForResponse(response => response.url().endsWith('/cart/validate-quantity'))
+  await interaction.click(dialog.getByRole('button', { name:'Check stock and add', exact:true }), 'stock-recheck')
+  assert.equal((await checked).status(),503)
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(await dialog.getByRole('button', { name:'Review selection', exact:true }).count(),0)
+  await interaction.click(dialog.getByRole('button', { name:'Close product', exact:true }), 'stock-back')
  } else {
   await interaction.fill(dialog.getByLabel('Quantity', { exact:true }), '3', 'stock-quantity')
   await interaction.click(dialog.getByRole('button', { name:'Add to selection', exact:true }), 'stock-add')

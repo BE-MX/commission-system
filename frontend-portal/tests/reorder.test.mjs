@@ -9,6 +9,7 @@ const fresh = () => ({ quote_id: lineKey, content_hash: 'a'.repeat(64), currency
 function setup(overrides = {}) {
   const listeners = new Set(), calls = []
   const api = { session: { me: { account_public_id: id }, capabilities: { place_order: true } }, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+    async validateQuantity() { return { max_order_qty: '100+' } },
     async reorder(...args) { calls.push(args); return fresh() }, ...overrides }
   const submission = createSubmission({ api })
   const checkout = createCheckout({ api, submission, now: () => Date.parse('2026-09-30T00:00:00+08:00') })
@@ -26,18 +27,18 @@ test('reorder uses only selected history keys, adopts fresh rules/names/address 
   assert.equal(checkout.defaultDelivery({ address_line1: 'New saved default' }, checkout.state.delivery), false)
   assert.equal(checkout.state.delivery.address_line1, 'Previous address')
   assert.throws(() => checkout.quantity(id, 5), { code: 'INVALID_QUANTITY' })
-  checkout.quantity(id, 6); assert.equal(checkout.state.quote, null)
+  await checkout.quantity(id, 6); assert.equal(checkout.state.quote, null)
   assert.equal(checkout.defaultDelivery({ address_line1: 'New saved default' }, checkout.state.delivery), false)
 })
 test('existing selection needs explicit replacement; declined replacement makes no API call', async () => {
-  const { checkout, calls } = setup(); checkout.add(product, 1)
+  const { checkout, calls } = setup(); await checkout.add(product, 1)
   await assert.rejects(checkout.reorder(id, [lineKey]), { code: 'REPLACEMENT_REQUIRED' })
   assert.equal(calls.length, 0); assert.equal(checkout.state.lines[0].model_name, 'Existing cart')
   await checkout.reorder(id, [lineKey], { replace: true }); assert.equal(checkout.state.lines[0].quantity, 4)
 })
 test('failed/partial/invalid quote never overwrites existing cart or address', async () => {
   for (const response of [{ ...fresh(), customer_po: 'OLD-PO' }, { ...fresh(), total_amount: '999.00' }, { ...fresh(), items: [] }, { ...fresh(), reorder: { source_request_id: lineKey } }, { ...fresh(), items: [{ ...fresh().items[0], step_qty: undefined }] }]) {
-    const { checkout } = setup({ reorder: async () => response }); checkout.add(product, 1); checkout.delivery('contact_name', 'Existing buyer')
+    const { checkout } = setup({ reorder: async () => response }); await checkout.add(product, 1); checkout.delivery('contact_name', 'Existing buyer')
     await assert.rejects(checkout.reorder(id, [lineKey], { replace: true }))
     assert.equal(checkout.state.lines[0].model_name, 'Existing cart'); assert.equal(checkout.state.delivery.contact_name, 'Existing buyer')
     assert.equal(checkout.state.quoting, false)
@@ -45,7 +46,7 @@ test('failed/partial/invalid quote never overwrites existing cart or address', a
 })
 test('unavailable lines retain server issue keys for selection recovery', async () => {
   const problem = new PortalError('REORDER_CHANGED', 'Unavailable', { status: 409, issues: [{ line_key: lineKey, error_code: 'PRODUCT_UNAVAILABLE' }] })
-  const { checkout } = setup({ reorder: async () => { throw problem } }); checkout.add(product, 1)
+  const { checkout } = setup({ reorder: async () => { throw problem } }); await checkout.add(product, 1)
   await assert.rejects(checkout.reorder(id, [lineKey], { replace: true }), error => error === problem)
   assert.equal(checkout.state.lines[0].quantity, 1)
 })
@@ -53,11 +54,11 @@ test('closing dialog drops late quote; concurrent checkout edit wins; logout cle
   for (const mode of ['abort', 'edit', 'logout']) {
     let resolve
     const { checkout, clear } = setup({ reorder: () => new Promise(r => { resolve = r }) })
-    checkout.add(product, 1)
+    await checkout.add(product, 1)
     const controller = new AbortController()
     const operation = checkout.reorder(id, [lineKey], { replace: true, signal: controller.signal })
     if (mode === 'abort') controller.abort()
-    if (mode === 'edit') checkout.quantity(id, 2)
+    if (mode === 'edit') await checkout.quantity(id, 2)
     if (mode === 'logout') clear()
     resolve(fresh()); assert.equal(await operation, false)
     assert.equal(checkout.state.lines.length, mode === 'logout' ? 0 : 1)
@@ -77,7 +78,7 @@ test('duplicate/empty selection and concurrent quote requests are rejected', asy
 test('abort immediately releases quoting even if transport hangs; late cleanup cannot unlock a newer quote', async () => {
   let finishOld, finishNew, receivedSignal
   const { checkout } = setup({ reorder: (_id, _keys, signal) => { receivedSignal = signal; return new Promise(resolve => { finishOld = resolve }) }, quote: () => new Promise(resolve => { finishNew = resolve }) })
-  checkout.add(product, 1)
+  await checkout.add(product, 1)
   for (const [field, value] of Object.entries({ contact_name: 'Test', phone: '123', address_line1: 'Test address', country_code: 'GB' })) checkout.delivery(field, value)
   const abort = new AbortController()
   const old = checkout.reorder(id, [lineKey], { replace: true, signal: abort.signal })

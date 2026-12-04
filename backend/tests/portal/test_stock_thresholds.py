@@ -33,6 +33,25 @@ def test_quote_delivery_can_be_omitted_or_partial():
         Delivery(country_code="USA")
 
 
+@pytest.mark.parametrize("stock,buffer,threshold,step,requested,limit", [
+    ("71", "0", "60", 2, 36, 34),
+    ("71", "4", "60", 2, 34, 32),
+    ("59", "0", "60", 2, 2, 0),
+    ("50000", "0", "60", 3, 9999, 9999),
+])
+def test_order_limit_respects_units_buffer_threshold_step_and_wire_limit(stock, buffer, threshold, step, requested, limit):
+    now = beijing_now()
+    options = dict(now=now, max_age_seconds=30, inventory_unit="g", conversion_factor=Decimal("2"),
+                   safety_buffer=Decimal(buffer), stock_threshold=Decimal(threshold), step=step, item_id="test")
+    observation = InventoryObservation(Decimal(stock), "g", now, "test")
+    if limit:
+        assert validate_observation(observation, quantity=limit, **options) == limit
+    if requested > limit:
+        with pytest.raises(PortalError) as error:
+            validate_observation(observation, quantity=requested, **options)
+        assert error.value.issues == [{"item_id": "test", "code": "STOCK_CHANGED", "max_order_qty": limit}]
+
+
 def test_release_migrates_existing_type_thresholds_and_inventory_unit_conversion(monkeypatch):
     import importlib.util
     from pathlib import Path

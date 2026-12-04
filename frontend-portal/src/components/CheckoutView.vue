@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { unitPrice, money, beijingTime } from '../presentation.mjs'
-import { minimumQuantity, quoteDeadline } from '../state/checkout.mjs'
+import { minimumQuantity, quoteDeadline, stockLimitFrom, stockLimitLabel } from '../state/checkout.mjs'
 import { deliveryFields as fields } from '../state/delivery.mjs'
 import ProposalDiff from './ProposalDiff.vue'
 import { feeSummary, formatWeight, surchargeLabel } from '../state/fees.mjs'
@@ -50,9 +50,10 @@ async function act(action) {
   error.value = null
   try { await action() } catch (problem) { if (problem.code !== 'STALE_SCOPE') error.value = problem }
 }
-function quantity(line, event) {
-  act(() => props.checkout.quantity(line.item_id, event.target.value))
-  event.target.value = props.state.lines.find(item => item.item_id === line.item_id)?.quantity ?? line.quantity
+async function quantity(line, event) {
+  const input = event.target
+  await act(() => props.checkout.quantity(line.item_id, input.value))
+  input.value = props.checkout.state.lines.find(item => item.item_id === line.item_id)?.quantity ?? line.quantity
 }
 async function getQuote(event) {
   if (profileLoading.value) return
@@ -89,7 +90,7 @@ async function getQuote(event) {
       <div class="checkout-draft" role="region" aria-label="Selection and delivery" tabindex="0">
         <section v-if="state.quote?.reorder" class="checkout-card reorder-comparison"><p class="eyebrow gold">A FRESH REVIEW</p><h2>Since your previous request</h2><p class="small muted">These are current product terms. Check the copied delivery details, enter a new PO if needed, and review shipping separately with your representative.</p><ProposalDiff :changes="{ items: state.quote.reorder.changes, fields: [] }" /></section>
         <section class="checkout-card"><header><span class="step-mark">01</span><div><h2>The selection</h2><p class="small muted">Review current pricing before submitting. Stock is not reserved.<span v-if="draftWeight.grams"> Total weight {{ formatWeight(String(draftWeight.grams)) }}<span v-if="!draftWeight.complete"> + items to be weighed</span>.</span></p></div></header>
-          <article v-for="line in state.lines" :key="line.item_id" class="cart-line"><div class="cart-monogram" aria-hidden="true">Ls</div><div class="cart-description"><p class="small gold">{{ line.customer_sku }}</p><h3>{{ line.model_name }}</h3><p class="small muted">{{ line.color_name }} · {{ line.length_display }} · {{ line.weight_display }}</p><p class="small">{{ unitPrice(line.unit_price) }} / {{ line.sale_unit }}</p><p v-if="line.unavailable" class="alert error small" role="status">No longer available. Remove this item to continue; your other products and delivery details are kept.</p></div><div class="cart-controls"><label :for="`qty-${line.item_id}`" class="small">Quantity</label><input :id="`qty-${line.item_id}`" type="number" inputmode="numeric" :min="minimumQuantity(line)" :step="line.step_qty" max="10000" :value="line.quantity" :disabled="line.unavailable" @change="quantity(line, $event)" /><button class="text-button small" :aria-label="`Remove ${line.model_name}`" @click="act(() => checkout.remove(line.item_id))">Remove</button></div></article>
+          <article v-for="line in state.lines" :key="line.item_id" class="cart-line"><div class="cart-monogram" aria-hidden="true">Ls</div><div class="cart-description"><p class="small gold">{{ line.customer_sku }}</p><h3>{{ line.model_name }}</h3><p class="small muted">{{ line.color_name }} · {{ line.length_display }} · {{ line.weight_display }}</p><p class="small">{{ unitPrice(line.unit_price) }} / {{ line.sale_unit }}</p><p v-if="line.unavailable" class="alert error small" role="status">No longer available. Remove this item to continue; your other products and delivery details are kept.</p><p v-else-if="stockLimitFrom(state.error, line.item_id) !== undefined" class="alert error small" role="status">Insufficient stock. Reduce the quantity or remove this item.</p></div><div class="cart-controls"><label :for="`qty-${line.item_id}`" class="small">Quantity</label><input :id="`qty-${line.item_id}`" type="number" inputmode="numeric" :min="minimumQuantity(line)" :step="line.step_qty" max="10000" :value="line.quantity" :disabled="state.checkingQuantity || line.unavailable" @change="quantity(line, $event)" /><small v-if="!line.unavailable && stockLimitLabel(line.max_order_qty)" class="small muted">{{ stockLimitLabel(line.max_order_qty) }}</small><button class="text-button small" :aria-label="`Remove ${line.model_name}`" :disabled="state.checkingQuantity" @click="act(() => checkout.remove(line.item_id))">Remove</button></div></article>
         </section>
         <form class="checkout-card delivery-form" @submit.prevent="getQuote">
           <header><span class="step-mark">02</span><div><h2>The details</h2><button type="button" class="text-button small" @click="emit('profile')">Manage saved delivery details</button></div></header>
@@ -99,7 +100,7 @@ async function getQuote(event) {
             <label class="wide-field"><span>Request notes (optional)</span><textarea :value="state.remark" maxlength="1000" rows="3" @input="act(() => checkout.details('remark', $event.target.value))"></textarea></label>
             <fieldset v-if="terms?.payment_terms?.length > 1" class="wide-field payment-methods"><legend>Payment method</legend><label v-for="term in terms.payment_terms" :key="term.code" :class="['payment-option', { selected: chosenTerm === term.code }]"><input type="radio" name="payment-method" :value="term.code" :checked="chosenTerm === term.code" @change="act(() => checkout.paymentTerm(term.code))" /><span><strong>{{ term.label }}</strong><small>{{ surchargeLabel(term) }} · {{ term.display_text }}</small></span></label></fieldset>
           </div>
-          <button class="button primary full" :disabled="profileLoading || state.quoting" type="submit">{{ profileLoading ? 'Loading saved delivery details…' : state.quoting ? 'Reviewing availability and pricing…' : state.quote ? 'Refresh review' : 'Review request' }}</button>
+          <button class="button primary full" :disabled="profileLoading || state.quoting || state.checkingQuantity" type="submit">{{ profileLoading ? 'Loading saved delivery details…' : state.quoting ? 'Reviewing availability and pricing…' : state.quote ? 'Refresh review' : 'Review request' }}</button>
         </form>
       </div>
       <aside ref="review" class="checkout-review checkout-card" tabindex="0" aria-label="Server review"><p class="eyebrow gold">03 / REVIEW & REQUEST</p><h2>Review your request.</h2>
@@ -111,7 +112,7 @@ async function getQuote(event) {
           <p class="small muted">Review valid until {{ beijingTime(state.quote.expires_at) }}. Availability will be checked again on submission.</p>
           <p v-if="expired" class="alert error" role="status">This review has expired. Refresh it to continue.</p>
           <label class="quote-confirmation"><input type="checkbox" :checked="state.acknowledged" @change="act(() => checkout.acknowledge($event.target.checked))" /><span v-if="fees.confirmed">I confirm these products, delivery details, payment method and the total above. I understand this request does not reserve stock and that a formal PI follows my representative’s review.</span><span v-else>I confirm these products and delivery details. I understand this request does not reserve stock and that final charges require my confirmation.</span></label>
-          <button class="button primary full" :disabled="profileLoading || expired || !state.acknowledged" @click="!profileLoading && act(() => checkout.submit())">{{ fees.confirmed ? 'Notify my representative to place the order' : 'Submit order request' }}</button>
+          <button class="button primary full" :disabled="profileLoading || expired || !state.acknowledged || state.checkingQuantity" @click="!profileLoading && act(() => checkout.submit())">{{ fees.confirmed ? 'Notify my representative to place the order' : 'Submit order request' }}</button>
         </template>
         <template v-else><p class="muted">Review current pricing and availability. Delivery details can be added later.</p><div class="review-placeholder"><span aria-hidden="true">◇</span><p>Prepared for you.<br />Confirmed by your representative.</p></div><p class="small muted">{{ terms?.auto_fees?.enabled ? 'Shipping is calculated by total weight. Your representative reviews the confirmed request before issuing a formal PI.' : 'Shipping, packaging and additional charges will be confirmed in a proposal. A formal PI follows your confirmation and your representative’s approval.' }}</p></template>
       </aside>

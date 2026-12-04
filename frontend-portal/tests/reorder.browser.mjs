@@ -13,7 +13,7 @@ const uuid = n => `${n}1111111-1111-4111-8111-111111111111`
 const identity = { me: { account_public_id: uuid(9), company_display_name: 'Atelier Test Salon' }, capabilities: { view_catalog: true, view_price: true, place_order: true }, csrf_token: 'test-csrf' }
 const product = { item_id: uuid(1), model_name: 'Existing cart product', color_name: 'Natural', category: 'hair', sale_unit: 'pack', length_display: '20 in', weight_display: '20 g', min_order_qty: 1, step_qty: 1, unit_price: '30.0000', availability: 'available' }
 const oldLine = { line_key: uuid(3), quantity: 4, unit_price: '30.0000', line_amount: '120.00', discount_amount: '0.00', display_snapshot: { item_id: uuid(4), model_name: 'Old client name', color_name: 'Old shade', customer_sku: 'OLD-01', length: '20 in', weight: '20 g', unit: 'pack' } }
-const removedLine = { ...structuredClone(oldLine), line_key: uuid(5), display_snapshot: { ...oldLine.display_snapshot, model_name: 'Withdrawn product' } }
+const removedLine = { ...structuredClone(oldLine), line_key: uuid(5), display_snapshot: { ...oldLine.display_snapshot, item_id: uuid(0), model_name: 'Withdrawn product' } }
 const delivery = { contact_name: 'Previous buyer', phone: '123456', address_line1: 'Previous address', country_code: 'GB', address_line2: '', city: 'London', region: '', postal_code: '' }
 const order = { request_id: uuid(2), request_no: 'REQ-OLD-001', row_version: 1, status: 'cancelled', submitted_at: '2026-09-29T10:00:00', customer_po: 'OLD-PO', remark: 'Previous note', items: [oldLine, removedLine], delivery, product_amount: '240.00', total_amount: '285.00', fees: { status: 'confirmed', shipping_amount: '45.00', packaging_amount: '0.00', surcharge_amount: '0.00' }, payment_terms_snapshot: { display_text: 'Previous terms' }, available_actions: [], customer_safe_timeline: [] }
 const newLine = { ...structuredClone(oldLine), item_id: uuid(4), line_key: uuid(6), min_order_qty: 3, step_qty: 2, unit_price: '35.2750', line_amount: '141.10', display_snapshot: { ...oldLine.display_snapshot, model_name: 'Current client name', color_name: 'Champagne', length: '22 in', weight: '25 g' } }
@@ -26,6 +26,8 @@ await context.route('**/api/portal/v1/**', async route => {
   const request = route.request(), path = new URL(request.url()).pathname, body = request.postDataJSON()
   calls.push({ path, method: request.method(), body })
   const send = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message: status >= 400 ? 'Some products are no longer available. Review your selection.' : 'OK', data }) })
+  if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
+  if (path.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
   if (path.endsWith('/session')) return send(identity)
   if (path.endsWith('/ordering-terms')) return send({ payment_terms: [], default_payment_term_code: null, auto_fees: { enabled: false, shipping_tiers: [] } })
   if (path.endsWith('/catalog/families')) return send({ items: [], ungrouped_count: 0 })
@@ -35,6 +37,7 @@ await context.route('**/api/portal/v1/**', async route => {
     if (mode === 'late') { await new Promise(resolve => { release = resolve; markStarted() }); return send(quote) }
     if (body.line_keys.includes(removedLine.line_key)) return send({ error_code: 'REORDER_CHANGED', issues: [{ line_key: removedLine.line_key, error_code: 'PRODUCT_UNAVAILABLE' }] }, 409)
     assert.deepEqual(body, { line_keys: [oldLine.line_key] })
+    if (mode === 'short-stock') return send({ error_code: 'STOCK_CHANGED', issues: [{ item_id: oldLine.display_snapshot.item_id, code: 'STOCK_CHANGED', max_order_qty: 2 }] }, 409)
     return send(quote)
   }
   if (path.endsWith(`/orders/${order.request_id}`)) return send(order)
@@ -77,6 +80,11 @@ try {
     await page.screenshot({ path: `${output}/reorder-dialog-${width}.png` })
   }
   await dialog.getByRole('checkbox', { name: 'Repeat Withdrawn product, Old shade' }).uncheck()
+  mode = 'short-stock'
+  await dialog.getByRole('button', { name: 'Review fresh quote' }).click()
+  await dialog.locator('.reorder-line').filter({ hasText: 'Old client name' }).getByText('Max 2 available.', { exact: false }).waitFor()
+  assert.equal(await dialog.locator('.reorder-line').filter({ hasText: 'Withdrawn product' }).getByText('Max 2 available.', { exact: false }).count(), 0)
+  mode = 'available'
   await dialog.getByRole('button', { name: 'Review fresh quote' }).click()
   await page.getByRole('heading', { name: 'Your selection.' }).waitFor()
   assert.match(await page.locator('.cart-line').innerText(), /Current client name/)
@@ -96,5 +104,5 @@ try {
   await page.getByRole('heading', { name: 'Thank you. We’ll take it from here.' }).waitFor()
   assert.equal(calls.filter(call => call.path.endsWith('/orders') && call.method === 'POST').length, 1)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ status: 'pass', scope: 'Built frontend with intercepted synthetic API only', assertions: ['explicit existing-cart replacement', 'closing dialog discards late quote', 'unavailable line deselection and retry', '390/320 dialog overflow', 'current alias/spec/price comparison', 'copied address with cleared PO and pending fees', 'no order created until fresh explicit consent'], apiCalls: calls.length, screenshots: output }))
+  console.log(JSON.stringify({ status: 'pass', scope: 'Built frontend with intercepted synthetic API only', assertions: ['explicit existing-cart replacement', 'closing dialog discards late quote', 'unavailable line deselection and retry', 'stock limit shown on the affected repeat product', '390/320 dialog overflow', 'current alias/spec/price comparison', 'copied address with cleared PO and pending fees', 'no order created until fresh explicit consent'], apiCalls: calls.length, screenshots: output }))
 } finally { await browser.close() }

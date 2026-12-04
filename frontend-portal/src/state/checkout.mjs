@@ -3,6 +3,8 @@ import { PortalError } from '../api/client.mjs'
 const blankDelivery = () => ({ contact_name: '', phone: '', address_line1: '', address_line2: '', city: '', region: '', postal_code: '', country_code: '' })
 const pending = status => ['submitting', 'checking', 'uncertain'].includes(status)
 const fail = (code, message) => { throw new PortalError(code, message) }
+const exactLimit = limit => Number.isSafeInteger(limit) && limit >= 0 && limit < 100
+const validLimit = limit => limit === '100+' || exactLimit(limit)
 const freeze = value => {
   if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value) }
   return value
@@ -21,6 +23,30 @@ export function quantityFor(item, raw) {
   }
   return value
 }
+export function additionalQuantity(item, lines) {
+  if (!exactLimit(item.max_order_qty)) return null
+  const minimum = minimumQuantity(item)
+  if (minimum === null) return 0
+  const existing = lines.find(line => line.item_id === item.item_id)?.quantity ?? 0
+  const remaining = Math.floor((item.max_order_qty - existing) / item.step_qty) * item.step_qty
+  return remaining >= minimum ? remaining : 0
+}
+
+export function additionalStockLabel(additional) {
+  if (additional === 0) return 'Last check: below the minimum to add'
+  return exactLimit(additional) ? `Up to ${additional} more at last check` : ''
+}
+
+export function stockLimitLabel(limit) {
+  if (limit === '100+') return '100+ available at last check'
+  if (limit === 0) return 'Out of stock at last check'
+  return exactLimit(limit) ? `Max ${limit} at last check` : ''
+}
+
+export function stockLimitFrom(error, itemId) {
+  return error?.code === 'STOCK_CHANGED' ? error.issues?.find(issue => issue?.item_id === itemId &&
+    issue.code === 'STOCK_CHANGED' && validLimit(issue.max_order_qty))?.max_order_qty : undefined
+}
 // Ark business datetimes without offsets are always Beijing time, never browser-local.
 export function quoteDeadline(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?$/.test(value)) return NaN
@@ -38,8 +64,9 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
   // Manual edits and explicit repeat-request addresses belong to this draft.
   let deliverySource = 'default'
   let reordering = null
+  let quantityCheck = null
   let state = freeze({ lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null,
-    quoting: false, acknowledged: false, error: null, receipt: null, submission: submission.state })
+    quoting: false, checkingQuantity: false, acknowledged: false, error: null, receipt: null, submission: submission.state })
   function update(patch) { state = freeze({ ...state, ...patch }); for (const listener of listeners) listener(state) }
   function writable() {
     if (!api.session?.capabilities?.place_order) fail('ORDERING_UNAVAILABLE', 'Your access does not allow order requests. Please contact your representative.')
@@ -49,41 +76,83 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
     writable(); sequence++
     update({ ...patch, quote: null, quoting: false, acknowledged: false, error: null, receipt: null })
   }
+  function cartReady() {
+    writable()
+    if (quantityCheck) fail('STOCK_CHECK_PENDING', 'Wait for the current stock check to finish.')
+  }
+  function withStockLimits(error, lines = state.lines) {
+    return lines.map(line => {
+      const limit = stockLimitFrom(error, line.item_id)
+      return limit === undefined ? line : { ...line, max_order_qty: limit }
+    })
+  }
+  async function checkQuantity(item, quantity, apply) {
+    const check = {}
+    quantityCheck = check
+    sequence++
+    update({ checkingQuantity: true, quoting: false })
+    try {
+      const result = await api.validateQuantity(item.item_id, quantity)
+      if (quantityCheck !== check) return false
+      if (!validLimit(result?.max_order_qty) || (exactLimit(result.max_order_qty) && result.max_order_qty < quantity)) {
+        fail('INVALID_RESPONSE', 'The current stock could not be confirmed. Try again.')
+      }
+      apply(result.max_order_qty)
+      return true
+    } catch (error) {
+      if (quantityCheck !== check) return false
+      if (error.code === 'STOCK_CHANGED' && state.lines.some(line => line.item_id === item.item_id)) {
+        edit({ lines: withStockLimits(error) })
+      }
+      throw error
+    } finally {
+      if (quantityCheck === check) {
+        quantityCheck = null
+        update({ checkingQuantity: false })
+      }
+    }
+  }
   const offSubmission = submission.subscribe(value => {
     if (value.status === 'confirmed') {
       sequence++
+      quantityCheck = null
       deliverySource = 'default'
-      update({ submission: value, receipt: value.receipt, lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null, acknowledged: false, quoting: false, error: null })
-    } else update({ submission: value, ...(value.status === 'failed' ? { error: value.error, quote: null, acknowledged: false } : {}) })
+      update({ submission: value, receipt: value.receipt, lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null, acknowledged: false, quoting: false, checkingQuantity: false, error: null })
+    } else update({ submission: value, ...(value.status === 'failed' ? { error: value.error, quote: null, acknowledged: false, lines: withStockLimits(value.error) } : {}) })
   })
   const offSession = api.subscribe(({ reason }) => {
     if (reason === 'authenticated') return
     sequence++
+    quantityCheck = null
     deliverySource = 'default'
     update({ lines: [], delivery: blankDelivery(), customer_po: '', remark: '', payment_term_code: null, quote: null,
-      quoting: false, acknowledged: false, error: null, receipt: null, submission: submission.state })
+      quoting: false, checkingQuantity: false, acknowledged: false, error: null, receipt: null, submission: submission.state })
   })
   return {
     get state() { return state },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     add(item, raw) {
-      writable()
-      if (item.availability !== 'available' || item.unit_price == null || minimumQuantity(item) === null) fail('ITEM_UNAVAILABLE', 'This product is not available to request. Please refresh your collection.')
+      cartReady()
+      if (item.unit_price == null || minimumQuantity(item) === null) fail('ITEM_UNAVAILABLE', 'This product is not available to request. Please refresh your collection.')
       const amount = quantityFor(item, raw), previous = state.lines.find(line => line.item_id === item.item_id)
       const quantity = quantityFor(item, amount + (previous?.quantity || 0))
       if (!previous && state.lines.length >= 100) fail('CART_LIMIT', 'A request can contain up to 100 different products.')
       const snapshot = Object.fromEntries(['item_id', 'model_name', 'color_name', 'customer_sku', 'length_display', 'weight_display', 'sale_unit', 'unit_price', 'min_order_qty', 'step_qty', 'unit_weight_grams'].map(key => [key, item[key]]))
-      const lines = state.lines.filter(line => line.item_id !== item.item_id)
-      lines.push({ ...snapshot, quantity })
-      edit({ lines })
+      return checkQuantity(item, quantity, limit => {
+        const lines = state.lines.filter(line => line.item_id !== item.item_id)
+        lines.push({ ...snapshot, quantity, max_order_qty: limit })
+        edit({ lines })
+      })
     },
     quantity(id, raw) {
+      cartReady()
       const item = state.lines.find(line => line.item_id === id)
       if (!item || item.unavailable) fail('ITEM_UNAVAILABLE', 'Remove this unavailable product, or refresh your collection before adding it again.')
       const quantity = quantityFor(item, raw)
-      edit({ lines: state.lines.map(line => line.item_id === id ? { ...line, quantity } : line) })
+      return checkQuantity(item, quantity, limit => edit({ lines: state.lines.map(line =>
+        line.item_id === id ? { ...line, quantity, max_order_qty: limit } : line) }))
     },
-    remove(id) { edit({ lines: state.lines.filter(line => line.item_id !== id) }) },
+    remove(id) { cartReady(); edit({ lines: state.lines.filter(line => line.item_id !== id) }) },
     defaultDelivery(delivery, expected) {
       if (!delivery || state.delivery !== expected || deliverySource !== 'default' || reordering === sequence || pending(state.submission.status) || !api.session?.capabilities?.place_order) return false
       const next = Object.fromEntries(Object.keys(blankDelivery()).map(key => [key, delivery[key] || '']))
@@ -106,7 +175,7 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
     },
     acknowledge(value) { writable(); update({ acknowledged: value === true }) },
     async reorder(requestId, lineKeys, { replace = false, signal } = {}) {
-      writable()
+      cartReady()
       if (signal?.aborted) fail('REQUEST_ABORTED', 'The repeat request was closed.')
       if (state.quoting) fail('QUOTE_PENDING', 'Wait for the current quote to finish.')
       if (state.lines.length && !replace) fail('REPLACEMENT_REQUIRED', 'Confirm replacement of your current selection first.')
@@ -130,7 +199,8 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
           ids.add(line.item_id)
           const item = { item_id: line.item_id, model_name: display.model_name, color_name: display.color_name,
             customer_sku: display.customer_sku, length_display: String(display.length), weight_display: String(display.weight),
-            sale_unit: display.unit, unit_price: line.unit_price, min_order_qty: line.min_order_qty, step_qty: line.step_qty }
+            sale_unit: display.unit, unit_price: line.unit_price, min_order_qty: line.min_order_qty, step_qty: line.step_qty,
+            max_order_qty: line.max_order_qty }
           return { ...item, quantity: quantityFor(item, line.quantity) }
         })
         if (lines.length !== selected.length || !quote.delivery || typeof quote.remark !== 'string') fail('INVALID_RESPONSE', 'The repeated selection is incomplete. Please review it again.')
@@ -142,7 +212,7 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
       } finally { signal?.removeEventListener('abort', aborted); if (reordering === started) reordering = null; if (started === sequence) update({ quoting: false }) }
     },
     async quote() {
-      writable()
+      cartReady()
       if (state.quoting) return
       if (!state.lines.length) fail('EMPTY_CART', 'Add a product to your selection first.')
       const delivery = Object.fromEntries(Object.entries(state.delivery).map(([key, value]) => [key, value.trim()]))
@@ -155,24 +225,26 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
         const quote = await api.quote(body)
         if (started !== sequence) return
         validQuote(quote, now())
-        update({ quote: structuredClone(quote), lines: state.lines.map(line => ({ ...line, unavailable: false })) })
+        const limits = new Map(quote.items.map(line => [line.item_id, line.max_order_qty]))
+        update({ quote: structuredClone(quote), lines: state.lines.map(line => ({ ...line, unavailable: false,
+          max_order_qty: limits.get(line.item_id) ?? line.max_order_qty })) })
       } catch (error) {
         if (started === sequence && error.code !== 'STALE_SCOPE') {
           const requested = new Set(body.items.map(line => line.item_id))
           const unavailable = new Set(error.code === 'RESOURCE_NOT_FOUND' && Array.isArray(error.issues)
             ? error.issues.filter(issue => issue?.code === 'ITEM_UNAVAILABLE' && requested.has(issue.item_id)).map(issue => issue.item_id) : [])
-          update({ error, lines: state.lines.map(line => unavailable.has(line.item_id) ? { ...line, unavailable: true } : line) })
+          update({ error, lines: withStockLimits(error).map(line => unavailable.has(line.item_id) ? { ...line, unavailable: true } : line) })
         }
       }
       finally { if (started === sequence) update({ quoting: false }) }
     },
     submit() {
-      writable()
+      cartReady()
       const quote = state.quote
       if (!quote || !(quoteDeadline(quote.expires_at) > now())) fail('QUOTE_EXPIRED', 'Your review has expired. Refresh it before submitting.')
       if (!state.acknowledged) fail('CONFIRMATION_REQUIRED', 'Confirm the reviewed products and delivery details first.')
       return submission.begin({ quote_id: quote.quote_id, quote_content_hash: quote.content_hash, customer_po: quote.customer_po, remark: quote.remark })
     },
-    dispose() { sequence++; offSession(); offSubmission(); listeners.clear() },
+    dispose() { sequence++; quantityCheck = null; offSession(); offSubmission(); listeners.clear() },
   }
 }
