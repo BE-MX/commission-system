@@ -5,13 +5,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, StrictInt, field_validator, model_validator
 
+from app.portal.inventory import MAX_ORDER_QUANTITY
+
 
 ShortText = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=100)]
 Reason = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=500)]
 Money = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9][0-9]{0,11})\.[0-9]{2}$")]
 Hash = Annotated[str, StringConstraints(strict=True, pattern=r"^[0-9a-f]{64}$")]
 StableId = Annotated[str, StringConstraints(strict=True, pattern=r"^[1-9][0-9]{0,19}$")]
-Quantity = Annotated[StrictInt, Field(ge=1, le=10000)]
+Quantity = Annotated[StrictInt, Field(ge=1, le=MAX_ORDER_QUANTITY)]
 
 
 class PortalInput(BaseModel):

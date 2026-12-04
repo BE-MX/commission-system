@@ -69,6 +69,7 @@ def test_family_detail_projects_variants_with_alias_price_and_swatch(family_cata
     assert standard["swatch_url"] == f"/api/portal/v1/catalog/swatches/{swatch.public_id}/image?version=1&size=thumb"
     # Low-stock threshold does not reserve units: 1000/20=50; 3000/20 is banded.
     assert standard["stock_display"] == "50" and superior["stock_display"] == "100+"
+    assert standard["max_order_qty"] == 50 and superior["max_order_qty"] == 150
     assert superior["unit_price"] == "27.0000" and superior["swatch_url"] is None
     assert not {"product_id", "sku_id", "standard_json", "safety_buffer"} & superior.keys()
 
@@ -92,6 +93,10 @@ def test_availability_polling_never_resolves_price(family_catalog, monkeypatch):
     states = {entry["item_id"]: (entry["availability"], entry["stock_display"]) for entry in result["items"]}
     assert states == {items[0].public_id: ("available", "40"), items[1].public_id: ("unknown", None)}
     assert all("unit_price" not in entry for entry in result["items"])
+    assert [entry['max_order_qty'] for entry in result['items']] == [40, None]
+    ctx.access.can_order = False
+    result = service.family_availability(ctx.db, principal, "genius_weft_20g")
+    assert all('max_order_qty' not in entry for entry in result['items'])
 
 
 def test_unknown_disabled_or_ungranted_family_is_not_found(family_catalog):

@@ -47,7 +47,8 @@ export function resolveSelection(variants, wanted = {}) {
 export function mergeAvailability(variants, items) {
   const latest = new Map((items || []).map(item => [item.item_id, item]))
   return variants.map(v => latest.has(v.item_id) ? { ...v, availability: latest.get(v.item_id).availability,
-    stock_display: latest.get(v.item_id).stock_display, inventory_observed_at: latest.get(v.item_id).inventory_observed_at } : v)
+    stock_display: latest.get(v.item_id).stock_display, inventory_observed_at: latest.get(v.item_id).inventory_observed_at,
+    max_order_qty: latest.get(v.item_id).max_order_qty } : v)
 }
 
 export function stockLabel(variant) {
@@ -56,9 +57,10 @@ export function stockLabel(variant) {
   return 'Availability pending'
 }
 
-/** Move one step from the nearest valid quantity; results stay on min + k*step within 10,000. */
-export function stepQuantity(current, step, minimum, direction) {
-  const value = Number(current), ceiling = minimum + Math.floor((10000 - minimum) / step) * step
+/** Move one step from the nearest valid quantity within the order limit. */
+export function stepQuantity(current, step, minimum, direction, maximum = 10000) {
+  const value = Number(current), ceiling = Math.floor(maximum / step) * step
+  if (value > ceiling && direction < 0) return ceiling
   const aligned = Number.isSafeInteger(value) && value >= minimum
     ? minimum + Math.floor((Math.min(value, ceiling) - minimum) / step) * step : minimum
   return Math.min(ceiling, Math.max(minimum, aligned + direction * step))

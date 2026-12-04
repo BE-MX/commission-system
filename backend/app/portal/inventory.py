@@ -2,9 +2,12 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_FLOOR
 
-from app.portal.errors import reject
+from app.portal.errors import PortalError, reject
+
+
+MAX_ORDER_QUANTITY = 10_000
 
 
 @dataclass(frozen=True)
@@ -18,10 +21,11 @@ class InventoryObservation:
 def validate_observation(observation: InventoryObservation | None, *, now: datetime,
                          max_age_seconds: int, quantity: int, inventory_unit: str,
                          conversion_factor: Decimal, safety_buffer: Decimal,
-                         minimum: int = 1, step: int = 1, stock_threshold: Decimal = Decimal("0")):
+                         minimum: int = 1, step: int = 1, stock_threshold: Decimal = Decimal("0"),
+                         item_id: str | None = None):
     if observation is None or not observation.observed_at or not observation.source:
         reject("INVENTORY_UNAVAILABLE", "Inventory cannot be confirmed right now.", 503)
-    if type(quantity) is not int or quantity < minimum or step <= 0 or quantity % step:
+    if type(quantity) is not int or not minimum <= quantity <= MAX_ORDER_QUANTITY or step <= 0 or quantity % step:
         reject("INVALID_INPUT", "Quantity does not meet the minimum or increment.", 422)
     if not isinstance(observation.quantity, Decimal) or not observation.quantity.is_finite() or observation.quantity < 0:
         reject("INVENTORY_UNAVAILABLE", "Inventory quantity is not reliable.", 503)
@@ -34,11 +38,34 @@ def validate_observation(observation: InventoryObservation | None, *, now: datet
         reject("INVENTORY_UNAVAILABLE", "Inventory information needs to be refreshed.", 503)
     if not stock_threshold.is_finite() or stock_threshold < 0:
         reject("INVENTORY_UNAVAILABLE", "The inventory threshold is not configured.", 503)
-    if observation.quantity < stock_threshold:
-        reject("STOCK_CHANGED", "Available inventory has changed. Review the quantity.")
+    units = sellable_units(observation, conversion_factor, safety_buffer)
+    limit = min(units, MAX_ORDER_QUANTITY) // step * step
+    if observation.quantity < stock_threshold or limit < minimum:
+        limit = 0
+    if quantity > limit:
+        issues = [] if item_id is None else [{"item_id": item_id, "code": "STOCK_CHANGED", "max_order_qty": limit}]
+        message = (f"Available inventory allows a maximum of {limit:,} for this product. Adjust the quantity and try again."
+                   if limit else "Available inventory does not meet the ordering requirements for this product. Remove it to continue.")
+        raise PortalError("STOCK_CHANGED", message, issues=issues)
+    return limit
+
+
+def sellable_units(observation, conversion_factor, safety_buffer):
     available = max(Decimal("0"), observation.quantity - safety_buffer)
-    if Decimal(quantity) * conversion_factor > available:
-        reject("STOCK_CHANGED", "Available inventory has changed. Review the quantity.")
+    return int((available / conversion_factor).to_integral_value(rounding=ROUND_FLOOR))
+
+
+def item_safety_buffer(item):
+    # Family safety_buffer stores the sellout threshold, never a deduction.
+    return Decimal("0") if item.family_id is not None else item.safety_buffer
+
+
+def validate_item_quantity(item, observation, *, now, max_age_seconds, quantity):
+    return validate_observation(observation, now=now, max_age_seconds=max_age_seconds,
+        quantity=quantity, inventory_unit=item.inventory_unit,
+        conversion_factor=item.conversion_factor, safety_buffer=item_safety_buffer(item),
+        stock_threshold=item_stock_threshold(item), minimum=item.min_qty, step=item.step_qty,
+        item_id=item.public_id)
 
 
 def item_stock_threshold(item):

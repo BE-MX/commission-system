@@ -49,6 +49,7 @@ try {
       const request = route.request(), path = new URL(request.url()).pathname, body = request.postDataJSON()
       calls.push({ path, method: request.method(), body, headers: request.headers() })
       if (path.endsWith('/image')) { imageRequests++; return route.fulfill({ status: 404 }) }
+      if (path.endsWith('/cart/validate-quantity')) return send(route, { max_order_qty: 10000 })
       if (path.endsWith('/session')) return send(route, signedIn ? identity : { error_code: 'AUTH_REQUIRED' }, signedIn ? 200 : 401)
       if (path.endsWith('/bootstrap')) return send(route, { csrf_token: 'owned-preauth', expires_in: 600 })
       if (path.endsWith('/challenges')) return send(route, { challenge_id: uuid(1), expires_in: 600, resend_after: 60 }, 202)

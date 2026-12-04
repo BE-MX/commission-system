@@ -18,6 +18,8 @@ await context.route('**/api/portal/v1/**', async route => {
   const request = route.request(), path = new URL(request.url()).pathname, body = request.postDataJSON()
   calls.push({ path, method: request.method(), body, headers: request.headers() })
   const send = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message: status >= 400 ? 'Please refresh and try again.' : 'OK', data }) })
+  if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: 10000 })
+  if (path.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
   if (path.endsWith('/session')) return send(signedIn ? identity : { error_code: 'AUTH_REQUIRED' }, signedIn ? 200 : 401)
   if (path.endsWith('/catalog/families')) return send({ items: [], ungrouped_count: 0, catalog_version: 1 })
   if (path.endsWith('/ordering-terms')) return send({ payment_terms: [{ code: 'prepaid', label: 'Prepaid', display_text: 'Full payment before dispatch', surcharge_percent: '0.00' }], default_payment_term_code: 'prepaid', auto_fees: { enabled: false, shipping_tiers: [] } })
@@ -52,6 +54,7 @@ const select = async () => {
   await page.getByRole('heading', { name: 'Your selection.' }).waitFor()
 }
 const fill = async () => {
+  await page.getByText('Delivery address (optional)', { exact: true }).click()
   await page.getByLabel('Contact name', { exact: true }).fill('Test buyer')
   await page.getByLabel('Phone number').fill('+44 123456789')
   await page.getByLabel('Address line 1', { exact: true }).fill('10 Test Lane')

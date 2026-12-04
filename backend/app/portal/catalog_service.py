@@ -1,6 +1,4 @@
 """Customer-scoped catalog projection; raw source IDs and quantities never escape."""
-from decimal import Decimal, ROUND_FLOOR
-
 from sqlalchemy import select
 
 from app.core.config import get_settings
@@ -8,7 +6,7 @@ from app.core.time import beijing_now
 from app.portal import mapping_service, pricing
 from app.portal.domain import normalize_text
 from app.portal.errors import PortalError, reject
-from app.portal.inventory import validate_observation, item_stock_threshold
+from app.portal.inventory import item_safety_buffer, sellable_units, validate_item_quantity
 from app.portal.models import CatalogGrant, CatalogItem
 
 
@@ -17,31 +15,33 @@ def load_observations(db, items):
     return load(db, items)
 
 
-def authorized_items(db, principal):
-    return db.scalars(select(CatalogItem).join(CatalogGrant,
+def authorized_items(db, principal, *, public_id=None):
+    query = select(CatalogItem).join(CatalogGrant,
         CatalogGrant.catalog_item_id == CatalogItem.id).where(
         CatalogGrant.access_id == principal.access.id, CatalogGrant.status == "enabled",
         CatalogItem.site_id == principal.site.id, CatalogItem.status == "published")
-        .order_by(CatalogItem.id).limit(5001)).all()
+    if public_id is not None:
+        query = query.where(CatalogItem.public_id == public_id)
+    return db.scalars(query.order_by(CatalogItem.id).limit(5001)).all()
 
 
 def availability(item, observation):
     if observation is None:
-        return "unknown", None
+        return "unknown", None, None
+    if item.step_qty <= 0:
+        return "unknown", None, None
     quantity = ((item.min_qty + item.step_qty - 1) // item.step_qty) * item.step_qty
     try:
-        validate_observation(observation, now=beijing_now(),
+        limit = validate_item_quantity(item, observation, now=beijing_now(),
             max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=quantity, inventory_unit=item.inventory_unit,
-            conversion_factor=item.conversion_factor, safety_buffer=Decimal("0") if item.family_id is not None else item.safety_buffer, stock_threshold=item_stock_threshold(item),
-            minimum=item.min_qty, step=item.step_qty)
+            quantity=quantity)
     except PortalError as error:
         if error.code == "STOCK_CHANGED":
-            return "unavailable", observation.observed_at.isoformat()
+            return "unavailable", observation.observed_at.isoformat(), 0
         if error.code in {"INVENTORY_UNAVAILABLE", "INVALID_INPUT"}:
-            return "unknown", None
+            return "unknown", None, None
         raise
-    return "available", observation.observed_at.isoformat()
+    return "available", observation.observed_at.isoformat(), limit
 
 
 STOCK_BAND = 100
@@ -55,8 +55,7 @@ def stock_display(item, observation, state):
     """
     if state != "available":
         return None
-    sellable = (observation.quantity - (Decimal("0") if item.family_id is not None else item.safety_buffer)) / item.conversion_factor
-    units = int(sellable.to_integral_value(rounding=ROUND_FLOOR))
+    units = sellable_units(observation, item.conversion_factor, item_safety_buffer(item))
     return f"{STOCK_BAND}+" if units >= STOCK_BAND else str(units)
 
 
@@ -76,7 +75,7 @@ def projected_items(db, principal, *, keep=None):
     for row in rows:
         alias = by_id[row.public_id]
         observation = observations.get(row.public_id)
-        state, observed_at = availability(row, observation)
+        state, observed_at, limit = availability(row, observation)
         item = {"item_id": row.public_id, "category": row.product_kind,
             "model_name": alias["model_name"], "color_name": alias["color_name"],
             "customer_sku": alias["customer_sku"], "length_display": str(alias["length"]),
@@ -84,6 +83,8 @@ def projected_items(db, principal, *, keep=None):
             "image_url": f"/api/portal/v1/catalog/{row.public_id}/image?version={row.row_version}" if row.image_asset_id else None, "availability": state, "inventory_observed_at": observed_at,
             "stock_display": stock_display(row, observation, state),
             "min_order_qty": row.min_qty, "step_qty": row.step_qty, "currency": principal.site.currency}
+        if principal.access.can_order and principal.access.can_view_price:
+            item["max_order_qty"] = limit
         result.append((row, item))
     return result
 

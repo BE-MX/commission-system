@@ -453,6 +453,10 @@ POST /api/portal/admin/v1/customers/{access_id}/preview，请求为严格空对�
 
 POST /quotes及复用build_lines的受控调用，在已鉴权后发现请求公开item_id不在当前published且获授权集合时，仍返回404 RESOURCE_NOT_FOUND；issues为[{item_id,code:ITEM_UNAVAILABLE}]，只回显此次提交且不可用的公开ID。不存在、下架和未授权不区分，不返回商品名称/内部源ID/可用数量或其他对象；不创建半份quote。客户端只把匹配本次提交的安全行问题应用到已有快照。
 
+`POST /api/portal/v1/cart/validate-quantity` 使用客户下单权限、当前会话、Origin 和 CSRF 校验。请求为 `{item_id, quantity}`，其中 quantity 是该商品加入或修改后的合计数量。服务端按当前已授权目录和可信库存观测校验。成功返回 `{max_order_qty}`，只确认该数量可请求，购物车仍在浏览器内存中，且不创建报价或预占库存。不可见商品统一返回 404，库存观测不可确认返回 503。
+
+购物车校验、报价（含复购）及首次提交库存不足时返回 `409 STOCK_CHANGED`，附公开行数据 `{item_id, code, max_order_qty}`。最大可请求量以销售单位表示，受起订量、步长和每商品 10,000 的上限约束。`0` 表示当前达不到起订量。客户目录、产品族库存刷新仅向可下单的客户返回该上限，库存展示仍沿用原分档规则。报价读回的上限是生成该报价时的值，早期报价可能为 `null`。首次提交使用最新观测重新校验。
+
 ## 映射通知查询与受控恢复（1.3 开发目标）
 
 员工入口 /api/portal/admin/v1；以下为独立映射通知契约，已有本地实现接入，完整验收状态以docs/handoff.md为准，不以订单通知管理 API 代替。

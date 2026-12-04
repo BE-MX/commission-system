@@ -18,7 +18,7 @@ from app.core.time import beijing_now
 from app.portal import auth_service as auth, catalog_service, fee_policy, mapping_service, pricing, sku_source
 from app.portal.domain import content_hash, line_amount, total_amount
 from app.portal.errors import PortalError, reject
-from app.portal.inventory import validate_observation, item_stock_threshold
+from app.portal.inventory import validate_item_quantity
 from app.portal.models import AuditEvent, ProductFamily, Quote
 from app.portal.schemas import SitePolicy
 
@@ -80,7 +80,8 @@ def view(row):
             "items": [{**{key: deepcopy(line[key]) for key in public_fields},
                        "unit_weight_grams": line.get("unit_weight_grams"),
                        "min_order_qty": line["inventory_snapshot"]["min_qty"],
-                       "step_qty": line["inventory_snapshot"]["step_qty"]} for line in row.lines_json],
+                       "step_qty": line["inventory_snapshot"]["step_qty"],
+                       "max_order_qty": line["inventory_snapshot"].get("max_order_qty")} for line in row.lines_json],
             "product_amount": format(row.product_amount, ".2f"),
             "fees": {"status": row.fees_status, "shipping_amount": None,
                      "packaging_amount": None, "surcharge_amount": None},
@@ -91,6 +92,20 @@ def view(row):
             "delivery": deepcopy(row.delivery_json), "customer_po": row.customer_po,
             "remark": row.remark,
             "inventory_observed_at": min(line["inventory_observed_at"] for line in row.lines_json)}
+
+
+def validate_cart_quantity(db, token, csrf, line):
+    require_writes()
+    principal, _ = auth.authenticate(db, token, csrf=csrf, write=True)
+    principal.require("quote")
+    items = catalog_service.authorized_items(db, principal, public_id=str(line.item_id))
+    if not items:
+        reject("RESOURCE_NOT_FOUND", "This product is not available in your collection.", 404)
+    item = items[0]
+    observation = catalog_service.load_observations(db, [item]).get(item.public_id)
+    limit = validate_item_quantity(item, observation, now=beijing_now(),
+        max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS, quantity=line.quantity)
+    return {"max_order_qty": limit}
 
 
 def build_lines(db, access, site, requested_items):
@@ -117,11 +132,9 @@ def build_lines(db, access, site, requested_items):
         price = pricing.resolve(db, access, item, site.currency)
         quantity = requested[item.public_id]
         observation = observations.get(item.public_id)
-        validate_observation(observation, now=beijing_now(),
+        limit = validate_item_quantity(item, observation, now=beijing_now(),
             max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=quantity, inventory_unit=item.inventory_unit,
-            conversion_factor=item.conversion_factor, safety_buffer=Decimal("0") if item.family_id is not None else item.safety_buffer, stock_threshold=item_stock_threshold(item),
-            minimum=item.min_qty, step=item.step_qty)
+            quantity=quantity)
         amount = line_amount(quantity, price.amount)
         weight = fee_policy.unit_weight(item, families.get(item.family_id))
         lines.append({"line_key": str(uuid4()), "item_id": item.public_id,
@@ -134,15 +147,13 @@ def build_lines(db, access, site, requested_items):
                 "quantity": format(observation.quantity, "f"), "unit": observation.unit,
                 "source": observation.source, "conversion_factor": format(item.conversion_factor, "f"),
                 "safety_buffer": format(item.safety_buffer, "f"), "min_qty": item.min_qty,
-                "step_qty": item.step_qty}})
+                "step_qty": item.step_qty, "max_order_qty": limit}})
     # Recheck all observations at the persistence boundary: later rows may take time.
     now = beijing_now()
     for item in rows:
-        validate_observation(observations.get(item.public_id), now=now,
+        validate_item_quantity(item, observations.get(item.public_id), now=now,
             max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=requested[item.public_id], inventory_unit=item.inventory_unit,
-            conversion_factor=item.conversion_factor, safety_buffer=Decimal("0") if item.family_id is not None else item.safety_buffer, stock_threshold=item_stock_threshold(item),
-            minimum=item.min_qty, step=item.step_qty)
+            quantity=requested[item.public_id])
     return lines
 
 
@@ -224,9 +235,7 @@ def revalidate_for_submission(db, principal, row):
     now = beijing_now()
     require_fresh(row.expires_at, now, "QUOTE_EXPIRED")
     for item in items:
-        validate_observation(observations.get(item.public_id), now=now,
+        validate_item_quantity(item, observations.get(item.public_id), now=now,
             max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=requested[item.public_id]["quantity"], inventory_unit=item.inventory_unit,
-            conversion_factor=item.conversion_factor, safety_buffer=Decimal("0") if item.family_id is not None else item.safety_buffer, stock_threshold=item_stock_threshold(item),
-            minimum=item.min_qty, step=item.step_qty)
+            quantity=requested[item.public_id]["quantity"])
     return {item.public_id: item for item in items}

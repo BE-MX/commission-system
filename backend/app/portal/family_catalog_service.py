@@ -121,7 +121,7 @@ def family_availability(db, principal, code):
     """Stock-only refresh for polling: no price resolution, same validation path."""
     family = _family_or_404(db, principal, code)
     projected = catalog_service.projected_items(db, principal, keep=_visible({family.id: family}))
-    return {"items": [{"item_id": item["item_id"], "availability": item["availability"],
-                       "stock_display": item["stock_display"], "inventory_observed_at": item["inventory_observed_at"]}
+    fields = ("item_id", "availability", "stock_display", "inventory_observed_at", "max_order_qty")
+    return {"items": [{field: item[field] for field in fields if field in item}
                       for _, item in projected],
             "catalog_version": principal.access.catalog_version}

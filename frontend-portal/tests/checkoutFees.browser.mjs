@@ -23,6 +23,8 @@ async function run(viewport, name) {
   await context.route('**/api/portal/v1/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, body = request.postDataJSON()
     const send = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message: 'OK', data }) })
+    if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: 10000 })
+    if (path.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
     if (path.endsWith('/session')) return send(identity)
     if (path.endsWith('/sales-contact')) return send({ assigned: false })
     if (path.endsWith('/catalog/families')) return send({ items: [], ungrouped_count: 0, catalog_version: 1 })
@@ -45,6 +47,7 @@ async function run(viewport, name) {
     await page.getByRole('button', { name: 'Add to selection', exact: true }).click()
     await page.getByRole('button', { name: 'Review selection', exact: true }).click()
     await page.getByRole('heading', { name: 'Your selection.' }).waitFor()
+    await page.getByText('Delivery address (optional)', { exact: true }).click()
     for (const [label, value] of [['Contact name', 'Test buyer'], ['Phone number', '+44 1000000'], ['Address line 1', '1 Test Street'], ['Country code (e.g. US, GB)', 'GB']]) await page.getByLabel(label, { exact: true }).fill(value)
     const paypal = page.getByRole('radio', { name: /PayPal/ })
     await paypal.waitFor()
