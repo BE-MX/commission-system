@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -24,7 +25,7 @@ try {
     const sources = Array.from({ length: 21 }, (_, index) => ({ item_id: uuid(100 + index), model_key: 'MODEL' + index, color_key: index === 20 ? 'BROWN' : 'BLACK', model_name: index ? 'Base' + index : 'BaseZero', color_name: index === 20 ? 'Brown' : 'Black', length: index === 20 ? '22in' : '20in', weight: '25g', unit: 'pack', product_kind: 'hair' }))
     let entries = sources.map((s, index) => ({ kind: 'model', source_key: s.model_key, display_value: 'Alias' + index }))
     const company = 'C'.repeat(100), model = 'SignatureWeft'.repeat(10).slice(0, 128), color = 'ChampagnePearl'.repeat(10).slice(0, 128), sku = 'GW'.repeat(32), skuModel = 'SingleSKU'.repeat(16).slice(0, 128)
-    const access = () => ({ id: accessId, company_display_name: company, status: 'enabled', row_version: rowVersion, canonical_customer_id: '55', sales_user_id: '5', capabilities: { can_view_price: true, can_order: true }, catalog_item_ids: sources.map(s => s.item_id), accounts: { items: [], total: 0 } })
+    const access = () => withPortalConfiguration({ id: accessId, company_display_name: company, status: 'enabled', row_version: rowVersion, canonical_customer_id: '55', sales_user_id: '5', capabilities: { can_view_price: true, can_order: true }, catalog_item_ids: sources.map(s => s.item_id), accounts: { items: [], total: 0 } })
     const send = (route, data, status = 200, message = 'OK') => route.fulfill({ status, json: { code: status, message, data } })
     await context.route('**/api/**', async route => {
       const request = route.request(), path = new URL(request.url()).pathname

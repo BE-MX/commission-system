@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -10,7 +11,7 @@ const browser = await chromium.launch({ executablePath: process.env.PORTAL_CHROM
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
 const page = await context.newPage(), errors = [], writes = []
 const sourceId = '11111111-1111-4111-8111-111111111111', targetId = '22222222-2222-4222-8222-222222222222'
-const source = { id: sourceId, company_display_name: 'Synthetic Source', canonical_customer_id: '1', sales_user_id: '5', row_version: 3, status: 'enabled', capabilities: { can_view_price: true, can_order: true }, catalog_version: 7, mapping_version: 1, catalog_item_ids: ['33333333-3333-4333-8333-333333333333'], accounts: { items: [], total: 0 } }
+const source = withPortalConfiguration({ id: sourceId, company_display_name: 'Synthetic Source', canonical_customer_id: '1', sales_user_id: '5', row_version: 3, status: 'enabled', capabilities: { can_view_price: true, can_order: true }, catalog_version: 7, mapping_version: 1, catalog_item_ids: ['33333333-3333-4333-8333-333333333333'], accounts: { items: [], total: 0 } })
 const target = { ...source, id: targetId, company_display_name: 'Synthetic Target', canonical_customer_id: '2' }
 const ready = { canonical_customer_id: '2', company_display_name: 'Synthetic Target', customer_code: 'TEST-2', assignment_id: '17', sales_user_id: '5', sales_display_name: 'Synthetic Sales', okki_identity_id: '27', okki_company_id: 'OKKI-2', binding_fingerprint: 'a'.repeat(64), ready: true, blocked_reasons: [], existing_access: null }
 let lose = false, created = false

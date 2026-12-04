@@ -157,8 +157,23 @@ export const portalAdminApi = {
     const response = await portalAdminClient.post('/customers', body, { showLoading: false, suppressToast: true })
     return response.data
   },
-  async customerCatalog(id, signal) {
-    const response = await portalAdminClient.get(`/customers/${encodeURIComponent(id)}/catalog`, { signal, showLoading: false, suppressToast: true })
+  async customerCatalogWorkspace(id, signal) {
+    const response = await portalAdminClient.get(`/customers/${encodeURIComponent(id)}/catalog/workspace`, { signal, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async customerNoteHistory(accessId, noteId, signal) {
+    const response = await portalAdminClient.get(`/customers/${encodeURIComponent(accessId)}/notes/${encodeURIComponent(noteId)}/history`, { signal, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async saveCustomerNote(accessId, { note, content, revoke = false }) {
+    const root = `/customers/${encodeURIComponent(accessId)}/notes`
+    const config = { showLoading: false, suppressToast: true }
+    if (!note) return (await portalAdminClient.post(root, { content }, config)).data
+    const path = `${root}/${encodeURIComponent(note.id)}`
+    config.headers = { 'If-Match': `"${note.row_version}"` }
+    const response = revoke
+      ? await portalAdminClient.post(`${path}/revoke`, {}, config)
+      : await portalAdminClient.patch(path, { content }, config)
     return response.data
   },
   async mapping(id, signal) {

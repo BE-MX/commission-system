@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {mkdir,writeFile} from 'node:fs/promises'
@@ -19,7 +20,7 @@ try{for(const width of widths){
  let readMode='fail',writeMode='ready',readGate,writeGate,eventStatus='dead',reads=0
  const base='/api/portal/admin/v1/'+(target==='order'?'orders/'+id:'customers/'+id+'/mapping')+'/notifications'
  const row=()=>({id:eventId,event_type:target==='order'?'business_mail':'mapping_mail',recipient_kind:'customer',status:eventStatus,attempt_count:8,created_at:'2026-10-04T10:00:00+08:00',next_attempt_at:null,error_code:eventStatus==='dead'?'MAIL_TRANSPORT_FAILED':null,retry_eligible:eventStatus==='dead',fingerprint:'a'.repeat(64)})
- const access={id,company_display_name:'Private notification buyer',status:'enabled',row_version:2,canonical_customer_id:'1',sales_user_id:'1',capabilities:{can_view_price:true,can_order:true},catalog_item_ids:[itemId],accounts:{items:[],total:0}}
+ const access=withPortalConfiguration({id,company_display_name:'Private notification buyer',status:'enabled',row_version:2,canonical_customer_id:'1',sales_user_id:'1',capabilities:{can_view_price:true,can_order:true},catalog_item_ids:[itemId],accounts:{items:[],total:0}})
  const order={request_id:id,request_no:'REQ-NOTIFICATION-KEYBOARD-001',status:'submitted',submitted_at:'2026-10-04T10:00:00+08:00',currency:'USD',product_amount:'100.00',items:[],delivery:{},customer_safe_timeline:[]}
  await context.addInitScript(()=>{localStorage.setItem('ark_access_token','synthetic-notification-keyboard');sessionStorage.setItem('leshine_welcome_shown_session','1')})
  page.on('pageerror',e=>errors.push(e.message))

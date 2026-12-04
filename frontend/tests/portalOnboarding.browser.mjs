@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const require = createRequire(import.meta.url)
@@ -19,7 +20,7 @@ await context.route('**/api/**', async route => {
   if (path === '/api/auth/me') return route.fulfill({ json: { id: 5, name: 'Synthetic Sales', roles: [], permissions } })
   if (path === '/api/auth/refresh') return route.fulfill({ json: { access_token: 'synthetic-test-only' } })
   let data = {}
-  const access = { id: accessId, company_display_name: ready.company_display_name, canonical_customer_id: ready.canonical_customer_id, sales_user_id: '5', row_version: 1, status: 'draft', capabilities: { can_view_price: true, can_order: true }, catalog_version: 1, mapping_version: 1, catalog_item_ids: [productId], accounts: { items: [], total: 0, page: 1, page_size: 20 } }
+  const access = withPortalConfiguration({ id: accessId, company_display_name: ready.company_display_name, canonical_customer_id: ready.canonical_customer_id, sales_user_id: '5', row_version: 1, status: 'draft', capabilities: { can_view_price: true, can_order: true }, catalog_version: 1, mapping_version: 1, catalog_item_ids: [productId], accounts: { items: [], total: 0, page: 1, page_size: 20 } })
   if (path.startsWith('/api/portal/admin/v1/')) {
     if (req.method() !== 'GET') {
       writes.push({ path, body: req.postDataJSON() })

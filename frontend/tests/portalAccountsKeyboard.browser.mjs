@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -24,7 +25,7 @@ try {
     const page=await context.newPage(), errors=[], writes=[], blocked=[], invitationEffects=new Map(); let writeGate, readGate, refreshGate, mode='ready', readMode='ready', scopeDenied=false, permissions=['portal_access:read','portal_access:admin']
     const company='KeyboardBuyerCompany'.repeat(6).slice(0,100), existingEmail='existing@keyboard.example.test', email='a'.repeat(64)+'@'+'b'.repeat(63)+'.'+'c'.repeat(63)+'.'+'d'.repeat(56)+'.test', contact='ApprovedBuyerContact'.repeat(6).slice(0,100), reason='ReviewedAccountPolicy'.repeat(25).slice(0,500)
     assert.equal(email.length,254)
-    let access={ id:accessId, company_display_name:company, status:'enabled', row_version:3, canonical_customer_id:'9007199254740993', sales_user_id:'5', capabilities:{can_view_price:true,can_order:true}, catalog_version:1, mapping_version:1, catalog_item_ids:['existing-product'] }
+    let access=withPortalConfiguration({ id:accessId, company_display_name:company, status:'enabled', row_version:3, canonical_customer_id:'9007199254740993', sales_user_id:'5', capabilities:{can_view_price:true,can_order:true}, catalog_version:1, mapping_version:1, catalog_item_ids:['existing-product'] })
     let account={ id:accountId, email:existingEmail, contact_name:'Existing Buyer', status:'active', row_version:3, email_verified:true, membership_status:'active', invitation:{id:invitationId,status:'pending',row_version:1} }
     page.on('pageerror',e=>errors.push(e.message))
     await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin===origin)return route.continue();blocked.push(url.href);return route.abort()})

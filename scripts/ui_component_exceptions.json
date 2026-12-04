@@ -1,4 +1,16 @@
 {
+  "frontend/src/views/portal/CatalogAccessDialog.vue": {
+    "bad_dialog_width": {
+      "count": 1,
+      "reason": "用户确认授权概览和多列商品表共用 1120px 弹窗，仍受视口减 24px 限制"
+    }
+  },
+  "frontend/src/views/portal/CatalogAccessTable.vue": {
+    "bad_page_default": {
+      "count": 1,
+      "reason": "授权弹窗按已批准方案默认每页 50 项，便于勾选和批量操作"
+    }
+  },
   "frontend/src/views/invoice/components/ShipmentSettlementDialog.vue": {
     "bad_dialog_width": {
       "count": 1,

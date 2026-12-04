@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -19,7 +20,7 @@ try{for(const width of widths){
  const ready={canonical_customer_id:'9007199254740993',company_display_name:company,customer_code:'C-KEYBOARD',assignment_id:'17',sales_user_id:'5',sales_display_name:sales,okki_identity_id:'27',okki_company_id:'OKKI-KEYBOARD',binding_fingerprint:'a'.repeat(64),ready:true,blocked_reasons:[],existing_access:null}
  const unavailable={...ready,canonical_customer_id:'19',company_display_name:'BlockedIdentityBuyer',ready:false,blocked_reasons:['VERIFIED_IDENTITY_MISSING'],okki_identity_id:null}
  const product={id:productId,model_name:'StandardProductModel'.repeat(7).slice(0,128),color_name:'ApprovedStandardColor'.repeat(7).slice(0,128),length:'20',weight:'100',sale_unit:'piece',status:'published'}
- const access={id:accessId,company_display_name:company,canonical_customer_id:ready.canonical_customer_id,sales_user_id:'5',row_version:1,status:'draft',capabilities:{can_view_price:true,can_order:true},catalog_version:1,mapping_version:1,catalog_item_ids:[productId],accounts:{items:[],total:0,page:1,page_size:20}}
+ const access=withPortalConfiguration({id:accessId,company_display_name:company,canonical_customer_id:ready.canonical_customer_id,sales_user_id:'5',row_version:1,status:'draft',capabilities:{can_view_price:true,can_order:true},catalog_version:1,mapping_version:1,catalog_item_ids:[productId],accounts:{items:[],total:0,page:1,page_size:20}})
  page.on('pageerror',e=>errors.push(e.message));await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin===origin)return route.continue();blocked.push(url.href);return route.abort()})
  await context.route('**/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname,send=(data,status=200,message='OK')=>route.fulfill({status,json:{code:status,message,data}})

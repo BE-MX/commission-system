@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const require=createRequire(import.meta.url)
@@ -14,7 +15,7 @@ await context.route('**/api/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname
   if(path==='/api/auth/me') return route.fulfill({json:{id:1,name:'QA',roles:[],permissions:['portal_access:read','portal_mapping:read','portal_order:read',...(canWrite?['portal_mapping:write']:[])]}})
   if(path==='/api/auth/refresh') return route.fulfill({json:{access_token:'synthetic-mapping-notification'}})
-  const access={id:accessId,company_display_name:'Mapping delivery QA',status:'enabled',row_version:2,canonical_customer_id:'1',sales_user_id:'1',capabilities:{can_view_price:true,can_order:true},catalog_item_ids:[itemId],accounts:{items:[],total:0}}
+  const access=withPortalConfiguration({id:accessId,company_display_name:'Mapping delivery QA',status:'enabled',row_version:2,canonical_customer_id:'1',sales_user_id:'1',capabilities:{can_view_price:true,can_order:true},catalog_item_ids:[itemId],accounts:{items:[],total:0}})
   const base='/api/portal/admin/v1/customers/'+accessId+'/mapping/notifications'
   let data={}
   if(path===base+'/'+eventId+'/retry'){

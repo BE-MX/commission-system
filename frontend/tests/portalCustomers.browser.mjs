@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const require = createRequire(import.meta.url)
@@ -7,7 +8,7 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1050
 const page = await context.newPage()
 const accessId = '11111111-1111-4111-8111-111111111111', accountId = '22222222-2222-4222-8222-222222222222', invitationId = '33333333-3333-4333-8333-333333333333'
 let permissions = ['portal_access:read', 'portal_access:admin'], denied = false, failList = false, inviteLost = true, accountLost = true
-let access = { id: accessId, company_display_name: 'Synthetic Buyer Company', status: 'enabled', row_version: 1, canonical_customer_id: '9007199254740993', sales_user_id: '5', capabilities: { can_view_price: true, can_order: true }, catalog_version: 1, mapping_version: 1, catalog_item_ids: ['withdrawn-product'] }
+let access = withPortalConfiguration({ id: accessId, company_display_name: 'Synthetic Buyer Company', status: 'enabled', row_version: 1, canonical_customer_id: '9007199254740993', sales_user_id: '5', capabilities: { can_view_price: true, can_order: true }, catalog_version: 1, mapping_version: 1, catalog_item_ids: ['withdrawn-product'] })
 let account = { id: accountId, email: 'buyer@example.com', contact_name: 'Synthetic Buyer', status: 'active', row_version: 1, email_verified: true, membership_status: 'active', invitation: { id: invitationId, status: 'pending', row_version: 1 } }
 const calls = [], errors = []
 page.on('pageerror', error => errors.push(error.message))
