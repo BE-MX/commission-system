@@ -434,11 +434,19 @@ changes 只投影已知数量/引用/状态字段，不直接返回 safe_diff_js
 
 ## 获准业务员名片实施增量（2026-10-03）
 
-站点 policy 新增 sales_contacts（最多200条），每条 user_id 为稳定员工ID字符串、display_name为纯文本对外称呼、approved默认false、email/whatsapp可空但批准时至少一个渠道。邮箱为受限普通地址，WhatsApp为+国家码及7–15位数字，不接受任意链接。每员工只能一条。管理权限沿用 portal_site:admin；批准前确认员工当前启用且未删除。读取/保存站点返回 contact_employee_options（仅员工ID和姓名，供选择），不包含私有账号邮箱/手机号。
+站点 `policy.sales_contacts` 最多 200 条，每位员工一条。字段包括稳定员工 ID 字符串 `user_id`、纯文本对外称呼 `display_name`、默认 false 的 `approved`，以及可空的 `email`、`whatsapp`、`whatsapp_link`、`instagram`、`whatsapp_qr`、`instagram_qr`。批准前核对员工当前启用且未删除，并至少填写邮箱、WhatsApp 号码、WhatsApp 链接或 Instagram 账号之一。二维码引用为 UUID，必须所属当前站点、匹配渠道，并同时填有对应的联系地址。站点尚未初始化时禁止保存二维码引用。读取与保存站点返回 `contact_employee_options`（员工 ID 和姓名），账号私有邮箱和手机号独立保管。
+
+WhatsApp 号码存为带 `+` 的 7–15 位国际号码。链接接受 `wa.me`、`www.wa.me` 和 `api.whatsapp.com` 白名单，短码保留大小写，号码链接保留最多 100 字的可选 `text`，清除追踪参数。号码型链接与已填号码须相符，最终链接最长 300 字符。Instagram 接受账号或 `instagram.com`（含 `www.`、`m.`）与 `instagr.am`（含 `www.`）的个人主页链接，存小写账号。链接仅允许 HTTP(S)，拒绝用户信息、端口、反斜杠、控制字符和功能页路径。具体规则见[名片方案](../2026-12-04-portal-contact-social/design.md)。
 
 使用现有 Site.policy_json 存储，无新增列。仅名片变动递增row_version并留下站点审计，不改变商业policy_version或令报价失效；并发保存仍受If-Match约束。
 
-客户 `GET /api/portal/v1/sales-contact` 使用当前门户会话、受信代理及实时客户归属校验，无员工ID输入。data为contact对象或null；对象仅包含display_name/email/whatsapp。忽略客户端额外查询参数，不能选取其他员工。响应no-store。登录/会话响应me.sales_contact使用同一投影；客户联系弹窗每次打开/刷新使用独立端点重新读取，不依赖登录时缓存。
+客户 `GET /api/portal/v1/sales-contact` 使用当前门户会话、受信代理及实时客户归属校验。响应 `data.contact` 为 null 或包含 `display_name`、`email`、`whatsapp`、`whatsapp_link`、`instagram`、`whatsapp_qr_url`、`instagram_qr_url` 的对象。登录及会话的 `me.sales_contact` 使用同一投影。弹窗重新打开或刷新时读取当前名片。已填 WhatsApp 号码的历史名片也可自动生成二维码，只有邮箱时两个二维码地址均为 null。
+
+| 图片接口 | 权限与结果 |
+|---|---|
+| `POST /api/portal/admin/v1/settings/contact-images` | `portal_site:admin`。仅此管理端写接口接受 `multipart/form-data`，字段为 `kind`（`whatsapp`、`instagram`）和 `file`。接受 5 MiB 以内的 PNG、JPEG、WEBP，重编码 PNG 后返回 `{id, kind, width, height, byte_size}`。格式或像素无效为 422 `IMAGE_INVALID`，超限为 413 `IMAGE_TOO_LARGE`。 |
+| `GET /api/portal/admin/v1/settings/contact-images/{id}` | `portal_site:admin`。以员工身份读取本站图片，响应为 `image/png`。 |
+| `GET /api/portal/v1/sales-contact/qr/{kind}?v=<版本>` | 仅当前负责人获准名片。上传图版本为图片 UUID，自动码版本为 `g-` 加点击地址 SHA-256 前 16 位。当前引用或版本不匹配为 404 `IMAGE_UNAVAILABLE`。PNG 响应使用 `private, no-store`、`nosniff` 与 `default-src 'none'`。 |
 
 ## 商品图片实施增量（2026-10-03）
 

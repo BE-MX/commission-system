@@ -3,6 +3,7 @@
 from sqlalchemy import event, inspect
 
 from app.portal.catalog_models import MappingRevision
+from app.portal.contact_models import ContactImage
 from app.portal.event_models import AuditEvent
 from app.portal.order_models import CommandReceipt, Conversion, Publication, Quote, RequestLine, Revision
 
@@ -47,7 +48,8 @@ def guard_delete(mapper, connection, target):
 
 
 def install_guards():
-    for model in (Revision, RequestLine, Quote, MappingRevision, Publication, Conversion, CommandReceipt, AuditEvent):
+    for model in (Revision, RequestLine, Quote, MappingRevision, Publication, Conversion, CommandReceipt,
+                  AuditEvent, ContactImage):
         if not event.contains(model, "before_update", guard_update):
             event.listen(model, "before_update", guard_update)
             event.listen(model, "before_delete", guard_delete)

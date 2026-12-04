@@ -965,6 +965,10 @@ JSON状态：pending/sending/sent/failed/uncertain；先提交sending再外发�
 
 父迁移176_customer_order_portal；为ark_order_portal_revisions新增invoice_presentation_json JSON NULL，持久化后续PI客户确认的商业头部。旧NULL不回填，不改旧交易摘要；新非空快照进入revision hash且受ORM不可变保护。客户视图裁剪内部来源/ID，发布仅使用已接受快照。该迁移只做加列，禁止删除已确认证据的降级；初始开发验证包括 MySQL 离线 DDL 和隔离 SQLite 保留旧行测试；后续迁移和交付状态统一见[交接文档](handoff.md)。
 
+## 门户名片二维码（290_add_portal_contact_images）
+
+接 `289_order_sync_queue`，在方舟库新增 `ark_order_portal_contact_images`。每行保存主键、唯一对外 UUID、所属站点、渠道（WhatsApp 或 Instagram）、重编码后的 PNG 字节（MySQL `MEDIUMBLOB`，延迟读取）、SHA-256、字节数、宽高、上传员工和北京时间。站点与上传员工外键限制删除。应用以不可变记录保留旧图和上传审计。名片引用存于 `sites.policy_json.sales_contacts`，历史 JSON 缺少新字段时按空值处理。迁移只建表，应用回滚时保留图像数据。
+
 ## 201_portal_access_requests（开发中）
 
 父迁移200。新增 `ark_order_portal_access_requests`：客户公开提交全名、电话、邮箱，状态为 pending/approved/rejected/cancelled；批准时记录审核员工、原因，并绑定已存在的客户账号与客户门户授权。客户输入不含密码，申请也不创建权限。批准复用现有 invitation outbox，客户通过一次性激活邮件请求验证码并设置密码。申请数据有站点/状态/邮箱索引，所有时间使用北京时间。申请表不保存密码或明文 token。

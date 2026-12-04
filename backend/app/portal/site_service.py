@@ -39,7 +39,7 @@ def update_settings(db, actor_id, expected, body):
     actor = admin.begin(db, actor_id, "portal_site:admin")
     site = find_site(db)
     require_version(site.row_version if site is not None else 0, expected)
-    validate_contacts(db, body.policy.sales_contacts)
+    validate_contacts(db, site, body.policy.sales_contacts)
     policy = body.policy.model_dump(mode="json")
     if site is None:
         site = Site(code=get_settings().PORTAL_SITE_CODE, name=body.name,

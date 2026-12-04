@@ -7,6 +7,7 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const output = process.env.PORTAL_QA_OUTPUT || 'tmp/portal-oil-ui/after'
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PORTAL_CHROMIUM })
+const qr = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEoAAABKAQAAAAA0q//cAAABHUlEQVR4nK2SMWrDMBSGf1daAgJlDRiKIeBVRYFQqJGhay/RA3TqOQpZC7lEDlCQcaFLigNeewgbCbIovBJowVLWeHr8fHzPP08Z4e9rbv4n4BpjxuH9mNVxaoZvkT9Swo41Gz/Ao5QDKG6Xdn6RssHX6TZpF9XChiRt5uWxrLLEQBhzpihpXH0+lXi7KCQO71gfohYcx5XyO3FHUwPIdVrqoMhGhplHsVlvIwNIkAMkJWzJf9r21CSsIh2sEwm7X4ke+RD9L8hKsrrtzJTleF1mqp+9sJgdCHo/hIgFGUZBQ0fbQERGtUZF7PnGOwkvbOw1TjlnWOJVugsdHpIWwHNfqK/klQBb1XeXN8ZJ1PfJNjAJKWLv+cYT2dXGXzCCc4YGQIXaAAAAAElFTkSuQmCC', 'base64')
 const id = '11111111-1111-4111-8111-111111111111'
 const identity = { me: { account_public_id: id, company_display_name: 'Atelier Hair Studio & Extensions' }, capabilities: { view_catalog: true, view_price: true, place_order: true }, csrf_token: 'local-test' }
 const item = { item_id: id, model_name: 'Genius Weft', color_name: 'Champagne', category: 'hair', customer_sku: 'GW-CH', length_display: '22 in', weight_display: '20 g', sale_unit: 'piece', unit_price: '27.35', min_order_qty: 1, step_qty: 1, availability: 'available' }
@@ -26,8 +27,13 @@ try {
    if (path.endsWith('/access-requests')) return send(failAccess ? { error_code: 'TEMPORARILY_UNAVAILABLE' } : { accepted: true }, failAccess ? 503 : 202)
    if (path.endsWith('/catalog/families')) return send({ items: [], ungrouped_count: 0 })
    if (path.endsWith('/catalog')) return send({ items: [item], total: 1, page: 1, page_size: 24 })
-   if (path.endsWith('/sales-contact')) return send({ contact: { display_name: 'April', email: 'april@example.test', whatsapp: '+8613800000000' } })
+   if (path.endsWith('/sales-contact')) return send({ contact: { display_name: 'April', email: 'april@example.test',
+     whatsapp: '+8613800000000', whatsapp_link: 'https://wa.me/message/AbC123xyz', instagram: 'april.l',
+     whatsapp_qr_url: '/api/portal/v1/sales-contact/qr/whatsapp?v=g-1111111111111111',
+     instagram_qr_url: '/api/portal/v1/sales-contact/qr/instagram?v=g-2222222222222222' } })
+   if (path.includes('/sales-contact/qr/')) return route.fulfill({ contentType: 'image/png', body: qr })
    if (path.endsWith('/ordering-terms')) return send({ payment_terms: [], default_payment_term_code: null, auto_fees: { enabled: false, shipping_tiers: [] } })
+   if (path.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
    if (path.endsWith('/orders')) return send({ items: [], total: 0 })
    throw new Error('Unexpected local fixture request ' + path)
   })
@@ -80,6 +86,7 @@ try {
   await capture('product-dialog')
   await page.getByRole('button', { name: 'Add to selection', exact: true }).click()
   await page.getByRole('button', { name: 'Review selection', exact: true }).click()
+  await page.getByText('Delivery address (optional)', { exact: true }).click()
   await page.getByLabel('Contact name', { exact: true }).waitFor()
   await capture('checkout')
   await page.getByRole('link', { name: 'Requests', exact: true }).click()
@@ -87,6 +94,8 @@ try {
   await capture('orders-empty')
   await page.getByRole('button', { name: 'Contact your representative' }).click()
   await page.getByRole('heading', { name: 'April', exact: true }).waitFor()
+  if (width <= 560) await page.getByRole('button', { name: 'Show QR codes' }).click()
+  await page.getByAltText('Instagram QR code').waitFor()
   await capture('contact')
   await page.keyboard.press('Escape')
   assert.equal(await page.getByRole('dialog').isVisible(), false)

@@ -43,7 +43,8 @@ class PortalRoute(APIRoute):
                 response = JSONResponse(status_code=422, content=ok(code=422,
                     message="Please check the submitted fields.", data={"error_code": "INVALID_INPUT",
                     "trace_id": str(uuid4()), "retryable": False, "issues": []}))
-            response.headers["Cache-Control"] = "no-store"
+            if response.headers.get("Cache-Control") != "private, no-store":
+                response.headers["Cache-Control"] = "no-store"
             response.headers["Pragma"] = "no-cache"
             response.headers["X-Content-Type-Options"] = "nosniff"
             return response
@@ -252,6 +253,16 @@ def sales_contact(request: Request, client_ip=Depends(_require_portal_proxy), db
     data = {"contact": contact_view(principal)}
     db.commit()
     return ok(data)
+
+
+@router.get("/sales-contact/qr/{kind}")
+def sales_contact_qr(kind: Literal["whatsapp", "instagram"], request: Request,
+                     v: str = Query(..., min_length=1, max_length=64),
+                     client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):
+    from app.portal.contact_image_service import customer_qr
+    content = customer_qr(db, request.cookies.get(cookie_name("session")), kind, v)
+    return Response(content, media_type="image/png", headers={"Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"})
 
 
 @router.get("/session")
@@ -502,5 +513,5 @@ def catalog_image(item_id: UUID, request: Request, version: int = Query(..., ge=
     from fastapi.responses import Response
     from app.portal.image_service import customer_image
     content = customer_image(db, request.cookies.get(cookie_name("session")), item_id, version, size=size)
-    return Response(content, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store',
+    return Response(content, media_type='image/jpeg', headers={'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"})
