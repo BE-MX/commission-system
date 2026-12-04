@@ -46,3 +46,15 @@ test('accepted update with failed verification shows the difference without offe
   assert.ok(html.includes('小满已受理本次更新'))
   assert.ok(!html.includes('继续未完成的同步'))
 })
+
+test('negative original fee shows the reason and offers only manual completion', async () => {
+  const message = '小满原单附加费为 -2.25（低于 0），方舟不会自动覆盖，请人工核对后处理'
+  const html = await renderResult('uncertain', {
+    order: { status: 'manual', category: 'negative_original_addition', message },
+  })
+  assert.ok(html.includes(message))
+  assert.ok(html.includes('人工核对后结束'))
+  assert.ok(!html.includes('继续未完成的同步'))
+  assert.ok(!html.includes('小满已受理本次更新'))
+  assert.ok(!html.includes('同步结果不确定'))
+})

@@ -176,22 +176,37 @@ class OrderAmountMismatch(OrderReadbackMismatch):
     category = "amount_mismatch"
 
 
-def verify_order_identity(detail, order_id, company_id, currency):
+def verify_order_reference(detail, order_id):
     if not isinstance(detail, dict) or str(detail.get("order_id")) != str(order_id):
         raise OrderReadbackMismatch("小满订单详情缺失或单号不一致，请人工核对小满原单")
+
+
+def verify_order_identity(detail, order_id, company_id, currency):
+    verify_order_reference(detail, order_id)
     if str(detail.get("company_id")) != str(company_id):
         raise OrderReadbackMismatch("小满订单客户与方舟不一致，请人工核对小满原单")
     if detail.get("currency") != currency:
         raise OrderReadbackMismatch("小满订单币种与方舟不一致，请人工核对小满原单")
 
 
-def _order_amount(value, label, *, signed=False):
+def _order_decimal(value, label):
     try:
         amount = Decimal(str(value))
-        if not amount.is_finite() or (not signed and amount < 0):
+        if not amount.is_finite():
             raise ValueError
     except (InvalidOperation, ValueError, TypeError) as error:
         raise OrderAmountMismatch(f"小满{label}缺失或金额格式异常，请人工核对原单") from error
+    return amount
+
+
+def original_addition(detail):
+    return _order_decimal(detail.get("addition_cost_amount"), "附加费")
+
+
+def _order_amount(value, label, *, signed=False):
+    amount = _order_decimal(value, label)
+    if not signed and amount < 0:
+        raise OrderAmountMismatch(f"小满{label}缺失或金额格式异常，请人工核对原单")
     try:
         exact = amount == amount.quantize(Decimal(".01"))
     except InvalidOperation:

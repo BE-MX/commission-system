@@ -30,6 +30,37 @@ def test_busy_remains_pending(db,order,monkeypatch):
     monkeypatch.setattr(orders,'run',busy)
     assert queue.execute(db,task['id'])['status']=='pending'
 
+
+def test_negative_addition_waits_for_original_task_admin_review(db, order, monkeypatch):
+    task = queue.accept(db, order, {'id': 1})
+    blocked = {'ok': False, 'category': 'negative_original_addition', 'message': '小满原单附加费为 -2.25，请人工核对'}
+    calls = []
+
+    def check(*args, **kwargs):
+        calls.append(1)
+        return blocked
+
+    monkeypatch.setattr(orders, 'run', check)
+    result = queue.execute(db, task['id'])
+    assert result['status'] == 'uncertain' and result['message'] == blocked['message']
+    assert queue.execute(db, task['id'])['result'] == blocked
+    assert queue.accept(db, order, {'id': 1})['id'] == task['id']
+    assert queue.current(db, order, {'id': 2})['category'] == 'negative_original_addition'
+    assert queue.current(db, order, {'id': 2})['result'] is None
+    with pytest.raises(HTTPException, match='没有此待核对任务'):
+        queue.resolve_negative_addition(db, order, 'wrong-task', {'id': 2}, '管理员已逐项核对原单负附加费')
+    db.rollback()
+    with pytest.raises(HTTPException, match='至少填写10字'):
+        queue.resolve_negative_addition(db, order, task['id'], {'id': 2}, '太短')
+    db.rollback()
+    resolved = queue.resolve_negative_addition(db, order, task['id'], {'id': 2}, '管理员已逐项核对原单负附加费')
+    assert resolved['status'] == 'failed' and '已人工核对并结束' in resolved['message']
+    row = db.get(Task, task['id'])
+    assert row.active_invoice_id is None and row.attempt_key is None
+    assert row.result['resolution']['operator_id'] == 2
+    assert queue.accept(db, order, {'id': 1})['id'] != task['id']
+    assert calls == [1] and db.get(Invoice, order).sync_status == 'not_synced'
+
 def test_changed_version_does_not_send(db,order,monkeypatch):
     task=queue.accept(db,order,{'id':1});db.get(Invoice,order).remark='changed';db.commit()
     monkeypatch.setattr(orders,'run',lambda *a,**kw:pytest.fail('must not send'))

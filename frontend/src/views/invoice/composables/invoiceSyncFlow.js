@@ -70,6 +70,10 @@ export async function validateThenSync(id, showIssues, options = {}) {
     }
     if (['pending', 'running'].includes(result.status)) return INVOICE_SYNC_OUTCOME.PENDING
     const step = Object.values(result.steps || {}).find(item => ['failed', 'uncertain', 'manual'].includes(item.status))
+    if (step?.category === 'negative_original_addition') {
+      msgWarning(step.message)
+      return INVOICE_SYNC_OUTCOME.FAILED
+    }
     msgWarning(result.status === 'uncertain'
       ? '修改已保存，原同步结果待核对；系统不会重复提交，请在订单内查看处理结果'
       : `修改已保存，${step?.message || '同步尚未完成，请在订单内查看处理结果'}`)

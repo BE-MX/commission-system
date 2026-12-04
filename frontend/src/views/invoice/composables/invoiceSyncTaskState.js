@@ -8,6 +8,9 @@ export function invoiceSyncTaskBlocked(task) {
 
 export function invoiceSyncTaskText(task) {
   if (invoiceSyncTaskActive(task) && task.result?.ok) return '订单已同步，出库等待中'
+  if (task?.category === 'negative_original_addition') {
+    return task.status === 'uncertain' ? '负附加费待人工核对' : '已人工核对'
+  }
   return ({ pending: '已排队', running: '同步中', done: '已同步', failed: '未发送或同步被拒绝', uncertain: '结果待核对' })[task?.status] || ''
 }
 

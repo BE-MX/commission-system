@@ -17,7 +17,7 @@
       <el-button v-if="!followupOnly && operation.status === 'uncertain'" v-permission="'invoice:admin'" :disabled="busy" @click="$emit('resolve')">人工核对后结束</el-button>
     </div>
     <p v-if="operation.status === 'uncertain' && orderReadbackFailed">小满已受理本次更新。请管理员核对小满原单，再处理方舟中的待核对记录。</p>
-    <p v-else-if="operation.status === 'uncertain'">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
+    <p v-else-if="operation.status === 'uncertain' && operation.steps.order?.category !== 'negative_original_addition'">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
   </section>
 </template>
 <script setup>

@@ -151,6 +151,14 @@ def pushable(db,ready,monkeypatch):
     ready.items=[InvoiceItem(item_type='stock',product_kind='hair',product_id=11,sku_id=12,product_name='Test hair',product_display='Test hair',model='B1',color='1',length='20',net_weight_grams='20',quantity=1,price_per_piece=100,total_price=100,xiaoman_unique_id='501')]
     db.commit();identity=ready.id;db.rollback()
     monkeypatch.setattr(xiaoman_service.get_settings(),'OKKI_OUTBOUND_AUTO_ENABLED',False)
+
+    def original_order(url, *, headers, timeout, params):
+        assert url.endswith('/v1/invoices/order/info') and params == {'order_id': '2001'}
+        assert not db.in_transaction()
+        return httpx.Response(200, json={'code': 200, 'data': {
+            'order_id': '2001', 'addition_cost_amount': '0'}})
+
+    monkeypatch.setattr(httpx, 'get', original_order)
     return identity
 
 
@@ -166,6 +174,9 @@ def test_actual_order_execution_keeps_normal_legacy_flow_and_durable_send(db,pus
     def read(url, *, headers, timeout, params):
         assert url.endswith('/v1/invoices/order/info') and params == {'order_id': '2001'}
         assert not db.in_transaction()
+        if not posts:
+            return httpx.Response(200, json={'code': 200, 'data': {
+                'order_id': '2001', 'addition_cost_amount': '0'}})
         return httpx.Response(200, json={'code': 200, 'data': {
             **posts[0], 'order_id': '2001', 'amount': '100.00'}})
     monkeypatch.setattr(httpx,'get',read)
@@ -310,6 +321,24 @@ def test_local_presale_objects_cannot_use_old_adapter_post(db,ready,presale_targ
     with pytest.raises(ValueError):
         (shipment_delivery.deliver if kind=='shipment' else freight_delivery.deliver)(db,outgoing if kind=='shipment' else freight)
     assert db.query(SendingClaim).count()==0
+
+
+def test_freight_sender_refuses_frozen_payload_with_existing_order_id(db, ready, presale_targets, monkeypatch):
+    from app.invoice import freight_delivery
+    from app.invoice.settlement_models import Receivable
+    from app.invoice.settlement_service import digest
+
+    _, freight_id = presale_targets
+    target = db.get(Receivable, freight_id)
+    target.remote_payload = {**target.remote_payload, 'order_id': '4001', 'addition_cost_amount': 0}
+    target.remote_payload_hash = digest(target.remote_payload)
+    db.commit()
+    monkeypatch.setattr(freight_delivery, 'require_delivery', lambda: None)
+    monkeypatch.setattr(okki_client, 'push_order', lambda *a, **kw: pytest.fail('freight update must not send'))
+    freight_delivery.deliver(db, freight_id)
+    target = db.get(Receivable, freight_id)
+    assert target.remote_status == 'failed' and '请人工核对已有运费单' in target.last_error
+    assert db.query(SendingClaim).count() == 0
 
 
 @pytest.mark.parametrize('adapter', ['inspection', 'worker'])

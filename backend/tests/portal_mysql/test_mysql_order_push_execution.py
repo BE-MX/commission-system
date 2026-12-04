@@ -79,7 +79,8 @@ def setup_push(e, monkeypatch, tmp_path, *, editing=False, production=False):
             item.semifinished_plan = [{'material_id':material.id, 'quantity_grams':'60.000'}]
         db.commit()
     ctx = SimpleNamespace(e=e, route=f'/api/invoice/invoices/{e.invoice_id}/sync', posts=[], tokens=[],
-                          followups=[], target=str(970000+e.invoice_id), material_id=material_id)
+                          followups=[], target=str(970000+e.invoice_id), material_id=material_id,
+                          original_addition='0')
     def fetch(*, scope=None):
         value = 'synthetic-provider-token-'+str(len(ctx.tokens)+1); ctx.tokens.append(value)
         return value, utc_now_naive()+timedelta(hours=8)
@@ -93,6 +94,9 @@ def setup_push(e, monkeypatch, tmp_path, *, editing=False, production=False):
         return httpx.Response(200, json={'code':200,'data':accepted(json)})
     def get(url, *, headers, params, timeout):
         assert url.endswith('/v1/invoices/order/info') and params == {'order_id': ctx.target}
+        if not ctx.posts:
+            return httpx.Response(200, json={'code':200,'data':{
+                'order_id':ctx.target, 'addition_cost_amount':ctx.original_addition}})
         payload = ctx.posts[-1]
         rows = accepted(payload)['product_list']
         amount = sum((Decimal(str(row['cost_amount'])) for row in rows),
@@ -152,6 +156,32 @@ def test_create_success_and_update_preserve_receipt_and_single_post(editor,monke
     rows=audit(e); assert [x[0] for x in rows].count(facts.START)==1
     assert [x[0] for x in rows].count(facts.FACT)==1 and [x[0] for x in rows].count(facts.FINISH)==1
     assert c.tokens[0] not in str(rows)+response.text and 'private-provider-body' not in str(rows)+response.text
+
+
+def test_negative_original_fee_blocks_mysql_sync_until_admin_finishes_same_task(editor, monkeypatch, tmp_path):
+    from app.invoice.models import OrdinaryOrderSyncTask
+
+    e = editor
+    c = setup_push(e, monkeypatch, tmp_path, editing=True)
+    c.original_addition = '-2.25'
+    response = execute(c)
+    assert response.status_code == 200 and response.json()['data']['category'] == 'negative_original_addition'
+    assert '-2.25' in response.json()['data']['message']
+    assert execute(c).status_code == 409
+    with Session(e.ctx.engine) as db:
+        task = db.scalar(select(OrdinaryOrderSyncTask).where(OrdinaryOrderSyncTask.invoice_id == e.invoice_id))
+        assert task.status == 'uncertain' and task.attempt_key is None
+        identity = task.id
+    resolved = asyncio.run(e.write(c.route + '-uncertain/resolve',
+        {'resolution': 'close_before_send', 'sync_task_id': identity, 'reason': '管理员已在小满核对原单的负附加费'},
+        'POST', e.admin_token))
+    assert resolved.status_code == 200 and resolved.json()['data']['status'] == 'failed', resolved.text
+    assert c.posts == c.followups == [] and audit(e) == []
+    with Session(e.ctx.engine) as db:
+        assert db.get(OrdinaryOrderSyncTask, identity).active_invoice_id is None
+        invoice = db.get(Invoice, e.invoice_id)
+        assert invoice.status == 'ready' and invoice.sync_status == 'not_synced'
+        assert invoice.xiaoman_order_id == c.target
 
 
 @pytest.mark.parametrize('change',['inactive','role','scope'])

@@ -114,7 +114,11 @@ export function useLinkedInvoiceSync(onSaved) {
     if (!operation.value || busy.value) return
     let answer
     try {
-      answer = await promptAction('确认已人工核对小满订单、出库、回款和库存，并记录处理结果。本操作仅结束任务，不标记同步成功、不重发。', '人工核对后结束', {
+      const negativeAddition = operation.value.steps.order?.category === 'negative_original_addition'
+      const message = negativeAddition
+        ? '请核对小满原单的负附加费并填写处理依据。结束后方舟不会重发本次任务。'
+        : '确认已人工核对小满订单、出库、回款和库存，并记录处理结果。本操作仅结束任务，不标记同步成功、不重发。'
+      answer = await promptAction(message, '人工核对后结束', {
         inputValidator: value => value?.trim().length >= 10 || '请至少填写10字核对依据', confirmButtonText: '确认已核对并结束',
       })
     } catch { return }

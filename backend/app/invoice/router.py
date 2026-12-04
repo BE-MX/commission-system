@@ -1123,8 +1123,9 @@ def get_order_sync_task(invoice_id: int, db: Session = Depends(get_db),
 
 
 class ResolveSyncUncertainPayload(BaseModel):
-    resolution: str = Field(..., pattern="^(bind_order|confirm_not_created|confirm_existing)$")
+    resolution: str = Field(..., pattern="^(bind_order|confirm_not_created|confirm_existing|close_before_send)$")
     reason: str = Field(..., min_length=2, max_length=500)
+    sync_task_id: str | None = Field(None, max_length=64)
     xiaoman_order_no: str | None = Field(None, max_length=64)
     # Recovery accepts explicitly typed order IDs and order numbers; neither is guessed.
     xiaoman_order_id: str | None = Field(None, max_length=64)
@@ -1140,10 +1141,15 @@ def resolve_sync_uncertain(
     db: Session = Depends(get_db),
     current_user=Depends(require_permission("invoice:admin")),
 ):
-    from app.invoice import sync_recovery
-    result = sync_recovery.resolve(db, invoice_id, current_user, resolution=body.resolution,
-        reason=body.reason.strip(), xiaoman_order_id=body.xiaoman_order_id,
-        xiaoman_order_no=body.xiaoman_order_no)
+    if body.resolution == 'close_before_send':
+        from app.invoice import order_sync_queue
+        result = order_sync_queue.resolve_negative_addition(db, invoice_id, body.sync_task_id,
+                                                           current_user, body.reason.strip())
+    else:
+        from app.invoice import sync_recovery
+        result = sync_recovery.resolve(db, invoice_id, current_user, resolution=body.resolution,
+            reason=body.reason.strip(), xiaoman_order_id=body.xiaoman_order_id,
+            xiaoman_order_no=body.xiaoman_order_no)
     from fastapi.responses import JSONResponse
     from fastapi.encoders import jsonable_encoder
     return JSONResponse(jsonable_encoder(ok(result)), headers={"Cache-Control":"private, no-store"})

@@ -211,6 +211,7 @@ def ensure_running(db, invoice, identity=None, token=None):
         raise LostExecution("关联同步执行权已失效，停止发送并核对原任务")
 
 
+NEGATIVE_ORIGINAL_ADDITION = "negative_original_addition"
 ORDER_READBACK_FAILURES = {"amount_mismatch", "readback_unavailable", "readback_needs_review"}
 
 
@@ -231,6 +232,8 @@ def receipt_balance_failure(error):
 
 
 def order_failure_step(result, status):
+    if result.get("category") == NEGATIVE_ORIGINAL_ADDITION:
+        return {"status": "manual", "category": NEGATIVE_ORIGINAL_ADDITION, "message": result["message"]}
     if result.get("category") in ORDER_READBACK_FAILURES:
         return {"status": "failed", "category": result["category"], "message": result["message"]}
     return {"status": status, "message": result.get("message") or "原订单同步未完成，请核对原任务"}
@@ -268,7 +271,8 @@ def run(db, identity, actor, *, recheck=False):
             invoice = service.get_invoice(db, row.invoice_id, for_update=True)
             result = synchronize(db, invoice, actor, linked_id=identity, linked_token=token)
             if not result.get("ok"):
-                status = "uncertain" if result.get("okki_accepted") or result.get("inventory_pending") or invoice.sync_status == "sync_uncertain" else "failed"
+                status = "uncertain" if (result.get("category") == NEGATIVE_ORIGINAL_ADDITION
+                    or result.get("okki_accepted") or result.get("inventory_pending") or invoice.sync_status == "sync_uncertain") else "failed"
                 _save_step(db, identity, token, key, order_failure_step(result, status))
                 return _finish(db, identity, token, status)
             _save_step(db, identity, token, key, {"status": "done", "message": "原小满订单已更新，库存收尾完成"})

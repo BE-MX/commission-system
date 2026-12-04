@@ -191,6 +191,8 @@ def deliver(db, target_id):
         if digest(target.remote_payload) != target.remote_payload_hash:
             raise ValueError("运费目标冻结载荷校验失败")
         payload = target.remote_payload
+        if "order_id" in payload:
+            raise ValueError("运费任务只允许新建小满订单，请人工核对已有运费单")
         db.commit()
         invoice = db.get(Invoice, target.invoice_id)
         _source_active(db, invoice)

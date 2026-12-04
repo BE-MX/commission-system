@@ -212,11 +212,36 @@ def repeated_products(attempt):
     return len(pairs)!=len(set(pairs))
 
 
+def verify_update_addition(db, api_token, payload, *, refresh_auth=False):
+    reference = payload.get("order_id")
+    if not reference:
+        return api_token, None
+    reference = str(reference)
+    context = "更新前附加费核对"
+    try:
+        data = fetch_order_detail(api_token, reference, context=context)
+        if data is None and refresh_auth:
+            api_token = token(db, force=True)
+            data = fetch_order_detail(api_token, reference, context=context)
+        if data is None:
+            raise okki_client.OkkiApiError("订单详情鉴权失败")
+        remote.verify_order_reference(data, reference)
+        addition = remote.original_addition(data)
+    except okki_client.OkkiApiError:
+        raise HTTPException(409, "暂时无法读取小满原单附加费，本次更新已停止，请核对小满原单") from None
+    except remote.OrderReadbackMismatch as error:
+        raise HTTPException(409, str(error)) from None
+    if addition < 0:
+        return api_token, {"ok": False, "category": linked.NEGATIVE_ORIGINAL_ADDITION,
+                           "message": f"小满原单附加费为 {addition}（低于 0），方舟不会自动覆盖，请人工核对后处理"}
+    return api_token, None
+
+
 def read_accepted_order(api_token, attempt, observation, post_data, *, commercial):
     """Verify the accepted target outside locks before applying local results."""
     reference = observation["provider_reference"]
     try:
-        data = fetch_accepted_detail(api_token, reference)
+        data = fetch_order_detail(api_token, reference, context="已受理订单金额核对")
         if data is None:
             return None, {"category": "readback_unavailable",
                           "message": "小满已受理，订单详情鉴权失败，请联系管理员检查小满接口权限"}
@@ -248,11 +273,11 @@ def read_accepted_order(api_token, attempt, observation, post_data, *, commercia
                       "message": "小满已受理，订单明细或金额资料无法核对，请管理员检查小满原单"}
 
 
-def fetch_accepted_detail(api_token, reference):
+def fetch_order_detail(api_token, reference, *, context):
     for delay in (0.25, 0.5, None):
         try:
             return okki_client._get_json("/v1/invoices/order/info", api_token,
-                context="已受理订单金额核对", params={"order_id": reference})
+                context=context, params={"order_id": reference})
         except okki_client.OkkiReadTemporaryError:
             if delay is None:
                 raise
@@ -274,7 +299,7 @@ def verify_accepted_products(attempt, data, sent):
         raise ValueError("Accepted order reassigned an anchored commercial line")
 
 
-def apply(db,invoice,attempt,observation,data,*,readback_failure=None):
+def apply(db,invoice,attempt,observation,data,*,readback_failure=None,preflight_block=None):
     result_class=observation["result_class"]
     result={"ok":False,"message":"原订单推送结果待核对，禁止自动重发","issues":[],
             "xiaoman_order_id":invoice.xiaoman_order_id}
@@ -335,10 +360,13 @@ def apply(db,invoice,attempt,observation,data,*,readback_failure=None):
     elif result_class in {"rejected","auth_rejected"}:
         with db.begin_nested():inventory.release_invoice_sync(db,invoice.id,attempt.inventory_key,attempt.actor_id)
         invoice.sync_status=invoice.status="sync_failed";invoice.sync_attempt=None
-        invoice.sync_error="小满明确拒绝原推单，请核对后重试"
+        if preflight_block:
+            result.update(preflight_block)
+        else:
+            result["message"]="小满明确拒绝原推单，请核对后重试"
+        invoice.sync_error=result["message"]
         if not attempt.data.get("order_only_delegate"):
             invoice_link.release_rejected(db,invoice,attempt.receipt_token)
-        result["message"]=invoice.sync_error
         xiaoman_service._write_sync_log(db,invoice,action=attempt.data["action"],success=False,payload=None,
             response=None,error=invoice.sync_error,operator_id=attempt.actor_id,inventory_operation_key=attempt.inventory_key)
     else:
@@ -371,7 +399,7 @@ def record_original(db,attempt,observations):
     unavailable()
 
 
-def persist(db,attempt,observations,data,*,finish=True,readback_failure=None):
+def persist(db,attempt,observations,data,*,finish=True,readback_failure=None,preflight_block=None):
     record_original(db,attempt,observations)  # Facts independently commit before business application.
     if not finish:return None
     for retry in range(3):
@@ -384,7 +412,8 @@ def persist(db,attempt,observations,data,*,finish=True,readback_failure=None):
                 result=deepcopy(completed.safe_diff_json["result"])
                 db.commit();return result
             owned=owns(db,invoice,attempt)
-            result=apply(db,invoice,attempt,observations[-1],data,readback_failure=readback_failure) if owned else {
+            result=apply(db,invoice,attempt,observations[-1],data,readback_failure=readback_failure,
+                         preflight_block=preflight_block) if owned else {
                 "ok":False,"message":"原推单事实已保存，执行权已变化，请核对当前任务","issues":[],
                 "xiaoman_order_id":invoice.xiaoman_order_id,"execution_changed":True}
             db.flush()
@@ -426,7 +455,12 @@ def _send_order(db,invoice_id,user,expected,payload,api_token,*,linked_id=None,l
         if observation["result_class"]=="auth_rejected":
             persist(db,attempt,tuple(observations),None,finish=False)
             try:
-                api_token=token(db,force=True);ticket=authorize_retry(db,attempt,user)
+                api_token=token(db,force=True)
+                api_token, blocked = verify_update_addition(db, api_token, payload)
+                if blocked:
+                    result = persist(db, attempt, tuple(observations), None, preflight_block=blocked)
+                    return result, bool(attempt.data.get("order_only_delegate"))
+                ticket=authorize_retry(db,attempt,user)
             except HTTPException:
                 persist(db,attempt,tuple(observations),None)
                 raise
@@ -464,6 +498,9 @@ def _run_order(db,invoice_id,user,*,linked_id=None,linked_token=None,queue_id=No
     try:
         expected,payload=prepare(db,invoice_id,user,linked_id,linked_token,queue_id,queue_token)
         api_token=token(db)
+        api_token, blocked = verify_update_addition(db, api_token, payload, refresh_auth=True)
+        if blocked:
+            return blocked, False
         return _send_order(db,invoice_id,user,expected,payload,api_token,
             linked_id=linked_id,linked_token=linked_token,queue_id=queue_id,queue_token=queue_token)
     except linked.LinkedSyncPending as error:

@@ -6,6 +6,7 @@ claim commits, result application and queue ownership use the real services.
 from decimal import Decimal
 
 from app.invoice import okki_client, order_sync_execution
+from app.invoice.models import Invoice
 from tests.authority_helpers import seed_authority
 
 
@@ -31,6 +32,12 @@ def install_transport(db, monkeypatch):
     def read(path, token, *, context, params):
         assert path == '/v1/invoices/order/info'
         assert not db.in_transaction(), 'No invoice/authority locks across provider I/O'
+        if context == '更新前附加费核对' and str(params['order_id']) not in db.info['isolated_provider_orders']:
+            invoice = db.query(Invoice).filter_by(xiaoman_order_id=str(params['order_id'])).one()
+            detail = {'order_id': invoice.xiaoman_order_id, 'company_id': invoice.customer_id,
+                      'currency': invoice.currency, 'addition_cost_amount': '0'}
+            db.rollback()
+            return detail
         return db.info['isolated_provider_orders'][str(params['order_id'])]
     monkeypatch.setattr(okki_client, '_get_json', read)
 
