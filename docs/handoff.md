@@ -2593,6 +2593,13 @@ Annual amount release b59 hit the existing 30-second startup budget, followed by
 
 
 
+## 2026-10-13 公告群ID误配保存修复（Codex，验证完成，待发布）
+
+- 北京只读确认线上c797c45e/schema186：无已发布公告，仅两条failed和两条queued通道测试。原所有未完成投递阻断换群导致误拦截，未修改生产记录。
+- 更换群ID/机器人时，仅原子取消无业务关联、无回执/发送时间的test queued/retry/failed；保留原目标、载荷、错误和审计。当前锁定读防旧ORM/claim竞争；真实公告及发送中/不确定任务仍锁定。重置验证/推送/周报，旧配置测试不可复用。
+- 公告78项回归通过（19项新增），隔离SQLite/模拟HTTP，独立审查通过；增量约定0问题、diff检查通过。全仓仍有17项既有发票UI问题，no-fetch巡检只代表本地快照。
+- [修复报告](reports/2026-10-13-announcement-target-correction.md)。未合并/推送/部署；生产发布需本次明确授权及办公室SSH入口恢复（本机127.0.0.1:2223拒绝连接，北京只读可用）。原人工取消uncertain后的披露漏判另行保留，未扩大本次业务边界。
+
 ## 2026-10-13 翟 #261023 重复费用修正（Codex）
 
 

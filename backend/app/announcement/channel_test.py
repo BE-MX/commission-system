@@ -35,6 +35,8 @@ def verify(db, identity, test_key):
     tasks = db.query(Delivery).filter_by(source_key=test_key).all()
     if not test_key.startswith('test:') or len(tasks) != 2 or any(t.status != 'sent' or t.target != config.conversation_id or t.robot_code != config.robot_code for t in tasks):
         raise knowledge.ConflictError('请等待当前群的两条测试消息发送成功，并核对图片可见')
+    if any(t.config_version != config.version for t in tasks):
+        raise knowledge.ConflictError('群配置已变更，请重新发送图文测试并核对图片可见')
     config.channel_verified = True
     knowledge._audit(db, identity, config.library_id, 'announcement_channel_verified', 'library', config.library_id)
     db.commit()
