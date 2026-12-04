@@ -145,7 +145,7 @@ def test_duplicate_readback_preserves_anchored_commercial_line_and_order_amount(
     elif fault == 'wrong_customer':
         data['company_id'] = 99
     monkeypatch.setattr(order_sync_execution.okki_client, '_get_json', lambda *a, **kw: data)
-    result, failure = order_sync_execution.read_accepted_order('synthetic', SimpleNamespace(payload=payload, data={}),
+    result, failure = order_sync_execution.read_accepted_order(None, 'synthetic', SimpleNamespace(payload=payload, data={}),
         dict(provider_reference='401'), None, commercial=True)
     assert (result is not None) == (fault is None)
     assert (failure is None) == (fault is None)

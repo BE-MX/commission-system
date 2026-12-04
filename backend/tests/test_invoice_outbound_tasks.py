@@ -250,7 +250,10 @@ def test_edit_repush_does_not_enqueue(db, monkeypatch, no_reconcile):
     assert _tasks(db) == []
 
 
-@pytest.mark.parametrize("original_addition", ["-2.25", "0", "13.75", None])
+@pytest.mark.parametrize("original_addition", [
+    "-2.25", "0", "13.75", None, "", "invalid", "NaN", "missing_zero", "missing_gap",
+    "missing_with_costs", "missing_cost_list",
+])
 def test_existing_addition_is_checked_before_any_order_write(db, monkeypatch, no_reconcile, original_addition):
     _seed_settings(db)
     _seed_binding(db)
@@ -269,26 +272,33 @@ def test_existing_addition_is_checked_before_any_order_write(db, monkeypatch, no
         assert not db.in_transaction()
         assert path == "/v1/invoices/order/info" and params == {"order_id": order_id}
         reads.append(bool(sent))
-        return {"order_id": order_id, "company_id": company_id, "currency": "USD",
-                "addition_cost_amount": "0" if sent else original_addition, "amount": "10"}
+        detail = {"order_id": order_id, "company_id": company_id, "currency": "USD",
+                  "amount": "10", "product_total_amount": "10", "cost_list": []}
+        if sent or not str(original_addition).startswith("missing_"):
+            detail["addition_cost_amount"] = "0" if sent else original_addition
+        elif original_addition == "missing_gap":
+            detail["product_total_amount"] = "12.25"
+        elif original_addition == "missing_with_costs":
+            detail["cost_list"] = [{"cost": "-2.25"}]
+        elif original_addition == "missing_cost_list":
+            detail.pop("cost_list")
+        return detail
 
     monkeypatch.setattr(okki_client, "push_order", push)
     monkeypatch.setattr(okki_client, "_get_json", read)
-    if original_addition is None:
-        from fastapi import HTTPException
-        with pytest.raises(HTTPException, match="附加费"):
-            sync_current(db, invoice)
-        assert reads == [False] and not sent
-    elif original_addition == "-2.25":
-        result = sync_current(db, invoice)
+    result = sync_current(db, invoice)
+    if original_addition not in {"0", "13.75", "missing_zero"}:
         assert result["ok"] is False and not result.get("okki_accepted")
-        assert result["category"] == "negative_original_addition"
-        assert "-2.25" in result["message"] and "人工核对" in result["message"]
+        category = "negative_original_addition" if original_addition == "-2.25" else "invalid_original_addition"
+        assert result["category"] == category
+        assert "附加费" in result["message"] and "人工核对" in result["message"]
+        if category == "negative_original_addition":
+            assert "-2.25" in result["message"]
         assert reads == [False] and not sent
         assert not db.query(InvoiceSyncLog).filter_by(invoice_id=invoice.id).count()
         assert invoice.sync_status != "sync_uncertain" and not invoice.sync_attempt
     else:
-        assert sync_current(db, invoice)["ok"] is True
+        assert result["ok"] is True
         assert reads == [False, True] and len(sent) == 1
 
 
@@ -329,8 +339,50 @@ def test_auth_rejected_update_checks_original_addition_again_before_retry(db, mo
     assert calls == ["GET", "POST", "GET"]
 
 
+def test_preflight_refreshes_once_and_backs_off_without_sending_first(db, monkeypatch, no_reconcile):
+    from app.invoice import order_sync_execution
+
+    _seed_settings(db)
+    _seed_binding(db)
+    invoice = _make_invoice(db, xiaoman_order_id="424242")
+    invoice.items.append(_stock_item(xiaoman_unique_id="111"))
+    ids = {"order_id": "424242", "company_id": invoice.customer_id, "currency": invoice.currency}
+    calls, delays, refreshes, sent = [], [], [], []
+
+    def token(_db, *, force=False):
+        refreshes.append(force)
+        return "refreshed" if force else "original"
+
+    def get(url, *, headers, params, timeout):
+        assert not db.in_transaction()
+        assert url.endswith("/v1/invoices/order/info") and params == {"order_id": ids["order_id"]}
+        calls.append((bool(sent), headers["Authorization"]))
+        if len(calls) == 1:
+            return httpx.Response(429, text="rate limited")
+        if len(calls) == 2:
+            return httpx.Response(401)
+        return httpx.Response(200, json={"code": 200, "data": {
+            **ids, "addition_cost_amount": 0, "amount": "37.50"}})
+
+    def push(_db, payload, *, before_send=None):
+        sent.append(payload)
+        return {"order_id": ids["order_id"], "product_list": payload["product_list"]}
+
+    monkeypatch.setattr(okki_client, "ensure_access_token", token)
+    monkeypatch.setattr(okki_client, "_get_json", provider_get)
+    monkeypatch.setattr(okki_client.httpx, "get", get)
+    monkeypatch.setattr(okki_client, "push_order", push)
+    monkeypatch.setattr(order_sync_execution, "sleep", delays.append)
+    result = sync_current(db, invoice)
+    assert result["ok"], result
+    assert delays == [0.25] and refreshes == [False, True] and len(sent) == 1
+    assert calls == [(False, "Bearer original"), (False, "Bearer original"),
+                     (False, "Bearer refreshed"), (True, "Bearer refreshed")]
+
+
 @pytest.mark.parametrize(("addition", "amount", "reason"), [
     ("0", "1102.50", None),
+    ("omitted", "1102.50", None),
     ("13.75", "1116.25", "amount_mismatch"),
     ("13.75", "1102.50", "amount_mismatch"),
     ("-2.25", "1102.50", "amount_mismatch"),
@@ -362,7 +414,11 @@ def test_clear_shipping_verifies_accepted_update(db, monkeypatch, no_reconcile, 
         assert any(row.safe_diff_json["result_class"] == "accepted"
                    for row in facts.observations(db, invoice.id, invoice.sync_attempt["attempt_key"]))
         db.rollback()
-        return {**sent[0], "addition_cost_amount": addition, "amount": amount}
+        detail = {**sent[0], "addition_cost_amount": addition, "amount": amount,
+                  "product_total_amount": "1102.50"}
+        if addition == "omitted":
+            detail.pop("addition_cost_amount")
+        return detail
 
     monkeypatch.setattr(okki_client, "push_order", fake_push)
     monkeypatch.setattr(okki_client, "_get_json", read)
@@ -392,6 +448,9 @@ def test_clear_shipping_verifies_accepted_update(db, monkeypatch, no_reconcile, 
 
 @pytest.mark.parametrize(("readbacks", "category"), [
     (("timeout", "server", "matching"), None),
+    (("rate_limit", "server", "matching"), None),
+    (("auth", "matching"), None),
+    (("auth", "auth"), "readback_unavailable"),
     (("server", "server", "server"), "readback_unavailable"),
     (("forbidden",), "readback_unavailable"),
     (("wrong_customer",), "readback_needs_review"),
@@ -406,7 +465,11 @@ def test_accepted_create_reads_amounts_and_retries_only_temporary_get(db, monkey
     invoice = _make_invoice(db, shipping_fee=Decimal("2.25"))
     invoice.items.append(_stock_item())
     db.flush()
-    sent, reads, delays = [], [], []
+    sent, reads, delays, auth, refreshes = [], [], [], [], []
+
+    def token(_db, *, force=False):
+        refreshes.append(force)
+        return "refreshed" if force else "original"
 
     def post(_db, payload, *, before_send=None):
         assert "order_id" not in payload and payload["addition_cost_amount"] == 2.25
@@ -418,6 +481,11 @@ def test_accepted_create_reads_amounts_and_retries_only_temporary_get(db, monkey
         assert not db.in_transaction()
         fault = readbacks[len(reads)]
         reads.append(str(params["order_id"]))
+        auth.append(headers["Authorization"])
+        if fault == "auth":
+            return httpx.Response(401)
+        if fault == "rate_limit":
+            return httpx.Response(429, text="rate limited")
         if fault == "timeout":
             raise httpx.ReadTimeout("synthetic timeout")
         if fault == "server":
@@ -433,12 +501,16 @@ def test_accepted_create_reads_amounts_and_retries_only_temporary_get(db, monkey
         }})
 
     monkeypatch.setattr(okki_client, "push_order", post)
+    monkeypatch.setattr(okki_client, "ensure_access_token", token)
     monkeypatch.setattr(okki_client, "_get_json", provider_get)
     monkeypatch.setattr(okki_client.httpx, "get", get)
     monkeypatch.setattr(order_sync_execution, "sleep", delays.append)
     result = sync_current(db, invoice)
     assert len(sent) == 1 and len(reads) == len(readbacks) and len(set(reads)) == 1
     assert delays == ([0.25, 0.5] if len(readbacks) == 3 else [])
+    assert refreshes == ([False, True] if readbacks[0] == "auth" else [False])
+    assert auth == (["Bearer original", "Bearer refreshed"] if readbacks[0] == "auth"
+                    else ["Bearer original"] * len(readbacks))
     assert result["ok"] is (category is None)
     assert result.get("category") == category
     if category:

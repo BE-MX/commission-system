@@ -31,9 +31,10 @@ def test_busy_remains_pending(db,order,monkeypatch):
     assert queue.execute(db,task['id'])['status']=='pending'
 
 
-def test_negative_addition_waits_for_original_task_admin_review(db, order, monkeypatch):
+@pytest.mark.parametrize("category", ["negative_original_addition", "invalid_original_addition"])
+def test_original_addition_waits_for_original_task_admin_review(db, order, monkeypatch, category):
     task = queue.accept(db, order, {'id': 1})
-    blocked = {'ok': False, 'category': 'negative_original_addition', 'message': '小满原单附加费为 -2.25，请人工核对'}
+    blocked = {'ok': False, 'category': category, 'message': '小满原单附加费异常，请人工核对'}
     calls = []
 
     def check(*args, **kwargs):
@@ -45,15 +46,15 @@ def test_negative_addition_waits_for_original_task_admin_review(db, order, monke
     assert result['status'] == 'uncertain' and result['message'] == blocked['message']
     assert queue.execute(db, task['id'])['result'] == blocked
     assert queue.accept(db, order, {'id': 1})['id'] == task['id']
-    assert queue.current(db, order, {'id': 2})['category'] == 'negative_original_addition'
+    assert queue.current(db, order, {'id': 2})['category'] == category
     assert queue.current(db, order, {'id': 2})['result'] is None
     with pytest.raises(HTTPException, match='没有此待核对任务'):
-        queue.resolve_negative_addition(db, order, 'wrong-task', {'id': 2}, '管理员已逐项核对原单负附加费')
+        queue.resolve_original_addition(db, order, 'wrong-task', {'id': 2}, '管理员已逐项核对原单附加费')
     db.rollback()
     with pytest.raises(HTTPException, match='至少填写10字'):
-        queue.resolve_negative_addition(db, order, task['id'], {'id': 2}, '太短')
+        queue.resolve_original_addition(db, order, task['id'], {'id': 2}, '太短')
     db.rollback()
-    resolved = queue.resolve_negative_addition(db, order, task['id'], {'id': 2}, '管理员已逐项核对原单负附加费')
+    resolved = queue.resolve_original_addition(db, order, task['id'], {'id': 2}, '管理员已逐项核对原单附加费')
     assert resolved['status'] == 'failed' and '已人工核对并结束' in resolved['message']
     row = db.get(Task, task['id'])
     assert row.active_invoice_id is None and row.attempt_key is None

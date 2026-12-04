@@ -1143,7 +1143,7 @@ def resolve_sync_uncertain(
 ):
     if body.resolution == 'close_before_send':
         from app.invoice import order_sync_queue
-        result = order_sync_queue.resolve_negative_addition(db, invoice_id, body.sync_task_id,
+        result = order_sync_queue.resolve_original_addition(db, invoice_id, body.sync_task_id,
                                                            current_user, body.reason.strip())
     else:
         from app.invoice import sync_recovery

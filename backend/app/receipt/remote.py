@@ -200,7 +200,15 @@ def _order_decimal(value, label):
 
 
 def original_addition(detail):
-    return _order_decimal(detail.get("addition_cost_amount"), "附加费")
+    if "addition_cost_amount" in detail:
+        return _order_decimal(detail["addition_cost_amount"], "附加费")
+    # A missing total proves zero only when the rest of the detail confirms it.
+    if detail.get("cost_list") == [] and (
+        _order_amount(detail.get("amount"), "订单金额")
+        == _order_amount(detail.get("product_total_amount"), "商品小计")
+    ):
+        return Decimal(0)
+    raise OrderAmountMismatch("小满原单未返回附加费，费用明细或订单金额无法确认，请人工核对原单")
 
 
 def _order_amount(value, label, *, signed=False):
@@ -222,7 +230,7 @@ def verify_order_amounts(detail, total, *, addition=None):
     if actual_total != total:
         differences.append(f"小满订单金额 {actual_total:,.2f} 与方舟 {total:,.2f} 不一致")
     if addition is not None:
-        actual_addition = _order_amount(detail.get("addition_cost_amount"), "附加费", signed=True)
+        actual_addition = _order_amount(original_addition(detail), "附加费", signed=True)
         if actual_addition != addition:
             differences.append(f"小满附加费为 {actual_addition:,.2f}，方舟预期 {addition:,.2f}，请核对小满附加费")
     if differences:

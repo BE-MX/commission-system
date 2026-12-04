@@ -212,23 +212,22 @@ def repeated_products(attempt):
     return len(pairs)!=len(set(pairs))
 
 
-def verify_update_addition(db, api_token, payload, *, refresh_auth=False):
+def verify_update_addition(db, api_token, payload):
     reference = payload.get("order_id")
     if not reference:
         return api_token, None
     reference = str(reference)
     context = "更新前附加费核对"
     try:
-        data = fetch_order_detail(api_token, reference, context=context)
-        if data is None and refresh_auth:
-            api_token = token(db, force=True)
-            data = fetch_order_detail(api_token, reference, context=context)
+        api_token, data = fetch_order_detail(db, api_token, reference, context=context)
         if data is None:
             raise okki_client.OkkiApiError("订单详情鉴权失败")
         remote.verify_order_reference(data, reference)
         addition = remote.original_addition(data)
     except okki_client.OkkiApiError:
         raise HTTPException(409, "暂时无法读取小满原单附加费，本次更新已停止，请核对小满原单") from None
+    except remote.OrderAmountMismatch as error:
+        return api_token, {"ok": False, "category": linked.INVALID_ORIGINAL_ADDITION, "message": str(error)}
     except remote.OrderReadbackMismatch as error:
         raise HTTPException(409, str(error)) from None
     if addition < 0:
@@ -237,11 +236,11 @@ def verify_update_addition(db, api_token, payload, *, refresh_auth=False):
     return api_token, None
 
 
-def read_accepted_order(api_token, attempt, observation, post_data, *, commercial):
+def read_accepted_order(db, api_token, attempt, observation, post_data, *, commercial):
     """Verify the accepted target outside locks before applying local results."""
     reference = observation["provider_reference"]
     try:
-        data = fetch_order_detail(api_token, reference, context="已受理订单金额核对")
+        _, data = fetch_order_detail(db, api_token, reference, context="已受理订单金额核对")
         if data is None:
             return None, {"category": "readback_unavailable",
                           "message": "小满已受理，订单详情鉴权失败，请联系管理员检查小满接口权限"}
@@ -273,15 +272,26 @@ def read_accepted_order(api_token, attempt, observation, post_data, *, commercia
                       "message": "小满已受理，订单明细或金额资料无法核对，请管理员检查小满原单"}
 
 
-def fetch_order_detail(api_token, reference, *, context):
-    for delay in (0.25, 0.5, None):
+def fetch_order_detail(db, api_token, reference, *, context):
+    delays = iter((0.25, 0.5))
+    refreshed = False
+    while True:
         try:
-            return okki_client._get_json("/v1/invoices/order/info", api_token,
-                context=context, params={"order_id": reference})
+            data = okki_client._get_json("/v1/invoices/order/info", api_token,
+                                         context=context, params={"order_id": reference})
         except okki_client.OkkiReadTemporaryError:
+            delay = next(delays, None)
             if delay is None:
                 raise
             sleep(delay)
+            continue
+        if data is not None or refreshed:
+            return api_token, data
+        try:
+            api_token = token(db, force=True)
+        except HTTPException as error:
+            raise okki_client.OkkiApiError("订单详情鉴权刷新失败") from error
+        refreshed = True
 
 
 def verify_accepted_products(attempt, data, sent):
@@ -469,7 +479,7 @@ def _send_order(db,invoice_id,user,expected,payload,api_token,*,linked_id=None,l
         if observation["result_class"] == "accepted":
             commercial = repeated_products(attempt) or attempt.data.get("requires_commercial_readback")
             persist(db,attempt,tuple(observations),None,finish=False)
-            data, readback_failure = read_accepted_order(api_token, attempt, observation, data, commercial=commercial)
+            data, readback_failure = read_accepted_order(db, api_token, attempt, observation, data, commercial=commercial)
         result=persist(db,attempt,tuple(observations),data,readback_failure=readback_failure)
         return result, bool(attempt.data.get("order_only_delegate"))
     except linked.LinkedSyncPending as error:
@@ -498,7 +508,7 @@ def _run_order(db,invoice_id,user,*,linked_id=None,linked_token=None,queue_id=No
     try:
         expected,payload=prepare(db,invoice_id,user,linked_id,linked_token,queue_id,queue_token)
         api_token=token(db)
-        api_token, blocked = verify_update_addition(db, api_token, payload, refresh_auth=True)
+        api_token, blocked = verify_update_addition(db, api_token, payload)
         if blocked:
             return blocked, False
         return _send_order(db,invoice_id,user,expected,payload,api_token,

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from app.core.time import beijing_now
 from app.invoice import service, linked_outbound_service, okki_client
 from app.invoice.models import Invoice, InvoiceLinkedSync, OkkiOutboundTask
-from app.receipt import balance, remote
+from app.receipt import balance, receipt_index, remote
 from app.receipt.models import Receipt
 from app.invoice.presale_order_revision import business_config
 
@@ -212,13 +212,15 @@ def ensure_running(db, invoice, identity=None, token=None):
 
 
 NEGATIVE_ORIGINAL_ADDITION = "negative_original_addition"
+INVALID_ORIGINAL_ADDITION = "invalid_original_addition"
+ORIGINAL_ADDITION_REVIEW = (NEGATIVE_ORIGINAL_ADDITION, INVALID_ORIGINAL_ADDITION)
 ORDER_READBACK_FAILURES = {"amount_mismatch", "readback_unavailable", "readback_needs_review"}
 
 
 def receipt_read_failure(error):
     if isinstance(error, remote.OrderReadbackMismatch):
         return {"status": "manual", "category": error.category, "message": str(error)}
-    if isinstance(error, okki_client.OkkiApiError):
+    if isinstance(error, (okki_client.OkkiApiError, receipt_index.IndexNotReady)):
         return {"status": "manual", "category": "readback_unavailable",
                 "message": "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"}
     return {"status": "manual", "category": "readback_needs_review",
@@ -226,14 +228,18 @@ def receipt_read_failure(error):
 
 
 def receipt_balance_failure(error):
-    message = (str(error) if isinstance(error, balance.ReceiptBalanceMismatch)
-               else "实际回款余额待核验，请人工核对原单")
-    return {"status": "manual", "category": "receipt_balance_mismatch", "message": message}
+    message = None
+    if isinstance(error, HTTPException) and error.detail:
+        message = str(error.detail)
+    elif isinstance(error, ValueError):
+        message = str(error)
+    return {"status": "manual", "category": "receipt_balance_mismatch",
+            "message": (message or "实际回款余额待核验，请人工核对原单")[:500]}
 
 
 def order_failure_step(result, status):
-    if result.get("category") == NEGATIVE_ORIGINAL_ADDITION:
-        return {"status": "manual", "category": NEGATIVE_ORIGINAL_ADDITION, "message": result["message"]}
+    if result.get("category") in ORIGINAL_ADDITION_REVIEW:
+        return {"status": "manual", "category": result["category"], "message": result["message"]}
     if result.get("category") in ORDER_READBACK_FAILURES:
         return {"status": "failed", "category": result["category"], "message": result["message"]}
     return {"status": status, "message": result.get("message") or "原订单同步未完成，请核对原任务"}
@@ -271,7 +277,7 @@ def run(db, identity, actor, *, recheck=False):
             invoice = service.get_invoice(db, row.invoice_id, for_update=True)
             result = synchronize(db, invoice, actor, linked_id=identity, linked_token=token)
             if not result.get("ok"):
-                status = "uncertain" if (result.get("category") == NEGATIVE_ORIGINAL_ADDITION
+                status = "uncertain" if (result.get("category") in ORIGINAL_ADDITION_REVIEW
                     or result.get("okki_accepted") or result.get("inventory_pending") or invoice.sync_status == "sync_uncertain") else "failed"
                 _save_step(db, identity, token, key, order_failure_step(result, status))
                 return _finish(db, identity, token, status)

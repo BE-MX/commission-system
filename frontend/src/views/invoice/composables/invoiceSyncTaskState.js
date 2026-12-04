@@ -6,10 +6,15 @@ export function invoiceSyncTaskBlocked(task) {
   return invoiceSyncTaskActive(task) || task?.status === 'uncertain'
 }
 
+export function isOriginalAdditionReview(category) {
+  return ['negative_original_addition', 'invalid_original_addition'].includes(category)
+}
+
 export function invoiceSyncTaskText(task) {
   if (invoiceSyncTaskActive(task) && task.result?.ok) return '订单已同步，出库等待中'
-  if (task?.category === 'negative_original_addition') {
-    return task.status === 'uncertain' ? '负附加费待人工核对' : '已人工核对'
+  if (isOriginalAdditionReview(task?.category)) {
+    if (task.status !== 'uncertain') return '已人工核对'
+    return task.category === 'negative_original_addition' ? '负附加费待人工核对' : '附加费待人工核对'
   }
   return ({ pending: '已排队', running: '同步中', done: '已同步', failed: '未发送或同步被拒绝', uncertain: '结果待核对' })[task?.status] || ''
 }

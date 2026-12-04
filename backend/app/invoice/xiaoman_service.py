@@ -349,7 +349,7 @@ def build_push_payload(
     cost_list = _build_cost_list(invoice)
     payload["addition_cost_amount"] = float(sum((Decimal(str(row["cost"])) for row in cost_list), Decimal(0)))
     if order_id is not None:
-        # 编辑时显式发送空备注、空费用明细和附加费 0，小满草稿实测可清空费用并重算总额。
+        # 小满草稿单已验证费用清零和总额重算。正式单尚未验证这一操作。
         payload["remark"] = remark
         payload["cost_list"] = cost_list
     else:

@@ -321,7 +321,7 @@ def _get_json(
 
     if resp.status_code == 401:
         return None
-    if 500 <= resp.status_code <= 599:
+    if resp.status_code == 429 or 500 <= resp.status_code <= 599:
         logger.warning("OKKI GET %s temporary HTTP %s", path, resp.status_code)
         print(f"[okki_client] GET {path} temporary HTTP {resp.status_code}", flush=True)
         raise OkkiReadTemporaryError(f"OKKI {context}暂不可用（HTTP {resp.status_code}）")

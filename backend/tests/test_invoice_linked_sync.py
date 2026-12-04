@@ -33,12 +33,15 @@ def no_network(monkeypatch):
 @pytest.mark.parametrize(("amount", "category", "message"), [
     ("1116.25", "amount_mismatch", "小满订单金额 1,116.25 与方舟 1,102.50 不一致"),
     (None, "readback_unavailable", "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"),
+    ("receipt_index", "readback_unavailable", "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"),
+    ("receipt_http", "readback_unavailable", "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"),
     ("wrong_customer", "readback_needs_review", "小满订单客户与方舟不一致，请人工核对小满原单"),
     ("wrong_currency", "readback_needs_review", "小满订单币种与方舟不一致，请人工核对小满原单"),
     ("unexpected", "readback_needs_review", "小满订单或回款资料无法核验，请管理员核对原单"),
 ])
 def test_current_linked_receipt_shows_amount_or_read_failure(db, order, monkeypatch, amount, category, message):
     from app.invoice import linked_execution
+    from app.receipt import receipt_index
     from tests.authority_helpers import seed_authority
 
     order.total_amount = Decimal("1102.50")
@@ -53,9 +56,17 @@ def test_current_linked_receipt_shows_amount_or_read_failure(db, order, monkeypa
         if amount == "unexpected":
             raise RuntimeError("internal parser details")
         return {"order_id": "123", "company_id": "999" if amount == "wrong_customer" else "101",
-                "currency": "EUR" if amount == "wrong_currency" else "USD", "amount": amount}
+                "currency": "EUR" if amount == "wrong_currency" else "USD",
+                "amount": "1102.50" if amount in {"receipt_index", "receipt_http"} else amount}
+
+    def receipt_rows(*args):
+        if amount == "receipt_http":
+            raise remote.okki_client.OkkiReadTemporaryError("synthetic 503")
+        assert amount == "receipt_index"
+        raise receipt_index.IndexNotReady("回款索引实时核验未完成")
 
     monkeypatch.setattr(remote, "read", read)
+    monkeypatch.setattr(receipt_index, "verified_rows", receipt_rows)
     monkeypatch.setattr(remote, "order_snapshot", read_order_snapshot)
     row, invoice, user = linked_execution.run(db, invoice_id, identity, {"sub": "1"})
     step = _linked_result(row, invoice, user)["steps"]["receipt"]
@@ -79,6 +90,33 @@ def test_current_linked_receipt_names_balance_issue_only_to_authorized_reader(db
     assert receipt == {"status": "manual", "category": "receipt_balance_mismatch",
                        "message": "小满回款编号缺失、重复或币种不符，请核对原回款单"}
     assert "详细原因需回款数据权限" in _linked_result(row, invoice, {"sub": "1"})["steps"]["receipt"]["message"]
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_receipt_balance_fallback_keeps_business_conflict_details(db, order, monkeypatch, installed):
+    from fastapi import HTTPException
+    from app.invoice import linked_execution
+    from tests.authority_helpers import seed_authority
+
+    row = operation(db, order)
+    row.steps = {**row.steps, "order": {"status": "done"}, "outbound": {"status": "done"}}
+    identity, invoice_id = row.id, order.id
+    seed_authority(db, 1, "invoice:sync", "invoice:read", "invoice:read_all", "receipt:read")
+    message = "订单已变化，请重新核验余额"
+
+    def conflict(*args, **kwargs):
+        raise HTTPException(409, message)
+
+    monkeypatch.setattr(linked.balance, "calculate", conflict)
+    if installed:
+        row, order, user = linked_execution.run(db, invoice_id, identity, {"sub": "1"})
+    else:
+        row = linked.run(db, identity, 1)
+        user = {"sub": "1", "permissions": ["receipt:read"]}
+    assert row.status == "manual"
+    receipt = _linked_result(row, order, user)["steps"]["receipt"]
+    assert receipt == {"status": "manual", "category": "receipt_balance_mismatch", "message": message}
+    assert "详细原因需回款数据权限" in _linked_result(row, order, {"sub": "1"})["steps"]["receipt"]["message"]
 
 
 def test_current_linked_order_readback_failure_stops_at_failed_step(db, order, monkeypatch):

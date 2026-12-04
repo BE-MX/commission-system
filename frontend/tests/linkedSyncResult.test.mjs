@@ -5,10 +5,12 @@ import { renderToString } from '@vue/server-renderer'
 import { loadComponent, slotShell } from './helpers/mountComponent.mjs'
 import * as money from '../src/utils/money.js'
 import * as polling from '../src/views/invoice/composables/linkedSyncPolling.js'
+import * as syncTaskState from '../src/views/invoice/composables/invoiceSyncTaskState.js'
 
 const LinkedSyncResult = loadComponent('../../src/views/invoice/components/LinkedSyncResult.vue', {
   '../../../utils/money.js': money,
   '../composables/linkedSyncPolling.js': polling,
+  '../composables/invoiceSyncTaskState.js': syncTaskState,
 })
 
 function renderResult(status, steps) {
@@ -47,10 +49,12 @@ test('accepted update with failed verification shows the difference without offe
   assert.ok(!html.includes('继续未完成的同步'))
 })
 
-test('negative original fee shows the reason and offers only manual completion', async () => {
-  const message = '小满原单附加费为 -2.25（低于 0），方舟不会自动覆盖，请人工核对后处理'
+for (const [category, message] of [
+  ['negative_original_addition', '小满原单附加费为 -2.25（低于 0），方舟不会自动覆盖，请人工核对后处理'],
+  ['invalid_original_addition', '小满附加费金额格式异常，请人工核对原单'],
+]) test(`${category} shows the reason and offers only manual completion`, async () => {
   const html = await renderResult('uncertain', {
-    order: { status: 'manual', category: 'negative_original_addition', message },
+    order: { status: 'manual', category, message },
   })
   assert.ok(html.includes(message))
   assert.ok(html.includes('人工核对后结束'))

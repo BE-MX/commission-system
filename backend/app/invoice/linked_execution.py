@@ -263,7 +263,7 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
             _end_reads(db)
             if not result.get('ok'):
                 invoice,row,current=_phase(db,invoice_id,identity,user,token)
-                status='uncertain' if (result.get('category') == linked.NEGATIVE_ORIGINAL_ADDITION
+                status='uncertain' if (result.get('category') in linked.ORIGINAL_ADDITION_REVIEW
                     or result.get('okki_accepted') or result.get('inventory_pending')
                     or result.get('execution_changed') or invoice.sync_status=='sync_uncertain' or orders.facts.unresolved(db,invoice)) else 'failed'
                 db.commit()
@@ -301,7 +301,9 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
                     'balance':summary,'unpaid_amount':str(max(total-effective,0)),'overpaid_amount':str(max(effective-total,0))}
                 if invoice.order_type!='presale' and (Decimal(summary['remaining_amount'])<0 or effective>total):
                     receipt.update(status='manual',message='已登记或生效金额超过新订单金额，请核对原回款；未修改实际收款')
-            except ValueError as error:
+            except (ValueError, HTTPException) as error:
+                if isinstance(error, HTTPException) and error.status_code != 409:
+                    raise
                 _diagnose()
                 db.rollback();db.expire_all()
                 receipt=linked.receipt_balance_failure(error)
