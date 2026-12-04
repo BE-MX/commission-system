@@ -24,7 +24,7 @@ export function quantityFor(item, raw) {
   return value
 }
 export function additionalQuantity(item, lines) {
-  if (!exactLimit(item.max_order_qty)) return item.max_order_qty === '100+' ? '100+' : null
+  if (!exactLimit(item.max_order_qty)) return null
   const minimum = minimumQuantity(item)
   if (minimum === null) return 0
   const existing = lines.find(line => line.item_id === item.item_id)?.quantity ?? 0
@@ -33,7 +33,6 @@ export function additionalQuantity(item, lines) {
 }
 
 export function additionalStockLabel(additional) {
-  if (additional === '100+') return '100+ available at last check'
   if (additional === 0) return 'Last check: below the minimum to add'
   return exactLimit(additional) ? `Up to ${additional} more at last check` : ''
 }

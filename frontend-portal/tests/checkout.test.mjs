@@ -47,7 +47,12 @@ test('additional stock hints only offer step-aligned quantities that meet the mi
   assert.equal(remaining(75), 20)
   assert.equal(remaining(80), 0)
   assert.doesNotMatch(additionalStockLabel(remaining(80)), /up to/i)
-  assert.equal(additionalQuantity({ ...product, max_order_qty: '100+' }, [{ item_id: item.item_id, quantity: 150 }]), '100+')
+})
+test('the 100+ stock band gives no additional quantity when 95 are already selected', () => {
+  const product = { ...item, step_qty: 1, max_order_qty: '100+' }
+  const additional = additionalQuantity(product, [{ item_id: item.item_id, quantity: 95 }])
+  assert.equal(additional, null)
+  assert.equal(additionalStockLabel(additional), '')
 })
 test('stock of 35 blocks adding, merging and editing above 35', async () => {
   const { checkout } = setup({ async validateQuantity(id, quantity) {
