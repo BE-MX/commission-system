@@ -49,6 +49,9 @@ def context(db, invoice_id, source):
     if db.scalar(select(InvoiceAllocation.id).where(InvoiceAllocation.invoice_id == invoice.id)):
         raise ValueError('Semifinished allocations require manual recovery')
     payload, _, issues = xiaoman_service.build_push_payload(db, invoice)
+    if not issues and 'addition_cost_amount' not in source['query_request']:
+        # Preserve the original fingerprint for attempts sent before the field was added.
+        payload.pop('addition_cost_amount', None)
     request = plan.request_snapshot(payload) if not issues else None
     if request != source['query_request'] or facts.digest(payload) != source['payload_fingerprint']:
         raise ValueError('Original request mapping changed')

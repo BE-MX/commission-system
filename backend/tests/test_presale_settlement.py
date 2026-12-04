@@ -220,11 +220,14 @@ def test_history_remains_readable_after_order_not_ready(db,presale):
         service.get(db,row.id,USER,lock=True)
 
 
-def test_freight_target_sender_binds_exact_readback_once(db,presale,monkeypatch):
+@pytest.mark.parametrize(("addition", "status"), [(None, "bound"), ("200", "bound"), ("0", "uncertain")])
+def test_freight_target_sender_binds_exact_readback_once(db,presale,monkeypatch,addition,status):
     from app.invoice import freight_delivery
     row=make(db,presale,freight="200.00")
     target=db.query(Receivable).filter_by(settlement_id=row.id,kind="freight").one()
     target.remote_payload={"name":target.remote_order_name,"product_list":[]}
+    if addition is not None:
+        target.remote_payload={**target.remote_payload,"addition_cost_amount":200}
     target.remote_payload_hash=service.digest(target.remote_payload)
     db.commit()
     monkeypatch.setattr(freight_delivery,"require_delivery",lambda:None)
@@ -240,13 +243,29 @@ def test_freight_target_sender_binds_exact_readback_once(db,presale,monkeypatch)
     monkeypatch.setattr(freight_delivery.remote,"read",lambda *_args:{
         "order_id":"301","name":target.remote_order_name,"company_id":"C1",
         "currency":"USD","amount":"200.00","product_total_amount":"0.00",
-        "product_total_count":0,"product_list":[]})
+        "product_total_count":0,"product_list":[],"addition_cost_amount":addition})
     freight_delivery.deliver(db,target.id)
     db.refresh(target)
-    assert target.remote_status=="bound"
+    assert target.remote_status==status
     assert target.remote_order_id=="301"
     freight_delivery.deliver(db,target.id)
     assert len(sent)==1
+
+
+def test_freight_target_with_original_order_id_cannot_send_an_update(db, presale, monkeypatch):
+    from app.invoice import freight_delivery
+
+    row = make(db, presale, freight="200.00")
+    target = db.query(Receivable).filter_by(settlement_id=row.id, kind="freight").one()
+    target.remote_payload = {"order_id": "301", "name": target.remote_order_name, "product_list": []}
+    target.remote_payload_hash = service.digest(target.remote_payload)
+    db.commit()
+    monkeypatch.setattr(freight_delivery, "require_delivery", lambda: None)
+    monkeypatch.setattr(freight_delivery.okki_client, "push_order",
+                        lambda *a, **kw: pytest.fail("Freight targets must not edit an existing order"))
+    freight_delivery.deliver(db, target.id)
+    db.refresh(target)
+    assert target.remote_status == "failed" and "只允许新建" in target.last_error
 
 
 def test_freight_target_timeout_is_quarantined_without_retry(db,presale,monkeypatch):

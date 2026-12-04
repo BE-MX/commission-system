@@ -1,14 +1,17 @@
 <template>
   <span v-if="error || current" role="status" :title="error || invoiceSyncTaskMessage(current)">
     {{ error || (compact ? invoiceSyncTaskText(current) : invoiceSyncTaskMessage(current)) }}
+    <el-button v-if="!error && current?.status === 'uncertain' && originalOrderReviewField(current.category)"
+      v-permission="'invoice:admin'" link type="primary" :disabled="resolving" :loading="resolving" @click.stop="resolveReview">人工核对后结束</el-button>
   </span>
 </template>
 
 <script setup>
 import { onActivated, onDeactivated, onScopeDispose, ref, watch } from 'vue'
-import { getInvoiceSyncTask } from '@/api/invoice'
+import { getInvoiceSyncTask, resolveInvoiceSyncUncertain } from '@/api/invoice'
 import { useAuthStore } from '@/stores/auth'
-import { invoiceSyncTaskActive, invoiceSyncTaskMessage, invoiceSyncTaskText } from '../composables/invoiceSyncTaskState'
+import { promptAction } from '@/utils/feedback'
+import { invoiceSyncTaskActive, invoiceSyncTaskMessage, invoiceSyncTaskText, originalOrderReviewField } from '../composables/invoiceSyncTaskState'
 
 const props = defineProps({
   invoiceId: { type: [Number, String], required: true },
@@ -19,6 +22,7 @@ const props = defineProps({
 const emit = defineEmits(['updated', 'finished'])
 const current = ref(null)
 const error = ref('')
+const resolving = ref(false)
 const auth = useAuthStore()
 let timer, controller, generation = 0
 function stop() {
@@ -28,6 +32,31 @@ function stop() {
 }
 function schedule() {
   if (props.active && invoiceSyncTaskActive(current.value)) timer = setTimeout(refresh, 3000)
+}
+async function resolveReview() {
+  const ticket = generation
+  const task = current.value
+  resolving.value = true
+  try {
+    let answer
+    try {
+      const field = originalOrderReviewField(task.category)
+      answer = await promptAction(`请核对小满原单${field}并填写处理依据。结束后方舟不会重发本次任务。`, '人工核对后结束', {
+        inputValidator: value => value?.trim().length >= 10 || '请至少填写10字核对依据',
+        confirmButtonText: '确认已核对并结束',
+      })
+    } catch { return }
+    if (ticket !== generation) return
+    const result = await resolveInvoiceSyncUncertain(task.invoice_id, {
+      resolution: 'close_before_send', sync_task_id: task.id, reason: answer.value.trim(),
+    })
+    if (ticket !== generation) return
+    current.value = result
+    emit('updated', result)
+    emit('finished')
+  } finally {
+    resolving.value = false
+  }
 }
 async function refresh() {
   const ticket = generation

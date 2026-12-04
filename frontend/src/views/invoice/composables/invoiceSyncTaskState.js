@@ -6,8 +6,18 @@ export function invoiceSyncTaskBlocked(task) {
   return invoiceSyncTaskActive(task) || task?.status === 'uncertain'
 }
 
+export function originalOrderReviewField(category) {
+  if (category === 'invalid_original_exchange_rate') return '汇率'
+  return ['negative_original_addition', 'invalid_original_addition'].includes(category) ? '附加费' : ''
+}
+
 export function invoiceSyncTaskText(task) {
   if (invoiceSyncTaskActive(task) && task.result?.ok) return '订单已同步，出库等待中'
+  const field = originalOrderReviewField(task?.category)
+  if (field) {
+    if (task.status !== 'uncertain') return '已人工核对'
+    return task.category === 'negative_original_addition' ? '负附加费待人工核对' : `${field}待人工核对`
+  }
   return ({ pending: '已排队', running: '同步中', done: '已同步', failed: '未发送或同步被拒绝', uncertain: '结果待核对' })[task?.status] || ''
 }
 

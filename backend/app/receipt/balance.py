@@ -7,17 +7,24 @@ from app.receipt import remote
 from app.receipt.models import Receipt, ReceiptIntent
 
 
+class ReceiptBalanceMismatch(ValueError):
+    """A known issue with the order's receipt balance."""
+
+
 def calculate(db, invoice, snapshot, *, exclude_receipt=None, exclude_intent=False, current=False):
     if snapshot.get("invoice_binding") and snapshot["invoice_binding"] != remote.invoice_binding(invoice):
-        raise ValueError("订单信息已变化，请重新核验余额")
+        raise ReceiptBalanceMismatch("订单信息已变化，请重新核验余额")
     remote_rows = snapshot["rows"]
     remote_ids, registered, effective = set(), Decimal("0"), Decimal("0")
     for row in remote_rows:
         identity = str(row.get("cash_collection_id") or "")
         if not identity or identity in remote_ids or row.get("currency") != invoice.currency:
-            raise ValueError("远端回款 ID 或币种异常，余额待核验")
+            raise ReceiptBalanceMismatch("小满回款编号缺失、重复或币种不符，请核对原回款单")
         remote_ids.add(identity)
-        value = remote.money(row.get("amount"))
+        try:
+            value = remote.money(row.get("amount"))
+        except ValueError as error:
+            raise ReceiptBalanceMismatch("小满回款金额缺失或格式异常，请核对原回款单") from error
         registered += value
         if str(row.get("collect_status")) == "1":
             effective += value
@@ -27,22 +34,22 @@ def calculate(db, invoice, snapshot, *, exclude_receipt=None, exclude_intent=Fal
     local = query.all()
     for row in local:
         if row.currency != invoice.currency or row.customer_id != invoice.customer_id:
-            raise ValueError("方舟回款与订单身份不一致，请核对")
+            raise ReceiptBalanceMismatch("方舟回款的客户或币种与订单不一致，请核对")
         if invoice.order_type == "presale" and row.xiaoman_order_id != invoice.xiaoman_order_id:
-            raise ValueError("预售回款所属远端订单已变化，请核对")
+            raise ReceiptBalanceMismatch("预售回款所属小满订单已变化，请核对")
         if row.xiaoman_receipt_id and row.sync_status == "uncertain":
-            raise ValueError("关联小满回款待核对，余额暂冻结，请先处理原单")
+            raise ReceiptBalanceMismatch("关联小满回款待核对，余额暂冻结，请先处理原单")
         if row.xiaoman_receipt_id in remote_ids:
             counterpart = next(r for r in remote_rows if str(r["cash_collection_id"]) == row.xiaoman_receipt_id)
             if remote.money(counterpart["amount"]) != remote.net_amount(row):
-                raise ValueError("小满已修改关联回款金额，请先核对原单，余额暂冻结")
+                raise ReceiptBalanceMismatch("小满已修改关联回款金额，请先核对原单，余额暂冻结")
             # Remote totals are net, while the local order/intent ledger is gross.
             registered += row.bank_charge
             if str(counterpart.get("collect_status")) == "1":
                 effective += row.bank_charge
             continue
         if row.xiaoman_receipt_id:
-            raise ValueError("小满关联回款已缺失或转移，请管理员核实远端变更后再登记")
+            raise ReceiptBalanceMismatch("小满关联回款已缺失或转移，请管理员核实远端变更后再登记")
         if row.id == exclude_receipt:
             continue
         registered += row.amount
@@ -63,8 +70,11 @@ def calculate(db, invoice, snapshot, *, exclude_receipt=None, exclude_intent=Fal
             "pending_amount": str(registered - effective),
             "remaining_amount": str(invoice.total_amount - registered),
             "version": hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()}
-    from app.sales_return.balance import overlay
-    return overlay(db, invoice.xiaoman_order_id, summary)
+    from app.sales_return.balance import ReturnBalanceMismatch, overlay
+    try:
+        return overlay(db, invoice.xiaoman_order_id, summary)
+    except ReturnBalanceMismatch as error:
+        raise ReceiptBalanceMismatch(str(error)) from error
 
 
 def ensure_available(summary, amount):

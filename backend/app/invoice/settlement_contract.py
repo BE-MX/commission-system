@@ -175,6 +175,7 @@ def build_freight_order_candidate(main_order_payload, settlement_no, order_id, c
         "cost_name": "Shipping fee", "percent_type": 0,
         "percent_amount": float(freight), "cost": float(freight),
     }]
+    payload["addition_cost_amount"] = float(freight)
     payload["remark"] = f"Freight for OKKI order {source_order_id}; Ark settlement {serial}"
     return {"local_kind": "freight", "source_order_id": source_order_id,
             "sendable": False, "payload": payload}

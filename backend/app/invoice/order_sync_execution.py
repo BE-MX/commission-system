@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal
+from time import sleep
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from app.invoice.lifecycle_guard import ensure_mutable
 from app.invoice.models import OkkiOutboundTask, InvoiceLinkedSync
 from app.portal.authority import lock_authority
 from app.portal.errors import PortalError
-from app.receipt import invoice_link
+from app.receipt import invoice_link, remote
 from app.receipt.models import Receipt, ReceiptIntent, ReceiptAttachment
 from app.semifinished import invoice_service as inventory
 from app.semifinished.models import InvoiceAllocation
@@ -211,52 +212,138 @@ def repeated_products(attempt):
     return len(pairs)!=len(set(pairs))
 
 
-def read_accepted_products(api_token,attempt,observation):
-    """Read an accepted original target outside locks; never send another order."""
-    reference=observation['provider_reference']
+def check_original_order(db, api_token, payload, *, retry=False):
+    reference = payload.get("order_id")
+    if not reference:
+        return api_token, None
+    reference = str(reference)
+    context = "更新前原单核对"
     try:
-        data=okki_client._get_json('/v1/invoices/order/info',api_token,
-            context='已受理订单明细核对',params={'order_id':reference})
-        if (not isinstance(data,dict) or str(data.get('order_id'))!=reference
-                or str(data.get('company_id'))!=str(attempt.payload['company_id'])
-                or data.get('currency')!=attempt.payload['currency']
-                or data.get('name')!=attempt.payload['name']):
-            raise ValueError('Accepted order header differs from original request')
-        actual=verified_response(attempt,data)
-        sent=[row for row in attempt.payload['product_list'] if not row.get('remove')]
-        def signature(row):
-            return str(row['product_id']),str(row['sku_id']),*xiaoman_service._commercial_signature(row)
-        if sorted(map(signature,sent))!=sorted(map(signature,actual)):
-            raise ValueError('Accepted order commercial evidence differs from original request')
-        by_id={row['unique_id']:row for row in actual}
-        if any(row.get('unique_id') and signature(row)!=signature(by_id[str(row['unique_id'])]) for row in sent):
-            raise ValueError('Accepted order reassigned an anchored commercial line')
-        costs=attempt.payload.get('cost_list') or []
-        if any(row.get('percent_type')!=0 for row in costs):
-            raise ValueError('Unsupported original additional cost basis')
-        expected=sum((Decimal(str(row['cost_amount'])) for row in sent),Decimal(0))
-        expected+=sum((Decimal(str(row['cost'])) for row in costs),Decimal(0))
-        amount=Decimal(str(data.get('amount')))
-        if not amount.is_finite() or amount!=expected:
-            raise ValueError('Accepted order amount differs from original request')
-        return data
-    except (ValueError,KeyError,TypeError,ArithmeticError,okki_client.OkkiApiError):
-        logger.warning('Accepted repeated-product order evidence unavailable or changed')
-        print('[invoice-push] accepted repeated-product evidence unavailable or changed',flush=True)
-        return {'order_id':reference}  # Acceptance survives; incomplete proof cannot finalize.
+        api_token, data = fetch_order_detail(db, api_token, reference, context=context)
+        if data is None:
+            raise okki_client.OkkiApiError("订单详情鉴权失败")
+        remote.verify_order_identity(data, reference, payload["company_id"], payload["currency"])
+        addition = remote.original_addition(data)
+    except okki_client.OkkiApiError:
+        raise HTTPException(409, "暂时无法读取小满原单的附加费和汇率，本次更新已停止，请核对小满原单") from None
+    except remote.OrderAmountMismatch as error:
+        return api_token, {"ok": False, "category": linked.INVALID_ORIGINAL_ADDITION, "message": str(error)}
+    except remote.OrderReadbackMismatch as error:
+        raise HTTPException(409, str(error)) from None
+    if addition < 0:
+        return api_token, {"ok": False, "category": linked.NEGATIVE_ORIGINAL_ADDITION,
+                           "message": f"小满原单附加费为 {addition}（低于 0），方舟不会自动覆盖，请人工核对后处理"}
+    try:
+        if retry:
+            remote.verify_order_exchange_rates(data, payload, stage="重试前原单")
+        else:
+            payload.update(remote.order_exchange_rates(data, stage="原单"))
+    except remote.OrderExchangeRateMismatch as error:
+        return api_token, {"ok": False, "category": linked.INVALID_ORIGINAL_EXCHANGE_RATE, "message": str(error)}
+    return api_token, None
 
 
-def apply(db,invoice,attempt,observation,data):
+def read_accepted_order(db, api_token, attempt, observation, post_data, *, commercial):
+    """Verify the accepted target outside locks before applying local results."""
+    reference = observation["provider_reference"]
+    try:
+        _, data = fetch_order_detail(db, api_token, reference, context="已受理订单金额核对")
+        if data is None:
+            return None, {"category": "readback_unavailable",
+                          "message": "小满已受理，订单详情鉴权失败，请联系管理员检查小满接口权限"}
+        payload = attempt.payload
+        remote.verify_order_identity(data, reference, payload["company_id"], payload["currency"])
+        sent = [row for row in payload["product_list"] if not row.get("remove")]
+        costs = payload.get("cost_list", [])
+        if any(row.get("percent_type") != 0 for row in costs):
+            raise ValueError("Unsupported original additional cost basis")
+        addition = sum((Decimal(str(row["cost"])) for row in costs), Decimal(0))
+        if attempt.data.get("action") == "update":
+            contract = attempt.data["command_input"]["contract"]
+            total = remote.money(contract["total_amount"]) - remote.money(contract["surcharge_amount"] or 0)
+        else:
+            total = sum((Decimal(str(row["cost_amount"])) for row in sent), addition)
+        discrepancies = []
+        try:
+            remote.verify_order_amounts(data, total, addition=addition if "addition_cost_amount" in payload else None)
+        except remote.OrderAmountMismatch as error:
+            discrepancies.append(error)
+        try:
+            remote.verify_order_exchange_rates(data, payload)
+        except remote.OrderExchangeRateMismatch as error:
+            discrepancies.append(error)
+        if discrepancies:
+            return None, {"category": discrepancies[0].category, "message": "。".join(map(str, discrepancies))}
+        if commercial:
+            verify_accepted_products(attempt, data, sent)
+        return (data if commercial else post_data), None
+    except okki_client.OkkiApiError:
+        return None, {"category": "readback_unavailable",
+                      "message": "小满已受理，暂时无法读取订单详情，请管理员核对小满原单"}
+    except remote.OrderReadbackMismatch as error:
+        return None, {"category": error.category, "message": str(error)}
+    except (ValueError, KeyError, TypeError, ArithmeticError):
+        logger.warning("Accepted order evidence requires manual review")
+        print("[invoice-push] accepted order evidence requires manual review", flush=True)
+        return None, {"category": "readback_needs_review",
+                      "message": "小满已受理，订单明细或金额资料无法核对，请管理员检查小满原单"}
+
+
+def fetch_order_detail(db, api_token, reference, *, context):
+    delays = iter((0.25, 0.5))
+    refreshed = False
+    while True:
+        try:
+            data = okki_client._get_json("/v1/invoices/order/info", api_token,
+                                         context=context, params={"order_id": reference})
+        except okki_client.OkkiReadTemporaryError:
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            sleep(delay)
+            continue
+        if data is not None or refreshed:
+            return api_token, data
+        try:
+            api_token = token(db, force=True)
+        except HTTPException as error:
+            raise okki_client.OkkiApiError("订单详情鉴权刷新失败") from error
+        refreshed = True
+
+
+def verify_accepted_products(attempt, data, sent):
+    if data.get("name") != attempt.payload["name"]:
+        raise ValueError("Accepted order name differs from original request")
+    actual = verified_response(attempt, data)
+
+    def signature(row):
+        return str(row["product_id"]), str(row["sku_id"]), *xiaoman_service._commercial_signature(row)
+
+    if sorted(map(signature, sent)) != sorted(map(signature, actual)):
+        raise ValueError("Accepted order commercial evidence differs from original request")
+    by_id = {row["unique_id"]: row for row in actual}
+    if any(row.get("unique_id") and signature(row) != signature(by_id[str(row["unique_id"])]) for row in sent):
+        raise ValueError("Accepted order reassigned an anchored commercial line")
+
+
+def apply(db,invoice,attempt,observation,data,*,readback_failure=None,preflight_block=None):
     result_class=observation["result_class"]
     result={"ok":False,"message":"原订单推送结果待核对，禁止自动重发","issues":[],
             "xiaoman_order_id":invoice.xiaoman_order_id}
     if result_class=="accepted":
         invoice.xiaoman_order_id=observation["provider_reference"]
-        # Save known acceptance even when UID or stock finalization still needs recovery.
+        # A successful send log records provider acceptance, even when readback or local finalization fails.
         xiaoman_service._write_sync_log(db,invoice,action=attempt.data["action"],success=True,
             payload={xiaoman_service.FIELD_NEW_DEAL: attempt.payload.get(xiaoman_service.FIELD_NEW_DEAL)},
             response={"order_id":invoice.xiaoman_order_id,"attempt_reference":attempt.key},
-            error=None,operator_id=attempt.actor_id,inventory_operation_key=attempt.inventory_key)
+            error=None,
+            operator_id=attempt.actor_id,inventory_operation_key=attempt.inventory_key)
+        if readback_failure:
+            result.update(readback_failure, okki_accepted=True, inventory_pending=bool(attempt.inventory_key),
+                          xiaoman_order_id=invoice.xiaoman_order_id)
+            invoice.sync_error=result["message"]
+            invoice_link.finish_attempt(db,invoice,attempt.receipt_token)
+            return result
         try:
             validated=verified_response(attempt,data)
             _,binding,issues,_=xiaoman_service._build_product_rows(
@@ -300,10 +387,13 @@ def apply(db,invoice,attempt,observation,data):
     elif result_class in {"rejected","auth_rejected"}:
         with db.begin_nested():inventory.release_invoice_sync(db,invoice.id,attempt.inventory_key,attempt.actor_id)
         invoice.sync_status=invoice.status="sync_failed";invoice.sync_attempt=None
-        invoice.sync_error="小满明确拒绝原推单，请核对后重试"
+        if preflight_block:
+            result.update(preflight_block)
+        else:
+            result["message"]="小满明确拒绝原推单，请核对后重试"
+        invoice.sync_error=result["message"]
         if not attempt.data.get("order_only_delegate"):
             invoice_link.release_rejected(db,invoice,attempt.receipt_token)
-        result["message"]=invoice.sync_error
         xiaoman_service._write_sync_log(db,invoice,action=attempt.data["action"],success=False,payload=None,
             response=None,error=invoice.sync_error,operator_id=attempt.actor_id,inventory_operation_key=attempt.inventory_key)
     else:
@@ -336,7 +426,7 @@ def record_original(db,attempt,observations):
     unavailable()
 
 
-def persist(db,attempt,observations,data,*,finish=True):
+def persist(db,attempt,observations,data,*,finish=True,readback_failure=None,preflight_block=None):
     record_original(db,attempt,observations)  # Facts independently commit before business application.
     if not finish:return None
     for retry in range(3):
@@ -349,7 +439,8 @@ def persist(db,attempt,observations,data,*,finish=True):
                 result=deepcopy(completed.safe_diff_json["result"])
                 db.commit();return result
             owned=owns(db,invoice,attempt)
-            result=apply(db,invoice,attempt,observations[-1],data) if owned else {
+            result=apply(db,invoice,attempt,observations[-1],data,readback_failure=readback_failure,
+                         preflight_block=preflight_block) if owned else {
                 "ok":False,"message":"原推单事实已保存，执行权已变化，请核对当前任务","issues":[],
                 "xiaoman_order_id":invoice.xiaoman_order_id,"execution_changed":True}
             db.flush()
@@ -391,16 +482,22 @@ def _send_order(db,invoice_id,user,expected,payload,api_token,*,linked_id=None,l
         if observation["result_class"]=="auth_rejected":
             persist(db,attempt,tuple(observations),None,finish=False)
             try:
-                api_token=token(db,force=True);ticket=authorize_retry(db,attempt,user)
+                api_token=token(db,force=True)
+                api_token, blocked = check_original_order(db, api_token, attempt.payload, retry=True)
+                if blocked:
+                    result = persist(db, attempt, tuple(observations), None, preflight_block=blocked)
+                    return result, bool(attempt.data.get("order_only_delegate"))
+                ticket=authorize_retry(db,attempt,user)
             except HTTPException:
                 persist(db,attempt,tuple(observations),None)
                 raise
             observation,data=send(api_token,attempt,2,db=db,ticket=ticket);observations.append(observation)
-        if observation['result_class']=='accepted' and (repeated_products(attempt)
-                or attempt.data.get('requires_commercial_readback')):
+        readback_failure = None
+        if observation["result_class"] == "accepted":
+            commercial = repeated_products(attempt) or attempt.data.get("requires_commercial_readback")
             persist(db,attempt,tuple(observations),None,finish=False)
-            data=read_accepted_products(api_token,attempt,observation)
-        result=persist(db,attempt,tuple(observations),data)
+            data, readback_failure = read_accepted_order(db, api_token, attempt, observation, data, commercial=commercial)
+        result=persist(db,attempt,tuple(observations),data,readback_failure=readback_failure)
         return result, bool(attempt.data.get("order_only_delegate"))
     except linked.LinkedSyncPending as error:
         db.rollback()
@@ -428,6 +525,9 @@ def _run_order(db,invoice_id,user,*,linked_id=None,linked_token=None,queue_id=No
     try:
         expected,payload=prepare(db,invoice_id,user,linked_id,linked_token,queue_id,queue_token)
         api_token=token(db)
+        api_token, blocked = check_original_order(db, api_token, payload)
+        if blocked:
+            return blocked, False
         return _send_order(db,invoice_id,user,expected,payload,api_token,
             linked_id=linked_id,linked_token=linked_token,queue_id=queue_id,queue_token=queue_token)
     except linked.LinkedSyncPending as error:

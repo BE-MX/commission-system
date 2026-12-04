@@ -82,7 +82,8 @@ def test_freight_candidate_is_separate_and_does_not_change_main_order():
     main = {"order_id": 100, "name": "PRE-1", "account_date": "2026-09-23", "currency": "USD",
             "company_id": 200, "status": 1, "handler": [300],
             "users": [{"user_id": 300, "rate": 100}], "departments": [{"department_id": 4, "rate": 100}],
-            "product_list": [{"product_id": 21}], "cost_list": [{"cost_name": "Packaging", "cost": 10}]}
+            "product_list": [{"product_id": 21}], "cost_list": [{"cost_name": "Packaging", "cost": 10}],
+            "addition_cost_amount": 10}
     original = deepcopy(main)
     candidate = build_freight_order_candidate(main, "PRE-1-01", "100", "200", "USD", "2026-09-24", "150.00")
     assert candidate["local_kind"] == "freight"
@@ -90,6 +91,7 @@ def test_freight_candidate_is_separate_and_does_not_change_main_order():
     assert candidate["payload"]["name"] == "PRE-1-01-F"
     assert candidate["payload"]["account_date"] == "2026-09-24"
     assert candidate["payload"]["product_list"] == []
+    assert candidate["payload"]["addition_cost_amount"] == 150
     assert candidate["payload"]["cost_list"] == [{
         "cost_name": "Shipping fee", "percent_type": 0,
         "percent_amount": 150.0, "cost": 150.0,

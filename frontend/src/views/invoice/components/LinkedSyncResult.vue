@@ -16,17 +16,22 @@
       <el-button v-if="!followupOnly && operation.status === 'failed'" v-permission="'invoice:sync'" :disabled="busy" @click="$emit('close')">保留结果并结束本次同步</el-button>
       <el-button v-if="!followupOnly && operation.status === 'uncertain'" v-permission="'invoice:admin'" :disabled="busy" @click="$emit('resolve')">人工核对后结束</el-button>
     </div>
-    <p v-if="operation.status === 'uncertain'">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
+    <p v-if="operation.status === 'uncertain' && orderReadbackFailed">小满已受理本次更新。请管理员核对小满原单，再处理方舟中的待核对记录。</p>
+    <p v-else-if="operation.status === 'uncertain' && !originalOrderReviewField(operation.steps.order?.category)">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
   </section>
 </template>
 <script setup>
-import { watch, onBeforeUnmount } from 'vue'
+import { computed, watch, onBeforeUnmount } from 'vue'
 import { formatMoney } from '../../../utils/money.js'
 import { createLinkedSyncPolling } from '../composables/linkedSyncPolling.js'
+import { originalOrderReviewField } from '../composables/invoiceSyncTaskState.js'
 
 const props = defineProps({ operation: { type: Object, default: null }, busy: Boolean,
   refreshing: Boolean, active: Boolean, followupOnly: Boolean })
 const emit = defineEmits(['refresh', 'retry', 'recheck', 'close', 'resolve'])
+const orderReadbackFailed = computed(() => ['amount_mismatch', 'readback_unavailable', 'readback_needs_review'].includes(
+  props.operation?.steps.order?.category,
+))
 const polling = createLinkedSyncPolling(() => props, () => emit('refresh'))
 watch(() => [props.active, props.operation?.id, props.operation?.status, props.busy, props.refreshing],
   polling.update, { immediate: true })

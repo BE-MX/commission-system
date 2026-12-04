@@ -9,7 +9,7 @@ from app.invoice.models import InvoiceSyncLog, InvoiceItem
 from app.semifinished.models import InvoiceAllocation
 
 
-def confirm_existing(db, invoice, reason, actor, *, evidence=None):
+def confirm_existing(db, invoice, reason, actor, *, evidence=None, expected_addition=None):
     ensure_active(invoice)
     allow_recovery(invoice)
     if invoice.linked_sync_id:
@@ -25,7 +25,7 @@ def confirm_existing(db, invoice, reason, actor, *, evidence=None):
         db, invoice, xiaoman_service.get_settings_row(db), editing=True, reconciling=True)
     if issues:
         raise ValueError("本地产品映射不完整，请管理员核对原单")
-    verified_rows = verify_existing(invoice, rows, data)
+    verified_rows = verify_existing(invoice, rows, data, expected_addition=expected_addition)
     if xiaoman_service._assign_unique_ids(invoice, binding, verified_rows):
         raise ValueError("小满明细ID无法完整回写")
     from app.invoice.presale_order_revision import record_synced
@@ -57,7 +57,7 @@ def _canonical_uid(value):
     return value
 
 
-def verify_existing(invoice, rows, data):
+def verify_existing(invoice, rows, data, *, expected_addition=None):
     """Read-only comparison; no UID assignment or state writes before agreement."""
     if (not isinstance(data, dict) or str(data.get("order_id")) != str(invoice.xiaoman_order_id)
             or str(data.get("company_id")) != str(invoice.customer_id) or data.get("currency") != invoice.currency
@@ -83,12 +83,9 @@ def verify_existing(invoice, rows, data):
             for row in rows)
     except (KeyError, TypeError, ArithmeticError) as exc:
         raise ValueError("小满订单明细证据不完整，不能确认已受理") from exc
-    try:
-        amount = Decimal(str(data.get("amount", "-1")))
-        if not amount.is_finite():
-            raise ValueError("小满订单金额证据不完整")
-    except ArithmeticError as error:
-        raise ValueError("小满订单金额证据不完整") from error
-    if not same or amount != invoice.total_amount - Decimal(invoice.surcharge_amount or 0):
+    if not same:
         raise ValueError("远端数量、价格或金额与本次修改不同，请在小满核实并处理后重新核对")
+    from app.receipt import remote
+    expected_total = invoice.total_amount - Decimal(invoice.surcharge_amount or 0)
+    remote.verify_order_amounts(data, expected_total, addition=expected_addition)
     return remote_rows

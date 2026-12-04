@@ -213,7 +213,7 @@ export function useInvoiceManagePage() {
         xiaomanOrderNo = result.value.trim()
       }
       const reasonResult = await promptAction(
-        resolution === 'confirm_existing' ? '请填写至少10字原订单核对依据；系统将核验数量、价格和金额' : resolution === 'bind_order' ? '请填写绑定依据' : '请填写确认 OKKI 未生成订单的依据',
+        resolution === 'confirm_existing' ? '请填写至少10字核对依据。方舟将核对数量、价格、金额及本次推送记录中的汇率。' : resolution === 'bind_order' ? '请填写绑定依据' : '请填写确认 OKKI 未生成订单的依据',
         '人工核对原因',
         { inputPattern: /\S{2,}/, inputErrorMessage: '请至少填写 2 个非空字符' },
       )

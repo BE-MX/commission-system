@@ -66,6 +66,7 @@ def read_evidence(c):
     with Session(c.e.ctx.engine) as db:
         invoice=db.get(Invoice,c.e.invoice_id)
         return {**c.accepted(c.posts[0]),'company_id':str(invoice.customer_id),'currency':invoice.currency,
+                'addition_cost_amount':c.posts[0]['addition_cost_amount'],
                 'amount':str(invoice.total_amount-(invoice.surcharge_amount or 0))}
 
 

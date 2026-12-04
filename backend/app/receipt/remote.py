@@ -166,6 +166,134 @@ def money(value):
     return amount
 
 
+class OrderReadbackMismatch(ValueError):
+    """Received order evidence needs review before continuing."""
+
+    category = "readback_needs_review"
+
+
+class OrderAmountMismatch(OrderReadbackMismatch):
+    category = "amount_mismatch"
+
+
+class OrderExchangeRateMismatch(OrderReadbackMismatch):
+    """The original or returned rates cannot be verified."""
+
+
+ORDER_EXCHANGE_RATE_LABELS = {
+    "exchange_rate": "兑人民币汇率",
+    "exchange_rate_usd": "兑美元汇率",
+}
+
+
+def order_exchange_rates(detail, *, stage):
+    rates = {}
+    for field, label in ORDER_EXCHANGE_RATE_LABELS.items():
+        value = detail.get(field)
+        if value is None:
+            # The order edit API (api-3478252) defines the USD-to-USD rate
+            # as 100 in OKKI's scaled units.
+            if field == "exchange_rate_usd" and detail.get("currency") == "USD":
+                rates[field] = 100
+                continue
+            raise OrderExchangeRateMismatch(f"小满{stage}缺少{label}，请人工核对原单")
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as error:
+            raise OrderExchangeRateMismatch(f"小满{stage}{label}格式异常，请人工核对原单") from error
+        if not number.is_finite() or number <= 0:
+            raise OrderExchangeRateMismatch(f"小满{stage}{label}必须为有效正数，请人工核对原单")
+        rates[field] = str(number) if isinstance(value, str) else value
+    return rates
+
+
+def verify_order_exchange_rates(detail, sent_payload, *, stage="回读"):
+    # Creates and historical attempts did not send rates and have no baseline.
+    if not any(field in sent_payload for field in ORDER_EXCHANGE_RATE_LABELS):
+        return
+    expected = order_exchange_rates(sent_payload, stage="原发送记录")
+    actual = order_exchange_rates(detail, stage=stage)
+    differences = []
+    corrections = []
+    for field, label in ORDER_EXCHANGE_RATE_LABELS.items():
+        current_rate = Decimal(str(actual[field]))
+        sent_rate = Decimal(str(expected[field]))
+        if current_rate == sent_rate:
+            continue
+        # The API multiplies rates by 100. Show the values users work with.
+        current_display, sent_display = f"{current_rate / 100:f}", f"{sent_rate / 100:f}"
+        if stage == "回读":
+            differences.append(f"小满原单{label}已变为 {current_display}，方舟推送的是 {sent_display}")
+            corrections.append(f"将{label}改回 {sent_display}")
+        else:
+            differences.append(f"小满{stage}{label}为 {current_display}，首次推送时是 {sent_display}")
+    if differences:
+        action = (f"请在小满{'、'.join(corrections)} 后，再回方舟确认（核实原订单更新结果）"
+                  if corrections else "请人工核对小满原单")
+        raise OrderExchangeRateMismatch("。".join([*differences, action]))
+
+
+def verify_order_reference(detail, order_id):
+    if not isinstance(detail, dict) or str(detail.get("order_id")) != str(order_id):
+        raise OrderReadbackMismatch("小满订单详情缺失或单号不一致，请人工核对小满原单")
+
+
+def verify_order_identity(detail, order_id, company_id, currency):
+    verify_order_reference(detail, order_id)
+    if str(detail.get("company_id")) != str(company_id):
+        raise OrderReadbackMismatch("小满订单客户与方舟不一致，请人工核对小满原单")
+    if detail.get("currency") != currency:
+        raise OrderReadbackMismatch("小满订单币种与方舟不一致，请人工核对小满原单")
+
+
+def _order_decimal(value, label):
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError
+    except (InvalidOperation, ValueError, TypeError) as error:
+        raise OrderAmountMismatch(f"小满{label}缺失或金额格式异常，请人工核对原单") from error
+    return amount
+
+
+def original_addition(detail):
+    if "addition_cost_amount" in detail:
+        return _order_decimal(detail["addition_cost_amount"], "附加费")
+    # A missing total proves zero only when the rest of the detail confirms it.
+    if detail.get("cost_list") == [] and (
+        _order_amount(detail.get("amount"), "订单金额")
+        == _order_amount(detail.get("product_total_amount"), "商品小计")
+    ):
+        return Decimal(0)
+    raise OrderAmountMismatch("小满原单未返回附加费，费用明细或订单金额无法确认，请人工核对原单")
+
+
+def _order_amount(value, label, *, signed=False):
+    amount = _order_decimal(value, label)
+    if not signed and amount < 0:
+        raise OrderAmountMismatch(f"小满{label}缺失或金额格式异常，请人工核对原单")
+    try:
+        exact = amount == amount.quantize(Decimal(".01"))
+    except InvalidOperation:
+        exact = False
+    if not exact:
+        raise OrderAmountMismatch(f"小满{label}精度异常，请人工核对原单")
+    return amount
+
+
+def verify_order_amounts(detail, total, *, addition=None):
+    actual_total = _order_amount(detail.get("amount"), "订单金额")
+    differences = []
+    if actual_total != total:
+        differences.append(f"小满订单金额 {actual_total:,.2f} 与方舟 {total:,.2f} 不一致")
+    if addition is not None:
+        actual_addition = _order_amount(original_addition(detail), "附加费", signed=True)
+        if actual_addition != addition:
+            differences.append(f"小满附加费为 {actual_addition:,.2f}，方舟预期 {addition:,.2f}，请核对小满附加费")
+    if differences:
+        raise OrderAmountMismatch("。".join(differences))
+
+
 def invoice_binding(invoice):
     return [invoice.xiaoman_order_id, invoice.customer_id, invoice.currency,
             str(invoice.total_amount), str(invoice.surcharge_amount or 0)]
@@ -175,13 +303,8 @@ def order_snapshot(db, invoice, *, detail=None, receipt_rows=None):
     if not invoice.xiaoman_order_id:
         return {"rows": [], "exchange_rate": None}
     data = detail if detail is not None else read(db, "/v1/invoices/order/info", {"order_id": invoice.xiaoman_order_id})
-    if not isinstance(data, dict):
-        raise ValueError("小满订单详情格式不完整，请先核对订单")
-    if (str(data.get("order_id")) != str(invoice.xiaoman_order_id)
-            or str(data.get("company_id")) != str(invoice.customer_id)
-            or data.get("currency") != invoice.currency
-            or money(data.get("amount")) != invoice.total_amount - money(invoice.surcharge_amount or 0)):
-        raise ValueError("小满订单客户、币种或金额与方舟不一致，请先核对订单")
+    verify_order_identity(data, invoice.xiaoman_order_id, invoice.customer_id, invoice.currency)
+    verify_order_amounts(data, invoice.total_amount - money(invoice.surcharge_amount or 0))
     rows = order_receipts(db, invoice.xiaoman_order_id) if receipt_rows is None else [
         row for row in receipt_rows if str(row['order_id']) == str(invoice.xiaoman_order_id)]
     return {"rows": rows, "exchange_rate": data.get("exchange_rate"),

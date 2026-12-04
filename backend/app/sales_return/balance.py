@@ -7,6 +7,10 @@ from app.sales_return.models import ReturnEffect, ReturnReceipt, SalesReturn
 from app.sales_return.policy import digest, money
 
 
+class ReturnBalanceMismatch(ValueError):
+    """Known return and refund evidence needs reconciliation."""
+
+
 def totals(db, order_id):
     effects = db.scalars(select(ReturnEffect).where(ReturnEffect.order_id == str(order_id))).all()
     receipts = db.scalars(select(ReturnReceipt).where(ReturnReceipt.order_id == str(order_id))).all()
@@ -35,6 +39,6 @@ def overlay(db, order_id, summary):
     result["version"] = digest([summary["version"], changes["version"]])
     if money(result["remaining_amount"]) < 0:
         if money(summary.get("pending_amount", 0)) > 0:
-            raise ValueError("退货前未收预登记款超过净应收，请先核对并更正原款，不能按旧金额收款")
-        raise ValueError("退货后的净应收与净已收存在差异，请先核对原单及退款")
+            raise ReturnBalanceMismatch("退货前未收预登记款超过净应收，请先核对并更正原款，不能按旧金额收款")
+        raise ReturnBalanceMismatch("退货后的净应收与净已收存在差异，请先核对原单及退款")
     return result

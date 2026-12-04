@@ -42,6 +42,8 @@ def case(db, monkeypatch, request):
     db.commit(); db.refresh(invoice)
     payload, _, issues = xiaoman_service.build_push_payload(db, invoice)
     assert not issues
+    if getattr(request, 'param', None) == 'legacy_payload':
+        payload.pop('addition_cost_amount')
     from app.core import config
     with monkeypatch.context() as origin:
         origin.setattr(config, 'get_settings', lambda: SimpleNamespace(
@@ -59,6 +61,8 @@ def case(db, monkeypatch, request):
         'users': deepcopy(payload['users']), 'departments': deepcopy(payload['departments']),
         'product_list': [{**r, 'unique_id': str(6001 + n)} for n, r in enumerate(payload['product_list'])],
         'cost_list': deepcopy(payload['cost_list'])}
+    if 'addition_cost_amount' in payload:
+        remote['addition_cost_amount'] = payload['addition_cost_amount']
     identity = invoice.id
     db.rollback()
     calls = []
@@ -104,10 +108,11 @@ def test_get_recovery_binds_once_queues_and_preserves_receipt_intent(case, creat
     assert len(c.calls) == 4
 
 
-@pytest.mark.parametrize('fault', ['amount', 'quantity', 'fees', 'uid', 'company', 'old_order', 'past_lease', 'sales_split', 'department_split', 'remark', 'flag'])
+@pytest.mark.parametrize('fault', ['amount', 'additional_cost', 'quantity', 'fees', 'uid', 'company', 'old_order', 'past_lease', 'sales_split', 'department_split', 'remark', 'flag'])
 def test_nonmatching_provider_evidence_never_changes_business(case, fault):
     c = case
     if fault == 'amount': c.remote['amount'] = 99
+    if fault == 'additional_cost': c.remote['addition_cost_amount'] = 0
     if fault == 'quantity': c.remote['product_list'][0]['count'] = 99
     if fault == 'fees': c.remote['cost_list'][0]['cost'] = 99
     if fault == 'uid': c.remote['product_list'][0].pop('unique_id')
@@ -237,6 +242,12 @@ def test_midnight_candidate_is_found_across_both_beijing_dates(case, started_at,
     plan.find(read, target, request, lower, upper)
     assert params_seen[0]['start_time'] == '2026-10-25 00:00:00'
     assert params_seen[0]['end_time'] == '2026-10-26 23:59:59'
+
+
+@pytest.mark.parametrize('case', ['legacy_payload'], indirect=True)
+def test_get_recovery_preserves_original_fingerprint_without_additional_cost_field(case):
+    assert 'addition_cost_amount' not in case.remote
+    assert recovery.recover(case.db, case.id)['status'] == 'verified'
 
 
 @pytest.mark.parametrize('case', [False], indirect=True)

@@ -44,14 +44,43 @@ test('queued outbound continuation never describes the already successful order 
   }
 })
 
-function setup(t, request) {
+function setup(t, request, { resolve, promptAction } = {}) {
   const props = reactive({ invoiceId: 42, task: { id: 'original', invoice_id: 42, status: 'pending' }, active: true })
-  return { props, ...viewController(t, '../../src/views/invoice/components/InvoiceSyncTaskStatus.vue', 'refresh, current, error', {
+  return { props, ...viewController(t, '../../src/views/invoice/components/InvoiceSyncTaskStatus.vue', 'refresh, current, error, resolveReview', {
     '@props': props,
-    '@/api/invoice': { getInvoiceSyncTask: request },
+    '@/api/invoice': { getInvoiceSyncTask: request, resolveInvoiceSyncUncertain: resolve },
+    '@/utils/feedback': { promptAction },
     '../composables/invoiceSyncTaskState': state,
   }) }
 }
+
+for (const [category, field, reason, label] of [
+  ['negative_original_addition', '附加费', '小满原单附加费为 -2.25，请人工核对', '负附加费待人工核对'],
+  ['invalid_original_exchange_rate', '汇率', '小满原单缺少兑人民币汇率，请人工核对', '汇率待人工核对'],
+]) test(`${category} presents the reason and closes only the original task`, async t => {
+  const task = { id: 'original', invoice_id: 42, status: 'uncertain',
+    category, message: reason }
+  let payload
+  const h = setup(t, async () => task, {
+    promptAction: async message => {
+      assert.match(message, new RegExp(`请核对小满原单${field}`))
+      return { value: `已在小满核对原单${field}并记录` }
+    },
+    resolve: async (id, data) => {
+      assert.equal(id, 42)
+      payload = data
+      return { ...task, status: 'failed', message: '已人工核对并结束，方舟未更新小满原单' }
+    },
+  })
+  await h.vm.refresh()
+  assert.equal(state.invoiceSyncTaskText(h.vm.current.value), label)
+  assert.equal(state.invoiceSyncTaskMessage(h.vm.current.value), reason)
+  await h.vm.resolveReview()
+  assert.equal(payload.resolution, 'close_before_send')
+  assert.equal(payload.sync_task_id, 'original')
+  assert.equal(state.invoiceSyncTaskText(h.vm.current.value), '已人工核对')
+  assert.equal(state.invoiceSyncTaskBlocked(h.vm.current.value), false)
+})
 
 test('refresh observes the same task and reports completion without any write', async t => {
   const h = setup(t, async () => ({ id: 'original', invoice_id: 42, status: 'done' }))

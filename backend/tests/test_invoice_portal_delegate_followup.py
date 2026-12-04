@@ -174,6 +174,7 @@ def test_real_current_sync_edits_original_order_as_delegate_without_financial_wr
     row.xiaoman_order_id, row.sync_status = "12345", "not_synced"
     row.items[0].xiaoman_unique_id = "501"
     row.items[0].quantity = 2
+    row.items[0].total_price = row.items[0].price_per_piece * row.items[0].quantity
     row.outbound_auto_requested = 1
     service._refresh_invoice_totals(row)
     db.commit()

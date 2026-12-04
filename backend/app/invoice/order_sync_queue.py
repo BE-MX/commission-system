@@ -6,7 +6,7 @@ from threading import Lock
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.time import beijing_now
 from app.invoice import edit_authority, linked_sync_service as linked
@@ -29,17 +29,25 @@ def newest_order():
 def describe(row):
     if row is None:
         return None
-    return {'id': row.id, 'invoice_id': row.invoice_id, 'status': row.status, 'version': row.version,
+    result = {'id': row.id, 'invoice_id': row.invoice_id, 'status': row.status, 'version': row.version,
             'message': (row.result or {}).get('message', '已排队，系统将自动继续同步'),
             'result': row.result, 'created_at': row.created_at, 'updated_at': row.updated_at}
+    if original_order_review(row):
+        result['category'] = row.result['category']
+    return result
 
 
 def _describe_for(row, actor_id, *, order_only=False):
     result = describe(row)
     if result and (order_only or row.created_by != int(actor_id)):
         result['result'] = None
-        result['message'] = '订单同步任务'
+        if not original_order_review(row):
+            result['message'] = '订单同步任务'
     return result
+
+
+def original_order_review(row):
+    return (row.result or {}).get('category') in linked.ORIGINAL_ORDER_REVIEW
 
 
 def _active(db, invoice_id):
@@ -192,7 +200,7 @@ def _stop_changed(row):
 
 def _finish_original(db, row, result, *, allow_followup=True):
     from app.invoice.models import Invoice
-    _finish(row, 'failed', result)
+    _finish(row, 'uncertain' if result.get('category') in linked.ORIGINAL_ORDER_REVIEW else 'failed', result)
     if row.outcome_binding:
         row.command_binding = row.outcome_binding
     if result.get('ok'):
@@ -208,12 +216,28 @@ def _finish_original(db, row, result, *, allow_followup=True):
 def _reconcile_uncertain(db, row, invoice, *, allow_followup):
     from app.commerce_transition.models import SendingClaim
     from app.invoice import order_push_facts as facts
+    if original_order_review(row):
+        return
     original = _original_result(db, row)
     if original is not None:
         _finish_original(db, row, original, allow_followup=allow_followup)
     elif (invoice.sync_status != 'sync_uncertain' and not facts.unresolved(db, invoice)
           and db.scalar(select(SendingClaim.id).where(SendingClaim.active_invoice_key == invoice.id)) is None):
         _finish(row, 'failed', {'ok': False, 'message': '原发送已完成核对，请核对订单后重新同步'})
+
+
+def resolve_original_order_review(db, invoice_id, identity, user, reason):
+    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:admin')
+    row = _active(db, invoice.id)
+    if row is None or row.id != identity or row.status != 'uncertain' or not original_order_review(row):
+        raise HTTPException(409, '该订单没有此待核对任务，请刷新订单')
+    if len(reason) < 10:
+        raise HTTPException(409, '请至少填写10字人工核对依据')
+    resolution = {'message': reason, 'operator_id': int(actor['id']), 'resolved_at': beijing_now().isoformat()}
+    _finish(row, 'failed', {**row.result, 'resolution': resolution,
+                            'message': '已人工核对并结束，方舟未更新小满原单'})
+    db.commit()
+    return _describe_for(row, actor['id'])
 
 
 def execute(db, identity, *, propagate_errors=False):
@@ -279,7 +303,8 @@ def execute(db, identity, *, propagate_errors=False):
             row = db.scalar(select(Task).where(Task.id == identity).with_for_update())
             if row.status == 'running' and row.run_token == token:
                 invoice = db.get(Invoice, invoice_id)
-                uncertain = invoice.sync_status == 'sync_uncertain' or orders.facts.unresolved(db, invoice)
+                uncertain = (result.get('category') in linked.ORIGINAL_ORDER_REVIEW
+                             or invoice.sync_status == 'sync_uncertain' or orders.facts.unresolved(db, invoice))
                 _finish(row, 'done' if result.get('ok') else 'uncertain' if uncertain else 'failed', result)
                 if row.status == 'failed' and row.outcome_binding:
                     row.command_binding = row.outcome_binding
@@ -348,7 +373,9 @@ def run_once(factory, limit=10):
             return {'submitted': 0, 'running': len(_inflight)}
         with factory() as db:
             candidates = []
-            for condition in (Task.status == 'pending', (Task.status == 'running') & (Task.lease_until <= beijing_now()), Task.status == 'uncertain'):
+            category = Task.result['category'].as_string()
+            reconcilable = (Task.status == 'uncertain') & or_(category.is_(None), category.not_in(linked.ORIGINAL_ORDER_REVIEW))
+            for condition in (Task.status == 'pending', (Task.status == 'running') & (Task.lease_until <= beijing_now()), reconcilable):
                 query = select(Task.id, Task.updated_at, Task.created_at).where(condition)
                 if _inflight:
                     query = query.where(Task.id.not_in(tuple(_inflight)))

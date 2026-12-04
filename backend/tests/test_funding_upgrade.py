@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
@@ -89,6 +90,24 @@ def run_upgrade(db,row,body,user=USER):
     assert not db.new and not db.dirty and not db.deleted
     db.rollback()  # End fixture/assertion reads; production starts fresh.
     return upgrades.upgrade(db,identity,body,user)
+
+
+def test_upgrade_checks_addition_when_original_freight_payload_sent_it(db, legacy, monkeypatch):
+    invoice, _, receipt, freight, *_ = legacy
+    freight.remote_payload = {**freight.remote_payload, "addition_cost_amount": 38}
+    db.flush()
+    original = remote.read
+
+    def read(db, path, params):
+        detail = original(db, path, params)
+        if params["order_id"] == "300":
+            detail["addition_cost_amount"] = 0
+        return detail
+
+    monkeypatch.setattr(remote, "read", read)
+    lookup = upgrades._lookup(SimpleNamespace(invoice=invoice, freight=freight, receipt=receipt))
+    with pytest.raises(ValueError, match="原运费单活动身份"):
+        upgrades._read_evidence(db, lookup)
 
 
 @pytest.mark.parametrize("paused", [False, True])

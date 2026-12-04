@@ -151,6 +151,15 @@ def pushable(db,ready,monkeypatch):
     ready.items=[InvoiceItem(item_type='stock',product_kind='hair',product_id=11,sku_id=12,product_name='Test hair',product_display='Test hair',model='B1',color='1',length='20',net_weight_grams='20',quantity=1,price_per_piece=100,total_price=100,xiaoman_unique_id='501')]
     db.commit();identity=ready.id;db.rollback()
     monkeypatch.setattr(xiaoman_service.get_settings(),'OKKI_OUTBOUND_AUTO_ENABLED',False)
+
+    def original_order(url, *, headers, timeout, params):
+        assert url.endswith('/v1/invoices/order/info') and params == {'order_id': '2001'}
+        assert not db.in_transaction()
+        return httpx.Response(200, json={'code': 200, 'data': {
+            'order_id': '2001', 'company_id': '101', 'currency': 'USD',
+            'addition_cost_amount': '0', 'exchange_rate': '710.25', 'exchange_rate_usd': 100}})
+
+    monkeypatch.setattr(httpx, 'get', original_order)
     return identity
 
 
@@ -163,8 +172,18 @@ def test_actual_order_execution_keeps_normal_legacy_flow_and_durable_send(db,pus
         posts.append(k['json'])
         return httpx.Response(200,json={'code':200,'data':{'order_id':'2001','product_list':[{**line,'unique_id':line.get('unique_id') or 501} for line in k['json']['product_list']]}})
     monkeypatch.setattr(httpx,'post',post)
+    def read(url, *, headers, timeout, params):
+        if not posts:
+            return original_get(url, headers=headers, timeout=timeout, params=params)
+        assert url.endswith('/v1/invoices/order/info') and params == {'order_id': '2001'}
+        assert not db.in_transaction()
+        return httpx.Response(200, json={'code': 200, 'data': {
+            **posts[0], 'order_id': '2001', 'amount': '100.00'}})
+    original_get = httpx.get
+    monkeypatch.setattr(httpx,'get',read)
     result=order_sync_execution.run(db,pushable,{'id':1},follow_outbound=False)
     assert result['ok'] is True and len(posts)==1
+    assert posts[0]['exchange_rate'] == '710.25' and posts[0]['exchange_rate_usd'] == 100
     assert db.get(Invoice,pushable).sync_status=='synced'
     assert db.scalar(select(SendingClaim).where(SendingClaim.operation=='order_push')).external_id=='2001'
 
@@ -211,6 +230,8 @@ def test_real_original_get_recovery_closes_same_claim_without_post(db,pushable,m
         assert method=='GET' and not db.in_transaction()
         reads.append(kwargs['params'])
         return httpx.Response(200,json={'code':200,'data':{'order_id':'2001','company_id':'101','currency':'USD','name':'legacy-gated','amount':'100.00',
+            'exchange_rate': '710.25', 'exchange_rate_usd': 100,
+            'addition_cost_amount':payloads[0]['addition_cost_amount'],
             'product_list':[{**row,'unique_id':row.get('unique_id') or 501} for row in payloads[0]['product_list']]}})
     monkeypatch.setattr(httpx,'request',read)
     result=sync_recovery.resolve(db,pushable,{'id':1},resolution='confirm_existing' if bound else 'bind_order',
@@ -303,6 +324,24 @@ def test_local_presale_objects_cannot_use_old_adapter_post(db,ready,presale_targ
     with pytest.raises(ValueError):
         (shipment_delivery.deliver if kind=='shipment' else freight_delivery.deliver)(db,outgoing if kind=='shipment' else freight)
     assert db.query(SendingClaim).count()==0
+
+
+def test_freight_sender_refuses_frozen_payload_with_existing_order_id(db, ready, presale_targets, monkeypatch):
+    from app.invoice import freight_delivery
+    from app.invoice.settlement_models import Receivable
+    from app.invoice.settlement_service import digest
+
+    _, freight_id = presale_targets
+    target = db.get(Receivable, freight_id)
+    target.remote_payload = {**target.remote_payload, 'order_id': '4001', 'addition_cost_amount': 0}
+    target.remote_payload_hash = digest(target.remote_payload)
+    db.commit()
+    monkeypatch.setattr(freight_delivery, 'require_delivery', lambda: None)
+    monkeypatch.setattr(okki_client, 'push_order', lambda *a, **kw: pytest.fail('freight update must not send'))
+    freight_delivery.deliver(db, freight_id)
+    target = db.get(Receivable, freight_id)
+    assert target.remote_status == 'failed' and '请人工核对已有运费单' in target.last_error
+    assert db.query(SendingClaim).count() == 0
 
 
 @pytest.mark.parametrize('adapter', ['inspection', 'worker'])

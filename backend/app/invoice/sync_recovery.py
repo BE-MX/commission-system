@@ -39,6 +39,15 @@ def original_claims(db, invoice, key):
     return selected
 
 
+def _original_payload(attempt):
+    return attempt.safe_diff_json.get("command_input", {}).get("original_payload", {}) if attempt else {}
+
+
+def _expected_addition(payload):
+    value = payload.get("addition_cost_amount")
+    return remote.money(value) if value is not None else None
+
+
 def claim_binding(db, invoice, key):
     return tuple((claim.id,claim.request_key,claim.route,claim.epoch,claim.payload_hash,claim.state,claim.external_id)
         for claim in original_claims(db,invoice,key))
@@ -161,7 +170,7 @@ def late_context(db, invoice, resolution, reason, target):
 
 
 def resolve_late(db, invoice, user, resolution, reason, target):
-    expected, reference, rows, attempt = late_context(db, invoice, resolution, reason, target)
+    expected, reference, _, _ = late_context(db, invoice, resolution, reason, target)
     invoice_id, company_id, currency = invoice.id, str(invoice.customer_id), invoice.currency
     db.commit()
     try:
@@ -182,7 +191,10 @@ def resolve_late(db, invoice, user, resolution, reason, target):
         raise HTTPException(409, "核对期间订单或原事实集合已变化，请重新读取")
     validation_document = SimpleNamespace(xiaoman_order_id=reference, customer_id=invoice.customer_id,
         currency=invoice.currency, total_amount=invoice.total_amount, surcharge_amount=invoice.surcharge_amount)
-    validated = uncertain_recovery.verify_existing(validation_document, current_rows, evidence)
+    payload = _original_payload(current_attempt)
+    remote.verify_order_exchange_rates(evidence, payload)
+    validated = uncertain_recovery.verify_existing(validation_document, current_rows, evidence,
+                                                    expected_addition=_expected_addition(payload))
     key = current_attempt.safe_diff_json["attempt_key"]
     if not invoice.xiaoman_order_id:
         # This existing local resolver also checks the actual local company/name projection
@@ -270,8 +282,12 @@ def resolve(db, invoice_id, user, *, resolution, reason, xiaoman_order_id=None, 
         if actual != expected:
             raise HTTPException(409, "核对期间订单、映射或原执行任务已变化，请重新读取")
         original_key=(invoice.sync_attempt or {}).get("attempt_key")
+        attempt = order_push_facts.get(db, invoice.id, original_key, order_push_facts.START) if original_key else None
+        payload = _original_payload(attempt)
+        remote.verify_order_exchange_rates(evidence, payload)
         settle_original_claims(db,invoice,original_key,resolution,evidence,target)
-        uncertain_recovery.confirm_existing(db, invoice, reason, int(actor["id"]), evidence=evidence)
+        uncertain_recovery.confirm_existing(db, invoice, reason, int(actor["id"]), evidence=evidence,
+                                           expected_addition=_expected_addition(payload))
         order_push_facts.review(db,invoice,original_key,resolution)
         db.commit()
         return current_response(db, invoice_id, user)

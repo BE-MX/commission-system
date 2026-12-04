@@ -26,13 +26,15 @@ from app.receipt import remote
 logger = logging.getLogger(__name__)
 
 
-def _verify(target, detail, remote_id=None):
+def _verify(target, detail, *, require_addition=False):
     try:
-        return (str(detail.get("order_id")) == str(remote_id or target.remote_order_id)
+        return (str(detail.get("order_id")) == str(target.remote_order_id)
                 and detail.get("name") == target.remote_order_name
                 and str(detail.get("company_id")) == str(target.customer_id)
                 and detail.get("currency") == target.currency
                 and remote.money(detail.get("amount")) == Decimal(target.amount)
+                and (not require_addition
+                     or remote.money(detail.get("addition_cost_amount")) == Decimal(target.amount))
                 and remote.money(detail.get("product_total_amount")) == 0
                 and int(detail.get("product_total_count")) == 0
                 and detail.get("product_list") == [])
@@ -189,6 +191,8 @@ def deliver(db, target_id):
         if digest(target.remote_payload) != target.remote_payload_hash:
             raise ValueError("运费目标冻结载荷校验失败")
         payload = target.remote_payload
+        if "order_id" in payload:
+            raise ValueError("运费任务只允许新建小满订单，请人工核对已有运费单")
         db.commit()
         invoice = db.get(Invoice, target.invoice_id)
         _source_active(db, invoice)
@@ -243,7 +247,7 @@ def refresh(db, target_id):
     lock_recovery_scope(db, [invoice_id])
     db.query(Invoice.id).filter(Invoice.id == invoice_id).with_for_update().one()
     db.refresh(target, with_for_update=True)
-    if active and _verify(target, detail):
+    if active and _verify(target, detail, require_addition="addition_cost_amount" in (target.remote_payload or {})):
         target.remote_status = "bound"
         target.last_error = None
         from app.invoice import claim_settlement

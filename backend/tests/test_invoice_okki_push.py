@@ -290,6 +290,7 @@ def test_build_push_payload_stock_custom_and_backfilled(db):
     assert payload[xiaoman_service.FIELD_FIRST_RETURN] == "否"    # 默认否
     # 新建：不带 order_id / unique_id
     assert "order_id" not in payload
+    assert payload["addition_cost_amount"] == sum(row["cost"] for row in payload["cost_list"]) == 12
 
     rows = payload["product_list"]
     assert len(rows) == 3

@@ -3,6 +3,7 @@ import { reactive } from 'vue'
 
 import { getInvoiceLinked, getInvoiceSyncTask, runInvoiceLinked, syncInvoice, validateInvoice } from '@/api/invoice'
 import { createInvoiceSubmissionGuard } from './invoiceSubmissionGuard'
+import { originalOrderReviewField } from './invoiceSyncTaskState'
 
 // 页面内按发票 ID 去重：覆盖列表同步与编辑抽屉同步两个入口。
 // Set 使用 reactive 包装，列表按钮可即时展示对应行的同步中状态。
@@ -70,6 +71,10 @@ export async function validateThenSync(id, showIssues, options = {}) {
     }
     if (['pending', 'running'].includes(result.status)) return INVOICE_SYNC_OUTCOME.PENDING
     const step = Object.values(result.steps || {}).find(item => ['failed', 'uncertain', 'manual'].includes(item.status))
+    if (originalOrderReviewField(step?.category)) {
+      msgWarning(step.message)
+      return INVOICE_SYNC_OUTCOME.FAILED
+    }
     msgWarning(result.status === 'uncertain'
       ? '修改已保存，原同步结果待核对；系统不会重复提交，请在订单内查看处理结果'
       : `修改已保存，${step?.message || '同步尚未完成，请在订单内查看处理结果'}`)
