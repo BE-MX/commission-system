@@ -1,3 +1,10 @@
+## 2026-12-04 四个分支合并到 main 并推送（Claude，部署见下一条）
+
+- 按亮哥 12-04 批准，以 `--no-ff` 依次合入 `main`（基点 `1fadffe7`）：`codex/portal-catalog-access-redesign`（`b17896b7`，客户访问配置摘要、客户详情与备注、商品授权弹窗重设计，带迁移 291）→ 合并提交 `08e9b468`；`codex/retail-tryon-mall-domain`（`ac34ce1c`，AI 试戴放行 mall.leshine.cloud）→ `990ebf8d`；`codex/announcement-target-correction`（`b2dcd192`，公告目标群填错后可改回）→ `ad248231`；`codex/portal-enable-orders`（`390f4138`，门户配置预检修复与 `--customer-portal-application-revision`）→ `c99187b4`。后两个只在本文件冲突，保留双方条目（10-13、10-23 条目按日期插回原位置）。未动 `codex/alibaba-feed-pilot-admin`、`kimi/invoice-linked-preflight`、`accio/swatch-library`。
+- 迁移链单一最新版本 `291_portal_customer_notes`（上一版 `290_add_portal_contact_images`）。
+- 合并后检查：约定检查（`--base 1fadffe7`）无违规。公告与零售试戴后端 86 通过；门户后端（无 `.env` 的隔离导出）1014 通过、13 失败、2 跳过，13 项与 `1fadffe7` 完全相同（验货绑定 11、自动费用 1、出库回调门禁 1）；门户 MySQL 迁移测试需自带 mysqld，跳过；`deploy/tests` 1221 通过、18 跳过。前端：客户访问 3、零售试戴 22 通过；`permissionMatrix` 2 项失败与旧 main 相同；主站构建通过。门户浏览器测试（本地预览、接口全拦截）31 个中 19 个通过，含客户访问、客户列表、客户设置；其余 12 个在 `1fadffe7` 的构建上同样失败。均未连生产库。
+- `main` 已推送到 `origin`（未推 `cloud`）。
+
 ## 2026-12-04 事故回归用例与发布热修核对已合并到 main 并推送（Claude，未部署）
 
 - 按亮哥 12-04 批准的「12-04 可合并清单」（方舟BOT 待办 49），`codex/incident-regression-suite`（`006779bc`，3 个提交）以 `--no-ff` 合入 `main`，合并提交 `21a0a275`，基点 `bb8b007f`，无冲突。内容：5 个事故回归用例（`backend/tests/incident/`）、受管发布前核对生产热修（`deploy/hotfix-ledger.json`、`deploy/source_release.py`）及发布回执与热修历史对账，连带 `AGENTS.md`、`CLAUDE.md`、`deploy/README.md` 说明。
