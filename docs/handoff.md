@@ -1,3 +1,13 @@
+## 2026-12-04 14:32 main 1711b7a8 已发布到办公室和北京（新加坡按决定未更新）
+
+- 办公室和北京均从 `f24f05d5` 更新至 `1711b7a81d2efe5169ffd3d107421d486b7f5201`，两地运行版本实读一致，后端健康且数据库已连接。本次含门户购物车按库存限量（`codex/portal-cart-stock-limit`）、门户业务员名片 WhatsApp/Instagram 链接与二维码（`codex/portal-contact-social`），以及部署器默认不更新新加坡（`codex/deploy-skip-singapore`，加 `--include-singapore` 才更新）。
+- 受管发布回执 `50102163d4ac47aa81f189887f2f043a` 为 `succeeded`，`include_singapore=false`。完成项：办公室、北京后端、北京色块路由、北京三个静态站（主站、客户媒体、商城）、北京出库轮询器、邮件 Worker 核验（保持未运行）。生产迁移 `289_order_sync_queue` → `290_add_portal_contact_images`，新表 `ark_order_portal_contact_images` 已读回。
+- 首发用候选部署器 `.deploy_state/sources/1711b7a8…/deploy/deploy.bat --live-root --revision` 启动；之后已安装入口即为新部署器。准备阶段两次因北京 sshd `MaxStartups` 被外部扫描占满而断开，第三次在安静窗口成功；北京 sshd 配置未改。
+- 迁移账号 `ark_migrator` 的来源主机按亮哥批准从 `124.129.118.68` 改为办公室当前出口 `39.65.78.146`（`RENAME USER`，权限、密码不变，证据在办公室 `.deploy_state/portal-cart-contact-20261204/rename-evidence.txt`）。办公室出口 IP 若再变，迁移会在停服务前被拦，需同样处理。
+- 6MB 名片二维码上传网关已经 `--storage-routing-only` 只下发北京两个入口（leshine.cloud、北京 IP）：5.5MB 请求到达应用，7.4MB 被网关 413。探针清单在办公室 `.deploy_state/portal-cart-contact-20261204-r5/storage-probes.json`；`tag_images` 使用 2026-09-20 留在 COS 的 `cos-readiness-20260920.png`。
+- **新加坡未更新**：leshine.work、pm.leshine.work 静态站仍为 12-03 版本，新加坡 Nginx（主站、hair、video）与发布前逐字一致；leshine.work 没有 6MB 上传规则，门户名片二维码请在 leshine.cloud 后台上传。需要时带 `--include-singapore` 补发；办公室到新加坡上行当日实测约 13–16 KB/s，静态包可能超过 300 秒传输上限。
+- 发布前测试：门户后端 1006 通过、13 失败（与基线相同的验货绑定 11、自动费用 1、出库回调门禁 1），存储路由 45、部署测试 1195 通过，门户单测 159、站点设置 9 通过，两前端构建通过；`permissionMatrix` 2 项失败在旧 main 同样存在。未做登录后的人工走查与截图（未上传图片、未下单）。
+
 ## 2026-12-03 23:24 最新 main f24f05d5 已全局部署
 
 - 办公室和北京均从 `22ce00fa` 更新至 `f24f05d5e378b55f69d555cb737c809ec8473918`，两地运行版本实读一致，后端健康且数据库已连接。已将生产的私海助理 Step 5 结构化输出兼容修复纳入 `main`，并保留原生产提交历史。
