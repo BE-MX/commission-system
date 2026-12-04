@@ -37,7 +37,7 @@ test('weights and surcharge labels are readable', () => {
 test('payment method is sent with the quote and changing it discards the review', async () => {
   const calls = []
   const api = { session: { me: { account_public_id: 'a' }, capabilities: { place_order: true } }, subscribe: () => () => {},
-    async validateQuantity() { return { max_order_qty: 10000 } },
+    async validateQuantity() { return { max_order_qty: '100+' } },
     async quote(body) { calls.push(body); return { ...body, quote_id: 'q', content_hash: 'a'.repeat(64), currency: 'USD', status: 'valid', expires_at: '2026-09-30T12:10:00', items: [{}] } } }
   const submission = createSubmission({ api, storage: null, newKey: () => 'k' })
   const checkout = createCheckout({ api, submission, now: () => Date.parse('2026-09-30T04:00:00Z') })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createCheckout, minimumQuantity, quantityFor, quoteDeadline } from '../src/state/checkout.mjs'
+import { additionalQuantity, additionalStockLabel, createCheckout, minimumQuantity, quantityFor, quoteDeadline } from '../src/state/checkout.mjs'
 import { createSubmission } from '../src/state/submission.mjs'
 import { PortalError } from '../src/api/client.mjs'
 import { money, beijingTime } from '../src/presentation.mjs'
@@ -13,7 +13,7 @@ function setup(overrides = {}) {
   const listeners = new Set(), calls = [], values = new Map()
   const api = { session: { me: { account_public_id: key }, capabilities: { place_order: true } },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
-    async validateQuantity() { return { max_order_qty: 10000 } },
+    async validateQuantity() { return { max_order_qty: '100+' } },
     async quote(body) { calls.push(body); return { ...structuredClone(body), quote_id: key, content_hash: 'a'.repeat(64), currency: 'USD', status: 'valid', expires_at: '2026-09-30T12:10:00', product_amount: '141.10' } },
     async submit(id, body) { calls.push({ id, body }); return receipt },
     async orderByKey() { return receipt }, ...overrides }
@@ -33,17 +33,27 @@ test('minimum is a multiple of step, not an offset from minimum; no fractional/c
   for (const value of [3, 5, 4.5, -4, 0, true, '4e0', '04', '10002']) assert.throws(() => quantityFor(item, value))
   assert.equal(minimumQuantity({ min_order_qty: 9999, step_qty: 10001 }), null)
 })
-test('cart merges same SKU, validates sum and copies server display; absent price and stock block add', async () => {
+test('cart merges same SKU, validates sum and copies server display; absent price blocks add', async () => {
   const { checkout } = setup(), product = { ...item }
   await checkout.add(product, 4); await checkout.add(product, 6); product.model_name = 'Changed outside'
   assert.equal(checkout.state.lines.length, 1); assert.equal(checkout.state.lines[0].quantity, 10)
   assert.equal(checkout.state.lines[0].model_name, 'Test weft')
   assert.throws(() => checkout.add(item, 10000))
   assert.throws(() => checkout.add({ ...item, unit_price: null }, 4))
-  assert.throws(() => checkout.add({ ...item, availability: 'unknown' }, 4))
+})
+test('additional stock hints only offer step-aligned quantities that meet the minimum', () => {
+  const product = { ...item, min_order_qty: 17, step_qty: 5, max_order_qty: 99 }
+  const remaining = quantity => additionalQuantity(product, [{ item_id: item.item_id, quantity }])
+  assert.equal(remaining(75), 20)
+  assert.equal(remaining(80), 0)
+  assert.doesNotMatch(additionalStockLabel(remaining(80)), /up to/i)
+  assert.equal(additionalQuantity({ ...product, max_order_qty: '100+' }, [{ item_id: item.item_id, quantity: 150 }]), '100+')
 })
 test('stock of 35 blocks adding, merging and editing above 35', async () => {
-  const { checkout } = setup({ validateQuantity: async () => ({ max_order_qty: 35 }) })
+  const { checkout } = setup({ async validateQuantity(id, quantity) {
+    if (quantity > 35) throw new PortalError('STOCK_CHANGED', 'Max 35', { issues: [{ item_id: id, code: 'STOCK_CHANGED', max_order_qty: 35 }] })
+    return { max_order_qty: 35 }
+  } })
   const product = { ...item, step_qty: 1, min_order_qty: 1, max_order_qty: 35 }
   await assert.rejects(async () => checkout.add(product, 125), { code: 'STOCK_CHANGED' })
   assert.deepEqual(checkout.state.lines, [])
@@ -53,6 +63,40 @@ test('stock of 35 blocks adding, merging and editing above 35', async () => {
   assert.equal(checkout.state.lines[0].quantity, 30)
   await checkout.add(product, 5)
   assert.equal(checkout.state.lines[0].quantity, 35)
+})
+test('rechecks stock after a previous rejection and accepts restocked quantities', async () => {
+  let stock = 35
+  const checked = []
+  const { checkout } = setup({ async validateQuantity(id, quantity) {
+    checked.push(quantity)
+    if (quantity > stock) throw new PortalError('STOCK_CHANGED', 'Stock changed', { issues: [{ item_id: id, code: 'STOCK_CHANGED', max_order_qty: stock }] })
+    return { max_order_qty: stock >= 100 ? '100+' : stock }
+  } })
+  const product = { ...item, min_order_qty: 1, step_qty: 1, max_order_qty: 35 }
+  await checkout.add(product, 35)
+  await assert.rejects(async () => checkout.quantity(item.item_id, 36), { code: 'STOCK_CHANGED' })
+  stock = 173
+  await checkout.add({ ...product, availability: 'unavailable', max_order_qty: 0 }, 10)
+  await checkout.quantity(item.item_id, 165)
+  assert.deepEqual(checked, [35, 36, 45, 165])
+  assert.equal(checkout.state.lines[0].quantity, 165)
+  assert.equal(checkout.state.lines[0].max_order_qty, '100+')
+})
+test('quote and submission stock errors update every affected line and preserve the quantities', async () => {
+  const other = { ...item, item_id: '22222222-2222-4222-8222-222222222222' }
+  const problem = new PortalError('STOCK_CHANGED', 'Insufficient stock', { status: 409, issues: [
+    { item_id: item.item_id, code: 'STOCK_CHANGED', max_order_qty: 35 },
+    { item_id: other.item_id, code: 'STOCK_CHANGED', max_order_qty: '100+' },
+  ] })
+  for (const phase of ['quote', 'submit']) {
+    const { checkout } = setup({ [phase]: async () => { throw problem } })
+    await checkout.add(item, 126)
+    await checkout.add(other, 126)
+    await checkout.quote()
+    if (phase === 'submit') { checkout.acknowledge(true); await checkout.submit() }
+    assert.equal(checkout.state.error.code, 'STOCK_CHANGED')
+    assert.deepEqual(checkout.state.lines.map(line => [line.quantity, line.max_order_qty]), [[126, 35], [126, '100+']])
+  }
 })
 test('server sees the combined quantity, and a delayed check cannot write to a signed-out draft', async () => {
   const waiting = deferred(), checked = []

@@ -28,7 +28,7 @@ for (const width of [1440, 375]) {
         return await route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${dimension}" height="${dimension}"><rect width="100%" height="100%" fill="sienna"/></svg>` })
       } finally { active-- }
     }
-    if (url.pathname.endsWith('/cart/validate-quantity')) return send({ max_order_qty: 10000 })
+    if (url.pathname.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
     if (url.pathname.endsWith('/session')) return send(identity)
     if (url.pathname.endsWith('/sales-contact')) return send({ contact: null })
     if (url.pathname.endsWith('/delivery-profile')) {

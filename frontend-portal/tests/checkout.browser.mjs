@@ -18,7 +18,7 @@ await context.route('**/api/portal/v1/**', async route => {
   const request = route.request(), path = new URL(request.url()).pathname, body = request.postDataJSON()
   calls.push({ path, method: request.method(), body, headers: request.headers() })
   const send = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message: status >= 400 ? 'Please refresh and try again.' : 'OK', data }) })
-  if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: 10000 })
+  if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
   if (path.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
   if (path.endsWith('/session')) return send(signedIn ? identity : { error_code: 'AUTH_REQUIRED' }, signedIn ? 200 : 401)
   if (path.endsWith('/catalog/families')) return send({ items: [], ungrouped_count: 0, catalog_version: 1 })

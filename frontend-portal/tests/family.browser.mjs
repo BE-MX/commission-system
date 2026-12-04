@@ -12,7 +12,7 @@ await mkdir(output, { recursive: true })
 const identity = { me: { account_public_id: '11111111-1111-4111-8111-111111111111', company_display_name: 'Atelier Test Salon', contact_display_name: 'Test buyer' }, capabilities: { view_catalog: true, view_price: true, place_order: true }, csrf_token: 'test-csrf' }
 const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
 const variant = (n, grade, length, color, type, availability = 'available', stock = '100+') => ({ item_id: id(n), category: 'hair', model_name: 'Genius Weft', color_name: color, customer_sku: null, length_display: length, weight_display: '20', sale_unit: 'piece', image_url: null, availability, inventory_observed_at: availability === 'unknown' ? null : '2026-10-19T10:00:00', stock_display: availability === 'available' ? stock : null, min_order_qty: 1, step_qty: 1, currency: 'USD', unit_price: '27.3500', price_status: 'available', grade, grade_label: grade === 'super' ? 'Super Double Drawn' : 'Standard Double Drawn', length, color_key: color.toLowerCase().replace('#', '').replace('/', '-'), color_code: color, color_label: color === '#9ATP9A/613' ? 'Rose Golden' : color, color_type: type, swatch_url: `/api/portal/v1/catalog/swatches/${id(n)}/image?version=1&size=thumb`, unit_weight_grams: '20' })
-const lowStock = { ...variant(2, 'super', '18', '#2', 'solid', 'available', '35'), max_order_qty: 35 }
+const lowStock = { ...variant(2, 'super', '18', '#2', 'solid', 'available', '35'), min_order_qty: 10, step_qty: 5, max_order_qty: 35 }
 const variants = [variant(1, 'standard', '18', '#2', 'solid'), lowStock, variant(3, 'super', '18', '#P2/8', 'piano', 'unavailable'), variant(4, 'super', '18', '#9ATP9A/613', 'balayage'), variant(5, 'super', '20', '#2', 'solid')]
 // A long color list ensures desktop scrolling is exercised too.
 variants.push(...Array.from({ length: 80 }, (_, n) => variant(100 + n, 'standard', '18', `#${600 + n}`, 'solid')))
@@ -21,7 +21,7 @@ async function run(viewport, name) {
   const browser = await chromium.launch({ headless: true, ...(process.env.PORTAL_CHROMIUM ? { executablePath: process.env.PORTAL_CHROMIUM } : {}) })
   const context = await browser.newContext({ viewport })
   const errors = []
-  let currentLimit = 100
+  let currentLimit = 173, lowStockLimit = 35
   await context.route('**/api/portal/v1/**', async route => {
     const url = new URL(route.request().url())
     const send = (data, status = 200, message = 'OK') => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message, data }) })
@@ -32,8 +32,12 @@ async function run(viewport, name) {
     if (url.pathname.endsWith('/session')) return send(identity)
     if (url.pathname.endsWith('/cart/validate-quantity')) {
       const { item_id, quantity } = route.request().postDataJSON()
-      const max_order_qty = item_id === lowStock.item_id ? 35 : currentLimit
-      if (quantity > max_order_qty) return send({ error_code: 'STOCK_CHANGED', issues: [{ item_id, code: 'STOCK_CHANGED', max_order_qty }] }, 409, `You can request up to ${max_order_qty}.`)
+      const limit = item_id === lowStock.item_id ? lowStockLimit : item_id === id(3) ? 0 : currentLimit
+      const max_order_qty = limit >= 100 ? '100+' : limit
+      if (quantity > limit) {
+        const message = limit >= 100 ? 'Insufficient stock. Reduce the quantity and try again.' : `You can request up to ${limit}.`
+        return send({ error_code: 'STOCK_CHANGED', issues: [{ item_id, code: 'STOCK_CHANGED', max_order_qty }] }, 409, message)
+      }
       return send({ max_order_qty })
     }
     if (url.pathname.endsWith('/sales-contact')) return send({ assigned: false })
@@ -85,20 +89,23 @@ async function run(viewport, name) {
     assert.ok(await page.getByText('35 in stock').isVisible())
     const quantity = dock.getByRole('spinbutton', { name: 'Quantity' })
     const increase = dock.getByRole('button', { name: 'Increase quantity' })
-    assert.equal(await quantity.getAttribute('max'), '35')
+    assert.equal(await quantity.getAttribute('max'), '10000')
     await quantity.fill('125')
     await dock.getByRole('button', { name: 'Add to selection' }).click()
     await dock.getByRole('alert').getByText(/up to 35/i).waitFor()
-    await quantity.fill('34')
+    await quantity.fill('30')
     await increase.click()
     assert.equal(await quantity.inputValue(), '35')
-    assert.ok(await increase.isDisabled())
+    assert.ok(await increase.isEnabled())
+    await increase.click()
+    assert.equal(await quantity.inputValue(), '40')
     await page.getByRole('button', { name: /#9ATP9A\/613/ }).click()
     assert.ok(await page.getByText('Rose Golden').isVisible())
     assert.ok(await page.getByText('Balayage').isVisible())
     await page.getByRole('button', { name: /#P2\/8/ }).click()
     assert.ok(await page.getByText('Out of stock').first().isVisible())
-    assert.equal(await page.getByRole('button', { name: 'Add to selection' }).count(), 0)
+    await dock.getByRole('button', { name: 'Check stock and add' }).click()
+    await dock.getByRole('alert').getByText(/up to 0/i).waitFor()
     await page.getByRole('button', { name: /#9ATP9A\/613/ }).click()
     await page.getByRole('button', { name: 'Increase quantity' }).click()
     await page.getByRole('button', { name: 'Increase quantity' }).click()
@@ -108,7 +115,7 @@ async function run(viewport, name) {
     await panel.getByText('#9ATP9A/613').first().waitFor()
     assert.ok(await panel.getByText('60 g').first().isVisible())
     await panel.getByRole('button', { name: /^Increase Genius Weft/ }).click()
-    await panel.getByText('80 g', { exact: false }).first().waitFor()
+    await panel.getByText('80 g · 100+ available at last check', { exact: true }).waitFor()
     await noOverflow()
     await page.waitForFunction(() => {
       const shell = document.querySelector('.portal-shell'), dock = document.querySelector('.family-purchase-dock')
@@ -124,24 +131,42 @@ async function run(viewport, name) {
     currentLimit = 35
     await cartQuantity.fill('40'); await cartQuantity.press('Tab')
     await page.getByRole('alert').getByText(/up to 35/i).waitFor()
-    assert.equal(await cartQuantity.getAttribute('max'), '35')
+    assert.equal(await cartQuantity.getAttribute('max'), '10000')
     assert.equal(await cartQuantity.inputValue(), '4')
     const changed = page.waitForResponse(response => response.url().endsWith('/cart/validate-quantity') && response.ok())
     await cartQuantity.fill('35'); await cartQuantity.press('Tab'); await changed
     const cartLine = page.locator('.cart-line')
-    await cartLine.getByText('Max 35').waitFor()
+    await cartLine.getByText('Max 35 at last check').waitFor()
     assert.equal(await cartQuantity.inputValue(), '35')
     await noOverflow()
     await page.screenshot({ animations: 'disabled', path: `${output}/cart-stock-limit-${name}.png` })
+    currentLimit = 173
+    await cartQuantity.fill('160'); await cartQuantity.press('Tab')
+    await cartLine.getByText('100+ available at last check').waitFor()
+    assert.equal(await cartQuantity.inputValue(), '160')
+    await cartQuantity.fill('180'); await cartQuantity.press('Tab')
+    await page.getByRole('alert').getByText('Insufficient stock. Reduce the quantity and try again.').waitFor()
+    assert.equal(await cartQuantity.inputValue(), '160')
     await page.getByRole('button', { name: /Continue browsing/ }).click()
     await page.getByRole('button', { name: 'All items & search' }).click()
     await page.getByRole('button', { name: 'View Genius Weft, #2' }).click()
     const dialog = page.getByRole('dialog')
-    assert.equal(await dialog.getByLabel('Quantity').getAttribute('max'), '35')
+    assert.equal(await dialog.getByLabel('Quantity').getAttribute('max'), '10000')
     await dialog.getByLabel('Quantity').fill('125')
     await dialog.getByRole('button', { name: 'Add to selection' }).click()
     await dialog.getByRole('alert').getByText(/up to 35/i).waitFor()
     assert.equal(await dialog.getByRole('button', { name: 'Review selection' }).count(), 0)
+    await dialog.getByLabel('Quantity').fill('30')
+    await dialog.getByRole('button', { name: 'Add to selection' }).click()
+    await dialog.getByRole('button', { name: 'Review selection' }).waitFor()
+    await dialog.getByRole('button', { name: 'Close product' }).click()
+    await page.getByRole('button', { name: 'View Genius Weft, #2' }).click()
+    await dialog.getByText('Last check: below the minimum to add').waitFor()
+    assert.equal(await dialog.getByText(/Up to 5 more/i).count(), 0)
+    lowStockLimit = 173
+    await dialog.getByRole('button', { name: 'Check stock and add' }).click()
+    await dialog.getByRole('button', { name: 'Review selection' }).click()
+    await page.locator('.cart-line').filter({ hasText: '#2' }).getByText('100+ available at last check').waitFor()
     assert.deepEqual(errors, [])
   } finally { await browser.close() }
 }

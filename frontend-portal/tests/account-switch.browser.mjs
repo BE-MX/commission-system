@@ -64,7 +64,7 @@ try {
     await context.route('**/api/portal/v1/**', route => {
       const request = route.request(), path = new URL(request.url()).pathname, kind = current
       calls.push({ path, method: request.method(), identity: kind })
-      if (path.endsWith('/cart/validate-quantity')) return send(route, { max_order_qty: 10000 })
+      if (path.endsWith('/cart/validate-quantity')) return send(route, { max_order_qty: '100+' })
       if (path.endsWith('/session')) return send(route, current ? buyer(kind) : { error_code: 'AUTH_REQUIRED' }, current ? 200 : 401)
       if (path.endsWith('/auth/logout')) { current = null; return send(route, { signed_out: true }) }
       if (path.endsWith('/auth/bootstrap')) return send(route, { csrf_token: 'synthetic-preauth', expires_in: 600 })

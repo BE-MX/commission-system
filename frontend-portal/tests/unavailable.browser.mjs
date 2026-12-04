@@ -11,7 +11,7 @@ await context.route('**/api/**', async route => {
   const req = route.request(), path = new URL(req.url()).pathname
   let data
   if (path.endsWith('/session')) data = { me: { account_public_id: products[0].item_id, company_display_name: 'Recovery QA' }, capabilities: { view_catalog: true, view_price: true, place_order: true }, csrf_token: 'synthetic' }
-  else if (path.endsWith('/cart/validate-quantity')) data = { max_order_qty: 10000 }
+  else if (path.endsWith('/cart/validate-quantity')) data = { max_order_qty: '100+' }
   else if (path.endsWith('/catalog')) data = { items: products, total: 2 }
   else if (path.endsWith('/quotes')) {
     const body = req.postDataJSON(); quotes.push(body)

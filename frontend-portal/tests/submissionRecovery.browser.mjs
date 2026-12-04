@@ -29,7 +29,7 @@ try {
       const request = route.request(), url = new URL(request.url()), body = request.postDataJSON()
       calls.push({ path: url.pathname, method: request.method() })
       const send = data => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 200, message: 'OK', data }) })
-      if (url.pathname.endsWith('/cart/validate-quantity')) return send({ max_order_qty: 10000 })
+      if (url.pathname.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
       if (url.pathname.endsWith('/session')) return send(identity)
       if (url.pathname.endsWith('/catalog')) return send({ items: [product], total: 1, page: 1, page_size: 24 })
       if (url.pathname.endsWith('/quotes')) return send({ ...body, quote_id: key, content_hash: 'a'.repeat(64), status: 'valid', currency: 'USD', product_amount: '32.00', total_amount: null, expires_at: new Date(Date.now() + 600000).toISOString(), fees: { status: 'pending', shipping_amount: null, packaging_amount: null, surcharge_amount: null }, items: [{ line_key: product.item_id, item_id: product.item_id, quantity: 1, unit_price: '32.0000', discount_amount: '0.00', line_amount: '32.00', display_snapshot: { model_name: product.model_name, color_name: product.color_name, customer_sku: product.customer_sku, unit: 'pack' } }] })

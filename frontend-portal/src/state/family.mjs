@@ -58,8 +58,8 @@ export function stockLabel(variant) {
 }
 
 /** Move one step from the nearest valid quantity within the order limit. */
-export function stepQuantity(current, step, minimum, direction, maximum = 10000) {
-  const value = Number(current), ceiling = Math.floor(maximum / step) * step
+export function stepQuantity(current, step, minimum, direction) {
+  const value = Number(current), ceiling = Math.floor(10000 / step) * step
   if (value > ceiling && direction < 0) return ceiling
   const aligned = Number.isSafeInteger(value) && value >= minimum
     ? minimum + Math.floor((Math.min(value, ceiling) - minimum) / step) * step : minimum

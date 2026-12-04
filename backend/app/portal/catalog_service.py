@@ -6,7 +6,7 @@ from app.core.time import beijing_now
 from app.portal import mapping_service, pricing
 from app.portal.domain import normalize_text
 from app.portal.errors import PortalError, reject
-from app.portal.inventory import item_safety_buffer, sellable_units, validate_item_quantity
+from app.portal.inventory import item_safety_buffer, public_stock_limit, sellable_units, validate_item_quantity
 from app.portal.models import CatalogGrant, CatalogItem
 
 
@@ -44,9 +44,6 @@ def availability(item, observation):
     return "available", observation.observed_at.isoformat(), limit
 
 
-STOCK_BAND = 100
-
-
 def stock_display(item, observation, state):
     """Banded sellable quantity in sale units: exact below 100, otherwise "100+".
 
@@ -56,7 +53,7 @@ def stock_display(item, observation, state):
     if state != "available":
         return None
     units = sellable_units(observation, item.conversion_factor, item_safety_buffer(item))
-    return f"{STOCK_BAND}+" if units >= STOCK_BAND else str(units)
+    return str(public_stock_limit(units))
 
 
 def projected_items(db, principal, *, keep=None):
@@ -84,7 +81,7 @@ def projected_items(db, principal, *, keep=None):
             "stock_display": stock_display(row, observation, state),
             "min_order_qty": row.min_qty, "step_qty": row.step_qty, "currency": principal.site.currency}
         if principal.access.can_order and principal.access.can_view_price:
-            item["max_order_qty"] = limit
+            item["max_order_qty"] = public_stock_limit(limit)
         result.append((row, item))
     return result
 

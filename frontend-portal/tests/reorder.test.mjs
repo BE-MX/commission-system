@@ -9,7 +9,7 @@ const fresh = () => ({ quote_id: lineKey, content_hash: 'a'.repeat(64), currency
 function setup(overrides = {}) {
   const listeners = new Set(), calls = []
   const api = { session: { me: { account_public_id: id }, capabilities: { place_order: true } }, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
-    async validateQuantity() { return { max_order_qty: 10000 } },
+    async validateQuantity() { return { max_order_qty: '100+' } },
     async reorder(...args) { calls.push(args); return fresh() }, ...overrides }
   const submission = createSubmission({ api })
   const checkout = createCheckout({ api, submission, now: () => Date.parse('2026-09-30T00:00:00+08:00') })

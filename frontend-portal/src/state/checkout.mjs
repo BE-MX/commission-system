@@ -3,7 +3,8 @@ import { PortalError } from '../api/client.mjs'
 const blankDelivery = () => ({ contact_name: '', phone: '', address_line1: '', address_line2: '', city: '', region: '', postal_code: '', country_code: '' })
 const pending = status => ['submitting', 'checking', 'uncertain'].includes(status)
 const fail = (code, message) => { throw new PortalError(code, message) }
-const validLimit = limit => Number.isSafeInteger(limit) && limit >= 0 && limit <= 10000
+const exactLimit = limit => Number.isSafeInteger(limit) && limit >= 0 && limit < 100
+const validLimit = limit => limit === '100+' || exactLimit(limit)
 const freeze = value => {
   if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value) }
   return value
@@ -20,16 +21,27 @@ export function quantityFor(item, raw) {
   if (!Number.isSafeInteger(value) || value > 10000 || minimumQuantity(item) === null || value < item.min_order_qty || value % item.step_qty) {
     fail('INVALID_QUANTITY', `Request at least ${minimumQuantity(item) ?? 'the minimum'} in multiples of ${item.step_qty}, up to 10,000.`)
   }
-  if (validLimit(item.max_order_qty) && value > item.max_order_qty) {
-    fail('STOCK_CHANGED', item.max_order_qty
-      ? `You can request up to ${item.max_order_qty.toLocaleString('en')} ${item.sale_unit} per product in total.`
-      : 'This product is currently unavailable to order. Remove it if it is in your selection.')
-  }
   return value
 }
 export function additionalQuantity(item, lines) {
+  if (!exactLimit(item.max_order_qty)) return item.max_order_qty === '100+' ? '100+' : null
+  const minimum = minimumQuantity(item)
+  if (minimum === null) return 0
   const existing = lines.find(line => line.item_id === item.item_id)?.quantity ?? 0
-  return Math.max(0, (item.max_order_qty ?? 10000) - existing)
+  const remaining = Math.floor((item.max_order_qty - existing) / item.step_qty) * item.step_qty
+  return remaining >= minimum ? remaining : 0
+}
+
+export function additionalStockLabel(additional) {
+  if (additional === '100+') return '100+ available at last check'
+  if (additional === 0) return 'Last check: below the minimum to add'
+  return exactLimit(additional) ? `Up to ${additional} more at last check` : ''
+}
+
+export function stockLimitLabel(limit) {
+  if (limit === '100+') return '100+ available at last check'
+  if (limit === 0) return 'Out of stock at last check'
+  return exactLimit(limit) ? `Max ${limit} at last check` : ''
 }
 
 export function stockLimitFrom(error, itemId) {
@@ -83,7 +95,7 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
     try {
       const result = await api.validateQuantity(item.item_id, quantity)
       if (quantityCheck !== check) return false
-      if (!validLimit(result?.max_order_qty) || result.max_order_qty < quantity) {
+      if (!validLimit(result?.max_order_qty) || (exactLimit(result.max_order_qty) && result.max_order_qty < quantity)) {
         fail('INVALID_RESPONSE', 'The current stock could not be confirmed. Try again.')
       }
       apply(result.max_order_qty)
@@ -122,7 +134,7 @@ export function createCheckout({ api, submission, now = () => Date.now() }) {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     add(item, raw) {
       cartReady()
-      if (item.availability !== 'available' || item.unit_price == null || minimumQuantity(item) === null) fail('ITEM_UNAVAILABLE', 'This product is not available to request. Please refresh your collection.')
+      if (item.unit_price == null || minimumQuantity(item) === null) fail('ITEM_UNAVAILABLE', 'This product is not available to request. Please refresh your collection.')
       const amount = quantityFor(item, raw), previous = state.lines.find(line => line.item_id === item.item_id)
       const quantity = quantityFor(item, amount + (previous?.quantity || 0))
       if (!previous && state.lines.length >= 100) fail('CART_LIMIT', 'A request can contain up to 100 different products.')

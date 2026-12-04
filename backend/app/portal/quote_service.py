@@ -18,7 +18,7 @@ from app.core.time import beijing_now
 from app.portal import auth_service as auth, catalog_service, fee_policy, mapping_service, pricing, sku_source
 from app.portal.domain import content_hash, line_amount, total_amount
 from app.portal.errors import PortalError, reject
-from app.portal.inventory import validate_item_quantity
+from app.portal.inventory import public_stock_limit, validate_item_quantity
 from app.portal.models import AuditEvent, ProductFamily, Quote
 from app.portal.schemas import SitePolicy
 
@@ -81,7 +81,7 @@ def view(row):
                        "unit_weight_grams": line.get("unit_weight_grams"),
                        "min_order_qty": line["inventory_snapshot"]["min_qty"],
                        "step_qty": line["inventory_snapshot"]["step_qty"],
-                       "max_order_qty": line["inventory_snapshot"].get("max_order_qty")} for line in row.lines_json],
+                       "max_order_qty": public_stock_limit(line["inventory_snapshot"].get("max_order_qty"))} for line in row.lines_json],
             "product_amount": format(row.product_amount, ".2f"),
             "fees": {"status": row.fees_status, "shipping_amount": None,
                      "packaging_amount": None, "surcharge_amount": None},
@@ -105,7 +105,28 @@ def validate_cart_quantity(db, token, csrf, line):
     observation = catalog_service.load_observations(db, [item]).get(item.public_id)
     limit = validate_item_quantity(item, observation, now=beijing_now(),
         max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS, quantity=line.quantity)
-    return {"max_order_qty": limit}
+    return {"max_order_qty": public_stock_limit(limit)}
+
+
+def _validate_stock_limits(items, observations, quantities, *, now):
+    limits = {}
+    failures = []
+    max_age = get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS
+    for item in items:
+        item_id = item.public_id
+        try:
+            limits[item_id] = validate_item_quantity(item, observations.get(item_id), now=now,
+                max_age_seconds=max_age, quantity=quantities[item_id])
+        except PortalError as error:
+            if error.code != "STOCK_CHANGED":
+                raise
+            failures.append(error)
+    if len(failures) == 1:
+        raise failures[0]
+    if failures:
+        raise PortalError("STOCK_CHANGED", "Insufficient stock for the marked products. Reduce their quantities and try again.",
+            issues=[issue for error in failures for issue in error.issues])
+    return limits
 
 
 def build_lines(db, access, site, requested_items):
@@ -131,29 +152,25 @@ def build_lines(db, access, site, requested_items):
         standard = sku_source.revalidate(db, item)
         price = pricing.resolve(db, access, item, site.currency)
         quantity = requested[item.public_id]
-        observation = observations.get(item.public_id)
-        limit = validate_item_quantity(item, observation, now=beijing_now(),
-            max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=quantity)
         amount = line_amount(quantity, price.amount)
         weight = fee_policy.unit_weight(item, families.get(item.family_id))
         lines.append({"line_key": str(uuid4()), "item_id": item.public_id,
             "display_snapshot": deepcopy(aliases[item.public_id]), "quantity": quantity,
             "unit_price": format(price.amount, ".4f"), "discount_amount": "0.00",
-            "line_amount": format(amount, ".2f"), "inventory_observed_at": observation.observed_at.isoformat(),
+            "line_amount": format(amount, ".2f"),
             "unit_weight_grams": None if weight is None else format(weight, "f"),
             "standard_snapshot": standard, "catalog_item_version": item.row_version,
-            "price_fingerprint": price.fingerprint, "inventory_snapshot": {
-                "quantity": format(observation.quantity, "f"), "unit": observation.unit,
-                "source": observation.source, "conversion_factor": format(item.conversion_factor, "f"),
-                "safety_buffer": format(item.safety_buffer, "f"), "min_qty": item.min_qty,
-                "step_qty": item.step_qty, "max_order_qty": limit}})
-    # Recheck all observations at the persistence boundary: later rows may take time.
-    now = beijing_now()
-    for item in rows:
-        validate_item_quantity(item, observations.get(item.public_id), now=now,
-            max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=requested[item.public_id])
+            "price_fingerprint": price.fingerprint})
+    # Validate every observation after pricing, at the quote persistence boundary.
+    limits = _validate_stock_limits(rows, observations, requested, now=beijing_now())
+    for item, line in zip(rows, lines, strict=True):
+        observation = observations[item.public_id]
+        line["inventory_observed_at"] = observation.observed_at.isoformat()
+        line["inventory_snapshot"] = {
+            "quantity": format(observation.quantity, "f"), "unit": observation.unit,
+            "source": observation.source, "conversion_factor": format(item.conversion_factor, "f"),
+            "safety_buffer": format(item.safety_buffer, "f"), "min_qty": item.min_qty,
+            "step_qty": item.step_qty, "max_order_qty": limits[item.public_id]}
     return lines
 
 
@@ -234,8 +251,5 @@ def revalidate_for_submission(db, principal, row):
             reject("PRICE_CHANGED", "Prices changed. Review a new quote before submitting.", 409)
     now = beijing_now()
     require_fresh(row.expires_at, now, "QUOTE_EXPIRED")
-    for item in items:
-        validate_item_quantity(item, observations.get(item.public_id), now=now,
-            max_age_seconds=get_settings().PORTAL_INVENTORY_MAX_AGE_SECONDS,
-            quantity=requested[item.public_id]["quantity"])
+    _validate_stock_limits(items, observations, {item_id: line["quantity"] for item_id, line in requested.items()}, now=now)
     return {item.public_id: item for item in items}

@@ -8,6 +8,11 @@ from app.portal.errors import PortalError, reject
 
 
 MAX_ORDER_QUANTITY = 10_000
+STOCK_BAND = 100
+
+
+def public_stock_limit(limit: int | None) -> int | str | None:
+    return f"{STOCK_BAND}+" if limit is not None and limit >= STOCK_BAND else limit
 
 
 @dataclass(frozen=True)
@@ -43,9 +48,13 @@ def validate_observation(observation: InventoryObservation | None, *, now: datet
     if observation.quantity < stock_threshold or limit < minimum:
         limit = 0
     if quantity > limit:
-        issues = [] if item_id is None else [{"item_id": item_id, "code": "STOCK_CHANGED", "max_order_qty": limit}]
-        message = (f"Available inventory allows a maximum of {limit:,} for this product. Adjust the quantity and try again."
-                   if limit else "Available inventory does not meet the ordering requirements for this product. Remove it to continue.")
+        issues = [] if item_id is None else [{"item_id": item_id, "code": "STOCK_CHANGED", "max_order_qty": public_stock_limit(limit)}]
+        if limit >= STOCK_BAND:
+            message = "Insufficient stock. Reduce the quantity and try again."
+        elif limit:
+            message = f"Available inventory allows a maximum of {limit} for this product. Adjust the quantity and try again."
+        else:
+            message = "Available inventory does not meet the ordering requirements for this product. Remove it to continue."
         raise PortalError("STOCK_CHANGED", message, issues=issues)
     return limit
 

@@ -172,7 +172,7 @@ not_found只观察，原POST可能锁外取证或仍执行，不能证明失败/
 | POST `/quotes` | items、delivery、customer_po、remark | 创建客户绑定 quote，201；过期/失效目录返回明确错误 |
 | GET `/quotes/{quote_id}` | 仅创建该 quote 的账号 | 不可变报价预览与到期时间；不重新计算覆盖 |
 
-目录 item 字段：item_id、model_name、color_name、customer_sku nullable、length_display、weight_display、sale_unit、image_url（本站受控资源）、availability=available/unavailable/unknown、inventory_observed_at、min_order_qty、step_qty、unit_price nullable、currency。无 view_price 时不返回 unit_price、价格区间或价格排序功能。库存数量仅在额外配置明确允许时返回；不得在 hidden 属性、prefetch 或错误详情泄露未授权数量。
+目录 item 字段包括 item_id、model_name、color_name、customer_sku nullable、length_display、weight_display、sale_unit、image_url（本站受控资源）、availability=available/unavailable/unknown、inventory_observed_at、min_order_qty、step_qty、unit_price nullable、currency。无 view_price 时不返回 unit_price、价格区间或价格排序功能。库存展示用 `stock_display` 分档。目录与产品族库存刷新里的 `max_order_qty` 仅向有下单及价格权限的客户返回，按下文购物车规则分档。
 
 请求结构：
 
@@ -313,7 +313,7 @@ publish-pi 只能发布源 request 对应 invoice，且受控修订已接受、�
 
 任何 5xx、代理超时或连接断开都不能判断业务未执行；已发写请求先按原 ID/key 查询。客户端展示“结果确认中”，不自动新建订单。所有错误中的 issue/item ID 必须经过当前客户目录过滤，不能泄露隐藏 SKU。
 
-报价行min_order_qty/step_qty从已校验摘要的不可变inventory_snapshot中投影，只用于客户数量编辑；不返回源库存数量、余量、换算系数或内部身份。读取旧报价不按当前目录改写这两个字段；提交仍重查当前规则。复购前端可用报价快照直接构建新选择，无需按每个SKU另查目录。
+报价行的 `min_order_qty`、`step_qty` 和 `max_order_qty` 来自已校验摘要的不可变库存快照，供客户编辑数量。上限按购物车规则分档，缺少记录时为 `null`。提交仍重查当前规则。复购前端可直接用报价快照构建新选择。公共响应不返回源库存数量、换算系数或内部身份。
 
 ### 员工审核上下文（2026-10-03 实现增量）
 
@@ -455,7 +455,9 @@ POST /quotes及复用build_lines的受控调用，在已鉴权后发现请求公
 
 `POST /api/portal/v1/cart/validate-quantity` 使用客户下单权限、当前会话、Origin 和 CSRF 校验。请求为 `{item_id, quantity}`，其中 quantity 是该商品加入或修改后的合计数量。服务端按当前已授权目录和可信库存观测校验。成功返回 `{max_order_qty}`，只确认该数量可请求，购物车仍在浏览器内存中，且不创建报价或预占库存。不可见商品统一返回 404，库存观测不可确认返回 503。
 
-购物车校验、报价（含复购）及首次提交库存不足时返回 `409 STOCK_CHANGED`，附公开行数据 `{item_id, code, max_order_qty}`。最大可请求量以销售单位表示，受起订量、步长和每商品 10,000 的上限约束。`0` 表示当前达不到起订量。客户目录、产品族库存刷新仅向可下单的客户返回该上限，库存展示仍沿用原分档规则。报价读回的上限是生成该报价时的值，早期报价可能为 `null`。首次提交使用最新观测重新校验。
+`max_order_qty` 以销售单位表示，受起订量、步长和每商品 10,000 的上限约束。所有客户响应遵循同一分档。可下单上限低于 100 时返回整数，`0` 表示当前达不到下单要求；100 起仅返回字符串 `"100+"`。目录观测不可确认时上限为 `null`。前端把最近一次库存结果用于提示，加入和改量提交服务端复核。
+
+购物车校验、报价、首次提交及复购库存不足时返回 `409 STOCK_CHANGED`，`issues` 一次列出超量商品的 `{item_id, code, max_order_qty}`。上限属于 `"100+"` 档时，提示库存不足并请客户减少数量。
 
 ## 映射通知查询与受控恢复（1.3 开发目标）
 

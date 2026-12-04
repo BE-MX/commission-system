@@ -69,7 +69,7 @@ def test_family_detail_projects_variants_with_alias_price_and_swatch(family_cata
     assert standard["swatch_url"] == f"/api/portal/v1/catalog/swatches/{swatch.public_id}/image?version=1&size=thumb"
     # Low-stock threshold does not reserve units: 1000/20=50; 3000/20 is banded.
     assert standard["stock_display"] == "50" and superior["stock_display"] == "100+"
-    assert standard["max_order_qty"] == 50 and superior["max_order_qty"] == 150
+    assert standard["max_order_qty"] == 50 and superior["max_order_qty"] == "100+"
     assert superior["unit_price"] == "27.0000" and superior["swatch_url"] is None
     assert not {"product_id", "sku_id", "standard_json", "safety_buffer"} & superior.keys()
 
@@ -81,6 +81,7 @@ def test_stock_display_gates_below_threshold_and_bands(family_catalog, monkeypat
     observe(monkeypatch, {items[0].public_id: quantity})
     row = catalog_service.detail(ctx.db, principal, items[0].public_id)
     assert (row["availability"], row["stock_display"]) == (state, display)
+    assert row["max_order_qty"] == (display if display == "100+" else int(display or 0))
 
 
 def test_availability_polling_never_resolves_price(family_catalog, monkeypatch):
@@ -94,6 +95,9 @@ def test_availability_polling_never_resolves_price(family_catalog, monkeypatch):
     assert states == {items[0].public_id: ("available", "40"), items[1].public_id: ("unknown", None)}
     assert all("unit_price" not in entry for entry in result["items"])
     assert [entry['max_order_qty'] for entry in result['items']] == [40, None]
+    observe(monkeypatch, {items[0].public_id: "3460"})
+    result = service.family_availability(ctx.db, principal, "genius_weft_20g")
+    assert result['items'][0]['max_order_qty'] == '100+'
     ctx.access.can_order = False
     result = service.family_availability(ctx.db, principal, "genius_weft_20g")
     assert all('max_order_qty' not in entry for entry in result['items'])

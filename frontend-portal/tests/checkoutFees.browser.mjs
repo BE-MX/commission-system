@@ -23,7 +23,7 @@ async function run(viewport, name) {
   await context.route('**/api/portal/v1/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, body = request.postDataJSON()
     const send = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message: 'OK', data }) })
-    if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: 10000 })
+    if (path.endsWith('/cart/validate-quantity')) return send({ max_order_qty: '100+' })
     if (path.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
     if (path.endsWith('/session')) return send(identity)
     if (path.endsWith('/sales-contact')) return send({ assigned: false })
