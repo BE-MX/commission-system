@@ -30,8 +30,8 @@
 
 ## 技术栈与环境
 
-- 后端：Python 3.12 + FastAPI + SQLAlchemy 2.0 + Alembic + APScheduler
-- 前端：Vue 3 + Element Plus + Vite 5；微信小程序（生产报工）
+- 后端环境见 `deploy/install-deps.bat` 和 `backend/requirements.txt`。
+- 前端版本见各站的 `package.json`；生产报工小程序见 `miniprogram/`。
 - 环境变量：`backend/.env`（不进 git）；配置一律走 `app/core/config.py` 的 Settings，**禁止直读 os.environ**
 
 ## 命令与端口
@@ -113,12 +113,12 @@ miniprogram/  pda-reporting/  tablet-kiosk/  services/whatsapp-connector/  deplo
 20. 展会试戴(expo)文案禁用词：便宜/划算/性价比/打折/薅羊毛；发量头皮判断只进 internal 字段
 21. **原移动端素材管理 `/m/` 已停用**，旧地址统一回主站工作台；移动端需求走主站响应式或微信小程序
 22. **多智能体 Git**：唯一规范是根目录 `AGENTS.md`（worktree 归属、推送与合并授权、交接、迁移编号与巡检），**动 git 前先读它**——在 Claude Code 里它不会自动进上下文。此处只留最容易错的三条，细则与冲突以 AGENTS.md 为准：
-    - 主目录 `commission-system` 归 Claude Code，merge 回 main 只能在这里做；不在别的代理的 worktree 里 commit；分支名 `<tool>/<topic>`
+    - 主目录 `commission-system` 归 Claude Code，merge 回 main 只能在这里做；快进合并没有合并提交，钩子不会检查这一条。不在别的代理的 worktree 里 commit；分支名 `<tool>/<topic>`。
     - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current`、`git diff --cached` 核对目录、分支和内容；执行 git 的 shell 必须设 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`，代理不设会被门禁按「未声明身份的代理」拦下提交、合并与推送，声明与实际运行的代理不符同样拦
     - 禁用 `--no-verify` 或改 `core.hooksPath` 绕过门禁；涉及仓库修改时收工前跑 `python scripts/git_sweep.py --no-fetch`
 23. **全平台业务时间统一北京时间**：
     - 写 MySQL `DATETIME` 一律用 `app.core.time.beijing_now()`（naive UTC+8），业务日期用 `beijing_today()`；禁止任何直接 `datetime.now(...)` / `datetime.utcnow()` / `datetime.today()` / `date.today()`
-    - `NOW()` / `CURRENT_TIMESTAMP` 依赖数据库连接初始化 `SET time_zone='+08:00'`
+    - `NOW()` / `CURRENT_TIMESTAMP` 的北京时间口径由 `backend/app/core/database.py` 的 `_set_mysql_session_timezone` 设置。
     - 展示、"今日"和日期默认值：主站走 `frontend/src/utils/datetime.js`，PM 站走 `frontend-pm/src/utils/labels.js` 的北京时间函数，小程序走 `miniprogram/utils/time.js`，全部固定 `Asia/Shanghai`/UTC+8；禁止用客户端本地时区或 `toISOString().slice(0,10)`
     - JWT/OAuth 签名、外部协议、跨机器租约可保留 UTC，但必须显式用 `utc_now()` / `utc_now_naive()` 并在 `scripts/check_conventions.py` 的 UTC 窄白名单登记文件与用途；普通 created/updated/started/finished 审计字段不得用 UTC
     - 外部 Z/offset 时间先用 `to_beijing_time` / `to_beijing_naive` 换算再去 tzinfo，禁止直接 `.replace(tzinfo=None)` 丢偏移

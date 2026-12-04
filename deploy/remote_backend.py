@@ -18,6 +18,7 @@ import urllib.request
 ROOT = Path("/home/ubuntu/commission-system")
 STATE = ROOT / ".deploy_state"
 SERVICE = "ark-backend"
+NAVIGATION_STATIC = Path('/var/www/.ark-dist-releases')
 
 
 def run(args, cwd=ROOT, capture=False, timeout=900):
@@ -164,7 +165,7 @@ print(json.dumps({'schema':heads[0], 'database':current[0], 'pending':list(rever
     return result
 
 
-def prepare(revision, allow_pending=False, recover_149=False, recover_151=False, recover_168=False):
+def prepare(revision, allow_pending=False, recover_149=False, recover_151=False, recover_168=False, *, resume_previous=None):
     if run(["git", "status", "--porcelain", "--untracked-files=no"], capture=True):
         raise RuntimeError("Beijing checkout has tracked changes; refusing to overwrite")
     run(["git", "fetch", "/home/ubuntu/repo.git", revision])
@@ -178,6 +179,8 @@ def prepare(revision, allow_pending=False, recover_149=False, recover_151=False,
     requirements = source / "backend/requirements.txt"
     current_requirements = ROOT / "backend/requirements.txt"
     requirements_changed = digest(requirements) != digest(current_requirements)
+    if resume_previous and run(['git', 'diff', '--name-only', resume_previous, revision, '--', 'backend/requirements.txt'], capture=True):
+        raise RuntimeError('Interrupted Beijing dependency switch needs environment reconciliation before retry')
     python = ROOT / "backend/.venv/bin/python"
     candidate_env = STATE / "python-envs" / digest(requirements)
     if requirements_changed:
@@ -209,11 +212,11 @@ def prepare(revision, allow_pending=False, recover_149=False, recover_151=False,
         str(python), str(source / "deploy/colorwork_release.py"), "prepare",
         "--root", str(ROOT), "--source", str(source), "--python", str(python),
     ], capture=True).splitlines()[-1])
-    previous = run(["git", "rev-parse", "HEAD"], capture=True)
+    previous = resume_previous or run(["git", "rev-parse", "HEAD"], capture=True)
     changes = run(["git", "diff", "--name-only", previous, revision, "--", "backend", "config"], capture=True)
     info = {"revision": revision, "previous": previous, "schema": checked["schema"],
             "schema_changed": bool(checked["pending"]) or recover_149 or recover_151 or recover_168,
-            "changed": bool(changes), "environment": str(candidate_env) if requirements_changed else None,
+            "changed": bool(changes) or bool(resume_previous), "environment": str(candidate_env) if requirements_changed else None,
             "colorwork": colorwork}
     STATE.mkdir(exist_ok=True)
     (STATE / ("backend-prepared-" + revision + ".json")).write_text(json.dumps(info))
@@ -325,17 +328,73 @@ def activate_colorwork(info, source, python):
              "--root", str(ROOT), "--source", str(source)])
 
 
+def verified_navigation_source(head, baseline):
+    directory = STATE / 'color-guide-navigation'
+    try:
+        raw = subprocess.check_output(['sudo', '-n', 'cat', str(directory / 'success.json')],
+                                      cwd=ROOT, encoding='utf-8', stderr=subprocess.DEVNULL, timeout=5)
+        record = json.loads(raw)
+        artifact = record.get('artifact')
+        if (record.get('status') != 'succeeded' or record.get('checkout_clean') is not True
+                or record.get('candidate') != head or not isinstance(artifact, str) or not re.fullmatch(r'[0-9a-f]{64}', artifact)):
+            return False
+        # This standalone release does not restart the backend. Its recorded
+        # checkout may contain only the approved navigation change in backend/.
+        navigation = 'backend/app/system/navigation_access_manifest.json'
+        changes = run(['git', 'diff', '--name-only', baseline, head, '--', 'backend', 'config'], capture=True)
+        current = NAVIGATION_STATIC / 'current'
+        return (set(changes.splitlines()) <= {navigation}
+                and os.readlink(current.parent.parent / 'ark-dist') == str(current.parent / 'current')
+                and current.is_symlink() and current.resolve(strict=True) == current.parent / 'versions' / artifact)
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return False
+
+
+def active_source(resume_revision=None):
+    record = json.loads((STATE / 'backend-success.json').read_text(encoding='utf-8'))
+    head = run(['git', 'rev-parse', 'HEAD'], capture=True)
+    if (not isinstance(record, dict) or record.get('status') not in {'updated', 'unchanged'}
+            or not isinstance(record.get('revision'), str) or not re.fullmatch(r'[0-9a-f]{40}', record['revision'])
+            or run(['git', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'], capture=True)
+            or run(['git', 'rev-parse', 'HEAD'], capture=True) != head):
+        raise RuntimeError('Beijing checkout does not match its successful backend receipt')
+    if record['revision'] != head:
+        if not re.fullmatch(r'[0-9a-f]{40}', head):
+            raise RuntimeError('Beijing checkout does not match its successful backend receipt')
+        if verified_navigation_source(head, record['revision']):
+            return {'status': 'verified', 'revision': head}
+        if head != resume_revision:
+            raise RuntimeError('Beijing checkout does not match its successful backend receipt')
+        prepared = json.loads((STATE / ('backend-prepared-' + head + '.json')).read_text(encoding='utf-8'))
+        if prepared.get('revision') != head or prepared.get('previous') != record['revision']:
+            raise RuntimeError('Beijing checkout does not match its interrupted preparation receipt')
+        return {'status': 'verified', 'revision': head, 'resume_previous': record['revision']}
+    return {'status': 'verified', 'revision': head}
+
+
 def main():
+    request = json.load(sys.stdin)
+    if request.get('action') == 'active-source':
+        print(json.dumps(active_source(request.get('resume_revision'))))
+        return
+
     import fcntl
     STATE.mkdir(exist_ok=True)
     lock = (STATE / "backend.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    request = json.load(sys.stdin)
     revision = request["revision"]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Expected a complete commit SHA")
     if request["action"] == "prepare":
-        result = prepare(revision, request.get("allow_pending", False), request.get("recover_149", False), request.get("recover_151", False), request.get("recover_168", False))
+        expected_previous = request.get('expected_previous')
+        options = {}
+        if expected_previous is not None:
+            observed = active_source(revision if request.get('resume') is True else None)
+            if observed['revision'] != expected_previous:
+                raise RuntimeError('Beijing source evidence changed after the production hotfix check')
+            if observed.get('resume_previous'):
+                options['resume_previous'] = observed['resume_previous']
+        result = prepare(revision, request.get("allow_pending", False), request.get("recover_149", False), request.get("recover_151", False), request.get("recover_168", False), **options)
     elif request["action"] == "activate":
         result = activate(revision)
     else:

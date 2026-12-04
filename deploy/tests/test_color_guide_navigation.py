@@ -1,14 +1,18 @@
 import copy
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import color_guide_navigation as local
 import color_guide_navigation_remote as release
+import publish
+import source_release
 
 
 class NavigationReleaseTest(unittest.TestCase):
@@ -201,6 +205,25 @@ class FixedPreparationTest(unittest.TestCase):
     def test_old_preparation_requires_explicit_archive(self):
         with self.assertRaisesRegex(ValueError, 'Legacy'):
             local.validate_prepared({'baseline': 'a' * 40}, self.identity)
+
+    def test_verified_scoped_navigation_records_the_beijing_main_static_target(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            state = source / '.deploy_state/color-guide/navigation'
+            state.mkdir(parents=True)
+            plan = source / 'reviewed.json'
+            plan.write_text(json.dumps({'baseline': self.identity['baseline']}))
+            (state / 'prepared.json').write_text(json.dumps(self.prepared))
+            candidate = self.identity['candidate']
+            response = json.dumps({'status': 'succeeded', 'candidate': candidate, 'checkout_clean': True})
+            with (patch.object(local, 'HERE', source / 'deploy'), patch.object(publish, 'STATE', source / '.deploy_state'),
+                  patch.object(publish, 'deployment_lock', nullcontext),
+                  patch.object(local, 'candidate_identity', return_value=self.identity),
+                  patch.object(local.static_sync, 'remote_python',
+                               return_value=SimpleNamespace(returncode=0, stdout=response))):
+                local.execute(plan)
+            self.assertEqual(source_release.recorded_revisions(source / '.deploy_state'),
+                             {local.HOST + ':/var/www/ark-dist': candidate})
 
     def test_modified_build_rejected_after_preparation(self):
         identity = copy.deepcopy(self.identity)

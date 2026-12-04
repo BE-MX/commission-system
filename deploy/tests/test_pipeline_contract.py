@@ -131,7 +131,7 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(publish, "STATE", state)
     monkeypatch.setattr(schema_release, "STATE", state)
     monkeypatch.setattr(publish, "deployment_lock", nullcontext)
-    monkeypatch.setattr(source_release, "prepare", Mock(return_value=(tmp_path, "a" * 40, "old")))
+    monkeypatch.setattr(source_release, "prepare", Mock(return_value=(tmp_path, "a" * 40, "old", {}, {})))
     office = {"python": "isolated-python", "pending": []}
     prepare = Mock(return_value=office)
     monkeypatch.setattr(office_release, "prepare", prepare)
@@ -178,10 +178,68 @@ def pipeline(tmp_path, monkeypatch):
 
 
 def test_publish_preserves_pantone_seed_and_only_marks_success_after_activation(pipeline):
+    source_release.prepare.return_value[3]['singapore:/skipped'] = 'b' * 40
+    source_release.prepare.return_value[3]['beijing-backend'] = 'c' * 40
     publish.publish(pipeline.args)
     assert ["isolated-python", "scripts/import_pantone.py"] in [c.args[0] for c in pipeline.command.call_args_list]
     pipeline.activate.assert_called_once()
-    assert json.loads((pipeline.state / "publish-success.json").read_text())["revision"] == "a" * 40
+    summary = json.loads((pipeline.state / 'publish-success.json').read_text())
+    assert summary['revision'] == 'a' * 40
+    assert summary['source_revisions']['singapore:/skipped'] == 'b' * 40
+    assert summary['source_revisions']['beijing-backend'] == 'a' * 40
+    assert cloud_backend.prepare.call_args.kwargs['expected_previous'] == 'c' * 40
+    ledger = source_release.recorded_revisions(pipeline.state)
+    assert ledger['beijing-backend'] == 'a' * 40
+
+
+def test_preparing_an_interrupted_candidate_preserves_the_pending_and_completed_sources(pipeline):
+    revision = 'a' * 40
+    prior = {'revision': revision, 'release_id': 'prior', 'scope': 'office-and-cloud', 'include_singapore': False,
+             'status': 'failed', 'activation_started': True, 'pending_sources': ['beijing-backend'], 'completed': ['office']}
+    publish.atomic_json(pipeline.state / 'publish-current.json', prior)
+    pipeline.args.prepare_only = True
+    publish.publish(pipeline.args)
+    journal = publish.marker('publish-current')
+    assert journal['activation_started'] is True
+    assert journal['pending_sources'] == ['beijing-backend'] and journal['completed'] == ['office']
+    assert cloud_backend.prepare.call_args.kwargs['resume'] is True
+
+
+def test_retry_cannot_erase_uncertainty_of_old_outbound_freeze_receipt(pipeline):
+    publish.atomic_json(pipeline.state / 'publish-current.json', {
+        'revision': 'a' * 40, 'release_id': 'prior', 'scope': 'office-and-cloud', 'include_singapore': False,
+        'status': 'failed', 'outbound': {'status': 'frozen'},
+    })
+    pipeline.args.prepare_only = True
+    publish.publish(pipeline.args)
+    journal = publish.marker('publish-current')
+    assert journal['release_id'] == 'prior'
+    assert journal['activation_started'] is True and journal['legacy_sources_unresolved'] is True
+
+
+def test_prepare_archives_confirmed_source_evidence_with_release_identity(pipeline):
+    confirmation = {'reviewed_by': 'Fixture reviewer', 'evidence': 'Matched archived release', 'revision': 'c' * 40,
+                    'journal_sha256': None}
+    source_release.prepare.return_value[4]['beijing-backend'] = confirmation
+    pipeline.args.prepare_only = True
+    publish.publish(pipeline.args)
+    journal = publish.marker('publish-current')
+    archive = pipeline.state / 'source-confirmation-history' / (journal['release_id'] + '.json')
+    assert json.loads(archive.read_text()) == {
+        'revision': journal['revision'], 'scope': journal['scope'], 'include_singapore': False,
+        'targets': {'beijing-backend': confirmation},
+    }
+    assert journal['source_confirmations']['beijing-backend'] == confirmation
+
+
+def test_unresolved_production_source_stops_before_any_release_staging(pipeline):
+    source_release.prepare.side_effect = source_release.ProductionSourceUnresolved('missing production receipt')
+    with pytest.raises(source_release.ProductionSourceUnresolved, match='missing production receipt'):
+        publish.publish(pipeline.args)
+    pipeline.prepare.assert_not_called()
+    pipeline.outbound_prepare.assert_not_called()
+    cloud_backend.prepare.assert_not_called()
+    assert not (pipeline.state / 'publish-current.json').exists()
 
 
 @pytest.mark.parametrize('cloud_only', [False, True])

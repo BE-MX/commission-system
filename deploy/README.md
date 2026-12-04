@@ -169,6 +169,49 @@ deploy\deploy.bat --shipping-video-routing-only
 
 遇到 `Deployment source is not a fast-forward; reconcile Git first` 时，在实际安装目录只读查看 `git log --left-right --oneline HEAD...@{upstream}`。生产独有的热修复应保留并集成回主线，候选必须同时包含生产 HEAD 和远端 main；不能用强制 reset 覆盖生产分支，`--no-pull` 只会继续使用旧 HEAD，并不能更新到远端新功能。合并前核对生产数据库 revision 和所有分支迁移图，避免两个分支各自新增同一编号造成 multiple heads。
 
+### 发布前核对生产热修
+
+候选准备先核对发布范围内各受管目标的版本。普通发布和激活成功的色块路由、出库、北京选色导航专项都按目标更新 `.deploy_state/source-targets.json`。后续发布跳过某个目标时，保留该目标上次核验的版本。WhatsApp 连接器使用办公室独立成功回执。北京选色导航另核对远端成功回执、静态指针和干净检出。邮件 Worker 的专项入口只处理准备、部署前配置、授权和发信开关，Worker 程序切换由普通发布记录。其他专项路由管理各自的配置段。
+
+- **`Production hotfix check blocked`** 会列出目标、生产提交及候选遗漏或冲突的文件。先对照生产改动，把修复纳入候选再检查。热修已由另一个提交接管时，在候选的 `deploy/hotfix-ledger.json` 登记完整的 `production` 和 `replacement` 提交号，以及可追溯的 `evidence`（审核人、日期和交接记录）。核对会验证接管提交确实保留了原生产改动，并继续检查生产后来增加的改动。可审查的接管提交允许主线随后再修改同一行。Git 无法证明内容被接管时，应先完成并审查集成说明及改动；单有提交号登记不会放行。
+- **`Production source unresolved`** 会列出缺证据的目标，暂停在候选写入之前。先找该目标最近的成功记录并核对现场，勿借用其他站点或被跳过发布的版本。北京报 SSH、超时或连接错误时，先恢复只读联通再重试。已经实读到的运行版本以现场为准。
+
+#### 给缺回执的目标补证
+
+经发布负责人核对后，把以下结构写到办公室安装仓库的 `.deploy_state/source-confirmations.json`。填写固定候选的完整提交号、实际范围（`office-and-cloud` 或 `cloud-only`）和是否纳入新加坡。`journal_sha256` 填当时 `publish-current.json` 的 SHA-256 小写值，用 `(Get-FileHash .deploy_state/publish-current.json).Hash.ToLowerInvariant()` 取得。第一次运行无该文件时填 `null`。
+
+```json
+{
+  "candidate": "<固定候选的完整提交号>",
+  "scope": "office-and-cloud",
+  "include_singapore": true,
+  "journal_sha256": "<当时发布日志的完整 SHA-256>",
+  "targets": {
+    "colorwork-routing:office": {
+      "revision": "<已核对的生产完整提交号>",
+      "reviewed_by": "<核对人>",
+      "evidence": "<历史成功回执及现场配置比对记录>"
+    }
+  }
+}
+```
+
+目标键按未决提示填写，每项都要有核对人和具体证据。目标存在且能核对源码时填 `revision`，静态站还可附 `artifact_sha256`。没有源码回执的静态站，可在本候选部署器的 `deploy` 目录运行以下只读命令。把末尾的主机和目录替换为清单中的值。
+
+```powershell
+python -X utf8 -c "import sys, static_sync; print(static_sync.remote(sys.argv[1], {'action': 'active-artifact', 'root': sys.argv[2]})['artifact_sha256'])" 'user@host' '/registered/root'
+```
+
+先对照线上文件与能取得的历史制品，审查候选是否保留线上内容和回退制品，再填 `artifact_sha256` 及比对记录。只能核对制品时可省略 `revision`，此时现场字节由工具复核，业务热修是否保留由登记的审核人确认。仅当核实从未部署、旧清单也未登记时才填 `"first_release": true`，附登记和现场检查记录。已经登记的旧站点即使被跳过，也不能算首发。
+
+以同一 `--revision` 和范围运行 `--prepare-only`，核对输出和发布日志里的确认项。准备及随后激活可以复用同候选的已接受确认，静态摘要仍会重新比对。每次接受的证明保存在 `.deploy_state/source-confirmation-history/<release-id>.json`。改候选、改范围或日志在首次使用确认前发生变化时，重新核对后再填。
+
+#### 发布中断后的接续或改发
+
+先保留 `publish-current.json` 和各目标回执。优先从同一个办公室安装目录，固定原完整 `--revision` 和原范围（含 `--cloud-only` 或 `--include-singapore`），带 `--prepare-only` 复核再接续，保留原发布编号。北京检出已在候选、成功回执仍为旧版本时，会用匹配的候选准备回执和干净检出识别这一情形。若同时变更了依赖，先由运维核对数据库和协议是否容许回退。允许回退时，按原准备记录恢复旧版本的检出与依赖，并验证旧版本的服务和成功回执一致，再接续。已迁移且无法回退时，走对应数据库恢复流程。
+
+必须改发时，先核对上次日志的 `completed` 和 `pending_sources`。前者有已核验的完成回执，后者可能只切了一部分，必须重查该组件的实际版本或制品。旧日志没有逐项记录时，对未核验目标补证。若北京只留下未完成检出，先用同候选接续或按既有恢复流程把北京恢复到可核验的版本。出库或数据库处于暂停、迁移或待恢复状态时，先走本文件对应的恢复流程，直至原发布的写入方、调度和数据库状态核清。之后再用新候选、原日志 SHA-256 和逐项目标证据做准备。禁止删除失败记录来继续。
+
 2026-09-22 实例：生产源码 `5ae1f07b` 已执行 `163_okki_presence_days`，远端 `698dd57f` 尚未包含该提交且新增了战报迁移。集成保留生产163，未上线的战报迁移顺延为 `164_battle_posters`、父163；从生产当前数据库仅执行164。修复合入并推送 main 后，可重跑统一入口，候选准备成功再切换。此处记录不代表修复已发布或迁移已执行。
 
 - 本地源码以内容及 Node 版本计算构建指纹；相同输入复用同一制品。扩展包缓存也复用，避免仅因打包时间变化导致全站重建。
@@ -327,7 +370,7 @@ backend\.venv\Scripts\python.exe -m pytest deploy/tests -q
 已有健康北京模块时，可用 `deploy\deploy.bat --colorwork-routing-only --prepare-only` 单独准备路由，
 正式应用去掉 `--prepare-only`，授权纳入新加坡时两个阶段都加 `--include-singapore`。北京模块未就绪时在改配置前阻断。
 准备期只生成候选并检查 Nginx 语法，不 reload；正式切换前复核原配置摘要，失败恢复原文件并重载。
-路由备份在各服务器 `/etc/nginx/.ark-backups/colorwork/`，专项状态在本地 `.deploy_state/colorwork-routing.json`。
+路由备份在各服务器 `/etc/nginx/.ark-backups/colorwork/`，专项激活状态在本地 `.deploy_state/colorwork-routing.json`，准备状态在 `.deploy_state/colorwork-routing-prepare.json`。
 每站激活后核验真实域名 readiness；新加坡失败时北京可能已切换，按 `completed` 查看实际完成范围。
 
 `remote_backend.py` 依次调用 `colorwork_release.py` prepare/activate，自动准备固定 Node/pnpm、构建、受限运行配置、

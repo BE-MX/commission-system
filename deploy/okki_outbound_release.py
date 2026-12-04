@@ -117,12 +117,21 @@ def phase(prepared, action):
 
 
 def execute(prepare_only=False):
+    import publish
+    from source_release import clean_revision, record_target
+
     root = Path(__file__).resolve().parent
-    state = root.parent / '.deploy_state' / 'outbound'
-    state.mkdir(parents=True, exist_ok=True)
-    summary = invoke(root, 'prepare' if prepare_only else 'activate', artifact(root))
-    (state / 'current.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
-    print(json.dumps(summary), flush=True)
+    with publish.deployment_lock():
+        state = publish.STATE / 'outbound'
+        state.mkdir(parents=True, exist_ok=True)
+        if not prepare_only:
+            revision = clean_revision(root.parent)
+            record_target(publish.STATE, 'singapore-outbound', None)
+        summary = invoke(root, 'prepare' if prepare_only else 'activate', artifact(root))
+        publish.atomic_json(state / ('prepare-current.json' if prepare_only else 'current.json'), summary)
+        if not prepare_only:
+            record_target(publish.STATE, 'singapore-outbound', revision)
+        print(json.dumps(summary), flush=True)
 
 
 def _verify_completion(prepared, journal):

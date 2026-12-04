@@ -144,7 +144,7 @@ def execute(source, live, state, revision, baseline, prepare_only):
     full = state / 'publish-current.json'
     if full.exists() and json.loads(full.read_text(encoding='utf8')).get('status') != 'succeeded':
         raise RuntimeError('Unfinished full release blocks connector-only activation')
-    candidate, actual, previous = prepare(live, state, False, pinned_revision=revision)
+    candidate, actual, previous, _, _ = prepare(live, state, False, pinned_revision=revision, scope='office-whatsapp-connector')
     if (candidate.resolve(), actual, previous) != (source.resolve(), revision, baseline):
         raise RuntimeError('Prepared source identity changed')
     publish.ROOT = source

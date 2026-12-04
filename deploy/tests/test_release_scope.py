@@ -14,6 +14,7 @@ DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY))
 import colorwork_routing
 import publish
+import source_release
 import static_retention_release
 import storage_routing
 import voucher_routing
@@ -34,6 +35,8 @@ def test_route_scope_in_prepare_and_activate(module, regions, extra, include_sin
     remote = Mock(side_effect=lambda host, request, *args: {'region': request['region']})
     monkeypatch.setattr(module, 'remote', remote)
     args = [prepare_only]
+    if module is colorwork_routing:
+        monkeypatch.setattr(source_release, 'clean_revision', Mock(return_value='a' * 40))
     if module is storage_routing:
         probes = tmp_path / 'probes.json'
         probes.write_text('["/uploads/example.png"]')

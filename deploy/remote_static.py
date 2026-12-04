@@ -186,6 +186,24 @@ def layout(root):
     return state, current, target
 
 
+def active_artifact(root):
+    _, _, active = layout(root)
+    if root.is_symlink():
+        record = active / 'release.json'
+        no_links(record)
+        data = json.loads(record.read_text())
+        retention.verify(active, data['files'])
+        if artifact_id(data['files']) != active.name or data['artifact'] != active.name:
+            raise ValueError('Active static release manifest does not match its pointer')
+        # Managed versions can contain retained assets. Include those in the
+        # observed fingerprint so manual review covers the whole serving tree.
+    files = {path.relative_to(active).as_posix(): sha(path)
+             for path, _ in retention.walk_files(active) if path != active / 'release.json'}
+    if 'index.html' not in files or layout(root)[2] != active:
+        raise ValueError('Static serving tree unavailable or changed during verification')
+    return {'artifact_sha256': artifact_id(files)}
+
+
 def plan(root, manifest):
     validate_manifest(manifest)
     state, current, base = layout(root)
@@ -366,8 +384,11 @@ def main():
     root = Path(request["root"])
     if str(root) not in ROOTS:
         raise ValueError("Unregistered static root")
+    action = request["action"]
+    if action == 'active-artifact':
+        print(json.dumps(active_artifact(root)))
+        return
     with locked(root):
-        action = request["action"]
         if action == "plan":
             result = plan(root, request["manifest"])
         elif action == "stage":

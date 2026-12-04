@@ -33,10 +33,12 @@ def activate(item, source=HERE):
 
 def execute(prepare_only, *, include_singapore=False):
     import publish
+    from source_release import clean_revision, record_target
 
     with publish.deployment_lock():
+        revision = clean_revision(HERE.parent) if not prepare_only else None
         journal = {"status": "preparing", "completed": []}
-        record = publish.STATE / "colorwork-routing.json"
+        record = publish.STATE / ("colorwork-routing-prepare.json" if prepare_only else "colorwork-routing.json")
         publish.atomic_json(record, journal)
         try:
             prepared = prepare(include_singapore=include_singapore)
@@ -44,7 +46,14 @@ def execute(prepare_only, *, include_singapore=False):
             publish.atomic_json(record, journal)
             if not prepare_only:
                 for item in prepared:
-                    journal["completed"].append(activate(item))
+                    region = item['payload']['region']
+                    target = 'colorwork-routing:' + region
+                    record_target(publish.STATE, target, None)
+                    result = activate(item)
+                    if result['region'] != region:
+                        raise RuntimeError('Colorwork route activation returned a different region')
+                    record_target(publish.STATE, target, revision)
+                    journal['completed'].append(result)
                     publish.atomic_json(record, journal)
                 journal["status"] = "activated"
                 publish.atomic_json(record, journal)
