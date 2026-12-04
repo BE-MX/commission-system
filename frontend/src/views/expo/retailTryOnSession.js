@@ -1,4 +1,7 @@
 export const RETAIL_TRYON_PATH = '/expo/retail'
+const LEGACY_MALL_ORIGIN = 'https://leshine-wig-platform.pages.dev'
+const MALL_ORIGINS = [LEGACY_MALL_ORIGIN, 'https://mall.leshine.cloud']
+const MALL_RETAIL_PATH = '/retail'
 const GRANT_KEY = 'leshine_retail_tryon_grant'
 const RETURN_KEY = 'leshine_retail_tryon_return'
 const GRANT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -10,9 +13,13 @@ export function isRetailTryOnPage(location = globalThis.location) {
 function safeReturnUrl(value) {
   try {
     const parsed = new URL(value)
-    const allowed = parsed.origin === 'https://leshine-wig-platform.pages.dev'
-      || ['localhost', '127.0.0.1'].includes(parsed.hostname)
-    return allowed && parsed.pathname.startsWith('/retail') ? parsed.href : ''
+    const retailPath = parsed.pathname === MALL_RETAIL_PATH || parsed.pathname.startsWith(`${MALL_RETAIL_PATH}/`)
+    // A proxy may decode path separators before routing the request.
+    if (!retailPath || /%(?:2f|5c|25)/i.test(parsed.pathname) || parsed.username || parsed.password) return ''
+
+    const localDevelopment = ['http:', 'https:'].includes(parsed.protocol)
+      && ['localhost', '127.0.0.1'].includes(parsed.hostname)
+    return MALL_ORIGINS.includes(parsed.origin) || localDevelopment ? parsed.href : ''
   } catch {
     return ''
   }
@@ -39,5 +46,5 @@ export function getRetailTryOnAuthorization(storage = globalThis.sessionStorage)
 
 export function getRetailTryOnReturnUrl(storage = globalThis.sessionStorage) {
   return safeReturnUrl(storage.getItem(RETURN_KEY) || '')
-    || 'https://leshine-wig-platform.pages.dev/retail'
+    || `${LEGACY_MALL_ORIGIN}${MALL_RETAIL_PATH}`
 }

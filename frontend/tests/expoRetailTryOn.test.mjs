@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 const root = path.resolve(import.meta.dirname, '..')
 const sessionModule = await import(pathToFileURL(path.join(root, 'src/views/expo/retailTryOnSession.js')))
+const legacyReturnUrl = 'https://leshine-wig-platform.pages.dev/retail'
 
 function memoryStorage() {
   const data = new Map()
@@ -22,7 +23,7 @@ test('retail grant is captured from the fragment and never remains in the visibl
   const accepted = sessionModule.captureRetailTryOnSession({
     location: {
       pathname: '/expo/retail',
-      hash: `#grant=${grant}&return=${encodeURIComponent('https://leshine-wig-platform.pages.dev/retail')}`,
+      hash: `#grant=${grant}&return=${encodeURIComponent(legacyReturnUrl)}`,
     },
     history: { state: null, replaceState: (_state, _unused, url) => { replaced = url } },
     storage,
@@ -32,17 +33,52 @@ test('retail grant is captured from the fragment and never remains in the visibl
   assert.equal(replaced, '/expo/retail')
 })
 
-test('return target is restricted to the retail mall', () => {
+function returnUrlFromFragment(target) {
   const storage = memoryStorage()
   sessionModule.captureRetailTryOnSession({
     location: {
       pathname: '/expo/retail',
-      hash: '#grant=0e68f8e0-c464-4c10-8b4f-e4e45200f90c&return=https%3A%2F%2Fevil.example%2Fretail',
+      hash: `#${new URLSearchParams({ return: target })}`,
     },
     history: { state: null, replaceState() {} },
     storage,
   })
-  assert.equal(sessionModule.getRetailTryOnReturnUrl(storage), 'https://leshine-wig-platform.pages.dev/retail')
+  return sessionModule.getRetailTryOnReturnUrl(storage)
+}
+
+for (const target of [
+  'https://mall.leshine.cloud/retail',
+  'https://mall.leshine.cloud/retail/orders?view=recent#current',
+  `${legacyReturnUrl}/`,
+  'http://localhost:5173/retail',
+  'http://127.0.0.1:3000/retail/orders',
+]) {
+  test(`return keeps the permitted destination ${target}`, () => {
+    assert.equal(returnUrlFromFragment(target), target)
+  })
+}
+
+for (const target of [
+  'https://other.example/retail',
+  'https://mall.leshine.cloud.example/retail',
+  'http://mall.leshine.cloud/retail',
+  'https://mall.leshine.cloud:8443/retail',
+  'https://guest@mall.leshine.cloud/retail',
+  'https://mall.leshine.cloud/orders',
+  `${legacyReturnUrl}-admin`,
+  'http://localhost:5173/retailer',
+  'ftp://localhost/retail',
+  'https://mall.leshine.cloud/retail/../orders',
+  `${legacyReturnUrl}/offers%2Ftoday`,
+  `${legacyReturnUrl}/offers%255Ctoday`,
+]) {
+  test(`return falls back for the disallowed destination ${target}`, () => {
+    assert.equal(returnUrlFromFragment(target), legacyReturnUrl)
+  })
+}
+
+test('a direct visit without a return target keeps the legacy mall fallback', () => {
+  assert.equal(sessionModule.getRetailTryOnReturnUrl(memoryStorage()), legacyReturnUrl)
 })
 
 test('retail route is public while the original kiosk route still requires expo write', () => {
