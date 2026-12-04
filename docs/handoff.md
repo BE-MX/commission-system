@@ -1,3 +1,9 @@
+## 2026-12-04 小满推单费用与汇率保护已合并到本地 main（Claude，未推送、未部署）
+
+- 按亮哥 12-04 批准，`codex/xiaoman-clear-addition-cost`（`6071bbb9`，6 个提交）以 `--no-ff` 合入本地 `main`，合并提交 `2d48d3f8`，基点 `73873c5e`，无冲突。内容：小满订单更新后读回核对订单总额、原费用为负时停止更新、费用预检与读回保护、订单更新时保留小满汇率，以及汇率核对与恢复提示的界面文案。
+- 合并后检查：约定检查（`--base 73873c5e`）无违规。后端相关测试 1015 通过、89 跳过（含需本机独立 MySQL 的 portal_mysql 用例）、3 失败；3 项均为 `test_receipt_management.py` 的 `test_stock_router_*`，在合并前 main 上同样失败。前端发票与联动同步相关 52 个测试文件中 47 个全过，`invoiceCustomerRemark`、`invoiceEntryUx`、`invoiceLifecycle`、`invoiceMerchandiser`、`invoiceRead` 共 27 项失败，与合并前 main 完全相同；主站构建通过。写入型测试只用内存 SQLite，未连生产。
+- `main` 未推送到 `origin`，未部署；生产仍为上一条记录的 `1711b7a8`。分支 `codex/xiaoman-clear-addition-cost` 及其 Orca 工作区 naga、游离工作区 brittlestar 已在合并后清理（远端未动）。
+
 ## 2026-12-04 14:32 main 1711b7a8 已发布到办公室和北京（新加坡按决定未更新）
 
 - 办公室和北京均从 `f24f05d5` 更新至 `1711b7a81d2efe5169ffd3d107421d486b7f5201`，两地运行版本实读一致，后端健康且数据库已连接。本次含门户购物车按库存限量（`codex/portal-cart-stock-limit`）、门户业务员名片 WhatsApp/Instagram 链接与二维码（`codex/portal-contact-social`），以及部署器默认不更新新加坡（`codex/deploy-skip-singapore`，加 `--include-singapore` 才更新）。
