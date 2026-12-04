@@ -1,7 +1,7 @@
 <template>
   <span v-if="error || current" role="status" :title="error || invoiceSyncTaskMessage(current)">
     {{ error || (compact ? invoiceSyncTaskText(current) : invoiceSyncTaskMessage(current)) }}
-    <el-button v-if="!error && current?.status === 'uncertain' && isOriginalAdditionReview(current.category)"
+    <el-button v-if="!error && current?.status === 'uncertain' && originalOrderReviewField(current.category)"
       v-permission="'invoice:admin'" link type="primary" :disabled="resolving" :loading="resolving" @click.stop="resolveReview">人工核对后结束</el-button>
   </span>
 </template>
@@ -11,7 +11,7 @@ import { onActivated, onDeactivated, onScopeDispose, ref, watch } from 'vue'
 import { getInvoiceSyncTask, resolveInvoiceSyncUncertain } from '@/api/invoice'
 import { useAuthStore } from '@/stores/auth'
 import { promptAction } from '@/utils/feedback'
-import { invoiceSyncTaskActive, invoiceSyncTaskMessage, invoiceSyncTaskText, isOriginalAdditionReview } from '../composables/invoiceSyncTaskState'
+import { invoiceSyncTaskActive, invoiceSyncTaskMessage, invoiceSyncTaskText, originalOrderReviewField } from '../composables/invoiceSyncTaskState'
 
 const props = defineProps({
   invoiceId: { type: [Number, String], required: true },
@@ -40,7 +40,8 @@ async function resolveReview() {
   try {
     let answer
     try {
-      answer = await promptAction('请核对小满原单附加费并填写处理依据。结束后方舟不会重发本次任务。', '人工核对后结束', {
+      const field = originalOrderReviewField(task.category)
+      answer = await promptAction(`请核对小满原单${field}并填写处理依据。结束后方舟不会重发本次任务。`, '人工核对后结束', {
         inputValidator: value => value?.trim().length >= 10 || '请至少填写10字核对依据',
         confirmButtonText: '确认已核对并结束',
       })

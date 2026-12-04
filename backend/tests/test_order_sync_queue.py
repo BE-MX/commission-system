@@ -31,10 +31,14 @@ def test_busy_remains_pending(db,order,monkeypatch):
     assert queue.execute(db,task['id'])['status']=='pending'
 
 
-@pytest.mark.parametrize("category", ["negative_original_addition", "invalid_original_addition"])
-def test_original_addition_waits_for_original_task_admin_review(db, order, monkeypatch, category):
+@pytest.mark.parametrize(("category", "field"), [
+    ("negative_original_addition", "附加费"),
+    ("invalid_original_addition", "附加费"),
+    ("invalid_original_exchange_rate", "汇率"),
+])
+def test_preflight_block_waits_for_original_task_admin_review(db, order, monkeypatch, category, field):
     task = queue.accept(db, order, {'id': 1})
-    blocked = {'ok': False, 'category': category, 'message': '小满原单附加费异常，请人工核对'}
+    blocked = {'ok': False, 'category': category, 'message': f'小满原单{field}异常，请人工核对'}
     calls = []
 
     def check(*args, **kwargs):
@@ -49,12 +53,12 @@ def test_original_addition_waits_for_original_task_admin_review(db, order, monke
     assert queue.current(db, order, {'id': 2})['category'] == category
     assert queue.current(db, order, {'id': 2})['result'] is None
     with pytest.raises(HTTPException, match='没有此待核对任务'):
-        queue.resolve_original_addition(db, order, 'wrong-task', {'id': 2}, '管理员已逐项核对原单附加费')
+        queue.resolve_original_order_review(db, order, 'wrong-task', {'id': 2}, f'管理员已逐项核对原单{field}')
     db.rollback()
     with pytest.raises(HTTPException, match='至少填写10字'):
-        queue.resolve_original_addition(db, order, task['id'], {'id': 2}, '太短')
+        queue.resolve_original_order_review(db, order, task['id'], {'id': 2}, '太短')
     db.rollback()
-    resolved = queue.resolve_original_addition(db, order, task['id'], {'id': 2}, '管理员已逐项核对原单附加费')
+    resolved = queue.resolve_original_order_review(db, order, task['id'], {'id': 2}, f'管理员已逐项核对原单{field}')
     assert resolved['status'] == 'failed' and '已人工核对并结束' in resolved['message']
     row = db.get(Task, task['id'])
     assert row.active_invoice_id is None and row.attempt_key is None

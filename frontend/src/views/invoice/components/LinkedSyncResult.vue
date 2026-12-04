@@ -17,14 +17,14 @@
       <el-button v-if="!followupOnly && operation.status === 'uncertain'" v-permission="'invoice:admin'" :disabled="busy" @click="$emit('resolve')">人工核对后结束</el-button>
     </div>
     <p v-if="operation.status === 'uncertain' && orderReadbackFailed">小满已受理本次更新。请管理员核对小满原单，再处理方舟中的待核对记录。</p>
-    <p v-else-if="operation.status === 'uncertain' && !isOriginalAdditionReview(operation.steps.order?.category)">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
+    <p v-else-if="operation.status === 'uncertain' && !originalOrderReviewField(operation.steps.order?.category)">同步结果不确定，已停止自动重发。请管理员核对小满原单及库存处理结果。</p>
   </section>
 </template>
 <script setup>
 import { computed, watch, onBeforeUnmount } from 'vue'
 import { formatMoney } from '../../../utils/money.js'
 import { createLinkedSyncPolling } from '../composables/linkedSyncPolling.js'
-import { isOriginalAdditionReview } from '../composables/invoiceSyncTaskState.js'
+import { originalOrderReviewField } from '../composables/invoiceSyncTaskState.js'
 
 const props = defineProps({ operation: { type: Object, default: null }, busy: Boolean,
   refreshing: Boolean, active: Boolean, followupOnly: Boolean })

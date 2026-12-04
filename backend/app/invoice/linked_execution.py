@@ -263,7 +263,7 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
             _end_reads(db)
             if not result.get('ok'):
                 invoice,row,current=_phase(db,invoice_id,identity,user,token)
-                status='uncertain' if (result.get('category') in linked.ORIGINAL_ADDITION_REVIEW
+                status='uncertain' if (result.get('category') in linked.ORIGINAL_ORDER_REVIEW
                     or result.get('okki_accepted') or result.get('inventory_pending')
                     or result.get('execution_changed') or invoice.sync_status=='sync_uncertain' or orders.facts.unresolved(db,invoice)) else 'failed'
                 db.commit()

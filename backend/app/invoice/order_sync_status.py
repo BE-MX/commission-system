@@ -27,7 +27,7 @@ def for_invoices(db, invoices, user):
     if not admin and 'invoice:sync' not in user.get('permissions', ()):
         return {}
     from app.invoice.service import delegate_flags
-    from app.invoice.order_sync_queue import original_addition_review
+    from app.invoice.order_sync_queue import original_order_review
     actor_id = int(user.get('id') or user.get('sub') or 0)
     scoped = not admin and 'invoice:read_all' not in user.get('permissions', ())
     by_id = {inv.id: inv for inv in invoices if inv.transaction_mode == 'legacy'
@@ -52,7 +52,7 @@ def for_invoices(db, invoices, user):
             'version': task.version, 'created_at': task.created_at, 'updated_at': task.updated_at,
         }
         invoice = by_id[task.invoice_id]
-        if original_addition_review(task):
+        if original_order_review(task):
             result[task.invoice_id].update(category=task.result['category'], message=task.result['message'])
         if task.created_by == actor_id and not (scoped and delegate_flags(invoice, actor_id, user)['delegate_portal_followup']):
             saved = task.result or {}

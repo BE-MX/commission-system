@@ -52,6 +52,7 @@ test('accepted update with failed verification shows the difference without offe
 for (const [category, message] of [
   ['negative_original_addition', '小满原单附加费为 -2.25（低于 0），方舟不会自动覆盖，请人工核对后处理'],
   ['invalid_original_addition', '小满附加费金额格式异常，请人工核对原单'],
+  ['invalid_original_exchange_rate', '小满原单缺少兑人民币汇率，请人工核对原单'],
 ]) test(`${category} shows the reason and offers only manual completion`, async () => {
   const html = await renderResult('uncertain', {
     order: { status: 'manual', category, message },

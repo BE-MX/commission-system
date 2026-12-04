@@ -141,24 +141,27 @@ def test_current_linked_order_readback_failure_stops_at_failed_step(db, order, m
     assert not results
 
 
-def test_current_linked_negative_addition_uses_existing_manual_end_without_resending(db, order, monkeypatch):
+@pytest.mark.parametrize(("category", "field"), [
+    ("negative_original_addition", "附加费"),
+    ("invalid_original_exchange_rate", "汇率"),
+])
+def test_linked_preflight_block_uses_manual_end_without_resending(db, order, monkeypatch, category, field):
     from app.invoice import linked_execution
     from tests.authority_helpers import seed_authority
 
     row = operation(db, order)
     identity, invoice_id = row.id, order.id
     seed_authority(db, 1, "invoice:sync", "invoice:read", "invoice:read_all", "invoice:admin")
-    results = [{"ok": False, "category": "negative_original_addition",
-                "message": "小满原单附加费为 -2.25，请人工核对后处理"}]
+    message = f"小满原单{field}异常，请人工核对后处理"
+    results = [{"ok": False, "category": category, "message": message}]
     monkeypatch.setattr(linked_execution.orders, "run", lambda *args, **kwargs: results.pop())
     for _ in range(2):
         row, invoice, _ = linked_execution.run(db, invoice_id, identity, {"sub": "1"})
         assert row.status == "uncertain" and invoice.sync_status == "synced"
-        assert row.steps["order"] == {"status": "manual", "category": "negative_original_addition",
-                                      "message": "小满原单附加费为 -2.25，请人工核对后处理"}
+        assert row.steps["order"] == {"status": "manual", "category": category, "message": message}
         assert row.steps["outbound"]["status"] == row.steps["receipt"]["status"] == "pending"
         db.rollback()
-    row = linked.resolve_manually(db, identity, 1, "已在小满核对原单负附加费并记录")
+    row = linked.resolve_manually(db, identity, 1, f"已在小满核对原单{field}并记录")
     assert row.status == "manual" and not db.get(Invoice, invoice_id).linked_sync_id
     assert not results
 

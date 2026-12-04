@@ -46,6 +46,7 @@ def setup_push(e, monkeypatch, tmp_path, *, editing=False, production=False):
         lock_authority(db); invoice = edit_authority.lock_document(db, e.invoice_id)
         invoice.xiaoman_order_id = str(970000 + e.invoice_id) if editing else None
         invoice.status, invoice.sync_status = 'ready', 'not_synced'
+        order_identity = {'company_id': invoice.customer_id, 'currency': invoice.currency}
         for index, item in enumerate(invoice.items):
             item.xiaoman_unique_id = str(501 + index) if editing else None
         db.get(ArkUser, e.ctx.actor).okki_department_id = 0
@@ -96,7 +97,8 @@ def setup_push(e, monkeypatch, tmp_path, *, editing=False, production=False):
         assert url.endswith('/v1/invoices/order/info') and params == {'order_id': ctx.target}
         if not ctx.posts:
             return httpx.Response(200, json={'code':200,'data':{
-                'order_id':ctx.target, 'addition_cost_amount':ctx.original_addition}})
+                **order_identity, 'order_id':ctx.target, 'addition_cost_amount':ctx.original_addition,
+                'exchange_rate': '710.125', 'exchange_rate_usd': 100}})
         payload = ctx.posts[-1]
         rows = accepted(payload)['product_list']
         amount = sum((Decimal(str(row['cost_amount'])) for row in rows),

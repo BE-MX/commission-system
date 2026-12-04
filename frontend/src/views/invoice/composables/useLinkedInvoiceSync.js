@@ -3,7 +3,7 @@ import { msgSuccessText, msgError, msgWarning, msgInfo, promptAction } from '@/u
 import { ref } from 'vue'
 
 import { resolveInvoiceLinked, closeInvoiceLinked, getInvoiceLinked, runInvoiceLinked, saveInvoiceLinked } from '@/api/invoice'
-import { isOriginalAdditionReview } from './invoiceSyncTaskState'
+import { originalOrderReviewField } from './invoiceSyncTaskState'
 
 export function useLinkedInvoiceSync(onSaved) {
   const operation = ref(null)
@@ -115,8 +115,9 @@ export function useLinkedInvoiceSync(onSaved) {
     if (!operation.value || busy.value) return
     let answer
     try {
-      const message = isOriginalAdditionReview(operation.value.steps?.order?.category)
-        ? '请核对小满原单附加费并填写处理依据。结束后方舟不会重发本次任务。'
+      const field = originalOrderReviewField(operation.value.steps?.order?.category)
+      const message = field
+        ? `请核对小满原单${field}并填写处理依据。结束后方舟不会重发本次任务。`
         : '确认已人工核对小满订单、出库、回款和库存，并记录处理结果。本操作仅结束任务，不标记同步成功、不重发。'
       answer = await promptAction(message, '人工核对后结束', {
         inputValidator: value => value?.trim().length >= 10 || '请至少填写10字核对依据', confirmButtonText: '确认已核对并结束',

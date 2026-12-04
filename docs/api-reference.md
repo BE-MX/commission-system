@@ -473,7 +473,7 @@ reconcile-outbound uses current shipment:write and actual Invoice financial scop
 
 弹框同时加载订单/历史和实时库存；产品信息就绪即展示，库存单独显示查询进度。“一键填充”按原订单行顺序重新分配每行 `min(剩余待出库, 可用库存整数剩余额)`，同SKU共享库存，未知/零/不足一件或同SKU事实冲突项填0；覆盖原填写，清旧报价，允许继续手工调整后重新核算。表格排序不改变填充分配顺序；查询中、活动批次、原提交恢复和保存期间不可填充。不触发创建/回款请求。
 
-`/api/receipts/order-options` 增加 customer_id/currency 过滤；预售 `/balance` 返回当前活动结算 ID 和带远端证据的余额版本。提交使用十进制金额字符串；版本失效或超额不部分保存。新批次凭证复用和单笔改单被禁止。预售运费与出库由内部 `receipt_delivery` 每 30 秒扫描并在能力门禁通过后处理；员工接口 `retry-freight`、`retry-outbound` 重新排队原任务，`reconcile-freight`、`reconcile-outbound` 核对远端结果。这些入口不等于同步直接投递接口。
+`/api/receipts/order-options` 增加 customer_id/currency 过滤；预售 `/balance` 返回当前活动结算 ID 和带远端证据的余额版本。提交使用十进制金额字符串；版本失效或超额不部分保存。新批次凭证复用和单笔改单被禁止。预售运费与出库由内部 `receipt_delivery` 每 30 秒扫描并在能力门禁通过后处理；员工接口 `retry-freight`、`retry-outbound` 重新排队原任务，`reconcile-freight`、`reconcile-outbound` 核对远端结果。这些入口不等于同步直接投递接口。独立运费单只走新建，已存在的运费单按原 ID 只读核对。
 
 ## 预售批次取消与暂停操作（2026-10-15）
 
@@ -865,7 +865,7 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `POST /invoices/{id}/validate` — 同步前校验
   - 普通同步的网页客户端在 `POST /invoices/{id}/sync` 携带 `Prefer: respond-async`。成功受理返回 `ok({accepted:true,task,message})`。重复请求复用当前任务。状态为 `pending/running/done/failed/uncertain`，只有订单已获得成功回执并完成本地核验才可报告订单已同步。未带该请求头的客户端沿用同步响应，遇到库存占用时也可收到同一排队任务。
   - `GET /invoices/{id}/sync-task` 返回当前任务、与当前订单资料匹配的最近终态任务或 `null`。沿用 `invoice:sync` 和订单范围，包含任务 ID、状态、提示及时间。订单列表与详情的 `sync_task` 用于刷新后恢复显示。其他操作人和仅代办订单的员工只读状态，原申请人按当前办理范围读取结果。订单已成功但出库仍在等待时可从 `result.ok` 与 `result.outbound_sync` 分别判断。
-  - `POST /invoices/{id}/sync` — 推单到小满（invoice:sync；真实调 OKKI `POST /v1/invoices/order/push`，无沙箱=真实订单）。`source_type=okki_screenshot` 表示来源 OKKI 订单已经存在，本端点直接拒绝，避免重复建单。其他发票已存 xiaoman_order_id 走编辑语义（明细带 unique_id、本地删行发 remove:1）；前置校验（客户数字ID/默认订单状态/业务员OKKI绑定/**业务员归属部门**/通用产品）不过返回 issues 不置失败态；payload 含企业必填字段：departments（业务员用户设置的部门）+ 4 个自定义字段（订单类型 691123983470 按 order_type 自动映射规格品/定制品，新成交 22595163468 / 包邮 20528077262544 / 首返 20528142733548 取发票三标记）；明细折扣已计入 product_list 的 `cost_amount`，不再进入 cost_list，Packaging/Shipping Fee 用 percent_type=0 加绝对值；Handling Fee 仅在方舟记录和计入方舟应付合计，不推送 OKKI；推送失败标 sync_failed 并落日志
+  - `POST /invoices/{id}/sync` — 推单到小满（invoice:sync；真实调 OKKI `POST /v1/invoices/order/push`，无沙箱=真实订单）。`source_type=okki_screenshot` 表示来源 OKKI 订单已经存在，本端点直接拒绝，避免重复建单。其他发票已存 xiaoman_order_id 走编辑语义（明细带 unique_id、本地删行发 remove:1，沿用原单兑人民币及兑美元汇率并在受理后核对）；前置校验（客户数字ID/默认订单状态/业务员OKKI绑定/**业务员归属部门**/通用产品）不过返回 issues 不置失败态；payload 含企业必填字段：departments（业务员用户设置的部门）+ 4 个自定义字段（订单类型 691123983470 按 order_type 自动映射规格品/定制品，新成交 22595163468 / 包邮 20528077262544 / 首返 20528142733548 取发票三标记）；明细折扣已计入 product_list 的 `cost_amount`，不再进入 cost_list，Packaging/Shipping Fee 用 percent_type=0 加绝对值；Handling Fee 仅在方舟记录和计入方舟应付合计，不推送 OKKI；明确拒绝标 sync_failed 并落日志，原单汇率异常或受理后核对不通过按[关联单据同步规则](invoice-linked-sync.md)等待人工核对
   - `GET /invoices/{id}/sync-logs` — OKKI 推单审计日志（invoice:read；倒序 50 条，含请求摘要/响应/错误）
   - `GET /invoices/{id}/export/excel` — 导出 Excel（含 To/From 头块、头发/配件独立明细区、配件成交价与分组费用汇总；外部文本按 Excel 公式注入规则中和）
   - `GET /invoices/{id}/export/print` — 打印用 HTML

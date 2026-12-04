@@ -54,12 +54,18 @@ function setup(t, request, { resolve, promptAction } = {}) {
   }) }
 }
 
-test('negative fee is presented as pending manual review and closes only the original task', async t => {
+for (const [category, field, reason, label] of [
+  ['negative_original_addition', '附加费', '小满原单附加费为 -2.25，请人工核对', '负附加费待人工核对'],
+  ['invalid_original_exchange_rate', '汇率', '小满原单缺少兑人民币汇率，请人工核对', '汇率待人工核对'],
+]) test(`${category} presents the reason and closes only the original task`, async t => {
   const task = { id: 'original', invoice_id: 42, status: 'uncertain',
-    category: 'negative_original_addition', message: '小满原单附加费为 -2.25，请人工核对' }
+    category, message: reason }
   let payload
   const h = setup(t, async () => task, {
-    promptAction: async () => ({ value: '已在小满核对负附加费并记录' }),
+    promptAction: async message => {
+      assert.match(message, new RegExp(`请核对小满原单${field}`))
+      return { value: `已在小满核对原单${field}并记录` }
+    },
     resolve: async (id, data) => {
       assert.equal(id, 42)
       payload = data
@@ -67,8 +73,8 @@ test('negative fee is presented as pending manual review and closes only the ori
     },
   })
   await h.vm.refresh()
-  assert.equal(state.invoiceSyncTaskText(h.vm.current.value), '负附加费待人工核对')
-  assert.match(state.invoiceSyncTaskMessage(h.vm.current.value), /-2.25/)
+  assert.equal(state.invoiceSyncTaskText(h.vm.current.value), label)
+  assert.equal(state.invoiceSyncTaskMessage(h.vm.current.value), reason)
   await h.vm.resolveReview()
   assert.equal(payload.resolution, 'close_before_send')
   assert.equal(payload.sync_task_id, 'original')

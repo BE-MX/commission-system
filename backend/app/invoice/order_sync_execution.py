@@ -212,20 +212,20 @@ def repeated_products(attempt):
     return len(pairs)!=len(set(pairs))
 
 
-def verify_update_addition(db, api_token, payload):
+def check_original_order(db, api_token, payload, *, retry=False):
     reference = payload.get("order_id")
     if not reference:
         return api_token, None
     reference = str(reference)
-    context = "更新前附加费核对"
+    context = "更新前原单核对"
     try:
         api_token, data = fetch_order_detail(db, api_token, reference, context=context)
         if data is None:
             raise okki_client.OkkiApiError("订单详情鉴权失败")
-        remote.verify_order_reference(data, reference)
+        remote.verify_order_identity(data, reference, payload["company_id"], payload["currency"])
         addition = remote.original_addition(data)
     except okki_client.OkkiApiError:
-        raise HTTPException(409, "暂时无法读取小满原单附加费，本次更新已停止，请核对小满原单") from None
+        raise HTTPException(409, "暂时无法读取小满原单的附加费和汇率，本次更新已停止，请核对小满原单") from None
     except remote.OrderAmountMismatch as error:
         return api_token, {"ok": False, "category": linked.INVALID_ORIGINAL_ADDITION, "message": str(error)}
     except remote.OrderReadbackMismatch as error:
@@ -233,6 +233,13 @@ def verify_update_addition(db, api_token, payload):
     if addition < 0:
         return api_token, {"ok": False, "category": linked.NEGATIVE_ORIGINAL_ADDITION,
                            "message": f"小满原单附加费为 {addition}（低于 0），方舟不会自动覆盖，请人工核对后处理"}
+    try:
+        if retry:
+            remote.verify_order_exchange_rates(data, payload, stage="重试前原单")
+        else:
+            payload.update(remote.order_exchange_rates(data, stage="原单"))
+    except remote.OrderExchangeRateMismatch as error:
+        return api_token, {"ok": False, "category": linked.INVALID_ORIGINAL_EXCHANGE_RATE, "message": str(error)}
     return api_token, None
 
 
@@ -257,6 +264,7 @@ def read_accepted_order(db, api_token, attempt, observation, post_data, *, comme
         else:
             total = sum((Decimal(str(row["cost_amount"])) for row in sent), addition)
         remote.verify_order_amounts(data, total, addition=addition if "addition_cost_amount" in payload else None)
+        remote.verify_order_exchange_rates(data, payload)
         if commercial:
             verify_accepted_products(attempt, data, sent)
         return (data if commercial else post_data), None
@@ -466,7 +474,7 @@ def _send_order(db,invoice_id,user,expected,payload,api_token,*,linked_id=None,l
             persist(db,attempt,tuple(observations),None,finish=False)
             try:
                 api_token=token(db,force=True)
-                api_token, blocked = verify_update_addition(db, api_token, payload)
+                api_token, blocked = check_original_order(db, api_token, attempt.payload, retry=True)
                 if blocked:
                     result = persist(db, attempt, tuple(observations), None, preflight_block=blocked)
                     return result, bool(attempt.data.get("order_only_delegate"))
@@ -508,7 +516,7 @@ def _run_order(db,invoice_id,user,*,linked_id=None,linked_token=None,queue_id=No
     try:
         expected,payload=prepare(db,invoice_id,user,linked_id,linked_token,queue_id,queue_token)
         api_token=token(db)
-        api_token, blocked = verify_update_addition(db, api_token, payload)
+        api_token, blocked = check_original_order(db, api_token, payload)
         if blocked:
             return blocked, False
         return _send_order(db,invoice_id,user,expected,payload,api_token,

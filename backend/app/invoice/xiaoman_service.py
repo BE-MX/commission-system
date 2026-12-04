@@ -12,6 +12,8 @@ POST /v1/invoices/order/push (open.xiaoman.cn/api-3478252) hard rules:
 
 OKKI computes amount/product_total_* from the order lines and additional costs.
 Send addition_cost_amount explicitly so an edit can clear the previous fees.
+The update executor adds both scaled exchange rates from the original order
+detail before sending. Omitting exchange_rate lets OKKI replace both rates.
 
 Push settings (ark_xiaoman_settings, single row) are also maintained here:
 credentials, the generic product used for custom lines, and push defaults.

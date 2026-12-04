@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createInvoiceSubmissionGuard } from '../src/views/invoice/composables/invoiceSubmissionGuard.js'
-import { isOriginalAdditionReview } from '../src/views/invoice/composables/invoiceSyncTaskState.js'
+import { originalOrderReviewField } from '../src/views/invoice/composables/invoiceSyncTaskState.js'
 import { feedbackFixture } from './helpers/feedbackFixture.mjs'
 
 const source = readFileSync(new URL('../src/views/invoice/composables/invoiceSyncFlow.js', import.meta.url), 'utf8')
@@ -11,7 +11,7 @@ const task = status => ({ id: 'original', invoice_id: 42, active: true, status,
   steps: { order: { status: status === 'done' ? 'done' : status, message: '原任务处理结果' } } })
 function setup(api = {}) {
   const calls = [], messages = [], issues = []
-  const mocks = { reactive: value => value, createInvoiceSubmissionGuard, isOriginalAdditionReview,
+  const mocks = { reactive: value => value, createInvoiceSubmissionGuard, originalOrderReviewField,
     getInvoiceLinked: async () => null,
     getInvoiceSyncTask: async () => null,
     runInvoiceLinked: async (id, identity) => { calls.push(['linked', id, identity]); return task('done') },

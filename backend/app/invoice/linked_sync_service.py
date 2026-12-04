@@ -213,7 +213,8 @@ def ensure_running(db, invoice, identity=None, token=None):
 
 NEGATIVE_ORIGINAL_ADDITION = "negative_original_addition"
 INVALID_ORIGINAL_ADDITION = "invalid_original_addition"
-ORIGINAL_ADDITION_REVIEW = (NEGATIVE_ORIGINAL_ADDITION, INVALID_ORIGINAL_ADDITION)
+INVALID_ORIGINAL_EXCHANGE_RATE = "invalid_original_exchange_rate"
+ORIGINAL_ORDER_REVIEW = (NEGATIVE_ORIGINAL_ADDITION, INVALID_ORIGINAL_ADDITION, INVALID_ORIGINAL_EXCHANGE_RATE)
 ORDER_READBACK_FAILURES = {"amount_mismatch", "readback_unavailable", "readback_needs_review"}
 
 
@@ -238,7 +239,7 @@ def receipt_balance_failure(error):
 
 
 def order_failure_step(result, status):
-    if result.get("category") in ORIGINAL_ADDITION_REVIEW:
+    if result.get("category") in ORIGINAL_ORDER_REVIEW:
         return {"status": "manual", "category": result["category"], "message": result["message"]}
     if result.get("category") in ORDER_READBACK_FAILURES:
         return {"status": "failed", "category": result["category"], "message": result["message"]}
@@ -277,7 +278,7 @@ def run(db, identity, actor, *, recheck=False):
             invoice = service.get_invoice(db, row.invoice_id, for_update=True)
             result = synchronize(db, invoice, actor, linked_id=identity, linked_token=token)
             if not result.get("ok"):
-                status = "uncertain" if (result.get("category") in ORIGINAL_ADDITION_REVIEW
+                status = "uncertain" if (result.get("category") in ORIGINAL_ORDER_REVIEW
                     or result.get("okki_accepted") or result.get("inventory_pending") or invoice.sync_status == "sync_uncertain") else "failed"
                 _save_step(db, identity, token, key, order_failure_step(result, status))
                 return _finish(db, identity, token, status)

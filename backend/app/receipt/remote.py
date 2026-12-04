@@ -176,6 +176,49 @@ class OrderAmountMismatch(OrderReadbackMismatch):
     category = "amount_mismatch"
 
 
+class OrderExchangeRateMismatch(OrderReadbackMismatch):
+    """The original or returned rates cannot be verified."""
+
+
+ORDER_EXCHANGE_RATE_LABELS = {
+    "exchange_rate": "兑人民币汇率（exchange_rate）",
+    "exchange_rate_usd": "兑美元汇率（exchange_rate_usd）",
+}
+
+
+def order_exchange_rates(detail, *, stage):
+    rates = {}
+    for field, label in ORDER_EXCHANGE_RATE_LABELS.items():
+        if field not in detail:
+            # OKKI's official USD detail omits exchange_rate_usd. The edit API
+            # documents the USD-to-USD rate as 100 in OKKI's scaled units.
+            if field == "exchange_rate_usd" and detail.get("currency") == "USD":
+                rates[field] = 100
+                continue
+            raise OrderExchangeRateMismatch(f"小满{stage}缺少{label}，请人工核对原单")
+        value = detail[field]
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as error:
+            raise OrderExchangeRateMismatch(f"小满{stage}{label}格式异常，请人工核对原单") from error
+        if not number.is_finite() or number <= 0:
+            raise OrderExchangeRateMismatch(f"小满{stage}{label}必须为有效正数，请人工核对原单")
+        rates[field] = str(number) if isinstance(value, str) else value
+    return rates
+
+
+def verify_order_exchange_rates(detail, sent_payload, *, stage="回读"):
+    # Creates and historical attempts did not send rates and have no baseline.
+    if not any(field in sent_payload for field in ORDER_EXCHANGE_RATE_LABELS):
+        return
+    expected = order_exchange_rates(sent_payload, stage="原发送记录")
+    actual = order_exchange_rates(detail, stage=stage)
+    for field, label in ORDER_EXCHANGE_RATE_LABELS.items():
+        if Decimal(str(actual[field])) != Decimal(str(expected[field])):
+            raise OrderExchangeRateMismatch(
+                f"小满{stage}{label}为 {actual[field]}，与本次更新前记录的 {expected[field]} 不一致，请人工核对原单")
+
+
 def verify_order_reference(detail, order_id):
     if not isinstance(detail, dict) or str(detail.get("order_id")) != str(order_id):
         raise OrderReadbackMismatch("小满订单详情缺失或单号不一致，请人工核对小满原单")
