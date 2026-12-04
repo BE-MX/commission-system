@@ -1,3 +1,11 @@
+## 2026-12-04 事故回归用例与发布热修核对已合并到 main 并推送（Claude，未部署）
+
+- 按亮哥 12-04 批准的「12-04 可合并清单」（方舟BOT 待办 49），`codex/incident-regression-suite`（`006779bc`，3 个提交）以 `--no-ff` 合入 `main`，合并提交 `21a0a275`，基点 `bb8b007f`，无冲突。内容：5 个事故回归用例（`backend/tests/incident/`）、受管发布前核对生产热修（`deploy/hotfix-ledger.json`、`deploy/source_release.py`）及发布回执与热修历史对账，连带 `AGENTS.md`、`CLAUDE.md`、`deploy/README.md` 说明。
+- 合并后检查：约定检查（`--base bb8b007f`）无违规；事故回归用例 5 通过；`deploy/tests`（`python -X utf8`）1216 通过、18 跳过、0 失败。均未连生产库。
+- 删除了 8 个内容已在 main 的本地分支（逐个以补丁等价核对）：`codex/global-release-20261109`、`codex/invoice-paypal-dhl9610`、`codex/invoice-uncertain-audit`、`codex/outbound-proof-app-release`、`codex/private-research-gap-hotfix`、`codex/step5-private-sea`、`codex/tm-staff-access`、`codex/whatsapp-auto-resume`；后两条连同其干净工作区一并移除。`codex/incident-regression-suite` 及其 Orca 工作区已清理。远端分支未动。
+- **跳过 `codex/alibaba-feed-pilot-release`（`2aba68f7`）**：它是合并提交，两个父提交都已在 main，但合并时额外加了「阿里业务资料须列入 `ALIBABA_FEED_BUSINESS_PILOT_USER_IDS` 才能访问」的门槛（配置、服务、测试、文档 8 个文件），这些改动从未进 main，分支和工作区保留待定。
+- `main`（含本条记录）已推送到 `origin`；未推 `cloud`，未部署。生产仍为 12-04 14:32 记录的 `1711b7a8`。
+
 ## 2026-12-04 小满推单费用与汇率保护已合并到本地 main（Claude，未推送、未部署）
 
 - 按亮哥 12-04 批准，`codex/xiaoman-clear-addition-cost`（`6071bbb9`，6 个提交）以 `--no-ff` 合入本地 `main`，合并提交 `2d48d3f8`，基点 `73873c5e`，无冲突。内容：小满订单更新后读回核对订单总额、原费用为负时停止更新、费用预检与读回保护、订单更新时保留小满汇率，以及汇率核对与恢复提示的界面文案。
