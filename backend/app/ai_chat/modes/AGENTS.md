@@ -1,6 +1,6 @@
 # 内置对话规则文件
 
-- 内置对话规则的登记与加载见 `../mode_service.py` 的 `MODES` 与 `load_mode`。
+- 本目录只存四种内置对话方式的 Markdown 规则及保留的原稿；登记与加载见 `../mode_service.py` 的 `MODES` 与 `load_mode`。
 - 文件名用英文短横线；内容变更通过代码审查发布，服务端按实际内容生成版本哈希。
 - 保留 `unknowns-original.md` 作为用户提供的来源记录；实际加载版本见 `../mode_service.py` 的 `load_mode`。
 - 三份 Prompt 保留原文实质要求，仅清理网页复制的 Markdown 包装与待替换占位符；用户主题由对话消息提供。

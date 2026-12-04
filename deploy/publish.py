@@ -211,7 +211,7 @@ def publish(args):
             if (hashlib.sha256((STATE / 'publish-current.json').read_bytes()).hexdigest() != checkpoint['journal_sha256']
                     or run(['git', 'rev-parse', 'HEAD'], cwd=live, capture=True) != checkpoint['previous']):
                 raise RuntimeError('Readiness recovery binding changed before resumed publication')
-        ROOT, revision, previous, source_revisions = step(
+        ROOT, revision, previous, source_revisions, source_confirmations = step(
             "source", "核对生产热修并校验候选源码", source_release.prepare, live, STATE, not args.no_pull,
             pinned_revision=args.revision, scope=scope, include_singapore=include_singapore)
         timings.update(revision=revision, previous=previous)
@@ -254,9 +254,39 @@ def publish(args):
         timings['release_id'] = release_id
         journal = {"revision": revision, "release_id": release_id,
                    "scope": scope, "include_singapore": include_singapore,
-                   "status": "preparing", "completed": [], "deferred": []}
-        if release_id == previous_release.get('release_id') and previous_release.get('activation_started'):
+                   "status": "preparing", "completed": [], "deferred": [], 'pending_sources': [],
+                   'source_revisions': source_revisions.copy(), 'source_confirmations': source_confirmations}
+        resuming = (release_id == previous_release.get('release_id')
+                    and source_release.activation_in_progress(previous_release))
+        if resuming:
             journal['activation_started'] = True
+            if previous_release.get('legacy_sources_unresolved') or 'pending_sources' not in previous_release:
+                journal['legacy_sources_unresolved'] = True
+            journal['pending_sources'] = previous_release.get('pending_sources', []).copy()
+            journal['completed'] = previous_release.get('completed', []).copy()
+        if source_confirmations:
+            confirmation_history = STATE / 'source-confirmation-history'
+            confirmation_history.mkdir(exist_ok=True)
+            atomic_json(confirmation_history / (release_id + '.json'), {
+                'revision': revision, 'scope': scope, 'include_singapore': include_singapore,
+                'targets': source_confirmations,
+            })
+
+        def pending(target):
+            if target not in journal['pending_sources']:
+                journal['pending_sources'].append(target)
+            if target in journal['completed']:
+                journal['completed'].remove(target)
+            atomic_json(STATE / 'publish-current.json', journal)
+            source_release.record_target(STATE, target, None)
+
+        def verified(target, source_revision=revision):
+            source_release.record_target(STATE, target, source_revision)
+            source_revisions[target] = source_revision
+            journal['source_revisions'][target] = source_revision
+            journal['pending_sources'].remove(target)
+            journal['completed'].append(target)
+            atomic_json(STATE / 'publish-current.json', journal)
         outbound_revision = recovery_original["revision"] if recovery_original else revision
         if recovery_original:
             journal["recovery_original"] = recovery_original
@@ -270,7 +300,8 @@ def publish(args):
             lan = step('build-pm-lan', '构建内网 PM 站', build_lan)
             step("office-static", "准备办公室静态文件与内网 PM 站", stage_static, {**{name: dist for name, dist in outputs.items() if name in {"frontend", "frontend-pm"}}, "pm-lan": lan}, office)
         backend = step("beijing-prepare", "准备北京后端与色块服务", cloud_backend.prepare, ROOT, revision,
-                       allow_pending=bool(office), expected_previous=source_revisions.get('beijing-backend'), **office_options)
+                       allow_pending=bool(office), expected_previous=source_revisions.get('beijing-backend'),
+                       resume=bool(resuming), **office_options)
         import mail_worker_release
         mail_worker = None
         if any(item.get('name') == 'ark-mail-outreach' for item in inventory.get('external_services', [])):
@@ -310,46 +341,51 @@ def publish(args):
             journal['mail_worker'] = step('mail-worker-freeze', '停止邮件领取并排空发送及回执', mail_worker_release.invoke, mail_worker, 'freeze')
             atomic_json(STATE / 'publish-current.json', journal)
         stopped = step("migration", "共享数据库迁移（无变更则跳过）", schema_release.migrate, office, inventory, args.migration_credentials) if office else []
+        pending('singapore-outbound')
         journal['outbound'] = step("outbound-install", "安装完整出库制品并保持调度暂停", outbound_release.phase, outbound, 'install')
         atomic_json(STATE / "publish-current.json", journal)
         if office:
+            pending('office')
             print(json.dumps(step("office-activate", "切换并验证办公室应用及静态文件", office_activate, office)), flush=True)
-            journal["completed"].append("office")
-            atomic_json(STATE / "publish-current.json", journal)
+            verified('office')
+        pending('beijing-backend')
         print(json.dumps(step("beijing-activate", "切换并验证北京后端与色块服务", cloud_backend.activate, revision)), flush=True)
-        journal["completed"].append("beijing-backend")
-        atomic_json(STATE / "publish-current.json", journal)
+        verified('beijing-backend')
         for item in colorwork_routes:
-            result = step("routing:" + item["payload"]["region"], "激活色块路由 " + item["payload"]["region"], colorwork_routing.activate, item, ROOT / "deploy")
-            journal["completed"].append("colorwork-routing:" + result["region"])
-            atomic_json(STATE / "publish-current.json", journal)
+            region = item['payload']['region']
+            target = 'colorwork-routing:' + region
+            pending(target)
+            result = step('routing:' + region, '激活色块路由 ' + region, colorwork_routing.activate, item, ROOT / 'deploy')
+            if result['region'] != region:
+                raise RuntimeError('Colorwork route activation returned a different region')
+            verified(target)
         if office:
             with schema_release.database_lock(ROOT, office["python"]):
                 schema_release.schema_check(ROOT, office["python"])
                 step("seed-pm", "同步 PM 基础数据", run, [office["python"], "scripts/seed_pm.py"], cwd=ROOT / "backend")
                 step("seed-pantone", "同步色卡基础数据", run, [office["python"], "scripts/import_pantone.py"], cwd=ROOT / "backend")
         for item in prepared:
+            target = item['target'] + ':' + item['request']['root']
+            pending(target)
             print(json.dumps(step("static-activate:" + item["request"].get("host", item["target"]), "切换并验证静态站 " + item["request"].get("host", item["target"]), static_sync.activate, item)), flush=True)
-            journal["completed"].append(item["target"] + ":" + item["request"]["root"])
-            atomic_json(STATE / "publish-current.json", journal)
+            verified(target)
         journal['outbound'] = step("outbound-activate", "更新已登记的出库脚本并核验模式目标", outbound_release.phase, outbound, 'activate')
         atomic_json(STATE / "publish-current.json", journal)
         if stopped:
             step("writers-resume", "恢复原本运行的关联写入服务", schema_release.resume_external, stopped, office, outbound=outbound, journal=journal)
         journal['outbound'] = step("outbound-verify", "核验出库版本摘要与调度状态", outbound_release.verify_completion, outbound, journal)
-        journal['completed'].append('singapore-outbound')
+        verified('singapore-outbound', journal['outbound']['revision'])
         if mail_worker:
+            pending('beijing-mail-worker')
             journal['mail_worker'] = step('mail-worker-activate', '切换并验证北京邮件 Worker', mail_worker_release.invoke, mail_worker, 'activate')
             journal['mail_worker'] = step('mail-worker-verify', '核验邮件 Worker 版本、OAuth 与回执', mail_worker_release.invoke, mail_worker, 'verify')
-            journal['completed'].append('beijing-mail-worker')
+            verified('beijing-mail-worker')
         atomic_json(STATE / "publish-current.json", journal)
         if office:
             step('maintenance-resume', '全部制品验收后恢复数据库事件和镜像定时同步', schema_release.resume_maintenance, office)
             schema_release.complete(office)
-        source_revisions.update(dict.fromkeys(journal['completed'], revision))
-        source_revisions['singapore-outbound'] = journal['outbound']['revision']
         summary = {"revision": revision, "scope": scope, "include_singapore": include_singapore,
-                   "source_revisions": source_revisions,
+                   "source_revisions": source_revisions, 'source_confirmations': source_confirmations,
                    "schema": backend["schema"], "transfer_bytes": sum(item["bytes"] for item in prepared),
                    "deferred": journal["deferred"], "outbound": journal['outbound'],
                    "unmanaged_services": [dict(name=item['name'], status='not_deployed')

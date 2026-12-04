@@ -113,7 +113,7 @@ miniprogram/  pda-reporting/  tablet-kiosk/  services/whatsapp-connector/  deplo
 20. 展会试戴(expo)文案禁用词：便宜/划算/性价比/打折/薅羊毛；发量头皮判断只进 internal 字段
 21. **原移动端素材管理 `/m/` 已停用**，旧地址统一回主站工作台；移动端需求走主站响应式或微信小程序
 22. **多智能体 Git**：唯一规范是根目录 `AGENTS.md`（worktree 归属、推送与合并授权、交接、迁移编号与巡检），**动 git 前先读它**——在 Claude Code 里它不会自动进上下文。此处只留最容易错的三条，细则与冲突以 AGENTS.md 为准：
-    - 工作树及分支归属见 `scripts/git_hooks.py` 的 `check_branch` 与 `pre_merge_commit`。
+    - 主目录 `commission-system` 归 Claude Code，merge 回 main 只能在这里做；快进合并没有合并提交，钩子不会检查这一条。不在别的代理的 worktree 里 commit；分支名 `<tool>/<topic>`。
     - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current`、`git diff --cached` 核对目录、分支和内容；执行 git 的 shell 必须设 `ARK_AGENT=<claude|codex|kimi|accio|antigravity>`，代理不设会被门禁按「未声明身份的代理」拦下提交、合并与推送，声明与实际运行的代理不符同样拦
     - 禁用 `--no-verify` 或改 `core.hooksPath` 绕过门禁；涉及仓库修改时收工前跑 `python scripts/git_sweep.py --no-fetch`
 23. **全平台业务时间统一北京时间**：

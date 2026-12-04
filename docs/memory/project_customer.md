@@ -4,8 +4,8 @@
 
 ## 不可变决策
 
-- 客户主档以公司或商业账户为单位，主键见 `backend/app/customer/models.py` 的 `CustomerAccount`。
-- 公司名称须作为可版本化属性保存，以 `CustomerAccount.canonical_company_name` 和 `CustomerName` 的模型定义为准。
+- 客户主档是公司/商业账户，唯一主键为方舟 `customer_id`。
+- `company_name` 必须作为可版本化属性保存，但允许为空，不是身份唯一键。
 - 个人邮箱、个人姓名或社媒账号先归联系人/触点；只能用公开商业证据反查任职公司，证据不足保持 provisional，禁止私人关系调查。
 - 方舟是唯一真相源。阿里、OKKI、Google、官网、独立站、LinkedIn 和其他社媒只作为来源；生产 Agent 将信息事实化后写入方舟，消费 Agent 只读方舟。
 - 客户档案采用来源 → 身份 → 事实/冲突 → 档案版本 → Agent 上下文的分层结构。事实必须有证据、置信度、方法版本、分类和可见范围。

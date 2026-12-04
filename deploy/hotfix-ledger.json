@@ -1,0 +1,12 @@
+[
+  {
+    "production": "5b2bb2dfd16eeec53d14ee641e2f6d94108ced7d",
+    "replacement": "6996311e6385f788945fb1f3ef31e6f31c1dd76d",
+    "evidence": "docs/handoff.md: 2026-12-01 Step 5 release and 2026-12-03 source reconciliation"
+  },
+  {
+    "production": "4e5dc5aa6a0f7340a34a754846c752629c363ab4",
+    "replacement": "a1bca5ad81914e62a3f13cb4d2a217e58adae24b",
+    "evidence": "docs/handoff.md: 2026-11-19 managed release preserving connector hotfix da3f52ff"
+  }
+]

@@ -54,6 +54,13 @@ def validate_prepared(prepared, identity):
 
 
 def execute(plan_path, prepare_only=False):
+    from publish import deployment_lock
+
+    with deployment_lock():
+        return _release(plan_path, prepare_only)
+
+
+def _release(plan_path, prepare_only):
     plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
     source = HERE.parent
     identity = candidate_identity(source, plan['baseline'])
@@ -105,6 +112,15 @@ def execute(plan_path, prepare_only=False):
         print(json.dumps({'status': 'prepared', 'candidate': candidate,
                           'static_baseline': before['static_artifact']}))
         return
+    from publish import STATE, atomic_json
+    from source_release import record_target
+
+    target = HOST + ':/var/www/ark-dist'
+    record_target(STATE, target, None)
     result = invoke({**prepared, 'phase': 'activate'})
-    (state / 'result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+    if (result.get('status') != 'succeeded' or result.get('candidate') != identity['candidate']
+            or result.get('checkout_clean') is not True):
+        raise RuntimeError('Navigation activation did not verify the fixed candidate')
+    atomic_json(state / 'result.json', result)
+    record_target(STATE, target, identity['candidate'])
     print(json.dumps(result), flush=True)

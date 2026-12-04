@@ -5,7 +5,7 @@
 - 首发用候选部署器 `.deploy_state/sources/1711b7a8…/deploy/deploy.bat --live-root --revision` 启动；之后已安装入口即为新部署器。准备阶段两次因北京 sshd `MaxStartups` 被外部扫描占满而断开，第三次在安静窗口成功；北京 sshd 配置未改。
 - 迁移账号 `ark_migrator` 的来源主机按亮哥批准从 `124.129.118.68` 改为办公室当前出口 `39.65.78.146`（`RENAME USER`，权限、密码不变，证据在办公室 `.deploy_state/portal-cart-contact-20261204/rename-evidence.txt`）。办公室出口 IP 若再变，迁移会在停服务前被拦，需同样处理。
 - 6MB 名片二维码上传网关已经 `--storage-routing-only` 只下发北京两个入口（leshine.cloud、北京 IP）：5.5MB 请求到达应用，7.4MB 被网关 413。探针清单在办公室 `.deploy_state/portal-cart-contact-20261204-r5/storage-probes.json`；`tag_images` 使用 2026-09-20 留在 COS 的 `cos-readiness-20260920.png`。
-- **新加坡未更新**：leshine.work、pm.leshine.work 静态站仍为 12-03 版本，新加坡 Nginx（主站、hair、video）与发布前逐字一致；leshine.work 没有 6MB 上传规则，门户名片二维码请在 leshine.cloud 后台上传。需要时带 `--include-singapore` 补发；办公室到新加坡上行当日实测约 13–16 KB/s，静态包可能超过 300 秒传输上限。
+- **新加坡未更新**：leshine.work、pm.leshine.work 静态站仍为 12-03 版本，新加坡 Nginx（主站、hair、video）与发布前逐字一致；leshine.work 没有 6MB 上传规则，门户名片二维码请在 leshine.cloud 后台上传。需要补发时，带 `--include-singapore` 按[发布前核对生产热修](../deploy/README.md#发布前核对生产热修)核对被略过的目标再准备。办公室到新加坡上行当日实测约 13–16 KB/s，静态包可能超过 300 秒传输上限。
 - 发布前测试：门户后端 1006 通过、13 失败（与基线相同的验货绑定 11、自动费用 1、出库回调门禁 1），存储路由 45、部署测试 1195 通过，门户单测 159、站点设置 9 通过，两前端构建通过；`permissionMatrix` 2 项失败在旧 main 同样存在。未做登录后的人工走查与截图（未上传图片、未下单）。
 
 ## 2026-12-03 23:24 最新 main f24f05d5 已全局部署

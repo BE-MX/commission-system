@@ -7,9 +7,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 
 
 SHA = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class ProductionSourceUnresolved(RuntimeError):
@@ -54,6 +56,38 @@ def target_names(config, scope, include_singapore, *, candidate=False):
 
 def verified_targets(state, git):
     success = receipt(state, 'publish-success')
+    revisions = successful_targets(success, git)
+    observations = target_receipts(state)
+    targets = {target: row['revision'] for target, row in observations.items()}
+    summary = state / 'publish-success.json'
+    if success and 'source_revisions' not in success:
+        # Fixed recovery entry points can finish a historical controller's
+        # release. Its newer receipt supersedes the ledger only for its targets.
+        recorded = summary.stat().st_mtime_ns
+        revisions.update({target: sha for target, sha in targets.items()
+                          if target not in revisions or observations[target]['recorded_ns'] > recorded})
+    else:
+        revisions.update(targets)
+    # Legacy single-target operations had no source attestation. A newer
+    # activation receipt can invalidate an older global version, never supply it.
+    for name, key in (('outbound/current', 'singapore-outbound'), ('colorwork-routing', None)):
+        path = state / (name + '.json')
+        if not path.exists() or (summary.exists() and path.stat().st_mtime_ns <= summary.stat().st_mtime_ns):
+            continue
+        scoped = receipt(state, name)
+        if key and scoped.get('status') in {'enabled', 'verified'}:
+            previous = success.get('outbound') or {}
+            if key not in targets and scoped.get('digest') != previous.get('digest'):
+                revisions[key] = None
+        elif not key and scoped.get('status') in {'activated', 'failed'}:
+            for item in scoped.get('prepared', []):
+                target = 'colorwork-routing:' + item['payload']['region']
+                if target not in targets:
+                    revisions[target] = None
+    return revisions
+
+
+def successful_targets(success, git):
     if not success:
         return {}
     revision = success.get('revision')
@@ -89,19 +123,149 @@ def verified_targets(state, git):
     return revisions
 
 
+def record_target(state, target, revision):
+    """Persist a verified revision, or null while the outcome of an activation is unknown."""
+    from publish import atomic_json
+
+    targets = target_receipts(state)
+    targets[target] = {'revision': revision, 'recorded_ns': time.time_ns()}
+    atomic_json(state / 'source-targets.json', targets)
+
+
+def target_receipts(state):
+    targets = receipt(state, 'source-targets')
+    if any(not isinstance(row, dict) or 'revision' not in row
+           or (row['revision'] is not None and not valid_sha(row['revision']))
+           or type(row.get('recorded_ns')) is not int for row in targets.values()):
+        raise ProductionSourceUnresolved('Production source unresolved: invalid source-targets receipt')
+    return targets
+
+
+def recorded_revisions(state):
+    return {target: row['revision'] for target, row in target_receipts(state).items()}
+
+
+def verify_static_confirmation(git, revision, target, digest):
+    from static_sync import remote
+
+    if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+        raise ProductionSourceUnresolved(f'Production source unresolved: {target} requires a full artifact SHA-256')
+    try:
+        inventory = json.loads(git('show', revision + ':deploy/platforms.json').lstrip('\ufeff'))
+        static = next(item for item in inventory['static_targets'] if f"{item['host']}:{item['root']}" == target)
+        active = remote(static['host'], {'action': 'active-artifact', 'root': static['root']})
+        if active['artifact_sha256'] != digest:
+            raise ValueError(f"active artifact changed to {active['artifact_sha256']}")
+    except (OSError, ValueError, KeyError, StopIteration, RuntimeError, subprocess.SubprocessError) as error:
+        raise ProductionSourceUnresolved(f'Production source unresolved: {target} static evidence could not be verified '
+                                         f'({type(error).__name__}: {error})') from error
+
+
+def confirm_sources(state, git, previous, revision, scope, include_singapore, required, revisions, current):
+    unknown = {target for target in required if not valid_sha(revisions.get(target))}
+    if not unknown:
+        return {}
+    supplied = receipt(state, 'source-confirmations')
+    retry = (current.get('status') != 'succeeded' and current.get('revision') == revision and current.get('scope') == scope
+             and current.get('include_singapore', True) is include_singapore)
+    decisions = {target: row for target, row in current.get('source_confirmations', {}).items()
+                 if retry and target in unknown}
+    for target, row in decisions.items():
+        if 'artifact_sha256' in row:
+            verify_static_confirmation(git, revision, target, row['artifact_sha256'])
+        if valid_sha(row.get('revision')):
+            revisions[target] = row['revision']
+    if (supplied.get('candidate') == revision and supplied.get('scope') == scope
+            and supplied.get('include_singapore') is include_singapore):
+        rows = supplied.get('targets')
+        if not isinstance(rows, dict):
+            raise ProductionSourceUnresolved('Production source unresolved: source-confirmations.json requires a targets object')
+        journal = state / 'publish-current.json'
+        journal_sha = hashlib.sha256(journal.read_bytes()).hexdigest() if journal.exists() else None
+        applicable = (unknown - decisions.keys()) & rows.keys()
+        if applicable and supplied.get('journal_sha256') != journal_sha:
+            raise ProductionSourceUnresolved('Production source unresolved: release journal changed; refresh source-confirmations.json')
+        for target in sorted(applicable):
+            row = rows[target]
+            if (not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip()
+                    for key in ('reviewed_by', 'evidence'))):
+                raise ProductionSourceUnresolved(f'Production source unresolved: {target} confirmation requires reviewer and evidence')
+            source = row.get('revision')
+            artifact = 'artifact_sha256' in row
+            if artifact:
+                if row.get('first_release') or (source is not None and not valid_sha(source)):
+                    raise ProductionSourceUnresolved(f'Production source unresolved: conflicting static evidence for {target}')
+                verify_static_confirmation(git, revision, target, row['artifact_sha256'])
+            if valid_sha(source):
+                if row.get('first_release'):
+                    raise ProductionSourceUnresolved(f'Production source unresolved: conflicting source evidence for {target}')
+                if target == 'office' and source != previous:
+                    raise ProductionSourceUnresolved('Production source unresolved: office confirmation must match running checkout')
+                revisions[target] = source
+            elif not artifact and row.get('first_release') is True and source is None and target not in {'office', 'beijing-backend'}:
+                published = receipt(state, 'publish-success').get('revision')
+                try:
+                    if published:
+                        inventory = json.loads(git('show', published + ':deploy/platforms.json').lstrip('\ufeff'))
+                        if target in target_names(inventory, 'office-and-cloud', True, candidate=True):
+                            raise ValueError('target was already registered')
+                except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+                    raise ProductionSourceUnresolved(f'Production source unresolved: {target} cannot be confirmed as a first release') from error
+                if valid_sha(recorded_revisions(state).get(target)) or target in current.get('completed', []):
+                    raise ProductionSourceUnresolved(f'Production source unresolved: {target} already has activation history')
+            elif not artifact:
+                raise ProductionSourceUnresolved(f'Production source unresolved: {target} needs a full revision, static artifact or genuine first release')
+            decisions[target] = {
+                **{key: row[key] for key in ('revision', 'first_release', 'artifact_sha256', 'reviewed_by', 'evidence') if key in row},
+                'journal_sha256': journal_sha,
+            }
+    missing = sorted(unknown - decisions.keys())
+    if missing:
+        raise ProductionSourceUnresolved('Production source unresolved: missing verified receipt for ' + ', '.join(missing)
+                                         + '; see deploy/README.md and .deploy_state/source-confirmations.json')
+    return decisions
+
+
+def valid_sha(value):
+    return isinstance(value, str) and bool(SHA.fullmatch(value))
+
+
+def clean_revision(source):
+    if subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=source):
+        raise ProductionSourceUnresolved('Commit reviewed source before the scoped release; checkout must be clean')
+    return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=source, encoding='utf-8').strip()
+
+
+def activation_in_progress(journal):
+    outbound = journal.get('outbound')
+    return journal.get('status') != 'succeeded' and (
+        journal.get('activation_started') or journal.get('completed') or journal.get('status') == 'activating'
+        or (isinstance(outbound, dict) and outbound.get('status') in {'frozen', 'installed_paused', 'enabled', 'verified'}))
+
+
 def production_sources(state, git, previous, revision, required, *, scope='office-and-cloud', include_singapore=False):
     revisions = verified_targets(state, git) if required - {'office'} else {}
     current = receipt(state, 'publish-current')
     outbound = current.get('outbound')
-    install_started = isinstance(outbound, dict) and outbound.get('status') in {'frozen', 'installed_paused', 'enabled', 'verified'}
-    if current.get('status') != 'succeeded' and (current.get('activation_started') or current.get('completed')
-            or current.get('status') == 'activating' or install_started):
-        if (current.get('revision') != revision or current.get('scope') != scope
-                or current.get('include_singapore', True) is not include_singapore):
-            raise ProductionSourceUnresolved('Production source unresolved: finish the prior activation or inspect its target receipts')
-        # An interrupted operation may have activated some targets without
-        # writing a completion record. Check the last verified versions and
-        # resume only the exact candidate already in the journal.
+    retry = (current.get('revision') == revision and current.get('scope') == scope
+             and current.get('include_singapore', True) is include_singapore)
+    interrupted = activation_in_progress(current)
+    if interrupted:
+        completed = dict.fromkeys(current.get('completed', []), current.get('revision'))
+        if 'singapore-outbound' in completed:
+            completed['singapore-outbound'] = outbound.get('revision') if isinstance(outbound, dict) else None
+        revisions.update(completed)
+        revisions.update(recorded_revisions(state))
+        # Older controllers did not identify the in-flight target. Only their
+        # verified completions are evidence when switching to a new candidate.
+        if not retry and (current.get('legacy_sources_unresolved') or 'pending_sources' not in current):
+            for target in required - completed.keys():
+                revisions[target] = None
+        if retry:
+            for target in current.get('pending_sources', []):
+                if target in required and not valid_sha(revisions.get(target)):
+                    # Check the last known source as well as the bound retry.
+                    revisions[target] = current.get('source_revisions', {}).get(target)
     if 'office' in required:
         office = receipt(state, 'office-success')
         connector = receipt(state, 'whatsapp-connector-release')
@@ -115,18 +279,16 @@ def production_sources(state, git, previous, revision, required, *, scope='offic
     if 'beijing-backend' in required:
         from cloud_backend import active_source
         try:
-            revisions['beijing-backend'] = active_source()
+            revisions['beijing-backend'] = active_source(resume_revision=revision if retry and interrupted else None)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            raise ProductionSourceUnresolved('Production source unresolved: Beijing success receipt and checkout could not be verified') from error
-    unknown = sorted(target for target in required
-                     if not isinstance(revisions.get(target), str) or not SHA.fullmatch(revisions[target]))
-    if unknown:
-        raise ProductionSourceUnresolved('Production source unresolved: missing verified receipt for ' + ', '.join(unknown))
-    return revisions
+            raise ProductionSourceUnresolved('Production source unresolved: Beijing success receipt and checkout could not be verified '
+                                             f'({type(error).__name__}: {error})') from error
+    decisions = confirm_sources(state, git, previous, revision, scope, include_singapore, required, revisions, current)
+    return revisions, decisions
 
 
-def history_only_merge_base(git, candidate, production):
-    """Detect a merge that recorded production ancestry without changing its first parent's tree."""
+def first_production_merge_base(git, candidate, production):
+    """Recover the common base before production entered the first-parent history."""
     if production == candidate or git('merge-base', production, candidate) != production:
         return None
     merges = git('rev-list', '--first-parent', '--merges', '--parents', f'{production}..{candidate}')
@@ -134,37 +296,78 @@ def history_only_merge_base(git, candidate, production):
         merge, first_parent, *_ = row.split()
         if git('merge-base', production, merge) != production or git('merge-base', production, first_parent) == production:
             continue
-        if git('rev-parse', merge + '^{tree}') != git('rev-parse', first_parent + '^{tree}'):
-            return None
         bases = git('merge-base', '--all', production, first_parent).splitlines()
         if len(bases) != 1:
-            raise ProductionSourceUnresolved('Production source unresolved: history-only merge has multiple common bases')
+            raise ProductionSourceUnresolved('Production source unresolved: production merge has multiple common bases')
         return bases[0]
     return None
 
 
-def ensure_production_retained(live, git, revision, revisions):
+def merge_tree(live, candidate, production, base):
+    options = ['--merge-base=' + base] if base else []
+    result = subprocess.run(
+        ['git', 'merge-tree', '--write-tree', '--name-only', '-z', *options, candidate, production],
+        cwd=live, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+    )
+    fields = result.stdout.decode('utf-8', errors='replace').split('\0')
+    tree = fields[0].strip()
+    if result.returncode not in {0, 1} or not valid_sha(tree):
+        raise ProductionSourceUnresolved(f'Production source unresolved: cannot compare {production}; check Git history and Git version')
+    if result.returncode == 1:
+        conflicts = fields[1:fields.index('', 1)] if '' in fields[1:] else fields[1:]
+        if not conflicts:
+            raise ProductionSourceUnresolved(f'Production source unresolved: Git reported a conflict in {production}')
+        return tree, conflicts
+    return tree, []
+
+
+def registered_bases(live, git, revision, production, ledger):
+    for entry in ledger:
+        old, replacement = entry['production'], entry['replacement']
+        if git('merge-base', old, production) != old or git('merge-base', replacement, revision) != replacement:
+            continue
+        proof, conflicts = merge_tree(live, replacement, old, first_production_merge_base(git, replacement, old))
+        if conflicts or proof != git('rev-parse', replacement + '^{tree}'):
+            raise ProductionSourceUnresolved(f'Invalid hotfix registration: {replacement} does not preserve {old}')
+        yield entry
+
+
+def hotfix_ledger(git, revision):
+    path = 'deploy/hotfix-ledger.json'
+    try:
+        if not git('ls-tree', revision, '--', path):
+            return []
+        records = json.loads(git('show', revision + ':' + path))
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        raise ProductionSourceUnresolved(f'Production source unresolved: unreadable {path}') from error
+    if not isinstance(records, list) or any(not isinstance(row, dict)
+            or not all(valid_sha(row.get(key)) for key in ('production', 'replacement'))
+            or not isinstance(row.get('evidence'), str) or not row['evidence'].strip() for row in records):
+        raise ProductionSourceUnresolved('Production source unresolved: invalid deploy/hotfix-ledger.json')
+    return records
+
+
+def ensure_production_retained(live, git, revision, revisions, *, ledger=()):
     """Apply only the production-side changes to the candidate tree, without a checkout."""
     candidate_tree = git('rev-parse', revision + '^{tree}')
     failures = []
-    for production in dict.fromkeys(revisions.values()):
+    for production in dict.fromkeys(sha for sha in revisions.values() if sha is not None):
         targets = ', '.join(target for target, sha in revisions.items() if sha == production)
         try:
             git('cat-file', '-e', production + '^{commit}')
-            base = history_only_merge_base(git, revision, production)
-            options = ['--merge-base=' + base] if base else []
-            result = subprocess.run(
-                ['git', 'merge-tree', '--write-tree', '--name-only', '-z', *options, revision, production],
-                cwd=live, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
-            )
+            base = first_production_merge_base(git, revision, production)
+            tree, conflicts = merge_tree(live, revision, production, base)
+            if tree != candidate_tree or conflicts:
+                for registered in registered_bases(live, git, revision, production, ledger):
+                    checked_tree, checked_conflicts = merge_tree(live, revision, production, registered['production'])
+                    if checked_tree == candidate_tree and not checked_conflicts:
+                        print(f"{targets}: verified hotfix {registered['production']} via "
+                              f"{registered['replacement']} ({registered['evidence']})", flush=True)
+                        tree, conflicts = checked_tree, checked_conflicts
+                        break
         except (OSError, subprocess.SubprocessError) as error:
             raise ProductionSourceUnresolved(f'Production source unresolved for {targets}: cannot compare {production}') from error
-        fields = result.stdout.decode('utf-8', errors='replace').split('\0')
-        tree = fields[0].strip()
-        if result.returncode not in {0, 1} or not SHA.fullmatch(tree):
-            raise ProductionSourceUnresolved(f'Production source unresolved for {targets}: cannot compare {production}; check Git history and Git version')
-        if result.returncode == 1:
-            conflicts = fields[1:fields.index('', 1)] if '' in fields[1:] else fields[1:]
+        if conflicts:
             failures.append(f'{targets} ({production}): conflicting paths: ' + ', '.join(conflicts))
         elif tree != candidate_tree:
             paths = git('-c', 'core.quotePath=false', 'diff', '--name-status', candidate_tree, tree, '--')
@@ -202,8 +405,9 @@ def prepare(live, state, pull, pinned_revision=None, *, scope='office-and-cloud'
         required = target_names(config, scope, include_singapore, candidate=True)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         raise ProductionSourceUnresolved('Production source unresolved: candidate inventory unavailable') from error
-    observed = production_sources(state, git, previous, revision, required, scope=scope, include_singapore=include_singapore)
-    ensure_production_retained(live, git, revision, {target: observed[target] for target in sorted(required)})
+    observed, decisions = production_sources(state, git, previous, revision, required, scope=scope, include_singapore=include_singapore)
+    ensure_production_retained(live, git, revision, {target: observed.get(target) for target in sorted(required)},
+                               ledger=hotfix_ledger(git, revision))
     source = state / "sources" / revision
     if not source.exists():
         source.parent.mkdir(parents=True, exist_ok=True)
@@ -227,4 +431,4 @@ def prepare(live, state, pull, pinned_revision=None, *, scope='office-and-cloud'
             settings[destination.relative_to(source).as_posix()] = hashlib.sha256(destination.read_bytes()).hexdigest()
     from candidate_retention import record_settings
     record_settings(state, source, settings)
-    return source, revision, previous, observed
+    return source, revision, previous, observed, decisions
