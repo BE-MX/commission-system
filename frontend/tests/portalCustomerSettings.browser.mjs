@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -7,7 +8,7 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const output = process.env.PORTAL_QA_OUTPUT || '../tmp/portal-customer-settings/admin'
 await mkdir(output, { recursive: true })
 const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
-const customers = [1,2].map(n => ({ id:id(n), company_display_name:`Synthetic ${n}`, canonical_customer_id:String(n), sales_user_id:'5', row_version:3, status:'enabled', capabilities:{can_view_price:true, can_order:true}, catalog_version:7, mapping_version:1, catalog_item_ids:[id(3),id(4)], accounts:{items:[],total:0} }))
+const customers = [1,2].map(n => withPortalConfiguration({ id:id(n), company_display_name:`Synthetic ${n}`, canonical_customer_id:String(n), sales_user_id:'5', row_version:3, status:'enabled', capabilities:{can_view_price:true, can_order:true}, catalog_version:7, mapping_version:1, catalog_item_ids:[id(3),id(4)], accounts:{items:[],total:0} }))
 for (const [width,colorScheme] of [[1440,'light'],[390,'light'],[1440,'dark'],[390,'dark']]) {
   const browser = await chromium.launch({headless:true,executablePath:process.env.PORTAL_CHROMIUM})
   const context = await browser.newContext({viewport:{width,height:1000},colorScheme})

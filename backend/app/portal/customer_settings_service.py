@@ -2,6 +2,7 @@
 from copy import deepcopy
 from decimal import Decimal
 from sqlalchemy import select
+from app.core.time import beijing_now
 from app.invoice.models import CustomerProfile, Invoice
 from app.portal import admin_service as admin
 from app.portal.domain import require_version
@@ -94,10 +95,14 @@ def update_prices(db, actor_id, public_id, expected, body):
     if len(identifiers) != len(set(identifiers)) or any(key not in rows for key in identifiers):
         reject("INVALID_INPUT", "只可维护当前客户已授权商品且不能重复。", 422)
     before = access.row_version
+    changed_at = beijing_now()
     for line in body.items:
         grant = db.scalar(select(CatalogGrant).where(CatalogGrant.access_id == access.id,
             CatalogGrant.catalog_item_id == rows[str(line.item_id)].id))
-        grant.unit_price = Decimal(line.unit_price) if line.unit_price is not None else None
+        price = Decimal(line.unit_price) if line.unit_price is not None else None
+        if grant.unit_price != price:
+            grant.unit_price = price
+            grant.unit_price_set_at = changed_at if price is not None else None
     access.row_version += 1
     for quote in db.scalars(select(Quote).where(Quote.access_id == access.id, Quote.status == "valid")):
         quote.status = "expired"

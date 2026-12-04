@@ -1022,6 +1022,8 @@ JSON状态：pending/sending/sent/failed/uncertain；先提交sending再外发�
 
 `ark_invoice_customer_profiles` 新增 nullable JSON delivery_json 与 delivery_version（默认1），门户/员工共用地址；`ark_order_portal_catalog_grants.unit_price` nullable NUMERIC(12,4)，仅当前客户授权商品USD专属价；`ark_shipping_inspections.shipment_tracking_id` nullable BIGINT 外键到 shipment_tracking.id，删除RESTRICT；另有 shipment_version（默认0），物流绑定不改变验货版本。迁移更新已有产品族缺货阈值及继承规格换算字段。不改 customer_info，不回写历史订单。
 
+迁移 `291_portal_customer_notes` 新增 `ark_order_portal_customer_notes` 和 `ark_order_portal_customer_note_revisions`，分别保存门户共享注意事项（含作者、编辑人、撤销人和时间）及修改前的正文。注意事项所属访问及员工外键使用 RESTRICT。授权表新增 `unit_price_set_at` 保存当前专属价的设置时间，迁移前缺少逐条证据的历史时间保留为空。
+
 ## 内贸客户跟进（246_domestic_followup，接 245_commerce_transition，本地实现未部署）
 
 新建 8 张表，不改既有表；不建 ORM relationship（红线 9），关联由 service 显式查询。FK 类型与目标列一致：客户 `ark_domestic_customers.id` 为有符号 INT，用户 `ark_users.id` 为 unsigned INT，发货批次 `ark_domestic_shipments.id` 为 BIGINT。downgrade 只删表，三个 sys_dict type 的初值不随降级删除。

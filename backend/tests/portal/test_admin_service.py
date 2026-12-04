@@ -18,6 +18,7 @@ from app.portal.security import open_secret
 @pytest.fixture
 def portal_metadata(portal_metadata):
     from app.auth.models import ArkUser
+    from app.invoice.models import CustomerPriceRule, PriceColorType, StdPrice
     from app.customer.models import (CustomerAccount, CustomerAssignment, CustomerExternalIdentity,
         CustomerObjectOwnership, CustomerSourceRecord, CustomerContact, CustomerContactRelationship)
     for model in (CustomerAccount, CustomerAssignment, CustomerExternalIdentity, ArkUser,
@@ -30,6 +31,8 @@ def portal_metadata(portal_metadata):
             if column.name not in table.c:
                 table.append_column(Column(column.name, column.type, primary_key=column.primary_key,
                                            nullable=not column.primary_key))
+    for model in (CustomerPriceRule, PriceColorType, StdPrice):
+        model.__table__.to_metadata(portal_metadata)
     return portal_metadata
 
 

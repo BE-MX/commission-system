@@ -1,3 +1,4 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const require = createRequire(import.meta.url)
@@ -17,7 +18,7 @@ await context.route('**/api/**', async route => {
   if (path === '/api/auth/me') return route.fulfill({ json: { id: 5, name: 'Synthetic mapping reviewer', roles: [], permissions } })
   if (path === '/api/auth/refresh') return route.fulfill({ json: { access_token: 'synthetic-mapping-only' } })
   let data = {}
-  const access = { id: accessId, company_display_name: 'Mapping QA Company', status: 'enabled', row_version: rowVersion, canonical_customer_id: '55', sales_user_id: '5', capabilities: { can_view_price: true, can_order: true }, catalog_item_ids: [first, second], accounts: { items: [], total: 0 } }
+  const access = withPortalConfiguration({ id: accessId, company_display_name: 'Mapping QA Company', status: 'enabled', row_version: rowVersion, canonical_customer_id: '55', sales_user_id: '5', capabilities: { can_view_price: true, can_order: true }, catalog_item_ids: [first, second], accounts: { items: [], total: 0 } })
   if (path.endsWith('/customers')) data = { items: [access], total: 1 }
   else if (path.endsWith(`/customers/${accessId}`)) data = access
   else if (path.endsWith('/mapping')) {

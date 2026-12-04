@@ -23,6 +23,10 @@ class PortalInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class CustomerNoteInput(PortalInput):
+    content: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=2000)]
+
+
 class PasswordInput(PortalInput):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=False)
     password: SecretStr = Field(min_length=8, max_length=64, repr=False)

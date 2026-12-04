@@ -29,3 +29,12 @@ export const CATALOG_STATUS = statusDictionary([
   ['published', '已发布', 'success'],
   ['disabled', '已下架', 'warning'],
 ])
+
+export const CATALOG_ACCESS_STATUS = statusDictionary([
+  ['on', '已授权', 'success'],
+  ['off', '未授权', 'info'],
+  ['add', '＋ 待授权', 'primary'],
+  ['remove', '－ 待取消', 'danger'],
+  ['remove-withdrawn', '－ 待取消 · 已下架', 'danger'],
+  ['withdrawn', '已授权 · 已下架', 'warning'],
+])

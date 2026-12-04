@@ -17,12 +17,16 @@ class ResolvedPrice:
     fingerprint: str
 
 
+def supports_customer_rule(rule):
+    return rule is None or rule.adjust_type in {"fixed", "percent"}
+
+
 def resolve(db, access, item, currency, *, browse=None):
     namespace = get_settings().PORTAL_OKKI_NAMESPACE
     if not namespace or item.source_namespace != namespace or access.okki_namespace != namespace or currency != "USD":
         reject("PRICE_UNAVAILABLE", "Pricing needs to be reviewed.", 503)
     rule = browse.rule if browse is not None else price_service.get_customer_rule_row(db, access.okki_company_id)
-    if rule is not None and rule.adjust_type not in {"fixed", "percent"}:
+    if not supports_customer_rule(rule):
         reject("PRICE_UNAVAILABLE", "The customer price rule needs review.", 503)
     rule_snapshot = {"id": str(rule.id), "adjust_type": rule.adjust_type,
         "adjust_value": format(rule.adjust_value, "f"),

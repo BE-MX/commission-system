@@ -6,6 +6,7 @@ import TableTools from '@/components/TableTools.vue'
 import { useListPage } from '@/composables/useListPage'
 import { useTableView } from '@/composables/useTableView'
 import { msgError } from '@/utils/feedback'
+import { formatBeijingDate } from '@/utils/datetime'
 import { useAuthStore } from '@/stores/auth'
 import { portalAdminApi } from '@/api/portal'
 import CustomerSettingsDialog from './CustomerSettingsDialog.vue'
@@ -13,17 +14,33 @@ import AccessActionDialog from './AccessActionDialog.vue'
 import MappingDialog from './MappingDialog.vue'
 import OnboardingDialog from './OnboardingDialog.vue'
 import CatalogAccessDialog from './CatalogAccessDialog.vue'
+import CatalogAccessMatrix from './CatalogAccessMatrix.vue'
 import BindingReviewDialog from './BindingReviewDialog.vue'
+import CustomerPortalConfiguration from './CustomerPortalConfiguration.vue'
+import CustomerPortalNotes from './CustomerPortalNotes.vue'
+import { CATALOG_GRADES, priceLabels } from './catalogAccessDraft.mjs'
 import { accountStatuses } from './customerAccess.mjs'
 import { ACCESS_STATUS } from './portalStatus'
 
-const columnDefs = [{ key: 'company', label: '客户公司' }, { key: 'status', label: '访问状态' }, { key: 'capabilities', label: '客户能力' }, { key: 'sales-user', label: '负责业务员' }]
+const columnDefs = [
+  { key: 'company', label: '客户公司' }, { key: 'status', label: '访问状态' },
+  { key: 'capabilities', label: '客户能力' }, { key: 'sales-user', label: '负责业务员' },
+  { key: 'catalog', label: '商品授权' }, { key: 'price', label: '定价' }, { key: 'notes', label: '注意事项' },
+]
 const { density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullscreen } = useTableView('portal-customers', columnDefs)
 const capabilityText = row => row.capabilities.can_order ? '查价与下单' : row.capabilities.can_view_price ? '仅查价' : '仅查看目录'
 // A deactivated or deleted salesperson has no name; keep the ID visible so ownership is still traceable.
 const salesName = row => row.sales_user_name || `未知业务员（ID ${row.sales_user_id}）`
-// 原「刷新」按钮已由 TableTools 承担；焦点回退到操作行第一个可用按钮
-const pageRefresh = { get value() { return { $el: panelRef.value?.querySelector('.action-bar button:not([disabled])') } } }
+function seriesHighlights(summary) {
+  const { families, visible_count: visible, published_total: total } = summary
+  if (visible > 0 && visible === total) return '全部系列和等级'
+  const count = group => Object.values(group.cells).reduce((total, cell) => total + cell.granted, 0)
+  return [...families].sort((left, right) => count(right) - count(left)).slice(0, 2).map(group => {
+    const grades = Object.keys(group.cells).map(key => CATALOG_GRADES[key]).filter(Boolean)
+    return grades.length ? `${group.name}（${grades.join('/')}）` : group.name
+  }).join('、') + (families.length > 2 ? `等 ${families.length} 个系列` : '')
+}
+const pageRefresh = { get value() { return { $el: panelRef.value?.querySelector('.action-bar button[aria-label="刷新"]:not([disabled])') } } }
 
 const auth = useAuthStore(), listError = ref(''), detailError = ref(''), notice = ref('')
 const detail = ref(null), detailVisible = ref(false), detailLoading = ref(false), accountPage = ref(1), accountPageSize = ref(20)
@@ -91,11 +108,17 @@ async function loadDetail(id = detailId, pageNumber = accountPage.value) {
   if (!id) return
   const current = ++detailSequence
   detailController?.abort(); detailController = new AbortController()
-  detailId = id; accountPage.value = pageNumber; detail.value = null; detailError.value = ''; detailLoading.value = true; detailVisible.value = true
+  if (id !== detailId) detail.value = null
+  detailId = id; accountPage.value = pageNumber; detailError.value = ''; detailLoading.value = true; detailVisible.value = true
   try {
     const data = await portalAdminApi.customer(id, { page: pageNumber, page_size: accountPageSize.value }, detailController.signal)
     if (!disposed && current === detailSequence) detail.value = data
-  } catch (e) { if (!disposed && current === detailSequence) detailError.value = message(e) }
+  } catch (e) {
+    if (!disposed && current === detailSequence) {
+      detailError.value = message(e)
+      if ([401, 403, 404].includes(e?.response?.status)) detail.value = null
+    }
+  }
   finally { if (current === detailSequence) detailLoading.value = false }
 }
 function openDetail(id) { notice.value = ''; loadDetail(id, 1) }
@@ -189,38 +212,67 @@ onBeforeUnmount(() => { disposed = true; clearPrivate() })
       <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon class="panel-alert" />
       <el-table v-loading="loading" :data="list" border class="list-table" :class="densityClass" :max-height="isFullscreen ? undefined : 640" v-sticky-scrollbar>
         <template #empty><el-empty v-if="!loading && !listError" :image-size="96" :description="hasAppliedFilters ? '没有符合条件的客户授权' : '暂无数据'"><GlassButton v-if="hasAppliedFilters" left-icon="RefreshLeft" @click="handleReset">重置筛选</GlassButton></el-empty></template>
-        <el-table-column v-if="visibleKeys.includes('company')" prop="company_display_name" label="客户公司" min-width="220" max-width="360" show-overflow-tooltip />
-        <el-table-column v-if="visibleKeys.includes('status')" prop="status" label="访问状态" min-width="120" max-width="180"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="ACCESS_STATUS" effect="plain" /></template></el-table-column>
-        <el-table-column v-if="visibleKeys.includes('capabilities')" label="客户能力" min-width="140" max-width="220" :sort-by="capabilityText" show-overflow-tooltip><template #default="{ row }">{{ capabilityText(row) }}</template></el-table-column>
-        <el-table-column v-if="visibleKeys.includes('sales-user')" label="负责业务员" min-width="110" max-width="180" :sort-by="salesName" show-overflow-tooltip><template #default="{ row }">{{ salesName(row) }}</template></el-table-column>
-        <el-table-column label="操作" fixed="right" min-width="160" max-width="220" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_access:read'" variant="link" :left-icon="View" :data-portal-access="row.id" @click="openDetail(row.id)">管理</GlassButton><GlassButton v-permission="'portal_access:admin'" variant="link" :disabled="row.status !== 'enabled' || copyLoading" @click="openCopy(row.id)" left-icon="Edit">复制</GlassButton></template></el-table-column>
+        <el-table-column v-if="visibleKeys.includes('company')" prop="company_display_name" label="客户公司" min-width="144" max-width="360">
+          <template #default="{ row }"><strong class="company-name">{{ row.company_display_name }}</strong><small class="summary-line">方舟客户 {{ row.canonical_customer_id }}</small></template>
+        </el-table-column>
+        <el-table-column v-if="visibleKeys.includes('status')" prop="status" label="访问状态" min-width="132" max-width="180"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="ACCESS_STATUS" effect="plain" /></template></el-table-column>
+        <el-table-column v-if="visibleKeys.includes('capabilities')" label="客户能力" min-width="132" max-width="220" :sort-by="capabilityText" show-overflow-tooltip><template #default="{ row }">{{ capabilityText(row) }}</template></el-table-column>
+        <el-table-column v-if="visibleKeys.includes('sales-user')" label="负责业务员" min-width="148" max-width="180" :sort-by="salesName" show-overflow-tooltip><template #default="{ row }">{{ salesName(row) }}</template></el-table-column>
+        <el-table-column v-if="visibleKeys.includes('catalog')" prop="catalog_summary.visible_count" label="商品授权" min-width="170">
+          <template #default="{ row }">
+            <el-popover :width="404" placement="top-start" :trigger="['hover', 'focus']" :show-after="250" teleported popper-class="portal-catalog-popover">
+              <template #reference><GlassButton variant="link" @click="openDetail(row.id)">{{ row.catalog_summary.visible_count }} 个可见</GlassButton></template>
+              <CatalogAccessMatrix :families="row.catalog_summary.families" />
+            </el-popover>
+            <small v-if="row.catalog_summary.retained_count" class="summary-line">保留 {{ row.catalog_summary.retained_count }} 个已下架</small>
+            <small v-if="row.catalog_summary.families.length" class="summary-line series-summary" :title="seriesHighlights(row.catalog_summary)">{{ seriesHighlights(row.catalog_summary) }}</small>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="visibleKeys.includes('price')" prop="price_summary.specific_count" label="定价" min-width="125">
+          <template #default="{ row }">
+            <strong>{{ priceLabels[row.price_summary.method] }}</strong>
+            <small v-if="row.price_summary.method === 'specific'" class="summary-line">{{ row.price_summary.specific_count }}/{{ row.catalog_summary.visible_count }} 个</small>
+            <small v-if="row.price_summary.missing_specific_count" class="summary-line price-warning">另 {{ row.price_summary.missing_specific_count }} 个未设专属价，按标准价</small>
+            <small v-else-if="row.price_summary.method === 'specific' && row.price_summary.has_customer_rule && row.price_summary.without_specific_count" class="summary-line">其余按客户规则</small>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="visibleKeys.includes('notes')" prop="note_summary.latest.created_at" label="注意事项" min-width="155">
+          <template #default="{ row }">
+            <template v-if="row.note_summary.latest">
+              <span class="note-preview" :title="row.note_summary.latest.content">{{ row.note_summary.latest.content }}</span>
+              <small class="summary-line">{{ row.note_summary.latest.author }} · {{ formatBeijingDate(row.note_summary.latest.created_at) }} · 共 {{ row.note_summary.count }} 条</small>
+            </template>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" fixed="right" min-width="120" max-width="220" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_access:read'" variant="link" :left-icon="View" :data-portal-access="row.id" @click="openDetail(row.id)">管理</GlassButton><GlassButton v-permission="'portal_access:admin'" variant="link" :disabled="row.status !== 'enabled' || copyLoading" @click="openCopy(row.id)" left-icon="Edit">复制</GlassButton></template></el-table-column>
       </el-table>
       <el-pagination class="pager" :current-page="page" :page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="handlePageChange" @size-change="handleSizeChange" />
     </div>
-    <DetailDrawer v-model="detailVisible" title="客户访问与账号" :width="760" :loading="detailLoading">
+    <DetailDrawer v-model="detailVisible" title="客户访问与账号" :width="760" :loading="detailLoading" class="portal-customer-drawer">
       <div ref="detailContent">
       <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
       <el-alert v-if="notice" :title="notice" type="info" :closable="false" />
       <template v-if="detail">
         <div class="drawer-title"><h3>{{ detail.company_display_name }}</h3><StatusBadge :value="detail.status" :dictionary="ACCESS_STATUS" effect="plain" /></div>
         <p>方舟客户 {{ detail.canonical_customer_id }} · 负责业务员 {{ salesName(detail) }}</p>
-        <p>查价 {{ detail.capabilities.can_view_price ? '已允许' : '未允许' }} · 下单 {{ detail.capabilities.can_order ? '已允许' : '未允许' }} · 已授权商品 {{ detail.catalog_item_ids.length }} 项</p>
-        <el-alert v-if="detail.status === 'review_required'" title="客户身份或归属需要复核，普通启停不能解除此状态。" type="warning" :closable="false" />
-        <div class="actions">
-          <span v-permission="'portal_access:admin'" class="actions">
-            <GlassButton variant="primary" :disabled="detail.status !== 'enabled'" data-portal-action="createAccount" @click="openAction('createAccount')">创建采购账号</GlassButton>
-            <GlassButton :disabled="detail.status === 'review_required'" data-portal-action="access" @click="openAction('access')">设置客户访问</GlassButton>
-            <GlassButton @click="settingsSection = 'delivery'">客户地址</GlassButton>
-            <GlassButton @click="settingsSection = 'prices'">商品价格</GlassButton>
-            <GlassButton ref="catalogTrigger" :disabled="detail.status === 'review_required'" @click="openReview('catalog')">管理商品授权</GlassButton>
-            <GlassButton ref="bindingTrigger" @click="openReview('binding')">归属与身份复核</GlassButton>
-          </span>
-          <GlassButton v-permission="'portal_mapping:read'" @click="$router.push({ name: 'PortalCustomerPreview', params: { accessId: detail.id } })">预览客户目录</GlassButton>
-          <GlassButton ref="mappingTrigger" v-permission="'portal_mapping:read'" @click="openMapping">型号颜色映射</GlassButton>
-          <GlassButton v-if="!detailLoading" ref="detailRefresh" variant="ghost" left-icon="Refresh" @click="loadDetail()">刷新详情</GlassButton>
+        <div class="drawer-title">
+          <p>查价 {{ detail.capabilities.can_view_price ? '已允许' : '未允许' }} · 下单 {{ detail.capabilities.can_order ? '已允许' : '未允许' }}</p>
+          <GlassButton ref="detailRefresh" variant="ghost" left-icon="Refresh" :disabled="detailLoading" @click="loadDetail()">刷新详情</GlassButton>
         </div>
+        <el-alert v-if="detail.status === 'review_required'" title="客户身份或归属需要复核，普通启停不能解除此状态。" type="error" :closable="false" />
+        <CustomerPortalConfiguration :detail="detail">
+          <template #catalog>
+            <GlassButton ref="catalogTrigger" :disabled="auth.hasPermission('portal_access:admin') && detail.status === 'review_required'"
+              @click="openReview('catalog')">{{ auth.hasPermission('portal_access:admin') ? '管理商品授权' : '查看商品授权' }}</GlassButton>
+          </template>
+          <template #prices><GlassButton v-permission="'portal_access:admin'" @click="settingsSection = 'prices'">商品价格</GlassButton></template>
+        </CustomerPortalConfiguration>
+        <CustomerPortalNotes :key="detail.id" :access-id="detail.id" :notes="detail.notes" @changed="changed('')" @denied="hideCustomerPrivate" />
         <h3>采购账号 <small>共 {{ detail.accounts.total }} 个</small></h3>
         <p>公司成员共享该公司的订单。账号密码、账号状态和成员关系均须有效。</p>
+        <GlassButton v-permission="'portal_access:admin'" variant="primary" :disabled="detail.status !== 'enabled'"
+          data-portal-action="createAccount" @click="openAction('createAccount')">创建采购账号</GlassButton>
         <el-empty v-if="!detail.accounts.items.length" :image-size="72" description="暂无采购账号，可在启用客户后创建账号" />
         <article v-for="account in detail.accounts.items" :key="account.id" class="account-card">
           <strong>{{ account.contact_name || '采购联系人' }}</strong><p>{{ account.email }}</p>
@@ -231,6 +283,16 @@ onBeforeUnmount(() => { disposed = true; clearPrivate() })
           </div>
         </article>
         <el-pagination class="pager" :current-page="accountPage" v-model:page-size="accountPageSize" :page-sizes="[20, 50, 100]" :total="detail.accounts.total" layout="total, sizes, prev, pager, next" @current-change="value => loadDetail(detailId, value)" @size-change="loadDetail(detailId, 1)" />
+        <h3>其他设置</h3>
+        <div class="actions">
+          <span v-permission="'portal_access:admin'" class="actions">
+            <GlassButton :disabled="detail.status === 'review_required'" data-portal-action="access" @click="openAction('access')">设置客户访问</GlassButton>
+            <GlassButton @click="settingsSection = 'delivery'">客户地址</GlassButton>
+            <GlassButton ref="bindingTrigger" @click="openReview('binding')">归属与身份复核</GlassButton>
+          </span>
+          <GlassButton v-permission="'portal_mapping:read'" @click="$router.push({ name: 'PortalCustomerPreview', params: { accessId: detail.id } })">预览客户目录</GlassButton>
+          <GlassButton ref="mappingTrigger" v-permission="'portal_mapping:read'" @click="openMapping">型号颜色映射</GlassButton>
+        </div>
       </template>
       <GlassButton v-else-if="!detailLoading" left-icon="Refresh" @click="loadDetail()">刷新详情</GlassButton>
       </div>
@@ -256,4 +318,15 @@ h3 { margin: 20px 0 8px; font-family: var(--font-display); font-size: 15px; font
 .account-card p { margin: 6px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .actions .actions { margin: 0; }
+.company-name, .summary-line { display: block; white-space: normal; overflow-wrap: anywhere; }
+.series-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.price-warning { color: var(--color-warning-text); }
+.note-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.portal-customers, .portal-panel { min-width: 0; }
+</style>
+<style>
+.portal-catalog-popover { max-width: calc(100vw - 24px); }
+@media (max-width: 600px) {
+  .el-drawer.portal-customer-drawer { max-width: 100vw; }
+}
 </style>

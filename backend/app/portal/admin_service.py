@@ -163,7 +163,10 @@ def update_customer(db, actor_id, public_id, expected, body):
     row.row_version += 1
     row.auth_version += 1
     if items is not None:
+        previous_catalog = row.catalog_version
         apply_catalog(db, row, items)
+        if previous_catalog != row.catalog_version:
+            audit(db, actor, row, row, "catalog_setup_updated", before=before, reason=body.reason)
     revoke_sessions(db, access_id=row.id)
     audit(db, actor, row, row, "access_updated", before=before, reason=body.reason,
         changes={"status": row.status, "can_order": row.can_order, "can_view_price": row.can_view_price})
@@ -285,11 +288,18 @@ def update_account(db, actor_id, public_id, expected, body):
 
 def list_customers(db, actor_id, *, page=1, page_size=20, status=None, keyword=None):
     from sqlalchemy import func, or_
+    from sqlalchemy.orm import Bundle
     from app.auth.models import ArkUser
     from app.customer.models import CustomerAccount
+    from app.portal.customer_config_service import summarize
+    from app.portal.customer_notes_service import latest_notes
     actor = begin(db, actor_id, "portal_access:read")
     site = site_for_admin(db)
-    query = select(CustomerAccess, CustomerAccount.display_name, ArkUser.real_name).join(
+    fields = Bundle("access", CustomerAccess.id, CustomerAccess.public_id, CustomerAccess.site_id,
+        CustomerAccess.customer_id, CustomerAccess.okki_company_id, CustomerAccess.sales_user_id,
+        CustomerAccess.status, CustomerAccess.row_version, CustomerAccess.catalog_version,
+        CustomerAccess.mapping_version, CustomerAccess.can_view_price, CustomerAccess.can_order)
+    query = select(fields, CustomerAccount.display_name, ArkUser.real_name).select_from(CustomerAccess).join(
         CustomerAccount, CustomerAccount.id == CustomerAccess.customer_id).outerjoin(
         ArkUser, ArkUser.id == CustomerAccess.sales_user_id).where(CustomerAccess.site_id == site.id)
     if "super_admin" not in actor["roles"]:
@@ -300,25 +310,34 @@ def list_customers(db, actor_id, *, page=1, page_size=20, status=None, keyword=N
         # autoescape treats user-supplied %/_ as literal characters.
         query = query.where(or_(CustomerAccount.display_name.contains(keyword, autoescape=True),
                                CustomerAccess.okki_company_id == keyword))
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    total = db.scalar(select(func.count()).select_from(
+        query.with_only_columns(CustomerAccess.id, maintain_column_froms=True).subquery()))
     rows = db.execute(query.order_by(CustomerAccess.created_at.desc(), CustomerAccess.id.desc())
                       .offset((page - 1) * page_size).limit(page_size)).all()
-    return {"items": [{**access_view(row), "company_display_name": name, "sales_user_name": sales_name or ""}
+    summaries = summarize(db, [row for row, _, _ in rows])
+    notes = latest_notes(db, [row.id for row, _, _ in rows])
+    return {"items": [{**access_view(row), **summaries[row.id], "company_display_name": name,
+                      "sales_user_name": sales_name or "",
+                      "note_summary": notes.get(row.id, {"count": 0, "latest": None})}
                       for row, name, sales_name in rows],
             "total": total, "page": page, "page_size": page_size}
 
 
 def customer_detail(db, actor_id, public_id, *, page=1, page_size=20):
-    from sqlalchemy import func
+    from sqlalchemy import case, func
     from app.auth.models import ArkUser
     from app.customer.models import CustomerAccount
+    from app.portal.customer_config_service import last_changes, summarize
+    from app.portal.customer_notes_service import notes_for_access
     actor = begin(db, actor_id, "portal_access:read")
     access = scoped_access(db, public_id, actor)
     company_name = db.scalar(select(CustomerAccount.display_name).where(CustomerAccount.id == access.customer_id))
     sales_name = db.scalar(select(ArkUser.real_name).where(ArkUser.id == access.sales_user_id))
     query = select(Account, Membership).join(Membership, Membership.account_id == Account.id).where(
         Membership.access_id == access.id)
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    active_account = and_(Account.status == "active", Membership.status == "active")
+    total, active_count = db.execute(query.with_only_columns(
+        func.count(), func.count(case((active_account, 1))), maintain_column_froms=True)).one()
     rows = db.execute(query.order_by(Account.created_at.desc(), Account.id.desc())
         .offset((page - 1) * page_size).limit(page_size)).all()
     members = []
@@ -331,7 +350,9 @@ def customer_detail(db, actor_id, public_id, *, page=1, page_size=20):
         CatalogGrant.catalog_item_id == CatalogItem.id).where(CatalogGrant.access_id == access.id,
         CatalogGrant.status == "enabled")).all()
     return {**access_view(access), "company_display_name": company_name, "sales_user_name": sales_name or "",
-        "catalog_item_ids": list(grants), "accounts": {"items": members, "total": total,
+        **summarize(db, [access], detail=True)[access.id], **last_changes(db, access),
+        "notes": notes_for_access(db, access),
+        "catalog_item_ids": list(grants), "accounts": {"items": members, "total": total, "active_count": active_count,
         "page": page, "page_size": page_size}}
 
 

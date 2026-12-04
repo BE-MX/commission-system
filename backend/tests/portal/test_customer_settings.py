@@ -18,7 +18,7 @@ def prices(item, value="24.0000"):
     return CustomerPricesInput(items=[dict(item_id=item.public_id, unit_price=value)])
 
 
-def test_prices_default_to_standard_then_override_checkout_fingerprint(priced_catalog):
+def test_prices_default_to_standard_then_override_checkout_fingerprint(priced_catalog, monkeypatch):
     ctx, items, _ = priced_catalog
     before = pricing.resolve(ctx.db, ctx.access, items[0], "USD")
     result = service.get_prices(ctx.db, 1, ctx.access.public_id)
@@ -27,14 +27,23 @@ def test_prices_default_to_standard_then_override_checkout_fingerprint(priced_ca
     assert result["items"][0]["unit_price"] is None
     assert set(result["items"][0]) >= {"grade", "color_type"}
     assert result["facets"]["models"] == sorted({item.display_name for item in items}, key=str.casefold)
+    price_time = datetime(2026, 12, 4, 10)
+    monkeypatch.setattr(service, "beijing_now", lambda: price_time)
     service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0]))
     ctx.db.commit()
     after = pricing.resolve(ctx.db, ctx.access, items[0], "USD")
     assert after.amount == Decimal("24") and after.fingerprint != before.fingerprint
     assert pricing.resolve(ctx.db, ctx.access, items[1], "USD").amount == before.amount
+    grant = ctx.db.scalar(select(CatalogGrant).where(CatalogGrant.catalog_item_id == items[0].id))
+    assert grant.unit_price_set_at == price_time
+    monkeypatch.setattr(service, "beijing_now", lambda: datetime(2026, 12, 4, 11))
+    service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0]))
+    ctx.db.commit()
+    assert grant.unit_price_set_at == price_time
     service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0], None))
     ctx.db.commit()
     assert pricing.resolve(ctx.db, ctx.access, items[0], "USD").amount == before.amount
+    assert grant.unit_price_set_at is None
 
 
 @pytest.mark.parametrize("model,grade", [("B3天才发帘（帘宽12“）", "B3"), ("B1 平型接发", "B1"), ("b1铁丝", "B1"),

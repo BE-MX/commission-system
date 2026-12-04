@@ -1,10 +1,11 @@
+import { withPortalConfiguration } from './portalCustomerFixture.mjs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const require = createRequire(import.meta.url), { chromium } = require(process.env.PORTAL_PLAYWRIGHT_MODULE || 'playwright')
 const browser = await chromium.launch({ executablePath: process.env.PORTAL_CHROMIUM, headless: true })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }), page = await context.newPage()
 const id = '11111111-1111-4111-8111-111111111111', fingerprint = 'a'.repeat(64)
-let access = { id, company_display_name: 'Synthetic Binding Buyer', row_version: 1, status: 'review_required', canonical_customer_id: '101', sales_user_id: '1', capabilities: { can_view_price: true, can_order: true }, catalog_item_ids: [] }
+let access = withPortalConfiguration({ id, company_display_name: 'Synthetic Binding Buyer', row_version: 1, status: 'review_required', canonical_customer_id: '101', sales_user_id: '1', capabilities: { can_view_price: true, can_order: true }, catalog_item_ids: [] })
 let permissions = ['portal_access:read', 'portal_access:admin'], mode = 'success', denied = false
 const calls = [], errors = []
 page.on('pageerror', error => errors.push(error.message))
