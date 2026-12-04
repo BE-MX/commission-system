@@ -2600,6 +2600,18 @@ current_invoice按员工白名单读取当前发票商业抬头/商品/金额/�
 
 GET `/api/portal/admin/v1/customers/{access_id}/catalog` 要求当前 portal_access:read；PATCH 同路径要求 portal_access:admin 和 If-Match。两者独立核对当前主负责人范围与当前站点。GET 返回访问状态/能力/版本及最多5000条已授予商品的安全规格（含已下架状态），不返回价格、成本、库存数量、内部来源键。
 
+客户列表返回 `catalog_summary`、`price_summary` 和 `note_summary`。详情另返回定价规则与比例、授权和价格各自最近调整时间、有效及已撤销的注意事项。定价基于当前标准价矩阵和客户规则实时汇总。
+
+以下接口相对 `/api/portal/admin/v1/customers/{access_id}`，均复核当前客户归属。
+
+| 接口 | 权限与内容 |
+| --- | --- |
+| GET `/catalog/workspace` | `portal_access:read`；最多 5000 条在售或保留授权的已下架商品及系列×等级概览。可管理且允许查价时附恢复专属价的比例和已知设置时间 |
+| POST `/notes` | `portal_access:admin`；创建注意事项，正文 `content` 为 1–2000 字符 |
+| PATCH `/notes/{note_id}` | `portal_access:admin` 及 If-Match；编辑正文并留存旧版本 |
+| POST `/notes/{note_id}/revoke` | `portal_access:admin` 及 If-Match；撤销后仍可查看 |
+| GET `/notes/{note_id}/history` | `portal_access:read`；查看正文的历史版本、修改人和时间 |
+
 PATCH 请求为 catalog_item_ids（必填UUID数组，最多5000、无重复）及 reason；不接受 status/capabilities，不隐式启用草稿。采用完整选择集：[]明确清空；当前已授予的下架项可保留或移除，但新授予/移除后重新授予必须为同站点published商品。普通 CustomerUpdate 的原有非空列表仍要求全部published；需要上述保留语义时使用独立catalog接口。
 
 保存先在共享授权屏障内重查权限、范围与记录版本，review_required拒绝；应用授权后验证全量有效映射，防新增商品引出已有别名歧义，冲突返回MAPPING_CONFLICT并回滚。成功提升row_version/auth_version，授权集合变化时提升catalog_version；撤销现有会话、使valid报价失效，审计增删public ID及原因。客户启停/能力、映射不可变历史、已提交订单和PI快照均不改写。接口无幂等回执，不自动重放PATCH；返回丢失时只能GET核对当前状态。

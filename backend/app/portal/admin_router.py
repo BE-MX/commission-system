@@ -14,7 +14,7 @@ from app.core.database import get_db
 from app.core.response import ok
 from app.portal import admin_service as service
 from app.portal.auth_service import require_enabled
-from app.portal.schemas import CustomerCopy, DeliveryProfileInput, CustomerPricesInput
+from app.portal.schemas import CustomerCopy, CustomerNoteInput, DeliveryProfileInput, CustomerPricesInput
 from app.portal.errors import PortalError, reject
 from app.portal.schemas import (PortalInput, CatalogImageInput, NotificationRetryInput, AccountUpdate, CustomerCreate, CustomerUpdate, CustomerCatalogUpdate, AccountCreate, AccountPasswordUpdate, ReasonInput, RebindInput, TransferInput, MappingInput, SiteUpdate, CatalogImport, CatalogUpdate, FamilyAssign, FamilyUpdate, SwatchUpdate, ProposalInput, ApproveInput, PiProposalInput, PublishPiInput, VoidPiInput, AccessRequestReview)
 
@@ -199,11 +199,54 @@ def customer_catalog(access_id: UUID, actor=Depends(_require_portal_employee), d
     return ok(data)
 
 
+@router.get("/customers/{access_id}/catalog/workspace")
+def customer_catalog_workspace(access_id: UUID, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.catalog_access_service import get_workspace
+    data = get_workspace(db, actor, access_id)
+    db.commit()
+    return ok(data)
+
+
 @router.patch("/customers/{access_id}/catalog")
 def update_customer_catalog(access_id: UUID, body: CustomerCatalogUpdate, expected=Depends(expected_version),
                             actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
     from app.portal.catalog_access_service import update_catalog
     data = update_catalog(db, actor, access_id, expected, body)
+    db.commit()
+    return ok(data)
+
+
+@router.post("/customers/{access_id}/notes", status_code=201)
+def create_customer_note(access_id: UUID, body: CustomerNoteInput,
+                         actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.customer_notes_service import create
+    data = create(db, actor, access_id, body)
+    db.commit()
+    return ok(data, code=201)
+
+
+@router.patch("/customers/{access_id}/notes/{note_id}")
+def update_customer_note(access_id: UUID, note_id: UUID, body: CustomerNoteInput, expected=Depends(expected_version),
+                         actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.customer_notes_service import change
+    data = change(db, actor, access_id, note_id, expected, body=body)
+    db.commit()
+    return ok(data)
+
+
+@router.post("/customers/{access_id}/notes/{note_id}/revoke")
+def revoke_customer_note(access_id: UUID, note_id: UUID, expected=Depends(expected_version),
+                         actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.customer_notes_service import change
+    data = change(db, actor, access_id, note_id, expected)
+    db.commit()
+    return ok(data)
+
+
+@router.get("/customers/{access_id}/notes/{note_id}/history")
+def customer_note_history(access_id: UUID, note_id: UUID, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.customer_notes_service import history
+    data = history(db, actor, access_id, note_id)
     db.commit()
     return ok(data)
 

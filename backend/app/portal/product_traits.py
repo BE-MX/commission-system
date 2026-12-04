@@ -30,10 +30,12 @@ class ColorTypes:
         self.mapped = {_key(code): kind for code, kind in db.execute(
             select(PriceColorType.color_code, PriceColorType.color_type)).all()}
 
-    def label(self, color):
+    def kind(self, color):
         code = price_service.normalize_color(color)
-        kind = self.mapped.get(_key(code)) or (price_service._infer_color_type(code) if code else None)
-        return COLOR_TYPE_LABELS.get(kind, "其他")
+        return self.mapped.get(_key(code)) or (price_service._infer_color_type(code) if code else None)
+
+    def label(self, color):
+        return COLOR_TYPE_LABELS.get(self.kind(color), "其他")
 
 
 def traits(row, colors):

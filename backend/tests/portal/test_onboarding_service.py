@@ -116,7 +116,6 @@ def test_effective_identity_owner_overrides_storage_owner(onboarding, portal_met
 
 def test_catalog_options_show_published_safe_fields_only(onboarding):
     ctx = onboarding
-    PriceColorType.__table__.create(ctx.db.get_bind())
     for status in ['published', 'draft', 'disabled']:
         ctx.db.add(CatalogItem(site_id=ctx.site.id, product_kind='hair', source_namespace='okki:test',
             product_id=status, sku_id=status, standard_fingerprint='a'*64, standard_json={'length':'20in','weight':'20g'},
@@ -135,7 +134,6 @@ def test_catalog_options_show_published_safe_fields_only(onboarding):
 
 def test_catalog_options_filter_grade_color_type_and_paginate(onboarding):
     ctx = onboarding
-    PriceColorType.__table__.create(ctx.db.get_bind())
     ctx.db.add(PriceColorType(color_code='rose golden', color_type='balayage'))
     specs = [('B3天才发帘', '#1', '16', 'Genius Weft'), ('B3天才发帘', '#4T60', '18', 'Genius Weft'),
              ('B1平型接发', '#2TP2/6', '18', 'flat Weft'), ('B10铁丝', 'Rose Golden', '20', 'I Tip'),
@@ -172,7 +170,6 @@ def test_catalog_http_accepts_repeated_models_and_bounds_them(onboarding):
     from app.core.database import get_db
     from app.portal import admin_router
     ctx = onboarding
-    PriceColorType.__table__.create(ctx.db.get_bind())
     for index, name in enumerate(['Mini I Tip', 'Mini Clip In', 'Tape In']):
         ctx.db.add(CatalogItem(site_id=ctx.site.id, product_kind='hair', source_namespace='okki:test',
             product_id=f'h{index}', sku_id=f'h{index}', standard_fingerprint='a'*64, standard_json={'length': '14', 'weight': '20g'},

@@ -52,9 +52,11 @@ def copy(db, actor_id, public_id, command_key, body, password_hash):
         CatalogGrant.access_id == template.id, CatalogGrant.status == 'enabled',
         CatalogGrant.unit_price.is_not(None))).all())
     if prices:
+        copied_at = beijing_now()
         for grant in db.scalars(select(CatalogGrant).where(CatalogGrant.access_id == access.id,
                 CatalogGrant.catalog_item_id.in_(prices))):
             grant.unit_price = prices[grant.catalog_item_id]
+            grant.unit_price_set_at = copied_at
     account = password_service.create_account(db, actor_id, target['id'], command_key,
         AccountCreate(email=payload['email'], password=body.password,
             contact_name=payload['email'].split('@')[0][:100]), password_hash)

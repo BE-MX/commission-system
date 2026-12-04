@@ -31,6 +31,14 @@ def get_catalog(db, actor_id, public_id):
     return view(db, access)
 
 
+def get_workspace(db, actor_id, public_id):
+    from app.portal.customer_config_service import workspace
+    actor = admin.begin(db, actor_id, "portal_access:read")
+    access = admin.scoped_access(db, public_id, actor)
+    can_manage = "super_admin" in actor["roles"] or "portal_access:admin" in actor["permissions"]
+    return workspace(db, access, can_manage=can_manage)
+
+
 def update_catalog(db, actor_id, public_id, expected, body):
     actor = admin.begin(db, actor_id)
     access = admin.scoped_access(db, public_id, actor)
