@@ -1,3 +1,4 @@
+import { ensureCommerceTables } from "../app/lib/commerce-db";
 import { env } from "cloudflare:workers";
 import { featuredProducts } from "./product-data";
 import { initialVariants } from "../app/lib/product-options";
@@ -344,4 +345,5 @@ async function initialize() {
       db.prepare("INSERT INTO orders (order_no, channel, customer_phone, customer_name, level, sales_person, status, payment_status, logistics_company, tracking_no, logistics_status, item_count, amount, commission_amount, created_at, shipped_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind("LS202608290006", "wholesale", "18600167712", "悦己造型", "a", "王海", "待发货", "已支付", "", "", "山东仓正在配货", 6, 4194, 125.82, now.toISOString(), null),
     ]);
   }
+  await ensureCommerceTables();
 }

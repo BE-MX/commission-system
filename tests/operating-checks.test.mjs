@@ -41,6 +41,7 @@ async function setup(denied = false) {
     await mod.link((name) => {
       if (name.endsWith('db/runtime')) return stub({ getD1: () => db, ensureDatabase: async () => {} });
       if (name.endsWith('admin-auth')) return stub({ requireAdminApi: async () => denied ? new Response('', { status: 401 }) : null });
+      if (name.endsWith('password-login')) return stub({checkOrigin:()=>true});
       if (name.endsWith('operating-checks')) return checks;
       throw new Error(name);
     });

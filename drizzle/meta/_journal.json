@@ -85,6 +85,20 @@
       "when": 1795832911955,
       "tag": "0011_sad_tenebrous",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796292016120,
+      "tag": "0012_chemical_blindfold",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796292304552,
+      "tag": "0013_wonderful_shard",
+      "breakpoints": true
     }
   ]
 }

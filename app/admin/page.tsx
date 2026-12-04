@@ -1,4 +1,5 @@
 "use client";
+import {StoreAdminTools} from "../components/store-admin-tools";
 import { PasswordField } from "../components/password-field";
 import { AdminPasswordReset } from "../components/admin-password-reset";
 
@@ -17,7 +18,7 @@ const emptyProduct: Omit<Product, "id" | "createdAt"> = {
 };
 const levelName: Record<LevelCode, string> = { retail: "所有客户", a: "批发A及以上", b: "仅批发B" };
 
-type Tab = "dashboard" | "products" | "levels" | "customers" | "orders" | "sales" | "finance" | "analytics" | "access";
+type Tab = "operations" | "dashboard" | "products" | "levels" | "customers" | "orders" | "sales" | "finance" | "analytics" | "access";
 
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("dashboard");
@@ -174,12 +175,14 @@ export default function AdminPage() {
         <button className={tab === "analytics" ? "selected" : ""} onClick={() => setTab("analytics")}><span>数</span>运营数据</button>
         <button className={tab === "access" ? "selected" : ""} onClick={() => setTab("access")}><span>访</span>进入记录 <i>{accessLogs.length || ""}</i></button>
         <a className="back-store" href="/">← 返回店铺访问端</a>
+        <button className={tab === "operations" ? "selected" : ""} onClick={() => setTab("operations")}><span>设</span>客服、素材与售后</button>
       </aside>
 
       <main className="admin-main">
         <header className="admin-top"><div><small>山东自营仓 · 演示环境</small><strong>管理员</strong></div><span className="admin-avatar">管</span></header>
         {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
 
+        {tab === "operations" && <StoreAdminTools products={products}/>}
         {tab === "dashboard" && <>
           <div className="admin-title"><div><p>经营总览</p><h1>零售、批发与分销一体化后台</h1><span>价格、客户、订单、物流、销售归属和财务数据集中管理</span></div><button className="admin-primary" onClick={load}>刷新数据</button></div>
           <section className="stat-grid dashboard-stats">
@@ -252,14 +255,14 @@ export default function AdminPage() {
         {tab === "orders" && <>
           <div className="admin-title"><div><p>订单履约</p><h1>订单、发货与物流</h1><span>客户提交订单后，仓库可录入物流公司和单号</span></div><button className="admin-primary" onClick={load}>刷新订单</button></div>
           <section className="stat-grid"><article><span>全部订单</span><strong>{orders.length}</strong><small>零售与批发合计</small></article><article><span>待发货</span><strong>{orders.filter((item) => item.status === "待发货").length}</strong><small>仓库待处理</small></article><article><span>运输中</span><strong>{orders.filter((item) => ["已发货", "运输中"].includes(item.status)).length}</strong><small>客户可查轨迹</small></article><article><span>商品数量</span><strong>{orders.reduce((sum, item) => sum + item.itemCount, 0)}</strong><small>订单总件数</small></article></section>
-          <section className="admin-panel"><div className="panel-head"><div><strong>全部订单</strong><span>发货后客户个人中心即时显示物流信息</span></div></div><div className="product-table-wrap"><table className="product-table order-table"><thead><tr><th>订单/客户</th><th>类型</th><th>商品</th><th>金额</th><th>销售归属</th><th>物流</th><th>状态</th><th>操作</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.orderNo}</strong><small>{order.customerName} · {order.customerPhone}</small></td><td><span className={`channel-pill ${order.channel}`}>{order.channel === "retail" ? "零售" : `批发${order.level.toUpperCase()}`}</span></td><td>{order.itemCount} 件{order.items?.map((item,index) => <small key={index}>{item.productName} · {item.variantLabel || "原款规格"} × {item.quantity}</small>)}</td><td>¥{order.amount.toLocaleString()}</td><td>{order.salesPerson}</td><td><strong>{order.logisticsCompany || "待录入"}</strong><small>{order.trackingNo || order.logisticsStatus}</small></td><td><span className={`order-status ${order.status === "待发货" ? "pending" : "shipped"}`}>{order.status}</span></td><td><button className="text-action" onClick={() => shipOrder(order)}>{order.trackingNo ? "更新物流" : "立即发货"}</button></td></tr>)}</tbody></table></div></section>
+          <section className="admin-panel"><div className="panel-head"><div><strong>全部订单</strong><span>发货后客户个人中心即时显示物流信息</span></div></div><div className="product-table-wrap"><table className="product-table order-table"><thead><tr><th>订单/客户</th><th>类型</th><th>商品</th><th>金额</th><th>销售归属</th><th>物流</th><th>状态</th><th>操作</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.orderNo}</strong><small>{order.customerName} · {order.customerPhone}</small></td><td><span className={`channel-pill ${order.channel}`}>{order.channel === "retail" ? "零售" : `批发${order.level.toUpperCase()}`}</span></td><td>{order.shippingJson && <small>收货：{(() => { try { const a=JSON.parse(order.shippingJson); return `${a.recipient || "未填写"} ${a.phone || ""} ${a.address || ""}`; } catch { return "旧订单未记录收货地址"; } })()}</small>}{order.itemCount} 件{order.items?.map((item,index) => <small key={index}>{item.productName} · {item.variantLabel || "原款规格"} × {item.quantity}</small>)}</td><td>¥{order.amount.toLocaleString()}</td><td>{order.salesPerson}</td><td><strong>{order.logisticsCompany || "待录入"}</strong><small>{order.trackingNo || order.logisticsStatus}</small></td><td><span className={`order-status ${order.status === "待发货" ? "pending" : "shipped"}`}>{order.status}</span></td><td><button className="text-action" disabled={order.status==="待联系"||order.status==="已取消"||order.status==="已退款"} onClick={() => shipOrder(order)}>{order.trackingNo ? "更新物流" : "立即发货"}</button></td></tr>)}</tbody></table></div></section>
         </>}
 
         {tab === "sales" && <>
           <div className="admin-title"><div><p>渠道增长</p><h1>销售员、推广码与店面宣传码</h1><span>为每位销售自动生成唯一推广归属</span></div></div>
           <form className="admin-panel sales-create" onSubmit={addSalesPerson}><div className="panel-head"><div><strong>添加销售员</strong><span>系统自动生成销售推广码和店面宣传码</span></div><button className="admin-primary">生成推广身份</button></div><div className="account-create-grid"><label>销售姓名<input required value={salesForm.name} onChange={(e) => setSalesForm({ ...salesForm, name: e.target.value })} /></label><label>手机号<input required value={salesForm.phone} onChange={(e) => setSalesForm({ ...salesForm, phone: e.target.value.replace(/\D/g, "").slice(0, 11) })} /></label><label>岗位<input value={salesForm.role} onChange={(e) => setSalesForm({ ...salesForm, role: e.target.value })} /></label><label>配合客服<input value={salesForm.customerService} onChange={(e) => setSalesForm({ ...salesForm, customerService: e.target.value })} /></label></div></form>
-          <div className="sales-card-grid">{sales.map((person) => <article key={person.id}><header><span>{person.name.slice(0, 1)}</span><div><strong>{person.name}</strong><small>{person.role} · {person.phone}</small></div></header><dl><div><dt>销售推广码</dt><dd>{person.promoCode}</dd></div><div><dt>店面宣传码</dt><dd>{person.storeCode}</dd></div></dl><footer><span>客户 {person.customerCount ?? 0} 人</span><b>成交 ¥{Number(person.orderAmount ?? 0).toLocaleString()}</b></footer></article>)}</div>
-          <section className="admin-panel"><div className="panel-head"><div><strong>推广成交记录</strong><span>追踪推广码、订单和佣金归属</span></div></div><div className="product-table-wrap"><table className="product-table"><thead><tr><th>时间</th><th>推广码</th><th>归属人员</th><th>客户</th><th>订单</th><th>成交金额</th><th>佣金</th><th>状态</th></tr></thead><tbody>{referrals.length ? referrals.map((item) => <tr key={item.id}><td>{new Date(item.createdAt).toLocaleDateString("zh-CN")}</td><td><strong>{item.code}</strong></td><td>{item.ownerName}</td><td>{item.visitorPhone}</td><td>{item.orderNo}</td><td>¥{item.amount}</td><td>¥{item.commission}</td><td>{item.status}</td></tr>) : <tr><td colSpan={8} className="empty-records">暂无推广成交记录</td></tr>}</tbody></table></div></section>
+          <div className="sales-card-grid">{sales.map((person) => <article key={person.id}><header><span>{person.name.slice(0, 1)}</span><div><strong>#{person.id} {person.name}</strong><small>{person.role} · {person.phone}</small></div></header><dl><div><dt>销售推广码</dt><dd>{person.promoCode}</dd></div><div><dt>店面宣传码</dt><dd>{person.storeCode}</dd></div></dl><footer><span>客户 {person.customerCount ?? 0} 人</span><b>成交 ¥{Number(person.orderAmount ?? 0).toLocaleString()}</b></footer></article>)}</div>
+          <section className="admin-panel"><div className="panel-head"><div><strong>推广成交记录</strong><span>追踪推广码、订单和佣金归属</span></div></div><div className="product-table-wrap"><table className="product-table"><thead><tr><th>时间</th><th>记录编号</th><th>推广码</th><th>归属人员</th><th>客户</th><th>订单</th><th>成交金额</th><th>佣金</th><th>状态</th></tr></thead><tbody>{referrals.length ? referrals.map((item) => <tr key={item.id}><td>{new Date(item.createdAt).toLocaleDateString("zh-CN")}</td><td>{item.id}</td><td><strong>{item.code}</strong></td><td>{item.ownerName}</td><td>{item.visitorPhone}</td><td>{item.orderNo}</td><td>¥{item.amount}</td><td>¥{item.commission}</td><td>{item.status}</td></tr>) : <tr><td colSpan={8} className="empty-records">暂无推广成交记录</td></tr>}</tbody></table></div></section>
         </>}
 
         {tab === "finance" && <>

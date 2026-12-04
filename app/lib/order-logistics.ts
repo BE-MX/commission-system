@@ -58,7 +58,7 @@ export async function refreshLogistics(order: LogisticsOrder, row: LogisticsRow)
   if (Boolean(row.sandbox) !== sandbox) {
     await getD1().prepare(`UPDATE order_logistics SET events='[]', state='pending', checked_at=NULL,
       next_check_at=NULL, last_error='', failures=0, sandbox=?, revision=?, lease_token=NULL
-      WHERE order_id=? AND revision=?`).bind(sandbox ? 1 : 0, crypto.randomUUID(), order.id, row.revision).run();
+      WHERE order_id=? AND revision=? AND EXISTS(SELECT 1 FROM orders o WHERE o.id=order_id AND o.stock_reserved=1 AND o.inventory_released=0 AND o.status NOT IN ('已取消','已退款','已关闭'))`).bind(sandbox ? 1 : 0, crypto.randomUUID(), order.id, row.revision).run();
     row = (await getD1().prepare("SELECT * FROM order_logistics WHERE order_id=?").bind(order.id).first<LogisticsRow>())!;
   }
   const now = new Date().toISOString();
@@ -87,7 +87,7 @@ export async function refreshLogistics(order: LogisticsOrder, row: LogisticsRow)
   const updates = [];
   if (!sandbox && !error && events !== "[]") {
     const latest = (JSON.parse(events) as TrackingEvent[])[0];
-    updates.push(db.prepare(`UPDATE orders SET status=?, logistics_status=? WHERE id=? AND tracking_no=?
+    updates.push(db.prepare(`UPDATE orders SET status=?, logistics_status=? WHERE id=? AND stock_reserved=1 AND inventory_released=0 AND status NOT IN ('已取消','已退款','已关闭') AND tracking_no=?
       AND EXISTS (SELECT 1 FROM order_logistics WHERE order_id=? AND revision=? AND lease_token=?)`)
       .bind(state === "pending" ? "已发货" : statusLabel(state), latest.description, order.id, order.trackingNo, order.id, row.revision, lease));
   }
@@ -112,12 +112,12 @@ export async function saveShipment(order: LogisticsOrder, body: Record<string, u
   const results = await db.batch([
     db.prepare(`UPDATE order_logistics SET tracking_no=?, phone_last4=?, revision=?,
       events=?, state=?, checked_at=?, next_check_at=?, last_error=?, failures=?, lease_token=NULL, sandbox=?
-      WHERE order_id=? AND revision=?`)
+      WHERE order_id=? AND revision=? AND EXISTS(SELECT 1 FROM orders o WHERE o.id=order_id AND o.stock_reserved=1 AND o.inventory_released=0 AND o.status NOT IN ('已取消','已退款','已关闭'))`)
       .bind(trackingNo, phoneLast4, revision, changed ? "[]" : current.events, changed ? "pending" : current.state,
         changed ? null : current.checked_at, changed ? null : current.next_check_at, changed ? "" : current.last_error,
         changed ? 0 : current.failures, changed ? 0 : current.sandbox, order.id, current.revision),
     db.prepare(`UPDATE orders SET logistics_company='顺丰速运', tracking_no=?,
-      logistics_status=?, status=?, shipped_at=? WHERE id=?
+      logistics_status=?, status=?, shipped_at=? WHERE id=? AND stock_reserved=1 AND inventory_released=0 AND status NOT IN ('已取消','已退款','已关闭')
       AND EXISTS (SELECT 1 FROM order_logistics WHERE order_id=? AND revision=?)`)
       .bind(trackingNo, changed ? "发货信息已录入，等待顺丰轨迹" : order.logisticsStatus,
         changed ? "已发货" : order.status, order.trackingNo !== trackingNo ? now : order.shippedAt ?? now, order.id, order.id, revision),

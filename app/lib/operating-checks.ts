@@ -4,7 +4,7 @@ import { sellable } from "./product-options";
 // These internal aliases are chosen by callers, never taken from requests.
 export function paidOrderSql(alias = "") {
   const prefix = alias ? `${alias}.` : "";
-  return `${prefix}payment_status='已支付' AND ${prefix}status NOT IN ('已取消','已关闭','已退款','退款中')`;
+  return `${prefix}payment_status IN ('已支付','已线下收款') AND ${prefix}status NOT IN ('已取消','已关闭','已退款','退款中')`;
 }
 
 export function productChecks(product: Pick<Product, "variants" | "stock" | "images" | "status">) {

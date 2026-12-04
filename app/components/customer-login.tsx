@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import { PasswordField } from "./password-field";
 
@@ -10,6 +10,7 @@ export function CustomerLogin({ mode }: { mode: "retail" | "wholesale" }) {
   const [register, setRegister] = useState(false);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  useEffect(()=>{const code=new URLSearchParams(window.location.search).get('ref');if(code&&code.length<=64)window.sessionStorage.setItem('leshine-referral',code.toUpperCase());},[]);
   const retail = mode === "retail";
   const submit = async (event: FormEvent) => {
     event.preventDefault(); if (loading) return;

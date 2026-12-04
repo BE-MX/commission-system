@@ -9,8 +9,8 @@ import { SfError, statusLabel } from '../app/lib/sf-tracking.ts';
 async function setup(options = {}) {
   const sql = new DatabaseSync(':memory:');
   sql.exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, order_no TEXT, channel TEXT, customer_phone TEXT, tracking_no TEXT,
-    logistics_company TEXT, logistics_status TEXT, status TEXT, shipped_at TEXT, payment_status TEXT);
-    INSERT INTO orders VALUES (1,'LS-TEST','retail','13900000000','SF1000000000000','顺丰速运','等待轨迹','已发货',NULL,'待付款');`);
+    logistics_company TEXT, logistics_status TEXT, status TEXT, shipped_at TEXT, payment_status TEXT,inventory_released INTEGER DEFAULT 0,stock_reserved INTEGER DEFAULT 1);
+    INSERT INTO orders VALUES (1,'LS-TEST','retail','13900000000','SF1000000000000','顺丰速运','等待轨迹','已发货',NULL,'待付款',0,1);`);
   const migration = readFileSync(new URL('../drizzle/0009_friendly_ikaris.sql', import.meta.url), 'utf8');
   sql.exec(migration);
   const db = {
@@ -140,7 +140,7 @@ test('shared daily budget limits calls across different orders', async () => {
   } });
   const first = await s.lib.readLogisticsOrder(1);
   await s.lib.refreshLogistics(first, await s.lib.readSnapshot(first));
-  s.sql.exec(`INSERT INTO orders SELECT 2,'LS-TEST-2',channel,customer_phone,'SF2000000000000',logistics_company,logistics_status,status,NULL,payment_status FROM orders WHERE id=1`);
+  s.sql.exec(`INSERT INTO orders SELECT 2,'LS-TEST-2',channel,customer_phone,'SF2000000000000',logistics_company,logistics_status,status,NULL,payment_status,0,1 FROM orders WHERE id=1`);
   const second = await s.lib.readLogisticsOrder(2);
   const result = await s.lib.refreshLogistics(second, await s.lib.readSnapshot(second));
   assert.match(result.last_error, /查询较多/);

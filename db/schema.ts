@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const wholesaleLevels = sqliteTable("wholesale_levels", {
@@ -120,6 +121,7 @@ export const customerProfiles = sqliteTable("customer_profiles", {
 }, (table) => [index("idx_customer_profiles_channel_level").on(table.channel, table.level)]);
 
 export const salesPeople = sqliteTable("sales_people", {
+  contactVerified:integer("contact_verified").notNull().default(0),
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
   phone: text("phone").notNull(),
@@ -149,6 +151,12 @@ export const orders = sqliteTable("orders", {
   commissionAmount: real("commission_amount").notNull().default(0),
   createdAt: text("created_at").notNull(),
   shippedAt: text("shipped_at"),
+  shippingJson:text("shipping_json").notNull().default("{}"),
+  inventoryReleased:integer("inventory_released").notNull().default(0),
+  stockReserved:integer("stock_reserved").notNull().default(1),
+  hasUnpriced:integer("has_unpriced").notNull().default(0),
+  subtotal:real("subtotal").notNull().default(0),discount:real("discount").notNull().default(0),
+  promotionClaimId:text("promotion_claim_id").notNull().default(""),
   checkoutKey: text("checkout_key"), checkoutHash: text("checkout_hash"),
 }, (table) => [
   index("idx_orders_customer_time").on(table.customerPhone, table.createdAt),
@@ -215,3 +223,19 @@ export const customerCredentials = sqliteTable("customer_credentials", {
 export const passwordAttempts = sqliteTable("password_attempts", {
   key: text("key").primaryKey(), bucket: integer("bucket").notNull(), attempts: integer("attempts").notNull(),
 });
+
+export const customerAddresses=sqliteTable("customer_addresses",{
+ id:text("id").primaryKey(),ownerPhone:text("owner_phone").notNull(),channel:text("channel").notNull(),recipient:text("recipient").notNull(),phone:text("phone").notNull(),address:text("address").notNull(),contentKey:text("content_key").notNull(),updatedAt:text("updated_at").notNull(),
+},t=>[uniqueIndex("address_content_owner").on(t.ownerPhone,t.channel,t.contentKey)]);
+export const aftersales=sqliteTable("aftersales",{
+ id:text("id").primaryKey(),orderId:integer("order_id").notNull(),ownerPhone:text("owner_phone").notNull(),channel:text("channel").notNull(),kind:text("kind").notNull(),reason:text("reason").notNull(),status:text("status").notNull().default("待处理"),reply:text("reply").notNull().default(""),returnTracking:text("return_tracking").notNull().default(""),createdAt:text("created_at").notNull(),updatedAt:text("updated_at").notNull(),
+},t=>[uniqueIndex("one_active_aftersale").on(t.orderId).where(sql`status IN ('待处理','待寄回','待收货','处理中')`)]);
+export const storeSettings=sqliteTable("store_settings",{key:text("key").primaryKey(),value:text("value").notNull()});
+export const materialAssets=sqliteTable("material_assets",{id:text("id").primaryKey(),productId:integer("product_id"),kind:text("kind").notNull(),title:text("title").notNull(),url:text("url").notNull().default(""),content:text("content").notNull().default(""),minLevel:text("min_level").notNull().default("retail"),access:text("access").notNull().default("members"),status:text("status").notNull().default("active"),createdAt:text("created_at").notNull()});
+export const promotionRules=sqliteTable("promotion_rules",{promotionId:integer("promotion_id").primaryKey(),minAmount:real("min_amount").notNull(),channel:text("channel").notNull().default("retail")});
+export const promotionClaims=sqliteTable("promotion_claims",{id:text("id").primaryKey(),promotionId:integer("promotion_id").notNull(),ownerPhone:text("owner_phone").notNull(),channel:text("channel").notNull(),orderId:integer("order_id"),status:text("status").notNull().default("unused"),createdAt:text("created_at").notNull()},t=>[uniqueIndex("claim_once_per_customer").on(t.promotionId,t.ownerPhone,t.channel)]);
+export const referralVisits=sqliteTable("referral_visits",{id:text("id").primaryKey(),code:text("code").notNull(),ownerName:text("owner_name").notNull(),visitorPhone:text("visitor_phone").notNull(),channel:text("channel").notNull(),createdAt:text("created_at").notNull()});
+export const orderReceipts=sqliteTable("order_receipts",{orderId:integer("order_id").primaryKey(),reference:text("reference").notNull(),amount:real("amount").notNull(),createdAt:text("created_at").notNull()});
+export const commissionSettlements=sqliteTable("commission_settlements",{id:text("id").primaryKey(),referralId:integer("referral_id").notNull().unique(),amount:real("amount").notNull(),reference:text("reference").notNull(),createdAt:text("created_at").notNull()});
+
+export const orderRefunds=sqliteTable("order_refunds",{orderId:integer("order_id").primaryKey(),reference:text("reference").notNull(),amount:real("amount").notNull(),createdAt:text("created_at").notNull()});

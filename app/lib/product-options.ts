@@ -72,3 +72,8 @@ export function priceCart(products: OptionProduct[], lines: CartLine[], level: s
     return { ...line, product, variant, price: variant.price!, label: `${variant.cap} · ${variant.length}厘米` };
   });
 }
+
+export function quoteCart(products:OptionProduct[],lines:CartLine[],level:string){
+ const ranks:Record<string,number>={retail:0,a:1,b:2};
+ return lines.map(line=>{const product=products.find(p=>p.id===line.id);if(!product||product.status!=='active'||!Object.hasOwn(ranks,level)||!Object.hasOwn(ranks,product.minLevel)||ranks[level]<ranks[product.minLevel])throw new Error('商品已下架或当前账号无查看权限');const variant=readVariants(product.variants,product.length).find(v=>v.key===line.variantKey&&v.enabled);if(!variant)throw new Error('所选规格已停用，请重新选择');return {...line,product,variant,price:variant.price??0,unpriced:variant.price===null,label:`${variant.cap} · ${variant.length}厘米`};});
+}

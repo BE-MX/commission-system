@@ -26,6 +26,7 @@ export type AccessLog = {
 };
 
 export type Order = {
+  shippingJson?: string;hasUnpriced?:number;stockReserved?:number;
   items?: { productName: string; variantLabel: string; unitPrice: number; quantity: number }[];
   id: number; orderNo: string; channel: "retail" | "wholesale"; customerPhone: string;
   customerName: string; level: LevelCode; salesPerson: string; status: string; paymentStatus: string;

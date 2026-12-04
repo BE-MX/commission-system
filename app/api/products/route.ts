@@ -1,3 +1,4 @@
+import { storeCustomer, levelRank } from "../../lib/store-customer";
 import { ensureDatabase, getD1 } from "../../../db/runtime";
 import { requireAdminApi } from "../../lib/admin-auth";
 import { initialVariants, validateVariants, readVariants } from "../../lib/product-options";
@@ -20,12 +21,17 @@ const parseList = (value: unknown) => {
 
 const serializeList = (value: unknown) => JSON.stringify(parseList(value));
 
-export async function GET() {
+export async function GET(request: Request) {
   await ensureDatabase();
+  const admin=!new URL(request.url).searchParams.has('mode') && !(await requireAdminApi());
+  const customer=admin?null:await storeCustomer(request);
+  if(!admin&&!customer)return Response.json({error:'请先登录'},{status:401});
   const rows = await getD1().prepare(`${selectSql} ORDER BY id DESC`).all();
-  return Response.json({ products: rows.results.map((row) => ({
+  rows.results=rows.results.filter((row:Record<string,unknown>)=>admin||(row.status==='active'&&levelRank[customer!.level]>=levelRank[String(row.minLevel)]));
+  return Response.json({ products: rows.results.map((row:Record<string,unknown>) => ({
     ...row,
-    variants: readVariants(row.variants, String(row.length)),
+    ...(!admin?{retailPrice:0,priceA:0,priceB:0}:{}),
+    variants: readVariants(row.variants, String(row.length)).filter(v=>admin||v.enabled),
     highlights: parseList((row as Record<string, unknown>).highlights),
     audience: parseList((row as Record<string, unknown>).audience),
     scenarios: parseList((row as Record<string, unknown>).scenarios),

@@ -14,7 +14,7 @@ export async function GET() {
       SUM(CASE WHEN ${paidOrderSql()} THEN 1 ELSE 0 END) AS paidCount,
       COALESCE(SUM(CASE WHEN ${paidOrderSql()} THEN amount ELSE 0 END),0) AS revenue,
       COALESCE(SUM(CASE WHEN ${paidOrderSql()} THEN commission_amount ELSE 0 END),0) AS commission,
-      COALESCE(SUM(CASE WHEN payment_status='待确认付款' AND status NOT IN ('已取消','已关闭') THEN amount ELSE 0 END),0) AS pendingAmount,
+      COALESCE(SUM(CASE WHEN payment_status IN ('待确认付款','待线下结算') AND status NOT IN ('已取消','已关闭') THEN amount ELSE 0 END),0) AS pendingAmount,
       COALESCE(SUM(item_count),0) AS items FROM orders`).first(),
     db.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(stock),0) AS stock, SUM(CASE WHEN stock<25 THEN 1 ELSE 0 END) AS lowStock, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active FROM products").first(),
     db.prepare("SELECT COUNT(*) AS count, SUM(CASE WHEN channel='wholesale' THEN 1 ELSE 0 END) AS wholesale FROM customer_profiles WHERE status='active'").first(),

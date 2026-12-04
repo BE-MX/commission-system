@@ -1,3 +1,4 @@
+import {checkOrigin} from "../../lib/password-login";
 import { ensureDatabase, getD1 } from "../../../db/runtime";
 import { requireAdminApi } from "../../lib/admin-auth";
 import { paidOrderSql } from "../../lib/operating-checks";
@@ -37,3 +38,5 @@ export async function POST(request: Request) {
     return Response.json({ error: "推广码重复，请更换手机号" }, { status: 409 });
   }
 }
+
+export async function PUT(request:Request){const denied=await requireAdminApi();if(denied)return denied;if(!checkOrigin(request))return Response.json({error:'请求来源无效'},{status:403});await ensureDatabase();const b=await request.json().catch(()=>null) as {id?:number;phone?:string;verified?:boolean}|null;if(!b||!Number.isSafeInteger(b.id)||!/^1\d{10}$/.test(b.phone??'')||typeof b.verified!=='boolean')return Response.json({error:'请填写销售手机号并确认是否已核实'},{status:400});await getD1().prepare('UPDATE sales_people SET phone=?,contact_verified=? WHERE id=?').bind(b.phone,b.verified?1:0,b.id).run();return Response.json({ok:true});}
