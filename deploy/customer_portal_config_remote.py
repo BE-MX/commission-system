@@ -124,11 +124,11 @@ try:
  with e.connect() as c:
   c.execute(text('START TRANSACTION READ ONLY'))
   revisions=c.execute(text('SELECT version_num FROM alembic_version')).scalars().all()
-   namespaces=c.execute(text("SELECT DISTINCT source_account_key FROM ark_customer_external_identities WHERE source_system='okki'")).scalars().all()
-   site=c.execute(text("SELECT status,allowed_origin FROM ark_order_portal_sites WHERE code=:code"),{'code':s.PORTAL_SITE_CODE}).first()
-   c.rollback()
-  e.dispose()
-  print(json.dumps({'revision':revisions,'namespace_present':'leshine-okki' in namespaces,
+  namespaces=c.execute(text("SELECT DISTINCT source_account_key FROM ark_customer_external_identities WHERE source_system='okki'")).scalars().all()
+  site=c.execute(text("SELECT status,allowed_origin FROM ark_order_portal_sites WHERE code=:code"),{'code':s.PORTAL_SITE_CODE}).first()
+  c.rollback()
+ e.dispose()
+ print(json.dumps({'revision':revisions,'namespace_present':'leshine-okki' in namespaces,
    'site_enabled':bool(site) and site[0]=='enabled' and site[1]==s.PORTAL_ORIGIN,
   'enabled':s.PORTAL_ENABLED,'writes':s.PORTAL_WRITES_ENABLED,'invoice':s.PORTAL_INVOICE_ENABLED,
   'mail':s.PORTAL_MAIL_ENABLED,'notification':s.PORTAL_NOTIFICATION_ENABLED,'outbound':s.PORTAL_OUTBOUND_WORKER_ENABLED,

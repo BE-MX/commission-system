@@ -1739,6 +1739,13 @@ Git交付前后端联合309通过，已知旧发票race fixture缺表1项排除�
 
 
 
+## 2026-10-23 客户门户开放下单与 PI（Codex，生产配置已验证）
+
+- 用户明确批准“开放”客户下单和 PI。通过 `deploy/deploy.bat --customer-portal-config enable-orders` 修改北京 `shop.leshine.cloud` 配置并受管重启 `ark-backend`。应用保持 `73ed997b989c89c7212782f39832bc671dc1a092`，数据库保持 `202_presale_order_revision`，本次无应用代码发布或数据库迁移。
+- 独立回读：仅 `PORTAL_WRITES_ENABLED`、`PORTAL_INVOICE_ENABLED` 从 false 变 true；门户 enabled 保持 true；邮件、通知、自动出库保持 false，其他配置和密钥保留。服务 active、health ok/database connected，站点 HTTP 200、匿名 session 401；quote require_writes 通过。未代客户创建报价、提交订单或建 PI，真实业务闭环仍待用户操作。
+- 执行前修复工具内嵌预检脚本缩进，并新增配置工具/线上应用分别固定版本参数；配置控制器提交 `951ae6c81b20f8860cbec6495bc6c72faad75c0f` 位于 `codex/portal-enable-orders`，尚未合入 main 或推送。针对性测试 57 passed，独立审查通过；部署全测 946 passed / 18 skipped / 3 failed，3 项均在未改主目录复现，分别为旧迁移 head 断言和 storage routing mock 耗尽。
+- 受限回滚备份和回读证据见 `docs/reports/2026-10-23-portal-enable-orders.md`。此前商品大图/详情性能修复仍仅合入 main，本次未部署该代码。
+
 ## 2026-10-23 客户门户商品大图与详情性能（Codex，Git 交付，未部署）
 
 

@@ -90,3 +90,15 @@ deploy\deploy.bat --customer-portal-config close --revision <full-sha>
 验收顺序：员工授权与账号→密码登录、撤权/跨客户隔离→商品/合同价→库存及价格失效→下单/重复提交/丢ACK恢复→员工完整提案/客户接受→唯一PI/下载→通知及失败恢复。写测试仅隔离库，真实发信和生产交易由用户在其批准范围操作。尚未完成验收的能力不得标为正式开放。
 
 暂停单个客户授权立即撤销会话；停止接单先关WRITES/INVOICE；全面封闭可关站点status或PORTAL_ENABLED。保留历史订单、PI、审计和持久出库模式。构建、配置写入和健康检查均不能代替业务上线验收。
+
+
+### 配置工具与线上应用分开固定版本
+
+只调整已有应用开关时，`--revision` 仍须等于本地干净、已审查的配置工具提交。
+若工具有修复而线上应用版本保持不变，另传 `--customer-portal-application-revision <live-full-sha>`。
+远端仍核对实际线上 HEAD 与此值完全相同；不传时沿用 `--revision` 作为应用固定版本。
+该参数只允许与 `--customer-portal-config` 一起使用，不触发应用发布或数据库迁移。
+
+```powershell
+deploy\deploy.bat --customer-portal-config enable-orders --revision <controller-full-sha> --customer-portal-application-revision <live-full-sha>
+```
