@@ -325,16 +325,34 @@ def activate_colorwork(info, source, python):
              "--root", str(ROOT), "--source", str(source)])
 
 
+def active_source():
+    record = json.loads((STATE / 'backend-success.json').read_text(encoding='utf-8'))
+    head = run(['git', 'rev-parse', 'HEAD'], capture=True)
+    if (not isinstance(record, dict) or record.get('status') not in {'updated', 'unchanged'}
+            or record.get('revision') != head
+            or run(['git', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'], capture=True)
+            or run(['git', 'rev-parse', 'HEAD'], capture=True) != head):
+        raise RuntimeError('Beijing checkout does not match its successful backend receipt')
+    return {'status': 'verified', 'revision': head}
+
+
 def main():
+    request = json.load(sys.stdin)
+    if request.get('action') == 'active-source':
+        print(json.dumps(active_source()))
+        return
+
     import fcntl
     STATE.mkdir(exist_ok=True)
     lock = (STATE / "backend.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    request = json.load(sys.stdin)
     revision = request["revision"]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Expected a complete commit SHA")
     if request["action"] == "prepare":
+        expected_previous = request.get('expected_previous')
+        if expected_previous is not None and active_source()['revision'] != expected_previous:
+            raise RuntimeError('Beijing source evidence changed after the production hotfix check')
         result = prepare(revision, request.get("allow_pending", False), request.get("recover_149", False), request.get("recover_151", False), request.get("recover_168", False))
     elif request["action"] == "activate":
         result = activate(revision)

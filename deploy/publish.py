@@ -203,6 +203,7 @@ def publish(args):
         raise RuntimeError("Recovery 149 requires a pinned --revision and a full office/cloud release")
     import source_release
     live = ROOT
+    scope = 'cloud-only' if args.cloud_only else 'office-and-cloud'
     emit("begin", prepare_only=args.prepare_only)
     with deployment_lock(), timing_session(STATE, prepare_only=args.prepare_only, revision=args.revision) as timings:
         checkpoint = getattr(args, '_readiness_checkpoint', None)
@@ -210,8 +211,9 @@ def publish(args):
             if (hashlib.sha256((STATE / 'publish-current.json').read_bytes()).hexdigest() != checkpoint['journal_sha256']
                     or run(['git', 'rev-parse', 'HEAD'], cwd=live, capture=True) != checkpoint['previous']):
                 raise RuntimeError('Readiness recovery binding changed before resumed publication')
-        ROOT, revision, previous = step("source", "获取并校验候选源码", source_release.prepare, live, STATE, not args.no_pull,
-                                                         pinned_revision=args.revision)
+        ROOT, revision, previous, source_revisions = step(
+            "source", "核对生产热修并校验候选源码", source_release.prepare, live, STATE, not args.no_pull,
+            pinned_revision=args.revision, scope=scope, include_singapore=include_singapore)
         timings.update(revision=revision, previous=previous)
         if desktop_enabled():
             emit("plan", revision=revision, previous=previous,
@@ -243,7 +245,6 @@ def publish(args):
         if recover_168:
             from migration_recovery168 import prepare_release
             recovery_original = prepare_release(STATE, ROOT, revision, previous_release)
-        scope = 'cloud-only' if args.cloud_only else 'office-and-cloud'
         release_id = (previous_release.get('release_id') if previous_release.get('revision') == revision
                       and previous_release.get('scope') == scope
                       and previous_release.get('include_singapore', True) == include_singapore
@@ -254,6 +255,8 @@ def publish(args):
         journal = {"revision": revision, "release_id": release_id,
                    "scope": scope, "include_singapore": include_singapore,
                    "status": "preparing", "completed": [], "deferred": []}
+        if release_id == previous_release.get('release_id') and previous_release.get('activation_started'):
+            journal['activation_started'] = True
         outbound_revision = recovery_original["revision"] if recovery_original else revision
         if recovery_original:
             journal["recovery_original"] = recovery_original
@@ -266,7 +269,8 @@ def publish(args):
         if office:
             lan = step('build-pm-lan', '构建内网 PM 站', build_lan)
             step("office-static", "准备办公室静态文件与内网 PM 站", stage_static, {**{name: dist for name, dist in outputs.items() if name in {"frontend", "frontend-pm"}}, "pm-lan": lan}, office)
-        backend = step("beijing-prepare", "准备北京后端与色块服务", cloud_backend.prepare, ROOT, revision, allow_pending=bool(office), **office_options)
+        backend = step("beijing-prepare", "准备北京后端与色块服务", cloud_backend.prepare, ROOT, revision,
+                       allow_pending=bool(office), expected_previous=source_revisions.get('beijing-backend'), **office_options)
         import mail_worker_release
         mail_worker = None
         if any(item.get('name') == 'ark-mail-outreach' for item in inventory.get('external_services', [])):
@@ -296,7 +300,7 @@ def publish(args):
             print("Prepared and verified; no service or live static pointer activated.")
             emit("result", status="prepared", revision=revision, include_singapore=include_singapore)
             return
-        journal["status"] = "activating"
+        journal.update(status='activating', activation_started=True)
         atomic_json(STATE / "publish-current.json", journal)
         journal['outbound'] = step("freeze", "暂停并排空出库轮询器", outbound_release.phase, outbound, 'freeze')
         if recovery_original and journal['outbound'].get('schedule') != recovery_original['outbound']['schedule']:
@@ -342,7 +346,10 @@ def publish(args):
         if office:
             step('maintenance-resume', '全部制品验收后恢复数据库事件和镜像定时同步', schema_release.resume_maintenance, office)
             schema_release.complete(office)
+        source_revisions.update(dict.fromkeys(journal['completed'], revision))
+        source_revisions['singapore-outbound'] = journal['outbound']['revision']
         summary = {"revision": revision, "scope": scope, "include_singapore": include_singapore,
+                   "source_revisions": source_revisions,
                    "schema": backend["schema"], "transfer_bytes": sum(item["bytes"] for item in prepared),
                    "deferred": journal["deferred"], "outbound": journal['outbound'],
                    "unmanaged_services": [dict(name=item['name'], status='not_deployed')
@@ -712,7 +719,8 @@ if __name__ == "__main__":
         else:
             publish(args)
     except Exception as error:
-        if isinstance(error, ScopeSelectionError):
+        from source_release import ProductionSourceUnresolved
+        if isinstance(error, (ScopeSelectionError, ProductionSourceUnresolved)):
             print(str(error), file=sys.stderr, flush=True)
             sys.exit(1)
         if getattr(locals().get('args'), 'whatsapp_connector_only', None):

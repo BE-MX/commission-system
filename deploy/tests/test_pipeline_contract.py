@@ -131,7 +131,7 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(publish, "STATE", state)
     monkeypatch.setattr(schema_release, "STATE", state)
     monkeypatch.setattr(publish, "deployment_lock", nullcontext)
-    monkeypatch.setattr(source_release, "prepare", Mock(return_value=(tmp_path, "a" * 40, "old")))
+    monkeypatch.setattr(source_release, "prepare", Mock(return_value=(tmp_path, "a" * 40, "old", {})))
     office = {"python": "isolated-python", "pending": []}
     prepare = Mock(return_value=office)
     monkeypatch.setattr(office_release, "prepare", prepare)
@@ -178,10 +178,24 @@ def pipeline(tmp_path, monkeypatch):
 
 
 def test_publish_preserves_pantone_seed_and_only_marks_success_after_activation(pipeline):
+    source_release.prepare.return_value[3]['singapore:/skipped'] = 'b' * 40
     publish.publish(pipeline.args)
     assert ["isolated-python", "scripts/import_pantone.py"] in [c.args[0] for c in pipeline.command.call_args_list]
     pipeline.activate.assert_called_once()
-    assert json.loads((pipeline.state / "publish-success.json").read_text())["revision"] == "a" * 40
+    summary = json.loads((pipeline.state / 'publish-success.json').read_text())
+    assert summary['revision'] == 'a' * 40
+    assert summary['source_revisions']['singapore:/skipped'] == 'b' * 40
+    assert summary['source_revisions']['beijing-backend'] == 'a' * 40
+
+
+def test_unresolved_production_source_stops_before_any_release_staging(pipeline):
+    source_release.prepare.side_effect = source_release.ProductionSourceUnresolved('missing production receipt')
+    with pytest.raises(source_release.ProductionSourceUnresolved, match='missing production receipt'):
+        publish.publish(pipeline.args)
+    pipeline.prepare.assert_not_called()
+    pipeline.outbound_prepare.assert_not_called()
+    cloud_backend.prepare.assert_not_called()
+    assert not (pipeline.state / 'publish-current.json').exists()
 
 
 @pytest.mark.parametrize('cloud_only', [False, True])

@@ -20,12 +20,14 @@ def invoke(request):
     return json.loads(result.stdout.splitlines()[-1])
 
 
-def prepare(repo, revision, allow_pending=False, recover_149=False, recover_151=False, recover_168=False):
+def prepare(repo, revision, allow_pending=False, recover_149=False, recover_151=False, recover_168=False, *, expected_previous=None):
     import os
     env = dict(os.environ, GIT_SSH_COMMAND=shlex.join(["ssh", *SSH_OPTIONS]))
     subprocess.run(["git", "push", REPOSITORY, revision + ":refs/heads/deploy/" + revision],
                    cwd=repo, env=env, check=True, timeout=300)
     request = {"action": "prepare", "revision": revision, "allow_pending": allow_pending}
+    if expected_previous is not None:
+        request['expected_previous'] = expected_previous
     if recover_149:
         request["recover_149"] = True
     if recover_151:
@@ -39,3 +41,13 @@ def prepare(repo, revision, allow_pending=False, recover_149=False, recover_151=
 
 def activate(revision):
     return invoke({"action": "activate", "revision": revision})
+
+
+def active_source():
+    try:
+        result = invoke({'action': 'active-source'})
+    except IndexError as error:
+        raise RuntimeError('Beijing did not return an active source receipt') from error
+    if not isinstance(result, dict) or result.get('status') != 'verified':
+        raise RuntimeError('Beijing active source response is invalid')
+    return result.get('revision')
