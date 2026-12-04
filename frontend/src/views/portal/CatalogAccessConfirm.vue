@@ -55,14 +55,18 @@ const retainedGroups = computed(() => {
     </section>
     <section v-if="data.can_view_price && impact.added" class="confirm-section">
       <h3>新增商品的价格</h3>
+      <p v-if="data.price_rule_unavailable" class="confirm-warning">当前启用的客户调价规则需要核对。保存授权后，客户暂时无法获取这些商品的报价。</p>
+      <template v-else>
       <template v-if="retainedGroups.length">
         <p class="confirm-warning">{{ impact.retainedPrices.length }} 个会恢复以前设过的专属价。保存后可到「商品价格」核对。</p>
         <ul><li v-for="group in retainedGroups" :key="group.label">{{ group.count }} 个 · {{ group.label }}</li></ul>
       </template>
       <p v-if="impact.byDefaultPrice" :class="{ 'confirm-warning': !data.price_rule && (data.uses_specific_prices || retainedGroups.length) }">
-        {{ impact.byDefaultPrice }} 个{{ data.price_rule ? `按客户调价规则（${ruleText(data.price_rule)}）报价。` : '未设专属价，按标准价报价。' }}
+        {{ impact.byDefaultPrice }} 个{{ data.price_rule ? `保存后按客户调价规则（${ruleText(data.price_rule)}）报给客户。` : '未设专属价，保存后会直接按标准价报给客户。' }}
+        <template v-if="!data.price_rule && (data.uses_specific_prices || retainedGroups.length)">如果标准价低于该客户其他商品的专属价，客户看到的报价会更低。</template>
       </p>
       <p v-if="impact.withoutStandardPrice" class="confirm-warning">{{ impact.withoutStandardPrice }} 个需要核对标准价，当前无法确认报价。</p>
+      </template>
     </section>
     <p class="confirm-warning">保存后客户需要重新登录，已有报价全部失效，历史订单保留。</p>
     <el-form label-position="top" :disabled="sending" @submit.prevent>

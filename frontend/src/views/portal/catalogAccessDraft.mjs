@@ -2,7 +2,7 @@ export const CATALOG_GRADES = { standard: 'Standard', super: 'Super', ultra: 'Ul
 export const UNCLASSIFIED = '未归类 / 配件'
 export const groupLabel = item => item.family_name || UNCLASSIFIED
 export const groupKey = item => item.family_code || UNCLASSIFIED
-export const priceLabels = { hidden: '查价未开启', standard: '标准价', rule: '客户调价规则', specific: '专属价' }
+export const priceLabels = { hidden: '查价未开启', unavailable: '价格不可用', standard: '标准价', rule: '客户调价规则', specific: '专属价' }
 
 export function matchesCatalogFilters(item, filters) {
   const { keyword, family, grade, length, weight, color_type: colorType } = filters

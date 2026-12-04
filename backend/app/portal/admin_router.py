@@ -217,12 +217,15 @@ def update_customer_catalog(access_id: UUID, body: CustomerCatalogUpdate, expect
 
 
 @router.post("/customers/{access_id}/notes", status_code=201)
-def create_customer_note(access_id: UUID, body: CustomerNoteInput,
+def create_customer_note(access_id: UUID, body: CustomerNoteInput, response: Response,
+                         command_key=Depends(idempotency_key),
                          actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
     from app.portal.customer_notes_service import create
-    data = create(db, actor, access_id, body)
+    data = create(db, actor, access_id, command_key, body)
     db.commit()
-    return ok(data, code=201)
+    code = 200 if data["replayed"] else 201
+    response.status_code = code
+    return ok(data, code=code)
 
 
 @router.patch("/customers/{access_id}/notes/{note_id}")

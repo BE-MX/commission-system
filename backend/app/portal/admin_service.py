@@ -288,13 +288,18 @@ def update_account(db, actor_id, public_id, expected, body):
 
 def list_customers(db, actor_id, *, page=1, page_size=20, status=None, keyword=None):
     from sqlalchemy import func, or_
+    from sqlalchemy.orm import Bundle
     from app.auth.models import ArkUser
     from app.customer.models import CustomerAccount
     from app.portal.customer_config_service import summarize
     from app.portal.customer_notes_service import latest_notes
     actor = begin(db, actor_id, "portal_access:read")
     site = site_for_admin(db)
-    query = select(CustomerAccess, CustomerAccount.display_name, ArkUser.real_name).join(
+    fields = Bundle("access", CustomerAccess.id, CustomerAccess.public_id, CustomerAccess.site_id,
+        CustomerAccess.customer_id, CustomerAccess.okki_company_id, CustomerAccess.sales_user_id,
+        CustomerAccess.status, CustomerAccess.row_version, CustomerAccess.catalog_version,
+        CustomerAccess.mapping_version, CustomerAccess.can_view_price, CustomerAccess.can_order)
+    query = select(fields, CustomerAccount.display_name, ArkUser.real_name).select_from(CustomerAccess).join(
         CustomerAccount, CustomerAccount.id == CustomerAccess.customer_id).outerjoin(
         ArkUser, ArkUser.id == CustomerAccess.sales_user_id).where(CustomerAccess.site_id == site.id)
     if "super_admin" not in actor["roles"]:
@@ -305,7 +310,8 @@ def list_customers(db, actor_id, *, page=1, page_size=20, status=None, keyword=N
         # autoescape treats user-supplied %/_ as literal characters.
         query = query.where(or_(CustomerAccount.display_name.contains(keyword, autoescape=True),
                                CustomerAccess.okki_company_id == keyword))
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    total = db.scalar(select(func.count()).select_from(
+        query.with_only_columns(CustomerAccess.id, maintain_column_froms=True).subquery()))
     rows = db.execute(query.order_by(CustomerAccess.created_at.desc(), CustomerAccess.id.desc())
                       .offset((page - 1) * page_size).limit(page_size)).all()
     summaries = summarize(db, [row for row, _, _ in rows])

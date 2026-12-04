@@ -14,9 +14,11 @@ from sqlalchemy import create_engine, event, inspect, select, text
 from app.auth.dependencies import get_current_user
 from app.core import time
 from app.core.database import get_db
+from app.invoice import accessory_price_service
 from app.invoice.models import CustomerPriceRule, StdPrice
 from app.portal import access_policy, admin_router, admin_service as admin, catalog_access_service as catalog_service
 from app.portal import customer_notes_service as notes, customer_settings_service as settings
+from app.portal import pricing
 from app.portal.errors import PortalError
 from app.portal.models import CatalogGrant, ProductFamily
 from app.portal.schemas import CustomerCatalogUpdate, CustomerNoteInput, CustomerPricesInput
@@ -69,13 +71,13 @@ def configured(catalog):
     return ctx, items, matrix
 
 
-def test_list_reads_matrix_once_counts_rule_fallback_and_keeps_rates_in_detail(configured):
+def test_list_reads_needed_matrix_batch_and_keeps_rates_in_detail(configured):
     ctx, items, matrix = configured
     reads = []
     engine = ctx.db.get_bind()
 
     def record(_conn, _cursor, statement, *_args):
-        if statement.lstrip().startswith("SELECT") and "FROM ark_std_prices" in statement:
+        if statement.lstrip().startswith("SELECT") and "JOIN ark_std_prices" in statement:
             reads.append(statement)
 
     event.listen(engine, "before_cursor_execute", record)
@@ -100,6 +102,81 @@ def test_list_reads_matrix_once_counts_rule_fallback_and_keeps_rates_in_detail(c
     assert detail["price_summary"]["rule"] == {"type": "fixed", "value": 2}
     assert detail["price_summary"]["missing_specific_count"] == 0
     assert admin.list_customers(ctx.db, 2)["items"] == []
+
+
+def test_percent_rule_matches_quote_and_disabled_rule_time_is_ignored(configured, monkeypatch):
+    ctx, items, _ = configured
+    monkeypatch.setattr(pricing, "get_settings", lambda: ctx.settings)
+    changed = datetime(2026, 12, 4, 10)
+    rule = CustomerPriceRule(customer_id=ctx.access.okki_company_id, adjust_type="percent",
+                             adjust_value=Decimal("12.5"), updated_at=changed)
+    ctx.db.add(rule)
+    ctx.db.commit()
+    detail = admin.customer_detail(ctx.db, 1, ctx.access.public_id)
+    assert detail["prices_updated_at"] == changed
+    assert detail["price_summary"]["rule"] == {"type": "percent", "value": 12.5}
+    assert detail["price_summary"]["missing_specific_count"] == 0
+    assert pricing.resolve(ctx.db, ctx.access, items[1], "USD").amount == Decimal("112.5000")
+    rule.enabled = 0
+    ctx.db.commit()
+    detail = admin.customer_detail(ctx.db, 1, ctx.access.public_id)
+    assert detail["prices_updated_at"] is None
+    assert detail["price_summary"]["rule"] is None
+    assert detail["price_summary"]["missing_specific_count"] == 1
+    assert pricing.resolve(ctx.db, ctx.access, items[1], "USD").amount == Decimal("100.0000")
+
+
+def test_invalid_rule_is_unavailable_and_disabled_price_hides_data(configured, monkeypatch):
+    ctx, items, _ = configured
+    monkeypatch.setattr(pricing, "get_settings", lambda: ctx.settings)
+    ctx.db.add(CustomerPriceRule(customer_id=ctx.access.okki_company_id, adjust_type="unsupported", adjust_value=12))
+    ctx.db.commit()
+    access_id = ctx.access.public_id
+    summary = admin.list_customers(ctx.db, 1)["items"][0]["price_summary"]
+    assert summary["method"] == "unavailable" and summary["missing_specific_count"] == 0
+    with pytest.raises(PortalError) as rejected:
+        pricing.resolve(ctx.db, ctx.access, items[0], "USD")
+    assert rejected.value.code == "PRICE_UNAVAILABLE"
+    monkeypatch.setattr(admin, "employee_principal", lambda _db, uid, _perm: {
+        "id": uid, "roles": ["sales"], "permissions": {"portal_access:read", "portal_access:admin"}})
+    result = catalog_service.get_workspace(ctx.db, 1, access_id)
+    assert result["price_rule_unavailable"] and result["price_rule"] is None
+    ctx.access.can_order = ctx.access.can_view_price = False
+    grant_for(ctx, items[0]).status = "disabled"
+    ctx.db.commit()
+    result = catalog_service.get_workspace(ctx.db, 1, access_id)
+    assert not result["can_view_price"] and not result["price_rule_unavailable"] and result["price_rule"] is None
+    assert not result["uses_specific_prices"]
+    assert all(not row["has_retained_price"] and not row["has_standard_price"] for row in result["items"])
+    detail = admin.customer_detail(ctx.db, 1, access_id)
+    assert detail["prices_updated_at"] is None
+    assert detail["price_summary"] == {
+        "method": "hidden", "specific_count": 0, "without_specific_count": 0, "missing_specific_count": 0,
+        "has_customer_rule": False, "without_standard_count": 0, "rule": None, "markup": None,
+    }
+    assert admin.list_customers(ctx.db, 1)["items"][0]["price_summary"]["method"] == "hidden"
+
+
+def test_standard_price_needs_raw_matrix_key_and_active_accessory(configured, monkeypatch):
+    ctx, items, matrix = configured
+    matrix.length = "20 inch"
+    accessory = items[1]
+    accessory.product_kind = "accessory"
+    monkeypatch.setattr(accessory_price_service, "local_mode", lambda: False)
+    ctx.db.add(StdPrice(product_kind="accessory", product_id=int(accessory.product_id),
+                        sku_id=int(accessory.sku_id), price=12, currency="USD"))
+    ctx.db.commit()
+
+    def disabled(*args):
+        raise ValueError("Disabled accessory")
+
+    monkeypatch.setattr(accessory_price_service, "_load_active_snapshot", disabled)
+    detail = admin.customer_detail(ctx.db, 1, ctx.access.public_id)
+    assert detail["price_summary"]["without_standard_count"] == 2
+    assert detail["price_summary"]["markup"] is None
+    monkeypatch.setattr(accessory_price_service, "_load_active_snapshot", lambda *_: {})
+    detail = admin.customer_detail(ctx.db, 1, ctx.access.public_id)
+    assert detail["price_summary"]["without_standard_count"] == 1
 
 
 def test_workspace_withdrawn_and_retained_price_follow_existing_write_contract(configured, monkeypatch):
@@ -145,8 +222,8 @@ def test_workspace_withdrawn_and_retained_price_follow_existing_write_contract(c
 def test_notes_history_scope_version_and_beijing_midnight(managed, monkeypatch):
     ctx = managed
     db, uid, access_id = ctx.db, 1, ctx.access.public_id
-    first = notes.create(db, uid, access_id, CustomerNoteInput(content="  原有约定  "))
-    newest = notes.create(db, uid, access_id, CustomerNoteInput(content="只发送合并报价"))
+    first = notes.create(db, uid, access_id, uuid4(), CustomerNoteInput(content="  原有约定  "))
+    newest = notes.create(db, uid, access_id, uuid4(), CustomerNoteInput(content="只发送合并报价"))
     db.commit()
     assert admin.list_customers(db, uid)["items"][0]["note_summary"]["latest"]["id"] == newest["id"]
     result = notes.change(db, uid, access_id, newest["id"], 1, body=CustomerNoteInput(content="周五发送"))
@@ -190,16 +267,25 @@ def test_note_http_reloads_read_and_admin_permissions(managed, monkeypatch):
     monkeypatch.setattr(admin, "employee_principal", access_policy.employee_principal)
     monkeypatch.setattr(access_policy, "get_live_user_authorization", lambda _db, _uid: (["sales"], grants))
     path = f"/api/portal/admin/v1/customers/{ctx.access.public_id}"
+    headers = {"Idempotency-Key": str(uuid4())}
     with TestClient(app) as client:
         assert client.get(f"{path}/catalog/workspace").json()["data"]["can_manage"] is False
-        assert client.post(f"{path}/notes", json={"content": "交接"}).status_code == 403
+        assert client.post(f"{path}/notes", json={"content": "交接"}, headers=headers).status_code == 403
         grants.add("portal_access:admin")
-        created = client.post(f"{path}/notes", json={"content": "交接"})
+        assert client.post(f"{path}/notes", json={"content": "交接"}).status_code == 428
+        created = client.post(f"{path}/notes", json={"content": "交接"}, headers=headers)
         assert created.status_code == 201
         note = f"{path}/notes/{created.json()['data']['id']}"
         assert client.patch(note, json={"content": "无版本"}).status_code == 428
         assert client.patch(note, json={"content": "新约定"}, headers={"If-Match": '"1"'}).status_code == 200
+        replay = client.post(f"{path}/notes", json={"content": " 交接 "}, headers=headers)
+        assert replay.status_code == 200
+        assert replay.json()["data"] == {**created.json()["data"], "replayed": True}
+        assert client.post(f"{path}/notes", json={"content": "其他内容"}, headers=headers).status_code == 409
+        detail = client.get(path).json()["data"]
+        assert [(row["content"], row["row_version"]) for row in detail["notes"]] == [("新约定", 2)]
         grants.remove("portal_access:admin")
+        assert client.post(f"{path}/notes", json={"content": "交接"}, headers=headers).status_code == 403
         history = client.get(f"{note}/history")
         assert history.json()["data"]["items"][0]["content"] == "交接"
         assert history.headers["Cache-Control"] == "private, no-store"

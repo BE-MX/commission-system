@@ -27,6 +27,7 @@ const confirmOpen = ref(false), confirmError = ref(''), reason = ref('')
 const mutation = createAccessMutation(value => portalAdminApi.accessMutation(value))
 const sending = computed(() => state.value === 'sending')
 const recovery = computed(() => ['uncertain', 'conflict'].includes(state.value))
+const closeLocked = computed(() => sending.value || state.value === 'uncertain')
 const editable = computed(() => Boolean(data.value?.can_manage && auth.hasPermission('portal_access:admin')))
 const frozen = computed(() => loading.value || sending.value || recovery.value)
 const draft = ref(new Map()), selected = ref(new Set()), undoStack = shallowRef([])
@@ -196,7 +197,7 @@ async function save() {
   }
 }
 async function allowDiscard() {
-  if (sending.value || recovery.value) return false
+  if (closeLocked.value) return false
   if (!draft.value.size) return true
   try {
     await confirmAction('当前有未保存的商品授权改动。', '放弃草稿', { confirmButtonText: '放弃改动', cancelButtonText: '继续编辑' })
@@ -210,7 +211,7 @@ async function close() { if (!confirmOpen.value && await allowDiscard()) emit('c
 async function beforeClose(done) { if (!confirmOpen.value && await allowDiscard()) done() }
 async function discard() { if (await allowDiscard()) clearDraft() }
 function beforeUnload(event) {
-  if (!sending.value && !recovery.value && !draft.value.size) return
+  if (!closeLocked.value && !draft.value.size) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -234,7 +235,7 @@ onBeforeUnmount(() => {
 <template>
   <el-dialog :model-value="true" :title="state === 'denied' ? '商品授权 · 权限需要核对' : `${editable ? '商品授权' : '查看商品授权'} · ${access.company_display_name}`"
     width="1120px" append-to-body class="portal-catalog-access" :close-on-click-modal="false"
-    :close-on-press-escape="!confirmOpen && !sending && !recovery" :show-close="!sending && !recovery"
+    :close-on-press-escape="!confirmOpen && !closeLocked" :show-close="!closeLocked"
     :before-close="beforeClose" @update:model-value="value => { if (!value) emit('close') }">
     <div ref="workspace" class="catalog-workspace" tabindex="-1" :aria-busy="loading || sending || undefined">
       <div v-if="recovery" ref="recoveryBanner" class="catalog-banner" role="alert" tabindex="-1">
@@ -323,7 +324,7 @@ onBeforeUnmount(() => {
         </div>
         <GlassButton v-else-if="editable && undoStack.length" variant="link" :disabled="frozen" @click="undo">撤销上一步</GlassButton>
         <div class="catalog-action-bar catalog-footer-buttons">
-          <GlassButton :disabled="sending || recovery" @click="close">关闭</GlassButton>
+          <GlassButton :disabled="closeLocked" @click="close">关闭</GlassButton>
           <GlassButton v-if="editable" variant="primary" :disabled="frozen || !draft.size" @click="confirmOpen = true; confirmError = ''">保存授权（{{ draft.size }}）</GlassButton>
         </div>
       </div>

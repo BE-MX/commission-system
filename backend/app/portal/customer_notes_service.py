@@ -5,9 +5,9 @@ from sqlalchemy.orm import aliased
 from app.auth.models import ArkUser
 from app.core.time import beijing_now
 from app.portal import admin_service as admin
-from app.portal.domain import require_version
+from app.portal.domain import content_hash, require_version
 from app.portal.errors import reject
-from app.portal.models import CustomerNote, CustomerNoteRevision
+from app.portal.models import CommandReceipt, CustomerNote, CustomerNoteRevision
 
 
 def _view(note, author, editor=None, revoker=None):
@@ -56,13 +56,26 @@ def _target(db, access, public_id):
     return note
 
 
-def create(db, actor_id, access_id, body):
+def create(db, actor_id, access_id, command_key, body):
     actor = admin.begin(db, actor_id)
     access = admin.scoped_access(db, access_id, actor)
+    action, key = "customer_note.create", str(command_key)
+    digest = content_hash({"actor_id": actor["id"], "content": body.content})
+    receipt = db.scalar(select(CommandReceipt).where(CommandReceipt.action == action,
+        CommandReceipt.object_public_id == access.public_id, CommandReceipt.command_key == key))
+    if receipt is not None:
+        if receipt.payload_hash != digest:
+            reject("IDEMPOTENCY_CONFLICT", "同一操作标识已用于其他内容，请重新核对。", 409)
+        return {**receipt.result_reference_json, "replayed": True}
     note = CustomerNote(access_id=access.id, content=body.content, created_by=actor["id"])
     db.add(note)
     db.flush()
-    return {"id": note.public_id, "row_version": note.row_version}
+    result = {"id": note.public_id, "row_version": note.row_version}
+    db.add(CommandReceipt(action=action, object_public_id=access.public_id, command_key=key,
+        payload_hash=digest, result_reference_json=result, first_actor_type="employee",
+        first_actor_id=actor["id"], completed_at=beijing_now()))
+    db.flush()
+    return {**result, "replayed": False}
 
 
 def change(db, actor_id, access_id, note_id, expected, *, body=None):

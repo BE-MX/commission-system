@@ -22,6 +22,9 @@ const date = value => formatBeijingDateTime(value, { seconds: false, fallback: '
   </section>
   <section class="configuration-section">
     <div class="configuration-heading"><div><h3>定价</h3><small>价格最近修改 {{ date(detail.prices_updated_at) }}</small></div><slot name="prices" /></div>
+    <p v-if="price.method === 'unavailable'" class="configuration-warning">当前启用的客户调价规则需要核对，暂时无法报价。</p>
+    <p v-else-if="price.method === 'hidden'">该客户尚未开启查价。</p>
+    <template v-else>
     <p>{{ price.specific_count }} / {{ catalog.visible_count }} 个在售商品设有专属价</p>
     <p v-if="price.markup">
       <template v-if="price.markup.typical != null">多为标准价 {{ signed(price.markup.typical) }}% · </template>
@@ -31,6 +34,7 @@ const date = value => formatBeijingDateTime(value, { seconds: false, fallback: '
     <p>客户调价规则 {{ ruleText(price.rule) }}<template v-if="price.rule">，对没有专属价的商品生效</template></p>
     <p v-if="price.missing_specific_count" class="configuration-warning">{{ price.missing_specific_count }} 个未设专属价，按标准价报价</p>
     <p v-if="price.without_standard_count && detail.capabilities.can_view_price" class="configuration-warning">{{ price.without_standard_count }} 个商品需要核对标准价</p>
+    </template>
   </section>
 </template>
 

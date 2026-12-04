@@ -1,8 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { portalAdminApi } from '@/api/portal'
+import { useAuthStore } from '@/stores/auth'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import { confirmDanger, isFeedbackCancelled, msgError, msgSuccess } from '@/utils/feedback'
+import { newRequestKey } from '@/utils/requestKey'
+import { readSessionItem, removeSessionItem, writeSessionItem } from '@/utils/safeSessionStorage'
 
 const props = defineProps({ accessId: { type: String, required: true }, notes: { type: Array, required: true } })
 const emit = defineEmits(['changed', 'denied'])
@@ -12,6 +15,8 @@ const active = computed(() => props.notes.filter(note => note.status === 'active
 const revoked = computed(() => props.notes.filter(note => note.status === 'revoked'))
 const displayed = computed(() => showRevoked.value ? [...active.value, ...revoked.value] : active.value)
 const controller = new AbortController()
+const auth = useAuthStore()
+const draftKeys = new Map()
 const date = value => formatBeijingDateTime(value, { seconds: false })
 const message = error => error?.response?.data?.message
 function lostAccess(error) {
@@ -28,18 +33,37 @@ function cancelEdit() {
   editing.value = null
   editContent.value = ''
 }
+async function createReceipt(content) {
+  // The tab keeps only a draft fingerprint and a random request key.
+  const actorId = auth.user?.id
+  let slot
+  if (globalThis.crypto?.subtle) {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(content))
+    const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    slot = `portal-note:${actorId}:${props.accessId}:${fingerprint}`
+  }
+  const key = (slot && readSessionItem(slot)) || draftKeys.get(content) || newRequestKey()
+  draftKeys.set(content, key)
+  if (slot) writeSessionItem(slot, key)
+  return { key, slot }
+}
 async function save(note, options = {}) {
   if (saving.value) return
   const content = (note ? editContent.value : newContent.value).trim()
   if (!options.revoke && !content) return
   saving.value = true
   try {
-    await portalAdminApi.saveCustomerNote(props.accessId, { note, content, ...options })
+    const receipt = note ? null : await createReceipt(content)
     if (controller.signal.aborted) return
-    if (!note) newContent.value = ''
-    else {
+    await portalAdminApi.saveCustomerNote(props.accessId, { note, content, key: receipt?.key, ...options })
+    if (receipt?.slot) removeSessionItem(receipt.slot)
+    if (receipt) draftKeys.delete(content)
+    if (controller.signal.aborted) return
+    if (note) {
       delete history.value[note.id]
       if (editing.value?.id === note.id) cancelEdit()
+    } else if (newContent.value.trim() === content) {
+      newContent.value = ''
     }
     msgSuccess(options.revoke ? '撤销注意事项' : note ? '修改注意事项' : '添加注意事项')
     emit('changed')
@@ -49,7 +73,7 @@ async function save(note, options = {}) {
     if (status === 409 || !status || status >= 500) {
       emit('changed')
       msgError(status === 409 ? '注意事项已经变化，详情已请求刷新，请核对后再操作。'
-        : '保存结果需要核对，详情已请求刷新。', error)
+        : note ? '保存结果需要核对，详情已请求刷新。' : '添加结果需要核对。可用相同内容重试，已保存的记录会直接返回。', error)
     } else msgError(message(error) || '注意事项保存失败。', error)
   } finally {
     saving.value = false

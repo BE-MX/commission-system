@@ -9,7 +9,8 @@ const page = await context.newPage()
 const id = '11111111-1111-4111-8111-111111111111'
 const old = { id: '22222222-2222-4222-8222-222222222222', model_name: 'Withdrawn Model', color_name: 'Black',
   length: '20', weight: '100', sale_unit: 'pack', status: 'disabled', color_type: '单色' }
-const fresh = { ...old, id: '33333333-3333-4333-8333-333333333333', model_name: 'Published Model', status: 'published' }
+const fresh = { ...old, id: '33333333-3333-4333-8333-333333333333', model_name: 'Published Model',
+  status: 'published', has_standard_price: true }
 const origin = process.env.PORTAL_ADMIN_ORIGIN || process.env.PORTAL_PREVIEW_ORIGIN || 'http://127.0.0.1:3211'
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 let items = [old], version = 1, writeMode = 'success', readMode = 'success'
@@ -17,7 +18,7 @@ let permissions = ['portal_access:read', 'portal_access:admin']
 const calls = [], errors = []
 const access = () => withPortalConfiguration({
   id, company_display_name: 'Synthetic Catalog Buyer', canonical_customer_id: '12', sales_user_id: '5', status: 'draft',
-  row_version: version, capabilities: { can_view_price: false, can_order: false }, catalog_version: version,
+  row_version: version, capabilities: { can_view_price: true, can_order: false }, catalog_version: version,
   mapping_version: 0, catalog_item_ids: items.map(item => item.id), accounts: { items: [], total: 0 },
 })
 page.on('pageerror', error => errors.push(error.message))
@@ -36,6 +37,7 @@ await context.route('**/api/**', async route => {
     if (readMode === 'denied') return fail(403, 'ACTION_FORBIDDEN', '当前员工无此操作权限。')
     if (readMode === 'failure') return fail(500, 'SERVER_ERROR', '暂时无法读取。')
     data = { ...access(), can_manage: permissions.includes('portal_access:admin'), families: [],
+      can_view_price: true, uses_specific_prices: true,
       items: [old, fresh].filter(item => item === fresh || items.includes(item))
         .map(item => ({ ...item, granted: items.includes(item) })) }
   } else if (path.endsWith(`/customers/${id}/catalog`) && req.method() === 'PATCH') {
@@ -79,6 +81,7 @@ try {
   await button(page, '继续编辑').click()
   assert.equal(await dialog.count(), 1)
   await prepare()
+  await confirm.getByText(/保存后会直接按标准价报给客户/).waitFor()
   writeMode = 'mapping'
   await button(confirm, '确认授权 1 个').press('Enter')
   await confirm.getByRole('alert').filter({ hasText: '存在歧义' }).waitFor()
@@ -89,7 +92,15 @@ try {
   await button(dialog, '读取最新授权').waitFor()
   assert.equal(await confirm.count(), 0)
   assert.equal(await button(dialog, '保存授权（1）').isDisabled(), true)
+  readMode = 'failure'
   await button(dialog, '读取最新授权').press('Enter')
+  await dialog.getByText('商品授权读取失败，请重新读取。', { exact: true }).waitFor()
+  assert.equal(await button(dialog, '关闭').isDisabled(), false)
+  await page.keyboard.press('Escape')
+  await button(page, '放弃改动').click()
+  await dialog.waitFor({ state: 'hidden' })
+  readMode = 'success'
+  await open()
 
   await button(row('Published Model'), '授权').press('Enter')
   await prepare()

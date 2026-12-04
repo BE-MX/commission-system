@@ -2607,7 +2607,7 @@ GET `/api/portal/admin/v1/customers/{access_id}/catalog` 要求当前 portal_acc
 | 接口 | 权限与内容 |
 | --- | --- |
 | GET `/catalog/workspace` | `portal_access:read`；最多 5000 条在售或保留授权的已下架商品及系列×等级概览。可管理且允许查价时附恢复专属价的比例和已知设置时间 |
-| POST `/notes` | `portal_access:admin`；创建注意事项，正文 `content` 为 1–2000 字符 |
+| POST `/notes` | `portal_access:admin`；正文 `content` 为 1–2000 字符，`Idempotency-Key` 为 UUID。首次创建返回 201，同一员工使用相同键和正文重试返回原记录及 200 |
 | PATCH `/notes/{note_id}` | `portal_access:admin` 及 If-Match；编辑正文并留存旧版本 |
 | POST `/notes/{note_id}/revoke` | `portal_access:admin` 及 If-Match；撤销后仍可查看 |
 | GET `/notes/{note_id}/history` | `portal_access:read`；查看正文的历史版本、修改人和时间 |

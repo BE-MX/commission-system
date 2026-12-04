@@ -1,4 +1,5 @@
 """Independent customer copy, atomic recovery and template authority boundaries."""
+from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -7,7 +8,8 @@ from sqlalchemy import func, select
 
 from test_onboarding_service import onboarding, add_customer, managed, portal_metadata, auth_context
 from test_mapping_service import catalog
-from app.portal import access_copy_service as service
+from app.portal import access_copy_service as service, admin_service
+from app.portal.customer_config_service import last_changes
 from app.portal.errors import PortalError
 from app.portal.models import Account, AuditEvent, CatalogGrant, CustomerAccess, Membership, OutboxEvent
 from app.portal.schemas import CustomerCopy
@@ -20,12 +22,15 @@ def body(ctx, **patch):
         'email': 'new-buyer@example.com', 'password': ' New-password-2026 ', **patch})
 
 
-def test_copy_grants_to_independent_customer_and_replay_after_template_change(onboarding, catalog):
+def test_copy_grants_to_independent_customer_and_replay_after_template_change(onboarding, catalog, monkeypatch):
     ctx, items = catalog
     ctx.account.delivery_json = {'contact_name': 'Private old buyer'}
     source_grant = ctx.db.scalar(select(CatalogGrant).where(
         CatalogGrant.access_id == ctx.access.id, CatalogGrant.catalog_item_id == items[0].id))
     source_grant.unit_price = Decimal('12.3456')
+    source_grant.unit_price_set_at = datetime(2026, 11, 1, 9)
+    copied_at = datetime(2026, 12, 4, 9)
+    monkeypatch.setattr(service, 'beijing_now', lambda: copied_at)
     ctx.db.commit()
     key, request = uuid4(), body(ctx)
     result = service.copy(ctx.db, 1, ctx.access.public_id, key, request, 'test-hash')
@@ -36,6 +41,11 @@ def test_copy_grants_to_independent_customer_and_replay_after_template_change(on
     target_prices = select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price).where(CatalogGrant.access_id == target.id)
     copied_prices = {items[0].id: Decimal('12.3456'), items[1].id: None}
     assert dict(ctx.db.execute(target_prices).all()) == copied_prices
+    grant_times = select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price_set_at).where(CatalogGrant.access_id == target.id)
+    assert dict(ctx.db.execute(grant_times).all()) == {items[0].id: copied_at, items[1].id: None}
+    copied_event = ctx.db.scalar(select(AuditEvent).where(
+        AuditEvent.object_public_id == target.public_id, AuditEvent.action == 'access_copied'))
+    assert last_changes(ctx.db, target)['grants_updated_at'] == copied_event.created_at
     account = ctx.db.scalar(select(Account).where(Account.public_id == result['account_id']))
     assert account.status == 'active' and account.password_hash == 'test-hash' and account.delivery_json is None
     assert ctx.db.scalar(select(Membership.access_id).where(Membership.account_id == account.id)) == target.id
@@ -43,11 +53,19 @@ def test_copy_grants_to_independent_customer_and_replay_after_template_change(on
     audit = str([row.safe_diff_json for row in ctx.db.scalars(select(AuditEvent))])
     assert request.password.get_secret_value() not in audit
     source_grant.unit_price = Decimal('20.0000')
+    source_second_grant = ctx.db.scalar(select(CatalogGrant).where(
+        CatalogGrant.access_id == ctx.access.id, CatalogGrant.catalog_item_id == items[1].id))
+    source_second_grant.unit_price = Decimal('21.0000')
     ctx.access.row_version += 1
     ctx.db.commit()
     replay = service.copy(ctx.db, 1, ctx.access.public_id, key, request, 'another-hash')
     assert replay['id'] == result['id'] and replay['replayed']
     assert dict(ctx.db.execute(target_prices).all()) == copied_prices
+    assert dict(ctx.db.execute(grant_times).all()) == {items[0].id: copied_at, items[1].id: None}
+    summaries = {row['id']: row['price_summary'] for row in admin_service.list_customers(ctx.db, 1)['items']}
+    assert summaries[ctx.access.public_id]['specific_count'] == 2
+    assert summaries[target.public_id]['specific_count'] == 1
+    assert summaries[target.public_id]['missing_specific_count'] == 1
     assert ctx.db.scalar(select(func.count()).select_from(CustomerAccess)) == 2
     with pytest.raises(PortalError, match='同一操作标识'):
         service.copy(ctx.db, 1, ctx.access.public_id, key, body(ctx, email='other@example.com'), 'x')

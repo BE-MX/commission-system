@@ -165,10 +165,12 @@ export const portalAdminApi = {
     const response = await portalAdminClient.get(`/customers/${encodeURIComponent(accessId)}/notes/${encodeURIComponent(noteId)}/history`, { signal, showLoading: false, suppressToast: true })
     return response.data
   },
-  async saveCustomerNote(accessId, { note, content, revoke = false }) {
+  async saveCustomerNote(accessId, { note, content, revoke = false, key }) {
     const root = `/customers/${encodeURIComponent(accessId)}/notes`
     const config = { showLoading: false, suppressToast: true }
-    if (!note) return (await portalAdminClient.post(root, { content }, config)).data
+    if (!note) return (await portalAdminClient.post(root, { content }, {
+      ...config, headers: { 'Idempotency-Key': key },
+    })).data
     const path = `${root}/${encodeURIComponent(note.id)}`
     config.headers = { 'If-Match': `"${note.row_version}"` }
     const response = revoke

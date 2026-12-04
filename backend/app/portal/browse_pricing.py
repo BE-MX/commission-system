@@ -1,7 +1,8 @@
-"""Request-local catalog reads for browsing only; checkout always re-resolves prices."""
+"""Request-local standard-price lookups; checkout always re-resolves prices."""
 from functools import cached_property
 
 from sqlalchemy import and_, literal, select, union_all
+from sqlalchemy.orm import Bundle
 
 from app.portal.models import CatalogGrant
 from app.invoice import price_service
@@ -16,19 +17,10 @@ def _inputs(values, names):
             for index, entry in enumerate(values[offset:offset + 200], offset))).subquery()
 
 
-class BrowsePrices:
-    def __init__(self, db, access, items):
-        self.db, self.access = db, access
+class StandardHairPrices:
+    def __init__(self, db, items):
+        self.db = db
         self.metadata = [item.standard_json for item in items if isinstance(item.standard_json, dict)]
-
-    @cached_property
-    def overrides(self):
-        return dict(self.db.execute(select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price).where(
-            CatalogGrant.access_id == self.access.id, CatalogGrant.status == "enabled")).all())
-
-    @cached_property
-    def rule(self):
-        return price_service.get_customer_rule_row(self.db, self.access.okki_company_id)
 
     @cached_property
     def colors(self):
@@ -55,19 +47,38 @@ class BrowsePrices:
                        self.color_type(row.get('color')))
                       for row in self.metadata if self.color_type(row.get('color'))})
         grouped = {}
+        price = Bundle("price", StdPrice.series_grade, StdPrice.price, StdPrice.currency)
         for inputs in _inputs(keys, ('length', 'unit', 'color_type')):
-            query = select(inputs.c.lookup_id, StdPrice).join(StdPrice, and_(
+            query = select(inputs.c.lookup_id, price).join(StdPrice, and_(
                 StdPrice.product_kind == 'hair', StdPrice.length == inputs.c.length,
                 StdPrice.weight_unit == inputs.c.unit, StdPrice.color_type == inputs.c.color_type))
             for index, row in self.db.execute(query):
                 grouped.setdefault(keys[index], []).append(row)
         return grouped
 
-    def resolve(self, standard):
+    def standard_row(self, standard):
         color_type = self.color_type(standard['color'])
         key = (price_service.normalize_length(standard['length']),
                price_service.normalize_text(standard['price_unit']), color_type)
-        row = price_service.match_standard_price(self.standards.get(key, []), standard['product_display']) if color_type else None
+        return price_service.match_standard_price(self.standards.get(key, []), standard['product_display']) if color_type else None
+
+
+class BrowsePrices(StandardHairPrices):
+    def __init__(self, db, access, items):
+        super().__init__(db, items)
+        self.access = access
+
+    @cached_property
+    def overrides(self):
+        return dict(self.db.execute(select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price).where(
+            CatalogGrant.access_id == self.access.id, CatalogGrant.status == "enabled")).all())
+
+    @cached_property
+    def rule(self):
+        return price_service.get_customer_rule_row(self.db, self.access.okki_company_id)
+
+    def resolve(self, standard):
+        row = self.standard_row(standard)
         return {'standard_price': row.price if row else None,
                 'customer_price': price_service.apply_rule(row.price, self.rule) if row else None,
-                'currency': row.currency if row else 'USD', 'color_type': color_type}
+                'currency': row.currency if row else 'USD', 'color_type': self.color_type(standard['color'])}
