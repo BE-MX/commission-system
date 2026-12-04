@@ -164,7 +164,8 @@ def _observe(db, original):
         from app.invoice.settlement_models import Receivable
         target = db.get(Receivable, original.freight_id)
         lookup = FreightTarget(target.id, target.remote_order_id, target.remote_order_name,
-            target.customer_id, target.currency, Decimal(target.amount))
+            target.customer_id, target.currency, Decimal(target.amount),
+            "addition_cost_amount" in (target.remote_payload or {}))
         evidence = _read_evidence(db, lookup)
         if not evidence.active or not evidence.matches:
             raise ValueError('原运费订单已变化，不能宣称保留原运费')

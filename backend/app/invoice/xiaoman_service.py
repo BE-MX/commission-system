@@ -10,9 +10,8 @@ POST /v1/invoices/order/push (open.xiaoman.cn/api-3478252) hard rules:
 - locally deleted pushed lines are sent as remove:1 rows (snapshot column
   ark_invoices.xiaoman_removed_lines, cleared on success).
 
-Order-level amounts (amount/product_total_*) are deliberately NOT sent:
-OKKI computes them from product_list + cost_list, and the exchange-rate
-×100 convention makes hand-fed totals riskier than omission.
+OKKI computes amount/product_total_* from the order lines and additional costs.
+Send addition_cost_amount explicitly so an edit can clear the previous fees.
 
 Push settings (ark_xiaoman_settings, single row) are also maintained here:
 credentials, the generic product used for custom lines, and push defaults.
@@ -348,6 +347,7 @@ def build_push_payload(
         ) if part
     )
     cost_list = _build_cost_list(invoice)
+    payload["addition_cost_amount"] = float(sum((Decimal(str(row["cost"])) for row in cost_list), Decimal(0)))
     if order_id is not None:
         # 编辑语义下空值也要发：字段缺省可能被 OKKI 当"不修改"，运费改 0 / 清空备注
         # 就永远同步不过去（首个真单需人工核对此语义，见 implementation-notes）

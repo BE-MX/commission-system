@@ -163,6 +163,12 @@ def test_actual_order_execution_keeps_normal_legacy_flow_and_durable_send(db,pus
         posts.append(k['json'])
         return httpx.Response(200,json={'code':200,'data':{'order_id':'2001','product_list':[{**line,'unique_id':line.get('unique_id') or 501} for line in k['json']['product_list']]}})
     monkeypatch.setattr(httpx,'post',post)
+    def read(url, *, headers, timeout, params):
+        assert url.endswith('/v1/invoices/order/info') and params == {'order_id': '2001'}
+        assert not db.in_transaction()
+        return httpx.Response(200, json={'code': 200, 'data': {
+            **posts[0], 'order_id': '2001', 'amount': '100.00'}})
+    monkeypatch.setattr(httpx,'get',read)
     result=order_sync_execution.run(db,pushable,{'id':1},follow_outbound=False)
     assert result['ok'] is True and len(posts)==1
     assert db.get(Invoice,pushable).sync_status=='synced'
@@ -211,6 +217,7 @@ def test_real_original_get_recovery_closes_same_claim_without_post(db,pushable,m
         assert method=='GET' and not db.in_transaction()
         reads.append(kwargs['params'])
         return httpx.Response(200,json={'code':200,'data':{'order_id':'2001','company_id':'101','currency':'USD','name':'legacy-gated','amount':'100.00',
+            'addition_cost_amount':payloads[0]['addition_cost_amount'],
             'product_list':[{**row,'unique_id':row.get('unique_id') or 501} for row in payloads[0]['product_list']]}})
     monkeypatch.setattr(httpx,'request',read)
     result=sync_recovery.resolve(db,pushable,{'id':1},resolution='confirm_existing' if bound else 'bind_order',

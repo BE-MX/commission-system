@@ -91,12 +91,21 @@ def setup_push(e, monkeypatch, tmp_path, *, editing=False, production=False):
         assert url.endswith('/v1/invoices/order/push')
         ctx.posts.append(deepcopy(json))
         return httpx.Response(200, json={'code':200,'data':accepted(json)})
+    def get(url, *, headers, params, timeout):
+        assert url.endswith('/v1/invoices/order/info') and params == {'order_id': ctx.target}
+        payload = ctx.posts[-1]
+        rows = accepted(payload)['product_list']
+        amount = sum((Decimal(str(row['cost_amount'])) for row in rows),
+                     Decimal(str(payload['addition_cost_amount'])))
+        return httpx.Response(200, json={'code':200,'data':{
+            **payload, 'order_id':ctx.target, 'product_list':rows, 'amount':str(amount)}})
     def followup(*args, **kwargs):
         ctx.followups.append(args[1].id)
         return {'status':'manual','message':'Explicitly substituted downstream executor boundary'}
     ctx.accepted = accepted; ctx.post = post
     monkeypatch.setattr(okki_client, 'fetch_token', fetch)
     monkeypatch.setattr(okki_client.httpx, 'post', post)  # Keep actual _post_json classification and actual token helper.
+    monkeypatch.setattr(okki_client.httpx, 'get', get)
     monkeypatch.setattr(outbound_followup_service, 'safely_run', followup)
     return ctx
 

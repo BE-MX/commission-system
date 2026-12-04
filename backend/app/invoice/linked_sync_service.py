@@ -211,6 +211,19 @@ def ensure_running(db, invoice, identity=None, token=None):
         raise LostExecution("关联同步执行权已失效，停止发送并核对原任务")
 
 
+def receipt_read_failure(error):
+    if isinstance(error, remote.OrderAmountMismatch):
+        return {"status": "manual", "category": "amount_mismatch", "message": str(error)}
+    return {"status": "manual", "category": "readback_unavailable",
+            "message": "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"}
+
+
+def order_failure_step(result, status):
+    if result.get("category") in {"amount_mismatch", "readback_unavailable"}:
+        return {"status": "failed", "category": result["category"], "message": result["message"]}
+    return {"status": status, "message": result.get("message") or "原订单同步未完成，请核对原任务"}
+
+
 def run(db, identity, actor, *, recheck=False):
     from app.invoice.sync_coordinator import synchronize
     invoice, row = _lock(db, identity)
@@ -244,7 +257,7 @@ def run(db, identity, actor, *, recheck=False):
             result = synchronize(db, invoice, actor, linked_id=identity, linked_token=token)
             if not result.get("ok"):
                 status = "uncertain" if result.get("okki_accepted") or result.get("inventory_pending") or invoice.sync_status == "sync_uncertain" else "failed"
-                _save_step(db, identity, token, key, {"status": status, "message": result.get("message") or "订单同步未完成"})
+                _save_step(db, identity, token, key, order_failure_step(result, status))
                 return _finish(db, identity, token, status)
             _save_step(db, identity, token, key, {"status": "done", "message": "原小满订单已更新，库存收尾完成"})
         invoice = service.get_invoice(db, row.invoice_id)
@@ -263,7 +276,14 @@ def run(db, identity, actor, *, recheck=False):
                 outbound_result = {"status": "manual", "message": "订单已同步，出库摘要暂不可用；将继续核对实际出库单"}
             _save_step(db, identity, token, key, outbound_result)
         key = "receipt"
-        live = remote.order_snapshot(db, invoice)
+        try:
+            live = remote.order_snapshot(db, invoice)
+        except Exception as error:
+            db.rollback()
+            logger.warning("Linked receipt readback failed (%s)", type(error).__name__)
+            print(f"[linked-sync] receipt readback failed ({type(error).__name__})", flush=True)
+            _save_step(db, identity, token, key, receipt_read_failure(error))
+            return _finish(db, identity, token)
         summary = balance.calculate(db, invoice, live)
         effective, total = remote.money(summary["effective_amount"]), remote.money(summary["total_amount"])
         message = "已有方舟及小满回款金额、手续费保持不变；新增收款或退款需另行登记"

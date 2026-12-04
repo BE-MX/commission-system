@@ -21,6 +21,7 @@ class FreightTarget:
     customer_id: str
     currency: str
     amount: Decimal
+    require_addition: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,8 @@ def _capture(db, identity, body, user):
         if (not target.remote_order_name or target.remote_payload is not None
                 and shipments.digest(target.remote_payload)!=target.remote_payload_hash):
             raise ValueError('原运费目标编号或快照不完整，请核对原单')
-        lookup=FreightTarget(target.id,remote_id,target.remote_order_name,target.customer_id,target.currency,Decimal(target.amount))
+        lookup=FreightTarget(target.id,remote_id,target.remote_order_name,target.customer_id,target.currency,
+            Decimal(target.amount), 'addition_cost_amount' in (target.remote_payload or {}))
         return row,target,current,shipment_retry_service._binding(db,invoice,row),lookup
     except TransactionBusy:
         raise
@@ -93,7 +95,8 @@ def _read_evidence(db, lookup):
         if not isinstance(detail.get('product_list'),list):raise ValueError('Incomplete products')
         active=remote.order_active(db,detail)
         if not isinstance(active,bool):raise ValueError('Unverified activity')
-        return FreightEvidence(lookup,active,freight_delivery._verify(lookup,detail,lookup.remote_order_id))
+        return FreightEvidence(lookup,active,freight_delivery._verify(lookup,detail,
+            require_addition=lookup.require_addition))
     except (ValueError,TypeError,AttributeError,KeyError) as error:
         raise okki_client.OkkiApiError('运费原单详情或活动列表不可验证') from error
 

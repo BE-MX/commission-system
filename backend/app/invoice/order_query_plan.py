@@ -20,6 +20,8 @@ def request_snapshot(payload):
                               for row in payload['product_list']]
     result['cost_list'] = [{key: row[key] for key in ('cost_name', 'cost', 'percent_type', 'percent_amount')
                            if key in row} for row in payload.get('cost_list', [])]
+    if 'addition_cost_amount' in payload:
+        result['addition_cost_amount'] = payload['addition_cost_amount']
     return result
 
 
@@ -72,7 +74,8 @@ def verify(invoice, request, detail, lower, upper):
             raise ValueError('Original ownership allocation differs')
     target = SimpleNamespace(xiaoman_order_id=identity, customer_id=invoice.customer_id,
         currency=invoice.currency, total_amount=invoice.total_amount, surcharge_amount=invoice.surcharge_amount)
-    rows = uncertain_recovery.verify_existing(target, request['product_list'], detail)
+    addition = Decimal(str(request['addition_cost_amount'])) if 'addition_cost_amount' in request else None
+    rows = uncertain_recovery.verify_existing(target, request['product_list'], detail, expected_addition=addition)
     def costs(entries):
         result = []
         for row in entries:

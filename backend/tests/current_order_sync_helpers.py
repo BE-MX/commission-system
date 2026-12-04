@@ -3,6 +3,8 @@
 Only HTTP provider responses are simulated. Authority, immutable attempts,
 claim commits, result application and queue ownership use the real services.
 """
+from decimal import Decimal
+
 from app.invoice import okki_client, order_sync_execution
 from tests.authority_helpers import seed_authority
 
@@ -20,10 +22,17 @@ def install_transport(db, monkeypatch):
         assert provider is not original, 'Test must supply an explicit provider response'
         result = provider(db, payload, before_send=lambda: None)
         if isinstance(result, dict) and result.get('order_id'):
+            amount = sum((Decimal(str(row['cost_amount'])) for row in payload['product_list']
+                          if not row.get('remove')), Decimal(str(payload['addition_cost_amount'])))
             db.info['isolated_provider_orders'][str(result['order_id'])] = {
-                **payload, **result, 'product_list': result.get('product_list', [])}
+                **payload, **result, 'product_list': result.get('product_list', []), 'amount': amount}
         return result
     monkeypatch.setattr(okki_client, '_post_json', post)
+    def read(path, token, *, context, params):
+        assert path == '/v1/invoices/order/info'
+        assert not db.in_transaction(), 'No invoice/authority locks across provider I/O'
+        return db.info['isolated_provider_orders'][str(params['order_id'])]
+    monkeypatch.setattr(okki_client, '_get_json', read)
 
 
 def sync_current(db, invoice, operator_id=1):
@@ -44,8 +53,4 @@ def sync_current(db, invoice, operator_id=1):
 
 
 def current_order_readback(db, invoice):
-    from decimal import Decimal
-    payload = db.info['isolated_provider_orders'][str(invoice.xiaoman_order_id)]
-    amount = sum((Decimal(str(row['cost_amount'])) for row in payload['product_list']), Decimal(0))
-    amount += sum((Decimal(str(row['cost'])) for row in payload.get('cost_list', [])), Decimal(0))
-    return {**payload, 'amount': amount}
+    return db.info['isolated_provider_orders'][str(invoice.xiaoman_order_id)]

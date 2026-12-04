@@ -145,9 +145,10 @@ def test_duplicate_readback_preserves_anchored_commercial_line_and_order_amount(
     elif fault == 'wrong_customer':
         data['company_id'] = 99
     monkeypatch.setattr(order_sync_execution.okki_client, '_get_json', lambda *a, **kw: data)
-    result = order_sync_execution.read_accepted_products('synthetic', SimpleNamespace(payload=payload),
-                                                       dict(provider_reference='401'))
-    assert ('product_list' in result) == (fault is None)
+    result, failure = order_sync_execution.read_accepted_order('synthetic', SimpleNamespace(payload=payload, data={}),
+        dict(provider_reference='401'), None, commercial=True)
+    assert (result is not None) == (fault is None)
+    assert (failure is None) == (fault is None)
 
 
 # The current executor obtains one provider token before the claim and reuses it
@@ -190,7 +191,8 @@ def test_legacy_repeated_push_reads_exact_order_before_completion(db, monkeypatc
         if fault == 'extra_row': rows.append(dict(rows[0],unique_id=999))
         if fault == 'missing_amount': rows[0].pop('cost_amount')
         return dict(order_id=401,company_id=payload['company_id'],currency='USD',name=payload['name'],
-                    amount=Decimal('45')+(0 if whole_order_revision else second_price),product_list=rows)
+                    amount=Decimal('45')+(0 if whole_order_revision else second_price),product_list=rows,
+                    addition_cost_amount=payload['addition_cost_amount'])
     monkeypatch.setattr(xiaoman_service.okki_client,'push_order',push)
     monkeypatch.setattr(xiaoman_service.okki_client,'_get_json',read)
     result=sync_current(db,invoice,operator_id=1)
@@ -224,17 +226,18 @@ def test_modern_non_repeated_revision_reads_full_amount_before_finalization(db,m
     monkeypatch.setattr(order_sync_execution,'claim',lambda *a:(attempt,None))  # (attempt, send ticket)
     monkeypatch.setattr(order_sync_execution,'send',lambda *a,**kw:(observation,post))
     calls=[]
-    def read(*a):
+    def read(*a, **kw):
         calls.append('GET')
-        return {'order_id':'401','product_list':[dict(post['product_list'][0],cost_amount=35)]} if complete else {'order_id':'401'}
-    monkeypatch.setattr(order_sync_execution,'read_accepted_products',read)
+        if complete:
+            return {'order_id':'401','product_list':[dict(post['product_list'][0],cost_amount=35)]}, None
+        return None, {'category': 'readback_unavailable', 'message': 'Synthetic unavailable result'}
+    monkeypatch.setattr(order_sync_execution,'read_accepted_order',read)
     def persist(*a,**kw):
         if kw.get('finish') is False:
             calls.append('accepted');return
         calls.append('finalize')
         assert calls==['accepted','GET','finalize']
-        return {'ok':bool(a[-1].get('product_list'))}
+        return {'ok':kw['readback_failure'] is None}
     monkeypatch.setattr(order_sync_execution,'persist',persist)
-    monkeypatch.setattr(order_sync_execution,'response',lambda *a:a[-1])
-    result=order_sync_execution.run(db,1,None,follow_outbound=False)
+    result, _ = order_sync_execution._run_order(db, 1, {'id': 1})
     assert result['ok']==complete

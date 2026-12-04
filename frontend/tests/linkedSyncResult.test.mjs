@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createSSRApp } from 'vue'
+import { renderToString } from '@vue/server-renderer'
+import { loadComponent, slotShell } from './helpers/mountComponent.mjs'
+import * as money from '../src/utils/money.js'
+import * as polling from '../src/views/invoice/composables/linkedSyncPolling.js'
+
+const LinkedSyncResult = loadComponent('../../src/views/invoice/components/LinkedSyncResult.vue', {
+  '../../../utils/money.js': money,
+  '../composables/linkedSyncPolling.js': polling,
+})
+
+function renderResult(status, steps) {
+  const before = { total_amount: 1116.25, surcharge_amount: 0, currency: 'USD' }
+  const after = { ...before, total_amount: 1102.50 }
+  const app = createSSRApp(LinkedSyncResult, { operation: { status, before, after, steps } })
+  app.component('StatusBadge', slotShell)
+  app.component('el-button', slotShell)
+  app.directive('permission', {})
+  return renderToString(app)
+}
+
+const reasons = {
+  amount_mismatch: '小满订单金额 1,116.25 与方舟 1,102.50 不一致，请核对小满附加费',
+  readback_unavailable: '暂时无法读取小满订单或回款资料，请稍后重新核对关联单据',
+}
+
+for (const [category, message] of Object.entries(reasons)) {
+  test(`linked receipt shows the ${category} reason and allows read-only reconciliation`, async () => {
+    const html = await renderResult('manual', {
+      order: { status: 'done' },
+      receipt: { status: 'manual', category, message },
+    })
+    assert.ok(html.includes(message))
+    assert.ok(html.includes('重新核对关联单据'))
+  })
+}
+
+test('accepted update with failed verification shows the difference without offering another send', async () => {
+  const html = await renderResult('uncertain', {
+    order: { status: 'failed', category: 'amount_mismatch', message: reasons.amount_mismatch },
+  })
+  assert.ok(html.includes(reasons.amount_mismatch))
+  assert.ok(html.includes('小满已受理本次更新'))
+  assert.ok(!html.includes('继续未完成的同步'))
+})

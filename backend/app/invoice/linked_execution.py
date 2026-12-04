@@ -266,7 +266,7 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
                 status='uncertain' if (result.get('okki_accepted') or result.get('inventory_pending')
                     or result.get('execution_changed') or invoice.sync_status=='sync_uncertain' or orders.facts.unresolved(db,invoice)) else 'failed'
                 db.commit()
-                _step(db,invoice_id,identity,user,token,'order',{'status':status,'message':'原订单同步未完成，请核对原任务'})
+                _step(db,invoice_id,identity,user,token,'order',linked.order_failure_step(result,status))
                 _finish(db,invoice_id,identity,user,token,status)
                 invoice,row,current=_phase(db,invoice_id,identity,user);return row,invoice,current
             _step(db,invoice_id,identity,user,token,'order',{'status':'done','message':'原小满订单已更新，库存收尾完成'})
@@ -283,15 +283,16 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
             finally:_end_reads(db)
             _step(db,invoice_id,identity,user,token,'outbound',result,expected)
         expected,frozen=_capture(db,invoice_id,identity,user,token)
+        receipt = None
         try:live=remote.order_snapshot(db,frozen)
-        except Exception:
-            _diagnose();live=None
+        except Exception as error:
+            _diagnose()
+            receipt = linked.receipt_read_failure(error)
         finally:_end_reads(db)
         invoice,row,current=_phase(db,invoice_id,identity,user,token)
         if orders.capture(db,invoice,xiaoman_service.build_push_payload(db,invoice)[0])!=expected:
             raise HTTPException(409,"回款核对期间关联同步、订单或回款绑定已变化")
-        if live is None:receipt={'status':'manual','message':'实际回款证据暂不可用，请人工核对原单'}
-        else:
+        if receipt is None:
             try:
                 summary=balance.calculate(db,invoice,live,current=True)
                 effective,total=remote.money(summary['effective_amount']),remote.money(summary['total_amount'])

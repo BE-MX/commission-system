@@ -11,6 +11,7 @@ from app.invoice.models import Invoice, InvoiceItem, InvoiceLinkedSync
 from app.invoice.router import _linked_result
 from app.invoice import router as invoice_router
 from app.receipt import remote
+from app.receipt.remote import order_snapshot as read_order_snapshot
 
 
 @pytest.fixture
@@ -27,6 +28,55 @@ def no_network(monkeypatch):
     def forbidden(*a, **kw): raise AssertionError("Unexpected network access")
     monkeypatch.setattr(remote, "read", forbidden)
     monkeypatch.setattr(remote, "order_snapshot", lambda *a: {"rows": []})
+
+
+@pytest.mark.parametrize(("amount", "category", "message"), [
+    ("1116.25", "amount_mismatch", "小满订单金额 1,116.25 与方舟 1,102.50 不一致，请核对小满附加费"),
+    (None, "readback_unavailable", "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"),
+])
+def test_current_linked_receipt_shows_amount_or_read_failure(db, order, monkeypatch, amount, category, message):
+    from app.invoice import linked_execution
+    from tests.authority_helpers import seed_authority
+
+    order.total_amount = Decimal("1102.50")
+    row = operation(db, order)
+    row.steps = {**row.steps, "order": {"status": "done"}, "outbound": {"status": "done"}}
+    identity, invoice_id = row.id, order.id
+    seed_authority(db, 1, "invoice:sync", "invoice:read", "invoice:read_all")
+    def read(_db, path, params):
+        assert path == "/v1/invoices/order/info" and params == {"order_id": "123"}
+        if amount is None:
+            raise remote.okki_client.OkkiApiError("synthetic network failure")
+        return {"order_id": "123", "company_id": "101", "currency": "USD", "amount": amount}
+
+    monkeypatch.setattr(remote, "read", read)
+    monkeypatch.setattr(remote, "order_snapshot", read_order_snapshot)
+    row, invoice, user = linked_execution.run(db, invoice_id, identity, {"sub": "1"})
+    step = _linked_result(row, invoice, user)["steps"]["receipt"]
+    assert row.status == "manual"
+    assert step == {"status": "manual", "category": category, "message": message}
+
+
+def test_current_linked_order_readback_failure_stops_at_failed_step(db, order, monkeypatch):
+    from app.invoice import linked_execution
+    from tests.authority_helpers import seed_authority
+
+    row = operation(db, order)
+    identity, invoice_id = row.id, order.id
+    seed_authority(db, 1, "invoice:sync", "invoice:read", "invoice:read_all")
+    results = [{"ok": False, "okki_accepted": True, "category": "amount_mismatch",
+                "message": "小满附加费为 13.75，方舟预期 0.00，请核对小满附加费"}]
+    monkeypatch.setattr(linked_execution.orders, "run", lambda *args, **kwargs: results.pop())
+    for _ in range(2):
+        row, _, _ = linked_execution.run(db, invoice_id, identity, {"sub": "1"})
+        assert row.status == "uncertain"
+        assert row.steps["order"] == {
+            "status": "failed", "category": "amount_mismatch",
+            "message": "小满附加费为 13.75，方舟预期 0.00，请核对小满附加费",
+        }
+        assert row.steps["outbound"]["status"] == row.steps["receipt"]["status"] == "pending"
+        db.rollback()
+    assert not results
 
 
 def operation(db, order, status="pending"):

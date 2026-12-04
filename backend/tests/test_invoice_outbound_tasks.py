@@ -247,6 +247,56 @@ def test_edit_repush_does_not_enqueue(db, monkeypatch, no_reconcile):
     assert _tasks(db) == []
 
 
+@pytest.mark.parametrize(("addition", "amount", "reason"), [
+    ("0", "1102.50", None),
+    ("13.75", "1116.25", "amount_mismatch"),
+    ("13.75", "1102.50", "amount_mismatch"),
+    ("0", "1116.25", "amount_mismatch"),
+    (None, "1102.50", "readback_unavailable"),
+])
+def test_clear_shipping_verifies_accepted_update(db, monkeypatch, no_reconcile, addition, amount, reason):
+    from app.invoice import order_push_facts as facts
+
+    _seed_settings(db)
+    _seed_binding(db)
+    invoice = _make_invoice(db, xiaoman_order_id="424242", shipping_fee=Decimal("0"))
+    invoice.items.append(_stock_item(quantity=1, price_per_piece=Decimal("1102.50"), xiaoman_unique_id="111"))
+    db.flush()
+    sent = []
+
+    def fake_push(_db, payload, *, before_send=None):
+        sent.append(payload)
+        return {"order_id": 424242, "product_list": payload["product_list"]}
+
+    def read(path, token, *, context, params):
+        assert path == "/v1/invoices/order/info" and params == {"order_id": "424242"}
+        assert not db.in_transaction()
+        assert any(row.safe_diff_json["result_class"] == "accepted"
+                   for row in facts.observations(db, invoice.id, invoice.sync_attempt["attempt_key"]))
+        db.rollback()
+        return {**sent[0], "addition_cost_amount": addition, "amount": amount}
+
+    monkeypatch.setattr(okki_client, "push_order", fake_push)
+    monkeypatch.setattr(okki_client, "_get_json", read)
+    result = sync_current(db, invoice)
+
+    assert result["ok"] is (reason is None)
+    assert sent[0]["cost_list"] == [] and sent[0]["addition_cost_amount"] == 0
+    if reason is not None:
+        assert result["category"] == reason and result["okki_accepted"] is True
+        if addition == "13.75":
+            assert "小满附加费为 13.75，方舟预期 0.00" in result["message"]
+        if amount == "1116.25":
+            assert "小满订单金额 1,116.25 与方舟 1,102.50 不一致" in result["message"]
+        assert invoice.sync_status == "sync_uncertain" and facts.unresolved(db, invoice)
+        assert invoice.sync_error == result["message"]
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as retry:
+            sync_current(db, invoice)
+        assert retry.value.status_code == 409
+    assert len(sent) == 1 and _tasks(db) == []
+
+
 @pytest.mark.parametrize("regeneration", [False, True])
 def test_successful_edit_requeues_waiting_stock_for_current_order(db, monkeypatch, no_reconcile, regeneration):
     _seed_settings(db)
@@ -631,6 +681,7 @@ def test_partial_first_acceptance_enqueues_after_lines_are_restored(db, monkeypa
     evidence = {
         'order_id':'424242', 'company_id':invoice.customer_id, 'currency':'USD',
         'amount': invoice.total_amount - invoice.surcharge_amount,
+        'addition_cost_amount': '13.75',
         'product_list':[{**rows[0], 'unique_id':111}],
     }
     from app.invoice import sync_recovery
@@ -641,6 +692,10 @@ def test_partial_first_acceptance_enqueues_after_lines_are_restored(db, monkeypa
         'lease_until': (beijing_now() - timedelta(seconds=1)).isoformat()}
     db.commit()
     monkeypatch.setattr(sync_recovery.lifecycle_remote, 'read', lambda *args: evidence)
+    with pytest.raises(HTTPException, match="小满附加费") as mismatch:
+        sync_recovery.resolve(db, identity, {'id': 1}, resolution='confirm_existing', reason='已独立核对原单明细与金额一致')
+    assert mismatch.value.status_code == 409
+    evidence['addition_cost_amount'] = 0
     sync_recovery.resolve(db, identity, {'id': 1}, resolution='confirm_existing', reason='已独立核对原单明细与金额一致')
     assert sync_current(db, invoice)["ok"] is True
     db.commit()

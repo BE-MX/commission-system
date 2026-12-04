@@ -166,6 +166,28 @@ def money(value):
     return amount
 
 
+class OrderAmountMismatch(ValueError):
+    """A readable original order disagrees with Ark's amounts."""
+
+
+def verify_order_amounts(detail, total, *, addition=None):
+    actual_total = money(detail.get("amount"))
+    differences = []
+    if actual_total != total:
+        differences.append(f"小满订单金额 {actual_total:,.2f} 与方舟 {total:,.2f} 不一致")
+    if addition is not None:
+        try:
+            actual_addition = money(detail.get("addition_cost_amount"))
+        except ValueError:
+            if not differences:
+                raise
+        else:
+            if actual_addition != addition:
+                differences.append(f"小满附加费为 {actual_addition:,.2f}，方舟预期 {addition:,.2f}")
+    if differences:
+        raise OrderAmountMismatch("；".join(differences) + "，请核对小满附加费")
+
+
 def invoice_binding(invoice):
     return [invoice.xiaoman_order_id, invoice.customer_id, invoice.currency,
             str(invoice.total_amount), str(invoice.surcharge_amount or 0)]
@@ -179,9 +201,9 @@ def order_snapshot(db, invoice, *, detail=None, receipt_rows=None):
         raise ValueError("小满订单详情格式不完整，请先核对订单")
     if (str(data.get("order_id")) != str(invoice.xiaoman_order_id)
             or str(data.get("company_id")) != str(invoice.customer_id)
-            or data.get("currency") != invoice.currency
-            or money(data.get("amount")) != invoice.total_amount - money(invoice.surcharge_amount or 0)):
-        raise ValueError("小满订单客户、币种或金额与方舟不一致，请先核对订单")
+            or data.get("currency") != invoice.currency):
+        raise ValueError("小满订单客户或币种与方舟不一致，请先核对订单")
+    verify_order_amounts(data, invoice.total_amount - money(invoice.surcharge_amount or 0))
     rows = order_receipts(db, invoice.xiaoman_order_id) if receipt_rows is None else [
         row for row in receipt_rows if str(row['order_id']) == str(invoice.xiaoman_order_id)]
     return {"rows": rows, "exchange_rate": data.get("exchange_rate"),

@@ -26,13 +26,15 @@ from app.receipt import remote
 logger = logging.getLogger(__name__)
 
 
-def _verify(target, detail, remote_id=None):
+def _verify(target, detail, *, require_addition=False):
     try:
-        return (str(detail.get("order_id")) == str(remote_id or target.remote_order_id)
+        return (str(detail.get("order_id")) == str(target.remote_order_id)
                 and detail.get("name") == target.remote_order_name
                 and str(detail.get("company_id")) == str(target.customer_id)
                 and detail.get("currency") == target.currency
                 and remote.money(detail.get("amount")) == Decimal(target.amount)
+                and (not require_addition
+                     or remote.money(detail.get("addition_cost_amount")) == Decimal(target.amount))
                 and remote.money(detail.get("product_total_amount")) == 0
                 and int(detail.get("product_total_count")) == 0
                 and detail.get("product_list") == [])
@@ -243,7 +245,7 @@ def refresh(db, target_id):
     lock_recovery_scope(db, [invoice_id])
     db.query(Invoice.id).filter(Invoice.id == invoice_id).with_for_update().one()
     db.refresh(target, with_for_update=True)
-    if active and _verify(target, detail):
+    if active and _verify(target, detail, require_addition="addition_cost_amount" in (target.remote_payload or {})):
         target.remote_status = "bound"
         target.last_error = None
         from app.invoice import claim_settlement

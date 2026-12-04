@@ -1314,8 +1314,12 @@ def _linked_result(row, invoice, user):
     action = "super_admin" in user.get("roles", []) or bool(
         {"receipt:read", "receipt:write", "receipt:sync", "receipt:admin"} & set(user.get("permissions", [])))
     if result and not (action and (access.all_access(user) or invoice.sales_user_id == access.user_id(user))):
-        result["steps"] = {**result["steps"], "receipt": {"status": result["steps"]["receipt"]["status"],
-            "message": "回款已按实际记录核对，详细金额需回款数据权限"}}
+        receipt = result["steps"]["receipt"]
+        visible_receipt = {"status": receipt["status"], "message": "回款已按实际记录核对，详细金额需回款数据权限"}
+        if receipt.get("category") in {"amount_mismatch", "readback_unavailable"}:
+            # These messages only describe the visible order and read status.
+            visible_receipt.update(category=receipt["category"], message=receipt["message"])
+        result["steps"] = {**result["steps"], "receipt": visible_receipt}
     if result and service.delegate_flags(invoice, None if _can_read_all(user) else _user_id(user), user)["delegate_portal_followup"]:
         # The order editor may report progress; outbound document details retain their own scope.
         outbound = result["steps"]["outbound"]
