@@ -43,6 +43,7 @@ class Lookup:
     main: object
     freight: object
     cash: dict
+    require_freight_addition: bool = False
 
 
 @dataclass
@@ -224,7 +225,8 @@ def _lookup(graph):
     main=edit_service.OrderTarget(invoice.id,invoice.xiaoman_order_id,invoice.customer_id,
         invoice.currency,invoice.total_amount,invoice.surcharge_amount)
     freight=facts.FreightTarget(*(getattr(target,key) for key in facts.FreightTarget.__dataclass_fields__)) if target else None
-    return Lookup(main,freight,cash_facts(graph.receipt))
+    return Lookup(main,freight,cash_facts(graph.receipt),
+        require_freight_addition=target is not None and 'addition_cost_amount' in (target.remote_payload or {}))
 
 
 def _read_evidence(db,lookup):
@@ -261,7 +263,8 @@ def _read_evidence(db,lookup):
         facts._validate_receipts(fr_snapshot,freight.currency,target_binding=[freight.id,freight.remote_order_id,
             str(freight.amount),freight.currency,freight.customer_id,freight.version])
         fr_detail=remote.read(db,'/v1/invoices/order/info',{'order_id':freight.remote_order_id})
-        if (not isinstance(fr_detail,dict) or not remote.order_active(db,fr_detail) or not _verify(freight,fr_detail)
+        if (not isinstance(fr_detail,dict) or not remote.order_active(db,fr_detail)
+                or not _verify(freight,fr_detail,require_addition=lookup.require_freight_addition)
                 or isinstance(fr_detail.get('product_total_count'),bool) or str(fr_detail.get('product_total_count'))!='0'):
             raise ValueError('原运费单活动身份或零商品证据不一致')
         fr_outbounds=linked_outbound_service.find_related(db,fr_detail)

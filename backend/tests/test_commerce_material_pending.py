@@ -114,6 +114,23 @@ def test_not_accepted_conflicts_with_actual_success_log_and_missing_original_res
         service.apply_manifest(db, body, buyer[1])
 
 
+def test_accepted_order_with_unverified_amount_still_blocks_pending_release(db, buyer):
+    from types import SimpleNamespace
+    from app.invoice import order_sync_execution
+
+    body, invoice, allocation, balance, _ = inputs(db, buyer, outcome='not_accepted')
+    attempt = SimpleNamespace(data={'action': 'update'}, payload={}, key='accepted-attempt',
+        actor_id=int(buyer[1]['sub']), inventory_key=allocation.operation_key, receipt_token=None)
+    result = order_sync_execution.apply(db, invoice, attempt, {
+        'result_class': 'accepted', 'provider_reference': invoice.xiaoman_order_id,
+    }, None, readback_failure={'category': 'amount_mismatch', 'message': '小满订单金额与方舟不一致'})
+    assert not result['ok'] and result['okki_accepted']
+    db.flush()
+    with pytest.raises(ValueError, match='受理成功日志'):
+        service.apply_manifest(db, body, buyer[1])
+    assert allocation.status == 'pending' and balance.reserved_grams == Decimal('100.125')
+
+
 def test_aggregate_two_operations_cannot_release_more_than_actual_reserved(db, buyer):
     first, _, a, balance, material = inputs(db, buyer, reserved='150')
     second, _, b, _, _ = inputs(db, buyer, material=material, tag='B')

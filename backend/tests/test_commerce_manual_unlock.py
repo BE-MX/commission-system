@@ -147,6 +147,11 @@ def succeed_push(db, pushable, monkeypatch, posts):
         return httpx.Response(200, json={'code': 200, 'data': {'order_id': '2001', 'product_list': [
             {**line, 'unique_id': line.get('unique_id') or 501} for line in k['json']['product_list']]}})
     monkeypatch.setattr(httpx, 'post', post)
+    def get(url, *, headers, params, timeout):
+        assert url.endswith('/v1/invoices/order/info') and params == {'order_id': '2001'}
+        return httpx.Response(200, json={'code': 200, 'data': {
+            **posts[-1], 'order_id': '2001', 'amount': '100.00'}})
+    monkeypatch.setattr(httpx, 'get', get)
     db.rollback()
     result = order_sync_execution.run(db, pushable, {'id': 1}, follow_outbound=False)
     assert result['ok'] is True

@@ -300,10 +300,10 @@ def _run(db,invoice_id,identity,user,*,recheck=False):
                     'balance':summary,'unpaid_amount':str(max(total-effective,0)),'overpaid_amount':str(max(effective-total,0))}
                 if invoice.order_type!='presale' and (Decimal(summary['remaining_amount'])<0 or effective>total):
                     receipt.update(status='manual',message='已登记或生效金额超过新订单金额，请核对原回款；未修改实际收款')
-            except ValueError:
+            except ValueError as error:
                 _diagnose()
                 db.rollback();db.expire_all()
-                receipt={'status':'manual','message':'实际回款余额待核验，请人工核对原单；未修改实际收款'}
+                receipt=linked.receipt_balance_failure(error)
                 _step(db,invoice_id,identity,user,token,'receipt',receipt,expected)
                 invoice,row,current=_phase(db,invoice_id,identity,user,token)
         row.steps={**row.steps,'receipt':receipt};db.commit()

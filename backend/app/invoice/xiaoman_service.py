@@ -349,8 +349,7 @@ def build_push_payload(
     cost_list = _build_cost_list(invoice)
     payload["addition_cost_amount"] = float(sum((Decimal(str(row["cost"])) for row in cost_list), Decimal(0)))
     if order_id is not None:
-        # 编辑语义下空值也要发：字段缺省可能被 OKKI 当"不修改"，运费改 0 / 清空备注
-        # 就永远同步不过去（首个真单需人工核对此语义，见 implementation-notes）
+        # 编辑时显式发送空备注、空费用明细和附加费 0，小满草稿实测可清空费用并重算总额。
         payload["remark"] = remark
         payload["cost_list"] = cost_list
     else:

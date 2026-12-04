@@ -7,8 +7,10 @@
 
 from datetime import timedelta
 from decimal import Decimal
+import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from tests.current_order_sync_helpers import install_transport, sync_current, current_order_readback
 
@@ -21,6 +23,7 @@ from sqlalchemy import text
 
 from app.auth.models import ArkUser, ArkUserExternalBinding
 from app.invoice import okki_client, outbound_followup_service, outbound_task_service, product_service, xiaoman_service
+from app.invoice.okki_client import _get_json as provider_get
 from app.invoice.models import CustomProduct, Invoice, InvoiceItem, InvoiceSyncLog, OkkiOutboundTask, XiaomanSettings
 from app.invoice.time_utils import beijing_now
 
@@ -251,8 +254,10 @@ def test_edit_repush_does_not_enqueue(db, monkeypatch, no_reconcile):
     ("0", "1102.50", None),
     ("13.75", "1116.25", "amount_mismatch"),
     ("13.75", "1102.50", "amount_mismatch"),
+    ("-2.25", "1102.50", "amount_mismatch"),
+    ("1.005", "1102.50", "amount_mismatch"),
     ("0", "1116.25", "amount_mismatch"),
-    (None, "1102.50", "readback_unavailable"),
+    (None, "1102.50", "amount_mismatch"),
 ])
 def test_clear_shipping_verifies_accepted_update(db, monkeypatch, no_reconcile, addition, amount, reason):
     from app.invoice import order_push_facts as facts
@@ -288,6 +293,11 @@ def test_clear_shipping_verifies_accepted_update(db, monkeypatch, no_reconcile, 
             assert "小满附加费为 13.75，方舟预期 0.00" in result["message"]
         if amount == "1116.25":
             assert "小满订单金额 1,116.25 与方舟 1,102.50 不一致" in result["message"]
+            assert ("请核对小满附加费" in result["message"]) is (addition == "13.75")
+        if addition == "-2.25":
+            assert "小满附加费为 -2.25" in result["message"]
+        if addition == "1.005":
+            assert "附加费精度异常" in result["message"]
         assert invoice.sync_status == "sync_uncertain" and facts.unresolved(db, invoice)
         assert invoice.sync_error == result["message"]
         from fastapi import HTTPException
@@ -295,6 +305,105 @@ def test_clear_shipping_verifies_accepted_update(db, monkeypatch, no_reconcile, 
             sync_current(db, invoice)
         assert retry.value.status_code == 409
     assert len(sent) == 1 and _tasks(db) == []
+
+
+@pytest.mark.parametrize(("readbacks", "category"), [
+    (("timeout", "server", "matching"), None),
+    (("server", "server", "server"), "readback_unavailable"),
+    (("forbidden",), "readback_unavailable"),
+    (("wrong_customer",), "readback_needs_review"),
+    (("wrong_currency",), "readback_needs_review"),
+    (("wrong_addition",), "amount_mismatch"),
+])
+def test_accepted_create_reads_amounts_and_retries_only_temporary_get(db, monkeypatch, no_reconcile, readbacks, category):
+    from app.invoice import order_sync_execution
+
+    _seed_settings(db)
+    _seed_binding(db)
+    invoice = _make_invoice(db, shipping_fee=Decimal("2.25"))
+    invoice.items.append(_stock_item())
+    db.flush()
+    sent, reads, delays = [], [], []
+
+    def post(_db, payload, *, before_send=None):
+        assert "order_id" not in payload and payload["addition_cost_amount"] == 2.25
+        sent.append(payload)
+        return _fake_push_stock_only(_db, payload, before_send=before_send)
+
+    def get(url, *, headers, params, timeout):
+        assert url.endswith("/v1/invoices/order/info")
+        assert not db.in_transaction()
+        fault = readbacks[len(reads)]
+        reads.append(str(params["order_id"]))
+        if fault == "timeout":
+            raise httpx.ReadTimeout("synthetic timeout")
+        if fault == "server":
+            return httpx.Response(502, text="gateway error")
+        if fault == "forbidden":
+            return httpx.Response(403, json={"message": "synthetic rejection"})
+        return httpx.Response(200, json={"code": 200, "data": {
+            **sent[0], "order_id": reads[-1],
+            "company_id": 777 if fault == "wrong_customer" else sent[0]["company_id"],
+            "currency": "EUR" if fault == "wrong_currency" else "USD",
+            "addition_cost_amount": 0 if fault == "wrong_addition" else 2.25,
+            "amount": 39.75,
+        }})
+
+    monkeypatch.setattr(okki_client, "push_order", post)
+    monkeypatch.setattr(okki_client, "_get_json", provider_get)
+    monkeypatch.setattr(okki_client.httpx, "get", get)
+    monkeypatch.setattr(order_sync_execution, "sleep", delays.append)
+    result = sync_current(db, invoice)
+    assert len(sent) == 1 and len(reads) == len(readbacks) and len(set(reads)) == 1
+    assert delays == ([0.25, 0.5] if len(readbacks) == 3 else [])
+    assert result["ok"] is (category is None)
+    assert result.get("category") == category
+    if category:
+        assert invoice.sync_status == "sync_uncertain" and result["okki_accepted"]
+    if readbacks[0] == "wrong_customer":
+        assert "客户" in result["message"] and "稍后" not in result["message"]
+    if readbacks[0] == "wrong_currency":
+        assert "币种" in result["message"] and "稍后" not in result["message"]
+
+
+def test_accepted_rename_with_amount_mismatch_keeps_latest_outbound_generation(db, monkeypatch, no_reconcile):
+    from app.invoice import outbound_number, stock_reservations
+    from app.shipping_inspection.models import ShippingOperationEvent
+
+    _seed_settings(db)
+    _seed_binding(db)
+    invoice = _make_invoice(db, invoice_no="Renamed order", xiaoman_order_id="424242")
+    invoice.items.append(_stock_item(xiaoman_unique_id="111"))
+    db.flush()
+    prior = InvoiceSyncLog(invoice_id=invoice.id, action="create", success=1,
+        request_digest=json.dumps({"name": "Original order"}), response_body='{"order_id":"424242"}',
+        created_at=beijing_now() - timedelta(days=1))
+    db.add(prior)
+    db.commit()
+
+    def post(_db, payload, *, before_send=None):
+        return {"order_id": 424242, "product_list": payload["product_list"]}
+
+    def get(*args, **kwargs):
+        return {**current_order_readback(db, invoice), "amount": "999.99"}
+
+    monkeypatch.setattr(okki_client, "push_order", post)
+    monkeypatch.setattr(okki_client, "_get_json", get)
+    result = sync_current(db, invoice)
+    assert not result["ok"] and result["okki_accepted"]
+    assert outbound_number.desired_serial(db, invoice, "Original order") == "Renamed order"
+
+    task = OkkiOutboundTask(invoice_id=invoice.id, order_id="424242", status="done",
+        processed_at=beijing_now() - timedelta(hours=1))
+    db.add(task)
+    db.flush()
+    db.add(ShippingOperationEvent(scope=stock_reservations.SCOPE, request_id=f"{task.id}:{prior.id}",
+        action="stock_reserved", outbound_record_id=f"create:{invoice.id}", source="invoice",
+        operator_user_id=0, login_user_id=0, operator_name="Fixture", login_name="Fixture",
+        payload={"order_id": "424242", "warehouse_id": stock_reservations.WAREHOUSE_ID,
+                 "product_list": [{"product_id": 1, "sku_id": 9001, "count": 3}]}, result={}))
+    db.flush()
+    assert stock_reservations.claims(db)[0].status == "native_unknown"
 
 
 @pytest.mark.parametrize("regeneration", [False, True])

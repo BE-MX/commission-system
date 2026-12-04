@@ -28,7 +28,7 @@ import { createLinkedSyncPolling } from '../composables/linkedSyncPolling.js'
 const props = defineProps({ operation: { type: Object, default: null }, busy: Boolean,
   refreshing: Boolean, active: Boolean, followupOnly: Boolean })
 const emit = defineEmits(['refresh', 'retry', 'recheck', 'close', 'resolve'])
-const orderReadbackFailed = computed(() => ['amount_mismatch', 'readback_unavailable'].includes(
+const orderReadbackFailed = computed(() => ['amount_mismatch', 'readback_unavailable', 'readback_needs_review'].includes(
   props.operation?.steps.order?.category,
 ))
 const polling = createLinkedSyncPolling(() => props, () => emit('refresh'))

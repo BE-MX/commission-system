@@ -22,8 +22,9 @@ function renderResult(status, steps) {
 }
 
 const reasons = {
-  amount_mismatch: '小满订单金额 1,116.25 与方舟 1,102.50 不一致，请核对小满附加费',
+  amount_mismatch: '小满订单金额 1,116.25 与方舟 1,102.50 不一致',
   readback_unavailable: '暂时无法读取小满订单或回款资料，请稍后重新核对关联单据',
+  readback_needs_review: '小满订单币种与方舟不一致，请人工核对小满原单',
 }
 
 for (const [category, message] of Object.entries(reasons)) {

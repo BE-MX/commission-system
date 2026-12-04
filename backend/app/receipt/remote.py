@@ -166,26 +166,52 @@ def money(value):
     return amount
 
 
-class OrderAmountMismatch(ValueError):
-    """A readable original order disagrees with Ark's amounts."""
+class OrderReadbackMismatch(ValueError):
+    """Received order evidence needs review before continuing."""
+
+    category = "readback_needs_review"
+
+
+class OrderAmountMismatch(OrderReadbackMismatch):
+    category = "amount_mismatch"
+
+
+def verify_order_identity(detail, order_id, company_id, currency):
+    if not isinstance(detail, dict) or str(detail.get("order_id")) != str(order_id):
+        raise OrderReadbackMismatch("小满订单详情缺失或单号不一致，请人工核对小满原单")
+    if str(detail.get("company_id")) != str(company_id):
+        raise OrderReadbackMismatch("小满订单客户与方舟不一致，请人工核对小满原单")
+    if detail.get("currency") != currency:
+        raise OrderReadbackMismatch("小满订单币种与方舟不一致，请人工核对小满原单")
+
+
+def _order_amount(value, label, *, signed=False):
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite() or (not signed and amount < 0):
+            raise ValueError
+    except (InvalidOperation, ValueError, TypeError) as error:
+        raise OrderAmountMismatch(f"小满{label}缺失或金额格式异常，请人工核对原单") from error
+    try:
+        exact = amount == amount.quantize(Decimal(".01"))
+    except InvalidOperation:
+        exact = False
+    if not exact:
+        raise OrderAmountMismatch(f"小满{label}精度异常，请人工核对原单")
+    return amount
 
 
 def verify_order_amounts(detail, total, *, addition=None):
-    actual_total = money(detail.get("amount"))
+    actual_total = _order_amount(detail.get("amount"), "订单金额")
     differences = []
     if actual_total != total:
         differences.append(f"小满订单金额 {actual_total:,.2f} 与方舟 {total:,.2f} 不一致")
     if addition is not None:
-        try:
-            actual_addition = money(detail.get("addition_cost_amount"))
-        except ValueError:
-            if not differences:
-                raise
-        else:
-            if actual_addition != addition:
-                differences.append(f"小满附加费为 {actual_addition:,.2f}，方舟预期 {addition:,.2f}")
+        actual_addition = _order_amount(detail.get("addition_cost_amount"), "附加费", signed=True)
+        if actual_addition != addition:
+            differences.append(f"小满附加费为 {actual_addition:,.2f}，方舟预期 {addition:,.2f}，请核对小满附加费")
     if differences:
-        raise OrderAmountMismatch("；".join(differences) + "，请核对小满附加费")
+        raise OrderAmountMismatch("。".join(differences))
 
 
 def invoice_binding(invoice):
@@ -197,12 +223,7 @@ def order_snapshot(db, invoice, *, detail=None, receipt_rows=None):
     if not invoice.xiaoman_order_id:
         return {"rows": [], "exchange_rate": None}
     data = detail if detail is not None else read(db, "/v1/invoices/order/info", {"order_id": invoice.xiaoman_order_id})
-    if not isinstance(data, dict):
-        raise ValueError("小满订单详情格式不完整，请先核对订单")
-    if (str(data.get("order_id")) != str(invoice.xiaoman_order_id)
-            or str(data.get("company_id")) != str(invoice.customer_id)
-            or data.get("currency") != invoice.currency):
-        raise ValueError("小满订单客户或币种与方舟不一致，请先核对订单")
+    verify_order_identity(data, invoice.xiaoman_order_id, invoice.customer_id, invoice.currency)
     verify_order_amounts(data, invoice.total_amount - money(invoice.surcharge_amount or 0))
     rows = order_receipts(db, invoice.xiaoman_order_id) if receipt_rows is None else [
         row for row in receipt_rows if str(row['order_id']) == str(invoice.xiaoman_order_id)]

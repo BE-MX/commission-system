@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from app.core.time import beijing_now
-from app.invoice import service, linked_outbound_service
+from app.invoice import service, linked_outbound_service, okki_client
 from app.invoice.models import Invoice, InvoiceLinkedSync, OkkiOutboundTask
 from app.receipt import balance, remote
 from app.receipt.models import Receipt
@@ -211,15 +211,27 @@ def ensure_running(db, invoice, identity=None, token=None):
         raise LostExecution("关联同步执行权已失效，停止发送并核对原任务")
 
 
+ORDER_READBACK_FAILURES = {"amount_mismatch", "readback_unavailable", "readback_needs_review"}
+
+
 def receipt_read_failure(error):
-    if isinstance(error, remote.OrderAmountMismatch):
-        return {"status": "manual", "category": "amount_mismatch", "message": str(error)}
-    return {"status": "manual", "category": "readback_unavailable",
-            "message": "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"}
+    if isinstance(error, remote.OrderReadbackMismatch):
+        return {"status": "manual", "category": error.category, "message": str(error)}
+    if isinstance(error, okki_client.OkkiApiError):
+        return {"status": "manual", "category": "readback_unavailable",
+                "message": "暂时无法读取小满订单或回款资料，请稍后重新核对关联单据"}
+    return {"status": "manual", "category": "readback_needs_review",
+            "message": "小满订单或回款资料无法核验，请管理员核对原单"}
+
+
+def receipt_balance_failure(error):
+    message = (str(error) if isinstance(error, balance.ReceiptBalanceMismatch)
+               else "实际回款余额待核验，请人工核对原单")
+    return {"status": "manual", "category": "receipt_balance_mismatch", "message": message}
 
 
 def order_failure_step(result, status):
-    if result.get("category") in {"amount_mismatch", "readback_unavailable"}:
+    if result.get("category") in ORDER_READBACK_FAILURES:
         return {"status": "failed", "category": result["category"], "message": result["message"]}
     return {"status": status, "message": result.get("message") or "原订单同步未完成，请核对原任务"}
 
@@ -313,7 +325,7 @@ def run(db, identity, actor, *, recheck=False):
             # Receipt reconciliation here is read-only. Preserve its failure as
             # a manual step and release the linked pointer so the already-pushed
             # order can continue through the separately fenced outbound sync.
-            _save_step(db, identity, token, key, {"status": "manual", "message": message[:500]})
+            _save_step(db, identity, token, key, receipt_balance_failure(exc))
             return _finish(db, identity, token)
         _save_step(db, identity, token, key, {"status": status, "message": message[:500]})
         return _finish(db, identity, token, status)

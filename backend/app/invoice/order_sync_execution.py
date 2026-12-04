@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal
+from time import sleep
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -215,13 +216,12 @@ def read_accepted_order(api_token, attempt, observation, post_data, *, commercia
     """Verify the accepted target outside locks before applying local results."""
     reference = observation["provider_reference"]
     try:
-        data = okki_client._get_json("/v1/invoices/order/info", api_token,
-            context="已受理订单金额核对", params={"order_id": reference})
+        data = fetch_accepted_detail(api_token, reference)
+        if data is None:
+            return None, {"category": "readback_unavailable",
+                          "message": "小满已受理，订单详情鉴权失败，请联系管理员检查小满接口权限"}
         payload = attempt.payload
-        if (not isinstance(data, dict) or str(data.get("order_id")) != reference
-                or str(data.get("company_id")) != str(payload["company_id"])
-                or data.get("currency") != payload["currency"]):
-            raise ValueError("Accepted order identity differs from original request")
+        remote.verify_order_identity(data, reference, payload["company_id"], payload["currency"])
         sent = [row for row in payload["product_list"] if not row.get("remove")]
         costs = payload.get("cost_list", [])
         if any(row.get("percent_type") != 0 for row in costs):
@@ -236,13 +236,27 @@ def read_accepted_order(api_token, attempt, observation, post_data, *, commercia
         if commercial:
             verify_accepted_products(attempt, data, sent)
         return (data if commercial else post_data), None
-    except remote.OrderAmountMismatch as error:
-        return None, {"category": "amount_mismatch", "message": str(error)}
-    except (ValueError, KeyError, TypeError, ArithmeticError):
-        logger.warning("Accepted order readback unavailable or incomplete")
-        print("[invoice-push] accepted order readback unavailable or incomplete", flush=True)
+    except okki_client.OkkiApiError:
         return None, {"category": "readback_unavailable",
-                      "message": "小满已受理，暂时无法核对订单，请稍后核对小满原单"}
+                      "message": "小满已受理，暂时无法读取订单详情，请管理员核对小满原单"}
+    except remote.OrderReadbackMismatch as error:
+        return None, {"category": error.category, "message": str(error)}
+    except (ValueError, KeyError, TypeError, ArithmeticError):
+        logger.warning("Accepted order evidence requires manual review")
+        print("[invoice-push] accepted order evidence requires manual review", flush=True)
+        return None, {"category": "readback_needs_review",
+                      "message": "小满已受理，订单明细或金额资料无法核对，请管理员检查小满原单"}
+
+
+def fetch_accepted_detail(api_token, reference):
+    for delay in (0.25, 0.5, None):
+        try:
+            return okki_client._get_json("/v1/invoices/order/info", api_token,
+                context="已受理订单金额核对", params={"order_id": reference})
+        except okki_client.OkkiReadTemporaryError:
+            if delay is None:
+                raise
+            sleep(delay)
 
 
 def verify_accepted_products(attempt, data, sent):
@@ -266,11 +280,11 @@ def apply(db,invoice,attempt,observation,data,*,readback_failure=None):
             "xiaoman_order_id":invoice.xiaoman_order_id}
     if result_class=="accepted":
         invoice.xiaoman_order_id=observation["provider_reference"]
-        # Save known acceptance even when UID or stock finalization still needs recovery.
-        xiaoman_service._write_sync_log(db,invoice,action=attempt.data["action"],success=readback_failure is None,
+        # A successful send log records provider acceptance, even when readback or local finalization fails.
+        xiaoman_service._write_sync_log(db,invoice,action=attempt.data["action"],success=True,
             payload={xiaoman_service.FIELD_NEW_DEAL: attempt.payload.get(xiaoman_service.FIELD_NEW_DEAL)},
             response={"order_id":invoice.xiaoman_order_id,"attempt_reference":attempt.key},
-            error=readback_failure["message"] if readback_failure else None,
+            error=None,
             operator_id=attempt.actor_id,inventory_operation_key=attempt.inventory_key)
         if readback_failure:
             result.update(readback_failure, okki_accepted=True, inventory_pending=bool(attempt.inventory_key),
@@ -420,9 +434,8 @@ def _send_order(db,invoice_id,user,expected,payload,api_token,*,linked_id=None,l
         readback_failure = None
         if observation["result_class"] == "accepted":
             commercial = repeated_products(attempt) or attempt.data.get("requires_commercial_readback")
-            if attempt.data.get("action") == "update" or commercial:
-                persist(db,attempt,tuple(observations),None,finish=False)
-                data, readback_failure = read_accepted_order(api_token, attempt, observation, data, commercial=commercial)
+            persist(db,attempt,tuple(observations),None,finish=False)
+            data, readback_failure = read_accepted_order(api_token, attempt, observation, data, commercial=commercial)
         result=persist(db,attempt,tuple(observations),data,readback_failure=readback_failure)
         return result, bool(attempt.data.get("order_only_delegate"))
     except linked.LinkedSyncPending as error:

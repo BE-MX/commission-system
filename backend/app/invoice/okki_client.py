@@ -41,6 +41,10 @@ class OkkiOutcomeUncertainError(OkkiApiError):
     """The request may have been accepted, so automatically retrying could duplicate it."""
 
 
+class OkkiReadTemporaryError(OkkiApiError):
+    """The GET failed in transport or at the server and can be repeated."""
+
+
 def _base_url() -> str:
     return get_settings().OKKI_API_BASE.rstrip("/")
 
@@ -312,10 +316,15 @@ def _get_json(
     except httpx.HTTPError as exc:
         logger.warning("OKKI GET %s failed: %s", path, exc)
         print(f"[okki_client] GET {path} failed: {exc}", flush=True)
-        raise OkkiApiError(f"OKKI {context}请求失败：{exc}") from exc
+        error_type = OkkiReadTemporaryError if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)) else OkkiApiError
+        raise error_type(f"OKKI {context}请求失败：{exc}") from exc
 
     if resp.status_code == 401:
         return None
+    if 500 <= resp.status_code <= 599:
+        logger.warning("OKKI GET %s temporary HTTP %s", path, resp.status_code)
+        print(f"[okki_client] GET {path} temporary HTTP {resp.status_code}", flush=True)
+        raise OkkiReadTemporaryError(f"OKKI {context}暂不可用（HTTP {resp.status_code}）")
     body = _parse_json(resp, context=context)
     if (allow_missing and resp.status_code == 200 and body.get('code') == 404
             and body.get('message') == 'Not Found Resource' and not body.get('data')):
