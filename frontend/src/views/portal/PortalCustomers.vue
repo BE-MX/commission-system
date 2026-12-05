@@ -46,23 +46,30 @@ const pageRefresh = { get value() { return { $el: panelRef.value?.querySelector(
 const auth = useAuthStore(), listError = ref(''), detailError = ref(''), notice = ref('')
 const detail = ref(null), detailVisible = ref(false), detailLoading = ref(false), accountPage = ref(1), accountPageSize = ref(20)
 const deliveryOpen = ref(false), priceAccess = ref(null), priceSetup = ref(null)
-let priceRefresh = Promise.resolve()
+let priceRefresh = Promise.resolve(), priceFocusSequence = 0
 const canManagePrice = row => row.status !== 'review_required' && auth.hasPermission('portal_access:admin')
 function openPrice(row, origin = 'detail') {
+  ++priceFocusSequence
   priceRefresh = Promise.resolve()
   priceAccess.value = { id: row.id, company_display_name: row.company_display_name, origin,
     start: { missing: origin === 'list', itemIds: origin === 'setup' ? [...priceSetup.value.itemIds] : [] } }
 }
-function priceChanged(text) {
+function priceChanged(text, pricedIds) {
   priceRefresh = changed(text)
-  if (priceAccess.value?.origin === 'setup') priceSetup.value = null
+  const setup = priceSetup.value
+  if (setup && setup.id === priceAccess.value?.id) {
+    const priced = new Set(pricedIds)
+    const itemIds = setup.itemIds.filter(id => !priced.has(id))
+    priceSetup.value = itemIds.length ? { ...setup, itemIds } : null
+  }
 }
 async function closePrice() {
   const closing = priceAccess.value
   priceAccess.value = null
+  const current = ++priceFocusSequence
   await priceRefresh
   await nextTick()
-  if (!closing || disposed || priceAccess.value) return
+  if (!closing || disposed || current !== priceFocusSequence || priceAccess.value || otherCustomerDialogOpen()) return
   const buttons = [...(pageRoot.value?.querySelectorAll('button[data-price-entry]') || [])]
   const entry = buttons.find(button => button.dataset.priceEntry === closing.origin && button.dataset.priceAccess === closing.id)
   const listFallback = [...(pageRoot.value?.querySelectorAll('button[data-portal-access]') || [])]
@@ -70,13 +77,16 @@ async function closePrice() {
   const fallback = detailVisible.value && detail.value?.id === closing.id
     ? buttons.find(button => button.dataset.priceEntry === 'detail' && button.dataset.priceAccess === closing.id)
     : listFallback || pageRefresh.value?.$el
-  const button = entry || fallback
-  if (button?.isConnected && !button.disabled) button.focus()
+  const button = [entry, fallback].find(candidate => candidate?.isConnected && !candidate.disabled && candidate.getClientRects().length)
+  button?.focus()
 }
 const copySource = ref(null), copyLoading = ref(false)
 let copyGeneration = 0, copyController
 function cancelCopy() { copyGeneration++; copyController?.abort(); copyLoading.value = false }
 const action = ref(null), mappingAccess = ref(null), onboardingVisible = ref(false), catalogAccess = ref(null), bindingAccess = ref(null)
+const otherCustomerDialogOpen = () => deliveryOpen.value || action.value || mappingAccess.value
+  || onboardingVisible.value || catalogAccess.value || bindingAccess.value
+watch(otherCustomerDialogOpen, open => { if (open) ++priceFocusSequence }, { flush: 'sync' })
 let listController, detailController, listSequence = 0, detailSequence = 0, disposed = false, detailId = ''
 const mappingTrigger = ref(null), pageRoot = ref(null), detailContent = ref(null), detailRefresh = ref(null), onboardingTrigger = ref(null)
 let onboardingRefresh = Promise.resolve(), onboardingFocusSequence = 0, onboardingCreatedId = null
@@ -150,7 +160,7 @@ async function loadDetail(id = detailId, pageNumber = accountPage.value) {
   finally { if (current === detailSequence) detailLoading.value = false }
 }
 function openDetail(id) { notice.value = ''; priceSetup.value = null; loadDetail(id, 1) }
-function clearDetail() { ++reviewFocusSequence; ++onboardingFocusSequence; ++actionFocusSequence; ++mappingFocusSequence; ++detailSequence; detailController?.abort(); detail.value = null; detailError.value = ''; detailLoading.value = false; detailId = '' }
+function clearDetail() { ++reviewFocusSequence; ++onboardingFocusSequence; ++actionFocusSequence; ++mappingFocusSequence; ++priceFocusSequence; ++detailSequence; detailController?.abort(); detail.value = null; detailError.value = ''; detailLoading.value = false; detailId = '' }
 watch(detailVisible, value => { if (!value) clearDetail() })
 function openAction(type, account = null) {
   ++actionFocusSequence; actionRefresh = Promise.resolve(); actionRefreshed = false; actionDenied = false

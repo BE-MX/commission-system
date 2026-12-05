@@ -17,7 +17,7 @@ export function usePriceWorkbench(props, emit) {
   const selected = shallowRef(new Set()), undoStack = shallowRef([])
   const filters = ref(emptyFilters()), tab = ref('all'), narrowed = ref('')
   const overview = ref(window.matchMedia('(min-width: 760px) and (min-height: 820px)').matches)
-  const batch = ref(null), batchPanel = ref(null), recoveryBanner = ref(null)
+  const batch = ref(null), batchPanel = ref(null), recoveryBanner = ref(null), priceTable = ref(null)
   const confirmOpen = ref(false), acknowledged = ref(false), confirmError = ref(''), reason = ref('')
   const mutation = createAccessMutation(value => portalAdminApi.accessMutation(value))
   const sending = computed(() => state.value === 'sending')
@@ -36,12 +36,12 @@ export function usePriceWorkbench(props, emit) {
     ? visible.value.filter(row => row.unit_price == null && row.quote_amount != null) : [])
   const missing = computed(() => savedMissing.value.filter(row => !draft.value.has(row.id)))
   const missingIds = computed(() => new Set(savedMissing.value.map(row => row.id)))
-  const driftRows = computed(() => items.value.filter(row => row.percentage_drift && !draft.value.has(row.id)))
+  const driftRows = computed(() => visible.value.filter(row => row.percentage_drift && !draft.value.has(row.id)))
   const suggestedMissing = computed(() => suggestedRate(missing.value, typical.value))
   const base = computed(() => items.value.filter(row => matchesCatalogFilters(row, filters.value)
     && (narrowed.value !== 'recent' || (recentIds.value.has(row.id) && row.unit_price == null && row.status === 'published'))
     && (narrowed.value !== 'missing' || missingIds.value.has(row.id))
-    && (narrowed.value !== 'drift' || row.percentage_drift)))
+    && (narrowed.value !== 'drift' || (row.status === 'published' && row.percentage_drift))))
   const views = computed(() => {
     const rows = base.value
     const unavailable = rows.filter(row => effective(row, draft.value) == null)
@@ -81,6 +81,7 @@ export function usePriceWorkbench(props, emit) {
     .map(code => typical.value.get(code)).filter(Boolean))
   const overviewGroups = computed(() => {
     const groups = new Map()
+    const mixed = data.value?.can_view_price && !hasRule.value && impact.value.specific > 0
     for (const row of visible.value) {
       const key = groupKey(row)
       const group = groups.get(key) || { code: key === UNCLASSIFIED ? null : key, name: groupLabel(row), status: row.family_status, cells: {} }
@@ -90,7 +91,7 @@ export function usePriceWorkbench(props, emit) {
       const price = specific(row, draft.value)
       cell.total++
       if (price != null) cell.granted++
-      else if (missingIds.value.has(row.id)) cell.missing++
+      else if (mixed && quote != null) cell.missing++
       if (quote == null) cell.unavailable++
       else if (price != null) {
         const rate = relative(quote, row.standard_price)
@@ -142,7 +143,8 @@ export function usePriceWorkbench(props, emit) {
         const startRate = suggestedRate(rows.value, typical.value)
         if (rows.value.length) openBatch('standard', startRate ?? '')
       }
-      if (recovering) emit('changed', '已读取当前价格并放弃草稿，请核对保存结果。')
+      if (recovering) emit('changed', '已读取当前价格并放弃草稿，请核对保存结果。',
+        result.items.filter(row => row.unit_price != null).map(row => row.id))
     } catch (fault) {
       if (current !== generation || hideDenied(fault)) return
       error.value = '读取商品价格失败，请重新读取。'
@@ -165,9 +167,11 @@ export function usePriceWorkbench(props, emit) {
     batch.value = null
   }
   function showMissing(apply) {
+    closeBatch()
     resetFilters(); narrowed.value = 'missing'; tab.value = 'default'
     if (apply) openBatch('standard', suggestedMissing.value ?? '')
   }
+  function showDrift() { closeBatch(); resetFilters(); narrowed.value = 'drift'; tab.value = 'all' }
   function showChanged() { resetFilters(); tab.value = 'changed'; closeBatch() }
   function setMatrixFilters(family, grade) {
     filters.value.family = family; filters.value.grade = grade
@@ -228,8 +232,8 @@ export function usePriceWorkbench(props, emit) {
     if (invalid.value.size) {
       msgError(`有 ${invalid.value.size} 个单价格式有误，请先改正。`)
       const first = items.value.find(row => invalid.value.has(row.id))
-      resetFilters(); tab.value = 'all'; filters.value.keyword = first.model_name
-      void nextTick(() => document.getElementById(`customer-unit-price-${first.id}`)?.focus())
+      closeBatch(); resetFilters(); tab.value = 'all'; filters.value.keyword = first.model_name
+      void nextTick(() => priceTable.value?.focusPrice(first.id))
       return
     }
     if (!draft.value.size) return
@@ -252,9 +256,10 @@ export function usePriceWorkbench(props, emit) {
       state.value = 'sending'
       const result = await operation
       if (current !== generation || !result) return
+      const pricedIds = items.value.filter(row => specific(row, draft.value) != null).map(row => row.id)
       state.value = 'idle'; clearDraft(); confirmOpen.value = false
       msgSuccess('保存商品价格')
-      emit('changed', `已保存 ${result.changed_count} 个商品价格${result.expired_quotes ? `，${result.expired_quotes} 份有效报价已失效` : ''}。`)
+      emit('changed', `已保存 ${result.changed_count} 个商品价格${result.expired_quotes ? `，${result.expired_quotes} 份有效报价已失效` : ''}。`, pricedIds)
       emit('close')
     } catch (fault) {
       if (current !== generation || hideDenied(fault)) return
@@ -293,10 +298,10 @@ export function usePriceWorkbench(props, emit) {
     window.removeEventListener('beforeunload', beforeUnload)
   })
   return { data, state, loading, error, failure, draft, invalid, pending, selected, undoStack, filters, tab, narrowed,
-    overview, batch, batchPanel, recoveryBanner, confirmOpen, acknowledged, confirmError, reason, sending, recovery,
+    overview, batch, batchPanel, recoveryBanner, priceTable, confirmOpen, acknowledged, confirmError, reason, sending, recovery,
     closeLocked, frozen, editable, items, visible, hasRule, defaultLabel, typical, missing, driftRows, suggestedMissing,
     views, rows, selectedOutside, scope, scopedSpecific, filterOptions, filterChips, resetKey, impact,
     canSave, plan, scopeTypical, overviewGroups, unavailableCount, load, resetFilters, openBatch, closeBatch,
-    showMissing, showChanged, setMatrixFilters, select, keepInScope, stage, undo, edit, commit, applyBatch, openConfirm,
+    showMissing, showDrift, showChanged, setMatrixFilters, select, keepInScope, stage, undo, edit, commit, applyBatch, openConfirm,
     save, close, beforeClose, discard }
 }

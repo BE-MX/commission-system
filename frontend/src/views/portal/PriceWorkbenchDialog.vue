@@ -2,7 +2,7 @@
 import CatalogAccessMatrix from './CatalogAccessMatrix.vue'
 import PriceWorkbenchConfirm from './PriceWorkbenchConfirm.vue'
 import PriceWorkbenchTable from './PriceWorkbenchTable.vue'
-import { ruleText } from './catalogAccessDraft.mjs'
+import { CATALOG_GRADES, ruleText } from './catalogAccessDraft.mjs'
 import { percentText, PRICE_MODES, rateRange } from './priceWorkbench.mjs'
 import { usePriceWorkbench } from './usePriceWorkbench'
 
@@ -10,20 +10,20 @@ const props = defineProps({ access: { type: Object, required: true }, start: { t
 const emit = defineEmits(['close', 'changed', 'denied'])
 const {
   data, state, loading, error, failure, draft, invalid, pending, selected, undoStack, filters, tab, narrowed,
-  overview, batch, batchPanel, recoveryBanner, confirmOpen, acknowledged, confirmError, reason, sending, recovery,
+  overview, batch, batchPanel, recoveryBanner, priceTable, confirmOpen, acknowledged, confirmError, reason, sending, recovery,
   closeLocked, frozen, editable, items, visible, hasRule, defaultLabel, typical, missing, driftRows, suggestedMissing,
   views, rows, selectedOutside, scope, scopedSpecific, filterOptions, filterChips, resetKey, impact,
   canSave, plan, scopeTypical, overviewGroups, unavailableCount, load, resetFilters, openBatch, closeBatch,
-  showMissing, showChanged, setMatrixFilters, select, keepInScope, stage, undo, edit, commit, applyBatch, openConfirm,
+  showMissing, showDrift, showChanged, setMatrixFilters, select, keepInScope, stage, undo, edit, commit, applyBatch, openConfirm,
   save, close, beforeClose, discard,
 } = usePriceWorkbench(props, emit)
 const narrowedLabel = { recent: '本次新授权、还没有专属价', missing: '未设专属价的在售商品', drift: '已偏离设定比例' }
 function recalculate(rows, single = false) {
-  const entries = rows.filter(row => (single || row.status === 'published') && row.recalculated_price != null)
+  const entries = rows.filter(row => row.recalculated_price != null)
     .map(row => ({ row, change: { unit_price: row.recalculated_price, recalculate: true } }))
   if (!entries.length) return
   stage(entries, `已按原比例重算 ${entries.length} 个商品（未保存）`)
-  showChanged()
+  if (!single) showChanged()
 }
 </script>
 
@@ -50,10 +50,10 @@ function recalculate(rows, single = false) {
           <GlassButton @click="showMissing(false)">只看这 {{ missing.length }} 个</GlassButton>
           <GlassButton variant="primary" @click="showMissing(true)">{{ suggestedMissing == null ? '给它们设价' : `按标准价 ${percentText(suggestedMissing)} 给它们设价` }}</GlassButton>
         </div>
-        <div v-if="driftRows.length" class="price-note warning-note">
+        <div v-if="driftRows.length" class="price-note warning-note" aria-label="在售商品的设定比例">
           <span>{{ driftRows.length }} 个商品已偏离设定比例</span>
-          <GlassButton @click="resetFilters(); narrowed = 'drift'; tab = 'all'">查看</GlassButton>
-          <GlassButton v-if="editable && driftRows.some(row => row.status === 'published' && row.recalculated_price)"
+          <GlassButton :disabled="frozen" @click="showDrift">查看</GlassButton>
+          <GlassButton v-if="editable && driftRows.some(row => row.recalculated_price != null)"
             variant="primary" :disabled="frozen" @click="recalculate(driftRows)">按原比例重算</GlassButton>
         </div>
         <section class="price-overview">
@@ -67,9 +67,9 @@ function recalculate(rows, single = false) {
           <template v-if="overview">
             <CatalogAccessMatrix :families="overviewGroups" interactive label="系列与等级价格分布" :family="filters.family" :grade="filters.grade" @filter="setMatrixFilters">
               <template #cell="{ group, grade, cell }">
-                <span class="visually-hidden">{{ group.name }} {{ grade }}，</span>专属价 <strong>{{ cell.granted }}</strong> / {{ cell.total }}
+                <span class="visually-hidden">{{ group.name }} {{ CATALOG_GRADES[grade] || '' }}，</span>专属价 <strong>{{ cell.granted }}</strong> / {{ cell.total }}
                 <small class="matrix-sub">
-                  {{ cell.rates.length ? rateRange(cell.rates) : cell.unavailable === cell.total ? '' : `按${defaultLabel}` }}
+                  {{ cell.rates.length ? rateRange(cell.rates) : cell.missing || cell.unavailable === cell.total ? '' : `按${defaultLabel}` }}
                   <span v-if="cell.unavailable" class="warning">{{ cell.unavailable }} 个无法报价</span>
                   <span v-if="cell.missing" class="warning">{{ cell.missing }} 个按标准价</span>
                   <span v-if="cell.changed">改 {{ cell.changed }}</span>
@@ -157,7 +157,7 @@ function recalculate(rows, single = false) {
             <GlassButton variant="primary" data-batch-apply :disabled="plan.error !== '' || !plan.changes.length" @click="applyBatch">应用到 {{ plan.changes.length }} 个商品</GlassButton>
           </div>
         </section>
-        <PriceWorkbenchTable :rows="rows" :draft="draft" :selected="selected" :invalid="invalid" :pending="pending"
+        <PriceWorkbenchTable ref="priceTable" :rows="rows" :draft="draft" :selected="selected" :invalid="invalid" :pending="pending"
           :editable="editable" :frozen="frozen" :has-rule="hasRule" :bad-rule="data.rule_unavailable" :mixed="missing.length > 0"
           :reset-key="resetKey" :changed-tab="tab === 'changed'"
           @edit="edit" @commit="commit" @select="select" @revert="row => stage([{ row }])"
@@ -223,6 +223,12 @@ function recalculate(rows, single = false) {
 .portal-price-workbench .el-dialog__header { padding-bottom: 6px; }
 .portal-price-workbench .el-dialog__footer { padding-top: 8px; }
 @media (prefers-color-scheme: dark) {
+  .portal-price-workbench .el-tag {
+    --el-tag-bg-color: var(--color-primary-light);
+    --el-tag-border-color: var(--border-color);
+    --el-tag-text-color: var(--color-primary-text);
+    --el-tag-hover-color: var(--color-primary-text);
+  }
   :is(.portal-price-workbench, .price-confirm) {
     --button-surface: var(--row-hover);
     --button-text: var(--text-primary);

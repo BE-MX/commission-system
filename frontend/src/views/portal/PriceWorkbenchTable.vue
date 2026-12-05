@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { formatBeijingDate } from '@/utils/datetime'
 import { groupLabel } from './catalogAccessDraft.mjs'
-import { effective, money, percentText, PRICE_REASONS, priceReason, relative, specific } from './priceWorkbench.mjs'
+import { displayedPercentage, effective, money, percentText, PRICE_REASONS, priceComparison, priceReason, relative, specific } from './priceWorkbench.mjs'
 
 const props = defineProps({
   rows: { type: Array, required: true },
@@ -29,6 +29,10 @@ const sorted = computed(() => {
 })
 const pages = computed(() => Math.max(1, Math.ceil(sorted.value.length / size.value)))
 const shown = computed(() => sorted.value.slice((page.value - 1) * size.value, page.value * size.value))
+const rendered = computed(() => shown.value.map(row => ({
+  row, comparison: priceComparison(row, props.draft), percentage: displayedPercentage(row, props.draft),
+  reason: priceReason(row, props.draft),
+})))
 const allSelected = computed(() => Boolean(shown.value.length && shown.value.every(row => props.selected.has(row.id))))
 const someSelected = computed(() => shown.value.some(row => props.selected.has(row.id)) && !allSelected.value)
 watch(() => props.resetKey, () => { page.value = 1 })
@@ -40,13 +44,28 @@ function toggleSort(column) {
     : { column, direction: 1 }
   page.value = 1
 }
-const rate = row => relative(effective(row, props.draft), row.standard_price)
-const delta = row => relative(effective(row, props.draft), row.quote_amount)
+async function focusPrice(id) {
+  const index = sorted.value.findIndex(row => row.id === id)
+  if (index < 0) return
+  page.value = Math.floor(index / size.value) + 1
+  await nextTick()
+  document.getElementById(`customer-unit-price-${id}`)?.focus()
+}
+defineExpose({ focusPrice })
+
+function movement(comparison) {
+  const delta = Math.abs(relative(comparison.after, comparison.before))
+  return `${comparison.direction > 0 ? '↑' : '↓'} ${delta ? `${delta}%` : '不足 0.1%'}`
+}
 const label = row => [row.model_name, row.color_name, row.length, row.weight].filter(Boolean).join(' ')
-function status(row) {
-  if (props.draft.has(row.id)) return specific(row, props.draft) == null ? '待清除' : '待改价'
+function status(row, comparison) {
+  if (props.draft.has(row.id)) {
+    if (!comparison.priceChanged) return '待同步比例'
+    return specific(row, props.draft) == null ? '待清除' : '待改价'
+  }
   if (row.unit_price != null) return '专属价'
   if (props.hasRule) return props.badRule ? '客户规则（需核对）' : '客户规则'
+  if (row.quote_reason) return null
   return props.mixed && row.quote_amount != null ? '按标准价 · 未设' : '标准价'
 }
 </script>
@@ -72,7 +91,7 @@ function status(row) {
         <th scope="col">定价</th><th scope="col">专属价设于</th><th v-if="editable" scope="col">操作</th>
       </tr></thead>
       <tbody>
-        <tr v-for="row in shown" :key="row.id" :class="{ selected: selected.has(row.id) }">
+        <tr v-for="{ row, comparison, percentage, reason } in rendered" :key="row.id" :class="{ selected: selected.has(row.id) }">
           <td v-if="editable"><input type="checkbox" :aria-label="`选择 ${label(row)}`" :checked="selected.has(row.id)"
             :disabled="frozen" @change="emit('select', [row], $event.target.checked)" /></td>
           <td class="product-cell">
@@ -86,24 +105,25 @@ function status(row) {
               :value="pending.get(row.id) ?? invalid.get(row.id)?.raw ?? (specific(row, draft) == null ? '' : money(specific(row, draft)))"
               :placeholder="row.default_amount == null ? '无法报价' : `${row.default_source === 'rule' ? '规则' : '标准'} ${money(row.default_amount)}`"
               @input="emit('edit', row, $event.target.value)" @blur="emit('commit', row)" @keydown.enter.prevent="$event.target.blur()" />
-            <strong v-else>{{ effective(row, draft) == null ? '无法报价' : money(effective(row, draft)) }}</strong>
+            <strong v-else>{{ comparison.after == null ? '无法报价' : money(comparison.after) }}</strong>
             <small v-if="invalid.has(row.id)" :id="`price-error-${row.id}`" class="danger">{{ invalid.get(row.id).reason }}</small>
-            <small v-else-if="draft.has(row.id) && delta(row) && effective(row, draft) !== row.quote_amount"><s>{{ money(row.quote_amount) }}</s> {{ delta(row) > 0 ? '↑' : '↓' }} {{ Math.abs(delta(row)) }}%</small>
-            <small v-if="priceReason(row, draft)" class="danger">{{ editable ? '无法报价 · ' : '' }}{{ PRICE_REASONS[priceReason(row, draft)] }}</small>
+            <small v-else-if="draft.has(row.id) && comparison.direction"><s>{{ money(comparison.before) }}</s> {{ movement(comparison) }}</small>
+            <small v-if="reason" class="danger">{{ editable ? '无法报价 · ' : '' }}{{ PRICE_REASONS[reason] }}</small>
           </td>
-          <td class="num">{{ percentText(rate(row)) }}<small v-if="rate(row) < 0" class="warning">低于标准价</small></td>
+          <td class="num">{{ percentText(relative(comparison.after, row.standard_price)) }}<small v-if="comparison.below" class="warning">低于标准价</small></td>
           <td class="num">{{ money(row.standard_price) }}</td>
           <td>
-            <span class="state-pill" :class="{ changed: draft.has(row.id) }">{{ status(row) }}</span>
-            <small v-if="row.percentage" :title="`设价时标准价 USD ${money(row.percentage.applied_standard)}`">
-              {{ row.percentage.mode === 'standard' ? '按标准价' : '按当时现价' }} {{ percentText(Number(row.percentage.percent)) }}
+            <span v-if="status(row, comparison)" class="state-pill" :class="{ changed: draft.has(row.id) }">{{ status(row, comparison) }}</span>
+            <small v-if="reason" class="danger">无法报价</small>
+            <small v-if="percentage" :title="`设价时标准价 USD ${money(percentage.applied_standard)}`">
+              {{ percentage.mode === 'standard' ? '按标准价' : '按当时现价' }} {{ percentText(Number(percentage.percent)) }}
             </small>
             <small v-if="row.percentage_drift && !draft.has(row.id)" class="warning">
               已偏离设定比例<template v-if="row.recalculated_price == null"> · 重算结果超出单价范围</template>
             </small>
             <small v-if="row.status !== 'published'" class="warning">已下架</small>
           </td>
-          <td><small>{{ draft.has(row.id) ? '保存后记录' : row.unit_price_set_at ? formatBeijingDate(row.unit_price_set_at, { fallback: '—' }) : row.unit_price ? '历史未记录' : '—' }}</small></td>
+          <td><small>{{ comparison.priceChanged ? (specific(row, draft) == null ? '保存后清空' : '保存后记录') : row.unit_price_set_at ? formatBeijingDate(row.unit_price_set_at, { fallback: '—' }) : row.unit_price ? '历史未记录' : '—' }}</small></td>
           <td v-if="editable">
             <GlassButton v-if="draft.has(row.id) || invalid.has(row.id)" variant="link" :disabled="frozen" @click="emit('revert', row)">撤销</GlassButton>
             <template v-else>

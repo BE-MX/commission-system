@@ -532,6 +532,9 @@
     --color-danger-text: #FFA1A5;
     --tag-warning-bg: #3C2B1C;
     --tag-danger-bg: #3F2425;
+    --tag-gold-bg: var(--color-primary-light);
+    --tag-gold-border: var(--border-color);
+    --tag-gold-text: var(--color-primary-text);
     --price-workbench-quiet-hover: #342B21;
     --price-workbench-disabled-bg: #332F29;
     --el-dialog-bg-color: var(--card-bg);
@@ -546,6 +549,8 @@
     --el-text-color-regular: var(--text-primary);
     --el-text-color-secondary: var(--text-secondary);
     --el-text-color-placeholder: var(--text-tertiary);
+    --el-color-error: var(--color-danger-text);
+    --el-color-error-light-9: var(--tag-danger-bg);
     color: var(--text-primary);
   }
 }

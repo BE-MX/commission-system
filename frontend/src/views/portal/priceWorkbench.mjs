@@ -78,6 +78,28 @@ export function priceReason(row, draft) {
   return row.override_unavailable || 'amount'
 }
 
+export function priceComparison(row, draft) {
+  const override = specific(row, draft)
+  const before = row.quote_amount
+  const after = effective(row, draft)
+  const comparable = override ?? after
+  const standard = units(row.standard_price)
+  const amount = units(comparable)
+  const previous = units(before), next = units(after)
+  const delta = previous != null && next != null ? next - previous : 0n
+  return { row, before, after, comparable, priceChanged: override !== row.unit_price,
+    below: standard != null && amount != null && amount < standard,
+    large: previous != null && abs(delta) * 5n > previous,
+    direction: delta > 0n ? 1 : delta < 0n ? -1 : 0 }
+}
+
+export function displayedPercentage(row, draft) {
+  const change = draft.get(row.id)
+  if (!change) return row.percentage
+  if (!change.recalculate) return change.percentage && { ...change.percentage, applied_standard: row.standard_price }
+  return { ...row.percentage, applied_standard: row.standard_price }
+}
+
 export function relative(price, standard, places = 1) {
   if (price == null || standard == null) return null
   const base = units(standard)
@@ -144,7 +166,8 @@ export function priceImpact(rows, draft, openRequests = []) {
       if (next != null) impact.specific++
     }
     if (!draft.has(row.id)) continue
-    const before = row.quote_amount, after = effective(row, draft)
+    const comparison = priceComparison(row, draft)
+    const { before, after } = comparison
     const key = `${groupKey(row)}|${row.grade || 'unclassified'}`
     const group = groups.get(key) || { key, name: [groupLabel(row), CATALOG_GRADES[row.grade]].filter(Boolean).join(' · '), count: 0, before: [], after: [] }
     group.count++
@@ -153,19 +176,19 @@ export function priceImpact(rows, draft, openRequests = []) {
       if (rate != null) group[side].push(rate)
     }
     groups.set(key, group)
-    if (next === row.unit_price) continue
+    if (!comparison.priceChanged) continue
     impact.priced.add(row.id)
     if (next == null) impact.clear++
-    const compare = units(next ?? after), standard = units(row.standard_price)
-    if (compare != null && standard != null && compare < standard) impact.below.push(row)
-    if (before == null || after == null) continue
-    const diff = units(after) - units(before)
-    if (diff > 0n) impact.up++
-    if (diff < 0n) impact.down++
-    if (abs(diff) * 5n > units(before)) impact.large.push(row)
+    if (comparison.below) impact.below.push(comparison)
+    if (comparison.direction > 0) impact.up++
+    if (comparison.direction < 0) impact.down++
+    if (comparison.large) impact.large.push(comparison)
   }
   impact.groups = [...groups.values()]
-  impact.requests = openRequests.filter(request => request.item_ids.some(id => impact.priced.has(id)))
+  impact.requests = openRequests.flatMap(request => {
+    const matched = request.item_ids.filter(id => impact.priced.has(id)).length
+    return matched ? [{ ...request, matched }] : []
+  })
   impact.risky = Boolean(impact.below.length || impact.large.length || impact.requests.length)
   return impact
 }

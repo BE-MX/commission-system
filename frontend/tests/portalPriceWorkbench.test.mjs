@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { effective, parsePrice, percentagePrice, planBatch, priceImpact, suggestedRate, typicalMarkups } from '../src/views/portal/priceWorkbench.mjs'
+import { displayedPercentage, effective, parsePrice, percentagePrice, planBatch, priceComparison, priceImpact, suggestedRate, typicalMarkups } from '../src/views/portal/priceWorkbench.mjs'
 
 const row = (id, options = {}) => ({
   id, family_code: 'ktip', family_name: 'K Tip', grade: 'standard', status: 'published',
@@ -66,4 +66,32 @@ test('relative comparisons use saved quotes, ignore no-quote rows, and require a
   ])
   assert.equal(impact.requests.length, 1)
   assert.equal(impact.below.length, 1)
+})
+
+test('row and confirmation share exact comparisons, full amounts, and current draft metadata', () => {
+  const saved = { mode: 'standard', percent: '5.0000', applied_standard: '99.0000' }
+  const item = row('precise', { unit_price: '100.0000', standard_price: '100.0000', quote_amount: '100.0000', percentage: saved })
+  const draft = new Map([[item.id, { unit_price: '99.9600' }]])
+  const comparison = priceComparison(item, draft)
+  assert.equal(comparison.direction, -1)
+  assert.equal(comparison.below, true)
+  assert.deepEqual(priceImpact([item], draft).below, [comparison])
+  assert.equal(displayedPercentage(item, draft), undefined)
+  draft.set(item.id, { unit_price: '120.0001', percentage: { mode: 'standard', percent: '20.0001' } })
+  const impact = priceImpact([item], draft, [{ item_ids: ['precise', 'unrelated'] }])
+  assert.equal(impact.requests[0].matched, 1)
+  assert.deepEqual([impact.large[0].before, impact.large[0].after], ['100.0000', '120.0001'])
+  assert.equal(displayedPercentage(item, draft).percent, '20.0001')
+  draft.set(item.id, { unit_price: item.unit_price, recalculate: true })
+  assert.equal(priceComparison(item, draft).priceChanged, false)
+  assert.deepEqual(displayedPercentage(item, draft), { ...saved, applied_standard: '100.0000' })
+  assert.equal(priceImpact([item], draft).priced.size, 0)
+})
+
+test('a proposed override can be below standard when the current rule prevents a quote', () => {
+  const item = row('blocked', { quote_amount: null, override_unavailable: 'rule' })
+  const draft = new Map([[item.id, { unit_price: '25.0000' }]])
+  const [risk] = priceImpact([item], draft).below
+  assert.equal(risk.comparable, '25.0000')
+  assert.equal(risk.after, null)
 })

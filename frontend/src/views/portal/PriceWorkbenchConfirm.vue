@@ -1,5 +1,5 @@
 <script setup>
-import { money, OPEN_REQUEST_LABELS, rateRange } from './priceWorkbench.mjs'
+import { money, OPEN_REQUEST_LABELS, percentText, rateRange, relative } from './priceWorkbench.mjs'
 const reason = defineModel('reason', { type: String })
 const acknowledged = defineModel('acknowledged', { type: Boolean })
 defineProps({
@@ -8,9 +8,7 @@ defineProps({
 })
 const emit = defineEmits(['save', 'cancel'])
 const suggestions = ['年度调价', '客户议价', '新授权商品定价', '修正录入错误']
-function riskNames(rows) {
-  return rows.map(row => [row.model_name, row.color_name, row.length, row.weight].filter(Boolean).join(' '))
-}
+const itemName = row => [row.model_name, row.color_name, row.length, row.weight, row.sale_unit].filter(Boolean).join(' ')
 </script>
 
 <template>
@@ -33,19 +31,31 @@ function riskNames(rows) {
       <strong>{{ impact.requests.length }} 个进行中的下单请求包含改价商品</strong>
       <ul>
         <li v-for="request in impact.requests" :key="request.confirmation">
-          {{ request.number }} · {{ OPEN_REQUEST_LABELS[request.status] }}。{{ request.status === 'submitted'
+          {{ request.number }} · {{ OPEN_REQUEST_LABELS[request.status] }} · 涉及 {{ request.matched }} 个改价商品。{{ request.status === 'submitted'
             ? '发提案时按新价格。' : '当前提案无法继续确认或审核生成 PI，需按新价格重新发提案。' }}
         </li>
       </ul>
     </section>
-    <details v-if="impact.below.length" class="price-risk">
-      <summary>{{ impact.below.length }} 个新单价低于标准价</summary>
-      <ul><li v-for="(name, index) in riskNames(impact.below)" :key="impact.below[index].id">{{ name }} · 标准价 {{ money(impact.below[index].standard_price) }}</li></ul>
-    </details>
-    <details v-if="impact.large.length" class="price-risk">
-      <summary>{{ impact.large.length }} 个价格与已保存的价格相比变动超过 20%</summary>
-      <ul><li v-for="(name, index) in riskNames(impact.large)" :key="impact.large[index].id">{{ name }}</li></ul>
-    </details>
+    <section v-if="impact.below.length" class="price-risk">
+      <strong>{{ impact.below.length }} 个新单价低于标准价</strong>
+      <ul class="risk-products">
+        <li v-for="risk in impact.below" :key="risk.row.id">
+          <span>{{ itemName(risk.row) }}</span>
+          <span v-if="risk.after != null">旧价 {{ risk.before == null ? '无法报价' : money(risk.before) }} → 新价 {{ money(risk.after) }} USD</span>
+          <span v-else>旧专属价 {{ money(risk.row.unit_price) }} → 新专属价 {{ money(risk.comparable) }} USD（无法报价）</span>
+          <span>标准价 {{ money(risk.row.standard_price) }} USD</span>
+        </li>
+      </ul>
+    </section>
+    <section v-if="impact.large.length" class="price-risk">
+      <strong>{{ impact.large.length }} 个价格与已保存的价格相比变动超过 20%</strong>
+      <ul class="risk-products">
+        <li v-for="risk in impact.large" :key="risk.row.id">
+          <span>{{ itemName(risk.row) }}</span>
+          <span>旧价 {{ money(risk.before) }} → 新价 {{ money(risk.after) }} USD（{{ percentText(relative(risk.after, risk.before, 4)) }}）</span>
+        </li>
+      </ul>
+    </section>
     <p v-if="impact.clear">清除专属价后，按{{ defaultLabel }}计算报价。</p>
     <p v-if="!canViewPrice">客户尚未开启查价，暂时看不到这些价格。</p>
     <p v-if="impact.priced.size">保存后，该客户的有效报价会失效，下次报价使用新价格。客户可继续使用当前登录。已生成的 PI 保持原价。</p>
@@ -72,7 +82,8 @@ function riskNames(rows) {
 .price-groups li { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .price-risk { background: var(--tag-warning-bg); color: var(--color-warning-text); padding: 8px 12px; border-radius: var(--card-radius); margin-bottom: 8px; }
 .price-risk ul { margin: 6px 0; padding-left: 20px; }
-.price-risk summary { cursor: pointer; }
+.risk-products li + li { margin-top: 6px; }
+.risk-products li span { display: block; overflow-wrap: anywhere; }
 .price-ack, .price-reason { display: block; margin: 12px 0 6px; color: var(--text-primary); font-weight: 600; }
 .price-ack input { accent-color: var(--color-primary); margin-right: 7px; }
 .reason-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
