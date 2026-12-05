@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "vite build",
-    "lint:design": "npx -y -p @google/design.md@0.4.0 designmd lint ../DESIGN.md",
+    "lint:design": "designmd lint ../DESIGN.md",
     "audit:status-badges": "node scripts/auditStatusBadgeColumns.mjs",
     "test:devlog": "node --test tests/devlog.test.mjs",
     "test:mobile-waybills": "node --experimental-vm-modules --test tests/mobileWaybills.test.mjs tests/mobileWaybillFlow.test.mjs",
@@ -68,6 +68,7 @@
     "vuedraggable": "^4.1.0"
   },
   "devDependencies": {
+    "@google/design.md": "0.4.0",
     "@vitejs/plugin-vue": "^5.1.0",
     "vite": "^5.4.0"
   }

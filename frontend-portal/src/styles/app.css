@@ -200,7 +200,7 @@ textarea { width: 100%; border: 1px solid var(--portal-border); border-radius: 7
 .order-list-item h2 { margin: 12px 0; font-size: 22px; overflow-wrap: anywhere; }
 .order-list-item h2 a { display: inline-block; padding-block: 8px; }
 .order-list-item p { margin: 0; overflow-wrap: anywhere; }
-.order-badge { display: inline-flex; padding: 5px 10px; border-radius: 5px; font-size: 13px; background: var(--portal-soft); color: var(--portal-order-badge-ink); }
+.order-badge { display: inline-flex; padding: 5px 10px; border-radius: 5px; font-size: 13px; background: var(--portal-soft); color: var(--portal-muted); }
 .order-badge.awaiting_customer { background: var(--portal-yellow); color: var(--portal-ink); }
 .order-badge.ready_for_review, .order-badge.invoice_created { color: var(--portal-success); }
 .order-list-amount { text-align: right; flex-shrink: 0; }
@@ -223,6 +223,7 @@ textarea { width: 100%; border: 1px solid var(--portal-border); border-radius: 7
 .commercial-header > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; border-top: 1px solid var(--portal-border); padding: 10px 0; font-size: 13px; }
 .commercial-header dd { margin: 0; overflow-wrap: anywhere; }
 .pi-panel, .order-command-notice { background: var(--portal-soft); border: 1px solid var(--portal-border); padding: 28px; border-radius: 12px; margin: 24px 0; }
+.pi-panel .eyebrow.gold, .diff-columns > section > .eyebrow.gold { color: var(--portal-gold-on-soft); }
 .pi-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; }
 .pi-panel h2, .order-command-notice h2 { font: 27px/1.3 Georgia, serif; margin-bottom: 14px; }
 .pi-panel p:last-child { margin-bottom: 0; }

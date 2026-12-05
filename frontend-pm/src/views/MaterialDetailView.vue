@@ -340,12 +340,12 @@ async function onDeleteVersion() {
   height: 34px;
   border: 1.5px solid var(--gold-strong);
   border-radius: 50%;
-  color: var(--gold-deep);
+  color: var(--gold-on-wash);
   font-size: 15px;
   flex-shrink: 0;
 }
-.offline-title { font-size: 13.5px; font-weight: 600; color: var(--gold-deep); }
-.offline-sub { font-size: 12px; color: var(--gold-deep); opacity: 0.85; margin-top: 2px; }
+.offline-title { font-size: 13.5px; font-weight: 600; color: var(--gold-on-wash); }
+.offline-sub { font-size: 12px; color: var(--gold-on-wash); margin-top: 2px; }
 
 .tl-title {
   font-family: var(--font-serif);
@@ -364,7 +364,7 @@ async function onDeleteVersion() {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  border: 2px solid var(--ink-4);
+  border: 2px solid var(--decoration-muted);
   background: var(--paper);
   flex-shrink: 0;
 }

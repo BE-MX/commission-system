@@ -34,7 +34,8 @@
 
 ## 前端约定
 
-- 前端网页只保证最新版 Chrome 和 Edge，开发时可用 `npx -y modern-web-guidance@1.0.3 search "<关键词>"` 和 `npx -y modern-web-guidance@1.0.3 retrieve <指南 ID>` 查询原生写法。
+- 前端网页只保证最新版 Chrome 和 Edge，开发时可用 `npx -y modern-web-guidance@1.0.3 search "<关键词>"` 和 `npx -y modern-web-guidance@1.0.3 retrieve <指南 ID>` 查询原生写法（需 Node.js 22+）。
+- 提交前检查暂存的 `DESIGN.md` 和对比度基线；审查已提交改动时用 `python scripts/check_conventions.py --strict --base <改动前的提交>`。设计检查使用 `npm --prefix frontend ci` 安装的本地工具。
 
 ## Alembic 迁移
 

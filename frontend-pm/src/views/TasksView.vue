@@ -347,7 +347,7 @@ function askDelete(task) {
 .tone-bg-amber { background: var(--amber); }
 .tone-bg-sage { background: var(--sage); }
 .tone-bg-slate { background: var(--slate); }
-.tone-bg-muted { background: var(--ink-4); }
+.tone-bg-muted { background: var(--decoration-muted); }
 .task-meta {
   display: flex;
   align-items: center;

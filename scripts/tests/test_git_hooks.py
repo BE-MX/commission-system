@@ -83,6 +83,14 @@ def patch_env(values):
 
 
 class PreCommitTests(RepoCase):
+    def test_lints_single_staged_design_file_or_baseline(self):
+        self.write("scripts/check_conventions.py", "import sys\nraise SystemExit('--design-staged' in sys.argv)\n")
+        for path in ("DESIGN.md", "scripts/design_contrast_baseline.json"):
+            with self.subTest(path=path):
+                self.stage(path, "pilot\n")
+                self.assertEqual(self.pre_commit(ARK_HOOKS_STRICT="1"), 1)
+                run(self.repo, "restore", "--staged", "--", path).check_returncode()
+
     def test_human_commit_on_main_in_main_worktree_passes(self):
         self.stage("a.txt", "ok\n")
         self.assertEqual(self.pre_commit(), 0)

@@ -11,8 +11,11 @@ colors:
   pm-paper-sunken: "#F3F0EA"
   pm-ink-3: "#625D55"
   pm-ink-4: "#6D665C"
+  pm-gold-wash: "#FBF3D5"
+  pm-gold-on-wash: "#80600B"
   portal-soft: "#EEEBE3"
-  portal-order-badge-ink: "#6B655C"
+  portal-muted: "#6B655C"
+  portal-gold-on-soft: "#895B17"
   qr-light-ok: "#0F8479"
   qr-light-warn: "#9A4E08"
   qr-light-bad: "#D5363C"
@@ -27,9 +30,15 @@ components:
   button-disabled:
     backgroundColor: "{colors.button-disabled-bg}"
     textColor: "{colors.button-disabled-text}"
-  portal-order-badge:
+  portal-muted-on-soft:
     backgroundColor: "{colors.portal-soft}"
-    textColor: "{colors.portal-order-badge-ink}"
+    textColor: "{colors.portal-muted}"
+  portal-order-heading-on-soft:
+    backgroundColor: "{colors.portal-soft}"
+    textColor: "{colors.portal-gold-on-soft}"
+  pm-material-delivery-notice:
+    backgroundColor: "{colors.pm-gold-wash}"
+    textColor: "{colors.pm-gold-on-wash}"
   pm-ink-3-on-paper:
     backgroundColor: "{colors.pm-paper}"
     textColor: "{colors.pm-ink-3}"

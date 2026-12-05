@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { lint } from '@google/design.md/linter'
 import * as Vue from 'vue'
 import * as Icons from '@element-plus/icons-vue'
 import * as status from '../src/utils/status.js'
@@ -74,6 +75,68 @@ test('main and PM retain identical button token contracts', () => {
   const tokens = url => Object.fromEntries([...readFileSync(new URL(url, import.meta.url), 'utf8')
     .matchAll(/(--button-[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2].trim()]))
   assert.deepEqual(tokens('../../frontend-pm/src/styles/tokens.css'), tokens('../src/styles/tokens.css'))
+})
+
+test('documented design colors stay aligned with the three sites', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const mainCss = read('../src/styles/tokens.css')
+  const pmCss = read('../../frontend-pm/src/styles/tokens.css')
+  const portalCss = read('../../frontend-portal/src/styles/tokens.css')
+  const lightQr = mainCss.match(/\.qr-app\s*\{([^}]*)\}/)[1]
+  const darkQr = mainCss.match(/\.qr-app\[data-theme="dark"\]\s*\{([^}]*)\}/)[1]
+  const scanner = read('../src/views/qr_inventory/styles/qr-scanner.css')
+  const declarations = css => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)]
+    .map(([, key, value]) => [key, value.trim()]))
+  const colors = (css, inherited = {}) => {
+    const tokens = { ...inherited, ...declarations(css) }
+    return token => {
+      const visited = new Set()
+      while (/^var\(--[\w-]+\)$/.test(tokens[token])) {
+        assert.ok(!visited.has(token), `循环引用 ${token}`)
+        visited.add(token)
+        token = tokens[token].slice(4, -1)
+      }
+      assert.match(tokens[token], /^#[a-f\d]{6}$/i, token)
+      return tokens[token].toLowerCase()
+    }
+  }
+  const main = colors(mainCss.split('.qr-app {', 1)[0])
+  const pm = colors(pmCss)
+  const portal = colors(portalCss)
+  const qrLight = colors(mainCss.split('.qr-app {', 1)[0] + lightQr)
+  const qrDark = colors(darkQr, declarations(lightQr))
+  const lightWarningToken = scanner.match(/\.qr-banner\.is-warn\s*\{\s*background:\s*var\((--[\w-]+)\)/)[1]
+  const expected = {
+    primary: main('--button-primary'),
+    'button-primary-ink': main('--button-primary-ink'),
+    white: qrLight('--qr-white'),
+    'button-disabled-bg': main('--button-disabled-bg'),
+    'button-disabled-text': main('--button-disabled-text'),
+    'pm-paper': pm('--paper'),
+    'pm-paper-sunken': pm('--paper-sunken'),
+    'pm-ink-3': pm('--ink-3'),
+    'pm-ink-4': pm('--ink-4'),
+    'pm-gold-wash': pm('--gold-wash'),
+    'pm-gold-on-wash': pm('--gold-on-wash'),
+    'portal-soft': portal('--portal-soft'),
+    'portal-muted': portal('--portal-muted'),
+    'portal-gold-on-soft': portal('--portal-gold-on-soft'),
+    'qr-light-ok': qrLight('--qr-ok'),
+    'qr-light-warn': qrLight(lightWarningToken),
+    'qr-light-bad': qrLight('--qr-bad'),
+    'qr-dark-ink': qrDark('--qr-bg'),
+    'qr-dark-ok': qrDark('--qr-ok'),
+    'qr-dark-warn': qrDark('--qr-warn'),
+    'qr-dark-bad': qrDark('--qr-bad'),
+  }
+  const { designSystem } = lint(read('../../DESIGN.md'))
+  for (const [name, expectedColor] of Object.entries(expected)) {
+    assert.equal(designSystem.colors.get(name)?.hex, expectedColor, `同步 DESIGN.md 的颜色 ${name}`)
+  }
+  assert.equal(pm('--paper-raised'), expected.white)
+  assert.ok(contrast(expected['portal-muted'], expected['portal-soft']) >= 4.5)
+  assert.ok(contrast(expected['portal-gold-on-soft'], expected['portal-soft']) >= 4.5)
+  assert.ok(contrast(expected['pm-gold-on-wash'], expected['pm-gold-wash']) >= 4.5)
 })
 
 test('GlassButton links retain icons and block disabled/loading submissions', async t => {

@@ -94,7 +94,7 @@ miniprogram/  pda-reporting/  tablet-kiosk/  services/whatsapp-connector/  deplo
 
 ### 前端
 
-- 浏览器兼容范围和原生写法的查询命令见 [AGENTS.md 的前端约定](AGENTS.md#前端约定)。
+- 前端网页只保证最新版 Chrome 和 Edge，开发时可用 Modern Web Guidance 1.0.3 查询原生写法，需 Node.js 22+。 [查询命令](AGENTS.md#前端约定)
 
 10. **navigation.js 是路由+菜单唯一来源**：新页面只加一条 entry（permission/anyPermission 声明，守卫统一拦截）；全屏页（如 /expo/kiosk）例外，在 router/index.js 顶层注册
 11. **禁止自建 axios**：API 模块从 `api/clients.js` 取 client 并登记（auth.js 是唯一例外）

@@ -343,7 +343,7 @@ function goMaterials(query) {
 .seg-confirmed { background: var(--sage); }
 .seg-submitted { background: var(--amber); }
 .seg-preparing { background: var(--slate); }
-.seg-not_required { background: var(--ink-4); }
+.seg-not_required { background: var(--decoration-muted); }
 .seg-not_started { background: var(--hairline-strong); }
 .imp-hint { margin-top: 14px; font-size: 11.5px; color: var(--ink-4); }
 

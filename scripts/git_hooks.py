@@ -84,6 +84,7 @@ MAIN_OWNER = "claude"
 PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
 MIGRATION_DIR = "backend/alembic/versions"
 CODE_SUFFIXES = (".py", ".vue", ".js")
+DESIGN_PATHS = ("DESIGN.md", "scripts/design_contrast_baseline.json")
 
 SECRET_PATH = re.compile(
     r"(^|/)(\.env(\.[\w.-]+)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|p12|pfx|keystore|jks))$"
@@ -333,13 +334,19 @@ def check_migrations(repo: Path, files: list[str]) -> list[str]:
 
 def run_conventions(repo: Path, files: list[str]) -> tuple[bool, str]:
     script = repo / "scripts" / "check_conventions.py"
-    if not script.is_file() or not any(f.endswith(CODE_SUFFIXES) for f in files):
+    if not script.is_file():
+        return True, ""
+    if not any(f.endswith(CODE_SUFFIXES) for f in files) and not git(
+        repo, "diff", "--cached", "--name-only", "-z", "--", *DESIGN_PATHS
+    ):
         return True, ""
     result = subprocess.run(
-        [sys.executable, str(script), "--strict"], cwd=repo, capture_output=True,
+        [sys.executable, str(script), "--strict", "--design-staged"], cwd=repo, capture_output=True,
     )
     output = (result.stdout + result.stderr).decode("utf-8", "replace").strip().splitlines()
-    return result.returncode == 0, "\n    ".join(output[-15:])
+    ok = result.returncode == 0
+    relevant = [line for line in output if "design_check: 跳过" in line] if ok else output[-15:]
+    return ok, "\n    ".join(relevant)
 
 
 def pre_commit(repo: Path) -> int:
@@ -356,8 +363,10 @@ def pre_commit(repo: Path) -> int:
     if not merging:
         ok, tail = run_conventions(repo, files)
         if not ok:
-            message = f"check_conventions --strict 未通过（检查的是整个工作区改动）：\n    {tail}"
+            message = f"check_conventions --strict 未通过（设计检查读取暂存区，其他检查读取工作区）：\n    {tail}"
             (errors if os.environ.get("ARK_HOOKS_STRICT") == "1" else warnings).append(message)
+        elif tail:
+            warnings.append(tail)
     return report("pre-commit", errors, warnings)
 
 
