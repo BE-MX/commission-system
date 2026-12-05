@@ -59,7 +59,7 @@ function recalculate(rows, single = false) {
         <section class="price-overview">
           <div class="overview-head">
             <strong>价格概览</strong>
-            <span>在售已授权 {{ visible.length }} 个<template v-if="items.length > visible.length">（另保留 {{ items.length - visible.length }} 个已下架）</template> · 专属价 {{ impact.specific }} 个
+            <span class="overview-count">在售已授权 {{ visible.length }} 个<template v-if="items.length > visible.length">（另保留 {{ items.length - visible.length }} 个已下架）</template> · 专属价 {{ impact.specific }} 个
               <template v-if="unavailableCount"> · <span class="warning">{{ unavailableCount }} 个无法报价</span></template>
             </span>
             <GlassButton variant="link" :disabled="Boolean(batch)" :aria-expanded="overview" @click="overview = !overview">{{ overview ? '收起概览' : '展开概览' }}</GlassButton>
@@ -204,11 +204,16 @@ function recalculate(rows, single = false) {
 .price-batch { display: grid; gap: 8px; }
 .batch-input-row .el-input { width: 165px; }
 .price-preview { padding: 6px 8px; border-radius: 6px; background: var(--card-bg); color: var(--text-primary); }
+[data-batch-apply] { scroll-margin-bottom: 8px; }
 .price-footer button { margin: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 760px) {
-  .price-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .price-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .price-keyword { grid-column: 1 / -1; }
+  .overview-count { order: 1; flex-basis: 100%; }
+  .price-overview .overview-head { gap: 2px 8px; }
+  .price-note { padding: 6px 8px; gap: 4px 6px; }
+  .price-note button { min-height: 32px; height: auto; padding: 3px 10px; }
   .price-desktop-hint { display: none; }
 }
 </style>
@@ -217,7 +222,23 @@ function recalculate(rows, single = false) {
 .portal-price-workbench .el-dialog__body { min-height: 0; flex: 1; overflow-y: auto; display: flex; padding-top: 8px; padding-bottom: 8px; }
 .portal-price-workbench .el-dialog__header { padding-bottom: 6px; }
 .portal-price-workbench .el-dialog__footer { padding-top: 8px; }
+@media (prefers-color-scheme: dark) {
+  :is(.portal-price-workbench, .price-confirm) {
+    --button-surface: var(--row-hover);
+    --button-text: var(--text-primary);
+    --button-border: var(--border-color);
+    --button-quiet-hover: var(--price-workbench-quiet-hover);
+    --button-disabled-bg: var(--price-workbench-disabled-bg);
+    --button-disabled-text: var(--text-tertiary);
+    --button-primary-text: var(--color-primary-text);
+    --button-primary-text-hover: var(--login-gold-light);
+    --button-primary-text-active: var(--login-gold-light);
+  }
+}
 @media (max-width: 760px) {
+  .portal-price-workbench.el-dialog { --el-dialog-padding-primary: 0px; }
   .portal-price-workbench .el-dialog__body, .portal-price-workbench .el-dialog__header, .portal-price-workbench .el-dialog__footer { padding-left: 10px; padding-right: 10px; }
+  .portal-price-workbench .el-dialog__header { padding-top: 14px; }
+  .portal-price-workbench .el-dialog__footer { padding-bottom: 10px; }
 }
 </style>

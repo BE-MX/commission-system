@@ -65,7 +65,8 @@ def test_copy_grants_to_independent_customer_and_replay_after_template_change(on
     summaries = {row['id']: row['price_summary'] for row in admin_service.list_customers(ctx.db, 1)['items']}
     assert summaries[ctx.access.public_id]['specific_count'] == 2
     assert summaries[target.public_id]['specific_count'] == 1
-    assert summaries[target.public_id]['missing_specific_count'] == 1
+    assert summaries[target.public_id]['without_specific_count'] == 1
+    assert summaries[target.public_id]['missing_specific_count'] == 0  # Fixture has no quoteable standard price.
     assert ctx.db.scalar(select(func.count()).select_from(CustomerAccess)) == 2
     with pytest.raises(PortalError, match='同一操作标识'):
         service.copy(ctx.db, 1, ctx.access.public_id, key, body(ctx, email='other@example.com'), 'x')

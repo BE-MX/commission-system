@@ -180,9 +180,10 @@ def update_prices(db, actor_id, public_id, expected, body):
         old_percentage_json=grant.price_percentage_json, new_percentage_json=meta)
         for item, grant, basis, price, meta, old_quote, new_quote in changes)
     for _, grant, _, price, meta, _, _ in changes:
+        if price != grant.unit_price:
+            grant.unit_price_set_at = changed_at if price is not None else None
         grant.unit_price = price
         grant.price_percentage_json = meta
-        grant.unit_price_set_at = changed_at if price is not None else None
     access.row_version += 1
     expired = db.execute(update(Quote).where(Quote.access_id == access.id, Quote.status == "valid")
         .values(status="expired").execution_options(synchronize_session="evaluate")).rowcount if priced_ids else 0

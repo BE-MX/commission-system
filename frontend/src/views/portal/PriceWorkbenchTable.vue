@@ -138,7 +138,7 @@ td:last-child { overflow-wrap: anywhere; }
 small { display: block; font-size: 12px; color: var(--text-secondary); line-height: 1.4; margin-top: 3px; }
 .num { font-variant-numeric: tabular-nums; }
 .sort-price { color: inherit; background: transparent; border: 0; padding: 0; font: inherit; cursor: pointer; }
-.price-input { width: 100%; min-width: 0; height: 33px; padding: 4px 7px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--card-bg); color: var(--text-primary); font: inherit; }
+.price-input { box-sizing: border-box; width: 100%; min-width: 0; height: 33px; padding: 4px 7px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--card-bg); color: var(--text-primary); font: inherit; }
 .price-input.changed { border-color: var(--color-primary); background: var(--color-primary-light); }
 .price-input[aria-invalid="true"] { border-color: var(--color-danger-text); }
 input[type="checkbox"] { accent-color: var(--color-primary); }

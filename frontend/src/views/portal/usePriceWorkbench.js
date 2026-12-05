@@ -156,8 +156,10 @@ export function usePriceWorkbench(props, emit) {
   function openBatch(mode = 'standard', value = '') {
     if (!batch.value) overviewBefore = overview.value
     overview.value = false; batch.value = { mode, value: String(value) }
-    void nextTick(() => batchPanel.value?.querySelector('[data-batch-apply]')?.scrollIntoView({ block: 'nearest' }))
+    void nextTick(scrollToApply)
   }
+  function scrollToApply() { batchPanel.value?.querySelector('[data-batch-apply]')?.scrollIntoView({ block: 'nearest' }) }
+  watch(() => [plan.value?.error, plan.value?.changes.length], scrollToApply, { flush: 'post' })
   function closeBatch() {
     if (batch.value) overview.value = overviewBefore
     batch.value = null
