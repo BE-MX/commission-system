@@ -386,7 +386,7 @@ async function onDeleteVersion() {
   margin-bottom: 16px;
   min-width: 0;
 }
-.tl-item.deleted .tl-card { opacity: 0.55; }
+.tl-item.deleted .tl-card { background: var(--paper-sunken); }
 .tl-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tl-ver { font-size: 16px; font-weight: 600; color: var(--gold-deep); }
 .tl-item.deleted .tl-ver { color: var(--ink-3); }

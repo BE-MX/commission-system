@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from check_design import check_design
+
 # Windows 控制台默认 GBK，强制 UTF-8 输出
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -290,6 +292,7 @@ def main() -> int:
     ap.add_argument("--strict", action="store_true", help="有红项时 exit 1")
     args = ap.parse_args()
 
+    design_ok = check_design(REPO, args.base)
     ui_audit = subprocess.run(
         [
             sys.executable,
@@ -310,11 +313,11 @@ def main() -> int:
 
     if not findings:
         print("check_conventions: 增量改动无违规 ✓")
-        return 0
+        return 0 if design_ok else 1
     for level, loc, msg in sorted(findings):
         print(f"[{level}] {loc}\n     {msg}")
     print(f"\n合计：红 {len(reds)} / 黄 {len(yellows)}（红=必须修，黄=人工判断）")
-    if reds and args.strict:
+    if not design_ok or (reds and args.strict):
         return 1
     return 0
 

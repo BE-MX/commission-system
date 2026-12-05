@@ -1,3 +1,73 @@
+---
+version: alpha
+name: LeShine Ark Platform
+colors:
+  primary: "#E0A50B"
+  button-primary-ink: "#211903"
+  white: "#FFFFFF"
+  button-disabled-bg: "#F3F4F6"
+  button-disabled-text: "#9CA3AF"
+  pm-paper: "#FAF8F5"
+  pm-paper-sunken: "#F3F0EA"
+  pm-ink-3: "#625D55"
+  pm-ink-4: "#6D665C"
+  portal-soft: "#EEEBE3"
+  portal-order-badge-ink: "#6B655C"
+  qr-light-ok: "#0F8479"
+  qr-light-warn: "#9A4E08"
+  qr-light-bad: "#D5363C"
+  qr-dark-ink: "#0C0F14"
+  qr-dark-ok: "#14B8A6"
+  qr-dark-warn: "#F59E0B"
+  qr-dark-bad: "#EF4444"
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.button-primary-ink}"
+  button-disabled:
+    backgroundColor: "{colors.button-disabled-bg}"
+    textColor: "{colors.button-disabled-text}"
+  portal-order-badge:
+    backgroundColor: "{colors.portal-soft}"
+    textColor: "{colors.portal-order-badge-ink}"
+  pm-ink-3-on-paper:
+    backgroundColor: "{colors.pm-paper}"
+    textColor: "{colors.pm-ink-3}"
+  pm-ink-3-on-paper-raised:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.pm-ink-3}"
+  pm-ink-3-on-paper-sunken:
+    backgroundColor: "{colors.pm-paper-sunken}"
+    textColor: "{colors.pm-ink-3}"
+  pm-ink-4-on-paper:
+    backgroundColor: "{colors.pm-paper}"
+    textColor: "{colors.pm-ink-4}"
+  pm-ink-4-on-paper-raised:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.pm-ink-4}"
+  pm-ink-4-on-paper-sunken:
+    backgroundColor: "{colors.pm-paper-sunken}"
+    textColor: "{colors.pm-ink-4}"
+  qr-light-banner-ok:
+    backgroundColor: "{colors.qr-light-ok}"
+    textColor: "{colors.white}"
+  qr-light-banner-warn:
+    backgroundColor: "{colors.qr-light-warn}"
+    textColor: "{colors.white}"
+  qr-light-banner-bad:
+    backgroundColor: "{colors.qr-light-bad}"
+    textColor: "{colors.white}"
+  qr-dark-banner-ok:
+    backgroundColor: "{colors.qr-dark-ok}"
+    textColor: "{colors.qr-dark-ink}"
+  qr-dark-banner-warn:
+    backgroundColor: "{colors.qr-dark-warn}"
+    textColor: "{colors.qr-dark-ink}"
+  qr-dark-banner-bad:
+    backgroundColor: "{colors.qr-dark-bad}"
+    textColor: "{colors.qr-dark-ink}"
+---
+
 # Design System — LeShine Ark Platform
 
 ## Product Context

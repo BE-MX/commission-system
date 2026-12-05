@@ -200,7 +200,7 @@ textarea { width: 100%; border: 1px solid var(--portal-border); border-radius: 7
 .order-list-item h2 { margin: 12px 0; font-size: 22px; overflow-wrap: anywhere; }
 .order-list-item h2 a { display: inline-block; padding-block: 8px; }
 .order-list-item p { margin: 0; overflow-wrap: anywhere; }
-.order-badge { display: inline-flex; padding: 5px 10px; border-radius: 5px; font-size: 13px; background: var(--portal-soft); color: var(--portal-muted); }
+.order-badge { display: inline-flex; padding: 5px 10px; border-radius: 5px; font-size: 13px; background: var(--portal-soft); color: var(--portal-order-badge-ink); }
 .order-badge.awaiting_customer { background: var(--portal-yellow); color: var(--portal-ink); }
 .order-badge.ready_for_review, .order-badge.invoice_created { color: var(--portal-success); }
 .order-list-amount { text-align: right; flex-shrink: 0; }

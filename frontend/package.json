@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "vite build",
+    "lint:design": "npx -y -p @google/design.md@0.4.0 designmd lint ../DESIGN.md",
     "audit:status-badges": "node scripts/auditStatusBadgeColumns.mjs",
     "test:devlog": "node --test tests/devlog.test.mjs",
     "test:mobile-waybills": "node --experimental-vm-modules --test tests/mobileWaybills.test.mjs tests/mobileWaybillFlow.test.mjs",
