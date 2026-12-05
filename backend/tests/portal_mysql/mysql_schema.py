@@ -45,7 +45,8 @@ def migrated(mysql_engine):
     for filename in ('176_customer_order_portal.py', '177_portal_pi_header.py', '183_portal_password_login.py',
                      '199_portal_catalog_families.py', '200_portal_quote_fee_estimate.py',
                      '201_portal_access_requests.py', '204_portal_delivery_profile.py',
-                     '290_add_portal_contact_images.py'):
+                     '290_add_portal_contact_images.py', '291_portal_customer_notes.py',
+                     '292_portal_price_workbench.py'):
         spec = spec_from_file_location('migration_' + filename[:-3], backend / 'alembic/versions' / filename)
         module = module_from_spec(spec); spec.loader.exec_module(module)
         with engine.begin() as connection:

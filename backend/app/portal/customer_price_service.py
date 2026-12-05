@@ -2,7 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, insert, select, update
 
 from app.core.time import beijing_now
 from app.portal import admin_service as admin, pricing
@@ -44,9 +44,9 @@ def open_requests(db, access, changed_ids=None):
         if not changed_ids:
             return []
         query = query.where(CatalogItem.public_id.in_(changed_ids))
-    grouped = defaultdict(list)
+    grouped = defaultdict(set)
     for request_no, status, revision_id, identifier in db.execute(query):
-        grouped[request_no, status, revision_id].append(identifier)
+        grouped[request_no, status, revision_id].add(identifier)
     return [{"number": number, "status": status, "item_ids": sorted(items),
              "confirmation": content_hash({"number": number, "status": status, "revision": revision})}
             for (number, status, revision), items in sorted(grouped.items())]
@@ -172,13 +172,14 @@ def update_prices(db, actor_id, public_id, expected, body):
 
     before = access.row_version
     changed_at = beijing_now()
-    db.add_all(CatalogPriceChange(access_id=access.id, catalog_item_id=item.id, actor_id=actor_id,
+    audit_rows = [dict(access_id=access.id, catalog_item_id=item.id, actor_id=actor_id,
         created_at=changed_at, reason=body.reason, old_price=grant.unit_price, new_price=price,
         old_quote=old_quote, new_quote=new_quote, standard_price=basis.standard,
         old_markup_percent=markup_percent(old_quote, basis.standard),
         new_markup_percent=markup_percent(new_quote, basis.standard),
         old_percentage_json=grant.price_percentage_json, new_percentage_json=meta)
-        for item, grant, basis, price, meta, old_quote, new_quote in changes)
+        for item, grant, basis, price, meta, old_quote, new_quote in changes]
+    db.execute(insert(CatalogPriceChange).execution_options(render_nulls=True), audit_rows)
     for _, grant, _, price, meta, _, _ in changes:
         if price != grant.unit_price:
             grant.unit_price_set_at = changed_at if price is not None else None

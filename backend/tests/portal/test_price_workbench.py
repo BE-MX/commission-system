@@ -3,6 +3,7 @@ from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from time import perf_counter
+from types import SimpleNamespace
 
 import pytest
 from alembic.migration import MigrationContext
@@ -36,6 +37,13 @@ def customer_prices(ctx):
 def line(view, item, value, **options):
     row = next(row for row in view["items"] if row["id"] == item.public_id)
     return {"item_id": item.public_id, "unit_price": value, "basis_hash": row["basis_hash"], **options}
+
+
+def test_open_requests_returns_unique_sorted_item_ids():
+    rows = [("REQ-1", "submitted", 8, "b"), ("REQ-1", "submitted", 8, "a"), ("REQ-1", "submitted", 8, "b")]
+    db = SimpleNamespace(execute=lambda _query: rows)
+    [request] = service.open_requests(db, SimpleNamespace(id=1))
+    assert request["item_ids"] == ["a", "b"]
 
 
 def save(ctx, view, changes, **options):

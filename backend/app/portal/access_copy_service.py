@@ -1,4 +1,6 @@
 """Copy a reviewed access template to a distinct, independently bound Ark customer."""
+from copy import deepcopy
+
 from sqlalchemy import select
 
 from app.core.time import beijing_now
@@ -48,14 +50,17 @@ def copy(db, actor_id, public_id, command_key, body, password_hash):
     target = admin.update_customer(db, actor_id, target['id'], target['row_version'],
         CustomerUpdate(status='enabled', capabilities=capabilities, reason='Copied reviewed customer access'))
     access = admin.scoped_access(db, target['id'], actor)
-    prices = dict(db.execute(select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price).where(
+    prices = {item_id: (price, percentage) for item_id, price, percentage in db.execute(
+        select(CatalogGrant.catalog_item_id, CatalogGrant.unit_price, CatalogGrant.price_percentage_json).where(
         CatalogGrant.access_id == template.id, CatalogGrant.status == 'enabled',
-        CatalogGrant.unit_price.is_not(None))).all())
+        CatalogGrant.unit_price.is_not(None)))}
     if prices:
         copied_at = beijing_now()
         for grant in db.scalars(select(CatalogGrant).where(CatalogGrant.access_id == access.id,
                 CatalogGrant.catalog_item_id.in_(prices))):
-            grant.unit_price = prices[grant.catalog_item_id]
+            price, percentage = prices[grant.catalog_item_id]
+            grant.unit_price = price
+            grant.price_percentage_json = deepcopy(percentage)
             grant.unit_price_set_at = copied_at
     account = password_service.create_account(db, actor_id, target['id'], command_key,
         AccountCreate(email=payload['email'], password=body.password,
