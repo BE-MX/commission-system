@@ -18,8 +18,8 @@ const {
   save, close, beforeClose, discard,
 } = usePriceWorkbench(props, emit)
 const narrowedLabel = { recent: '本次新授权、还没有专属价', missing: '未设专属价的在售商品', drift: '已偏离设定比例' }
-function recalculate(rows) {
-  const entries = rows.filter(row => row.status === 'published' && row.recalculated_price != null)
+function recalculate(rows, single = false) {
+  const entries = rows.filter(row => (single || row.status === 'published') && row.recalculated_price != null)
     .map(row => ({ row, change: { unit_price: row.recalculated_price, recalculate: true } }))
   if (!entries.length) return
   stage(entries, `已按原比例重算 ${entries.length} 个商品（未保存）`)
@@ -91,7 +91,7 @@ function recalculate(rows) {
         </div>
         <div class="price-filters">
           <el-input v-model="filters.keyword" class="price-keyword" placeholder="搜索型号或色号" aria-label="搜索型号或色号" clearable />
-          <el-select v-for="field in filterOptions" :key="field.key" v-model="filters[field.key]" :aria-label="field.label" :placeholder="`全部${field.label}`" clearable>
+          <el-select v-for="field in filterOptions" :key="field.key" v-model="filters[field.key]" :aria-label="field.label" :placeholder="`全部${field.label}`" popper-class="price-workbench-popover" clearable>
             <el-option v-for="[key, text] in field.options" :key="key" :label="text" :value="key" />
           </el-select>
         </div>
@@ -161,7 +161,7 @@ function recalculate(rows) {
           :editable="editable" :frozen="frozen" :has-rule="hasRule" :bad-rule="data.rule_unavailable" :mixed="missing.length > 0"
           :reset-key="resetKey" :changed-tab="tab === 'changed'"
           @edit="edit" @commit="commit" @select="select" @revert="row => stage([{ row }])"
-          @clear="row => stage([{ row, change: { unit_price: null } }], '已标记清除专属价（未保存）')" @recalculate="row => recalculate([row])" />
+          @clear="row => stage([{ row, change: { unit_price: null } }], '已标记清除专属价（未保存）')" @recalculate="row => recalculate([row], true)" />
       </template>
     </div>
     <template #footer>

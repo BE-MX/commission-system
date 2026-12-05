@@ -1,5 +1,5 @@
 """A percentage sets a fixed price. Its saved basis makes an explicit recalculation repeatable."""
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from fractions import Fraction
 
 from app.portal.pricing import MAX_PRICE
@@ -24,3 +24,9 @@ def recalculate_percentage(snapshot, standard):
         return None
     return percentage_price(Decimal(snapshot["basis"]), Decimal(snapshot["percent"]),
                             standard=standard, original_standard=Decimal(snapshot["standard"]))
+
+
+def markup_percent(quote, standard):
+    if quote is None or standard is None:
+        return None
+    return ((quote / standard - 1) * 100).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)

@@ -2967,12 +2967,11 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 
 ### 2026-10-28 客户门户资料与价格维护
 
-员工接口 `/api/portal/admin/v1/customers/{id}/delivery` 与 `/prices` 支持 GET/PUT。GET需 portal_access:read，PUT需 portal_access:admin及当前客户范围；PUT使用 If-Match。地址body为 `{delivery: {...}}`，版本来自客户资料 delivery_version；价格 GET 每项另带 `grade`（取自内部型号开头的 B1/B3/50%幅度，配件为 null）与 `color_type`（单色/P色/T色/TP色，以价格矩阵登记的颜色类型为准、未登记按色号推断，都不成立为其他），并返回 `facets`（该客户已授权商品中出现的标准型号 `models`、等级、颜色类型），供页面按标准型号多选、等级、颜色类型筛选；价格body为 `{items:[{item_id,unit_price}]}`，USD四位小数、null恢复规则，版本来自customer access。批价原子保存并使有效报价过期。网络未知结果先GET核对，不自动重发。
+员工接口 `/api/portal/admin/v1/customers/{id}/delivery` 与 `/prices` 支持 GET/PUT。GET 需要 `portal_access:read`，PUT 需要 `portal_access:admin`，均受当前客户范围限制。PUT 使用 `If-Match`。地址 body 为 `{delivery: {...}}`，版本来自客户资料的 `delivery_version`。
+
+商品价格工作台 GET 返回当前授权商品（包括保留授权的已下架商品）、系列、门户等级（Standard / Super / Ultra）、标准价、实际报价、专属价和百分比依据。实际报价与门户下单共用算价逻辑。价格 PUT 提交 `{items:[{item_id,unit_price,basis_hash,percentage?,recalculate?}],reason?,risk_confirmed?,confirmed_requests?}`。单价为 USD 四位小数字符串，`null` 清除专属价。版本取客户访问记录，逐行核对本次提交的算价依据，存在风险时检查勾选和进行中请求版本。保存返回 `{id,row_version,changed_count,expired_quotes}`。实际改价使该客户的有效报价过期，结果不确定时先 GET 核对。
 
 客户 `/api/portal/v1/delivery-profile` 现在读取/更新同客户共享地址；checkout delivery可省略，已填字段仍校验。订单GET增加英文 processing_status、dispatch_recorded 和客户安全 shipments详情。验货单绑定物流接口使用当前权限/范围及edit_version + shipment_version；物流关联仅递增shipment_version，不改变验货版本。详见 shipping_inspection/router.py。
-
-
-2026-10-29客户商品价格管理GET响应items新增weight（标准商品重量展示值），用于与型号、颜色、长度、sale_unit共同辨别SKU；价格、权限和保存请求契约不变。
 
 
 ## 绩效目标与看板（`/api/perf-goals`）

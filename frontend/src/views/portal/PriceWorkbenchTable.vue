@@ -95,12 +95,22 @@ function status(row) {
           <td class="num">{{ money(row.standard_price) }}</td>
           <td>
             <span class="state-pill" :class="{ changed: draft.has(row.id) }">{{ status(row) }}</span>
+            <small v-if="row.percentage" :title="`设价时标准价 USD ${money(row.percentage.applied_standard)}`">
+              {{ row.percentage.mode === 'standard' ? '按标准价' : '按当时现价' }} {{ percentText(Number(row.percentage.percent)) }}
+            </small>
+            <small v-if="row.percentage_drift && !draft.has(row.id)" class="warning">
+              已偏离设定比例<template v-if="row.recalculated_price == null"> · 重算结果超出单价范围</template>
+            </small>
             <small v-if="row.status !== 'published'" class="warning">已下架</small>
           </td>
           <td><small>{{ draft.has(row.id) ? '保存后记录' : row.unit_price_set_at ? formatBeijingDate(row.unit_price_set_at, { fallback: '—' }) : row.unit_price ? '历史未记录' : '—' }}</small></td>
           <td v-if="editable">
             <GlassButton v-if="draft.has(row.id) || invalid.has(row.id)" variant="link" :disabled="frozen" @click="emit('revert', row)">撤销</GlassButton>
-            <GlassButton v-else-if="row.unit_price != null" variant="link" :disabled="frozen" @click="emit('clear', row)">清除专属价</GlassButton>
+            <template v-else>
+              <GlassButton v-if="row.percentage_drift && row.recalculated_price != null" variant="link" :disabled="frozen"
+                @click="emit('recalculate', row)">按原比例重算</GlassButton>
+              <GlassButton v-if="row.unit_price != null" variant="link" :disabled="frozen" @click="emit('clear', row)">清除专属价</GlassButton>
+            </template>
           </td>
         </tr>
       </tbody>

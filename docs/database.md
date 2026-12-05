@@ -1024,6 +1024,8 @@ JSON状态：pending/sending/sent/failed/uncertain；先提交sending再外发�
 
 迁移 `291_portal_customer_notes` 新增 `ark_order_portal_customer_notes` 和 `ark_order_portal_customer_note_revisions`，分别保存门户共享注意事项（含作者、编辑人、撤销人和时间）及修改前的正文。注意事项所属访问及员工外键使用 RESTRICT。授权表新增 `unit_price_set_at` 保存当前专属价的设置时间，迁移前缺少逐条证据的历史时间保留为空。
 
+迁移 `292_portal_price_workbench` 给商品授权添加可空的 `price_percentage_json`，保存百分比调价方式、比例、基准价和采用的标准价。新表 `ark_order_portal_catalog_price_changes` 逐商品记录专属价和实际报价的调整前后金额、比例、当时标准价、原因、员工和北京时间。迁移只增加结构，已有授权、价格和设置时间原样保留。
+
 ## 内贸客户跟进（246_domestic_followup，接 245_commerce_transition，本地实现未部署）
 
 新建 8 张表，不改既有表；不建 ORM relationship（红线 9），关联由 service 显式查询。FK 类型与目标列一致：客户 `ark_domestic_customers.id` 为有符号 INT，用户 `ark_users.id` 为 unsigned INT，发货批次 `ark_domestic_shipments.id` 为 BIGINT。downgrade 只删表，三个 sys_dict type 的初值不随降级删除。

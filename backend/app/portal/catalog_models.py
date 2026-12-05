@@ -104,6 +104,8 @@ class CatalogPriceChange(Base):
     old_quote = Column(Numeric(12, 4), comment="调价前实际报价，空值为无法报价")
     new_quote = Column(Numeric(12, 4), comment="调价后实际报价，空值为无法报价")
     standard_price = Column(Numeric(12, 4), comment="调价时有效标准价")
+    old_markup_percent = Column(Numeric(22, 6), comment="调价前实际报价相对标准价的百分比")
+    new_markup_percent = Column(Numeric(22, 6), comment="调价后实际报价相对标准价的百分比")
     old_percentage_json = Column(JSON(none_as_null=True), comment="修改前的百分比设价依据")
     new_percentage_json = Column(JSON(none_as_null=True), comment="修改后的百分比设价依据")
     __table_args__ = (

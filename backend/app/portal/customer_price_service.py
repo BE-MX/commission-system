@@ -12,7 +12,7 @@ from app.portal.domain import content_hash, require_version
 from app.portal.errors import reject
 from app.portal.models import (CatalogGrant, CatalogItem, CatalogPriceChange, OrderRequest,
                                ProductFamily, Quote, RequestLine)
-from app.portal.price_percentage import amount_text, percentage_price, recalculate_percentage
+from app.portal.price_percentage import amount_text, markup_percent, percentage_price, recalculate_percentage
 from app.portal.product_traits import ColorTypes, facets
 
 
@@ -72,7 +72,9 @@ def price_view(db, access, *, can_manage):
         standard = item.standard_json if isinstance(item.standard_json, dict) else {}
         group = classified(item, family)
         snapshot = grant.price_percentage_json
-        recalculated = recalculate_percentage(snapshot, basis.standard)
+        drift = bool(snapshot and basis.standard is not None
+                     and snapshot["applied_standard"] != amount_text(basis.standard))
+        recalculated = recalculate_percentage(snapshot, basis.standard) if drift else None
         items.append({
             "id": item.public_id, "model_name": item.display_name, "color_name": item.color_name,
             "length": standard.get("length"), "weight": standard.get("weight"), "sale_unit": item.sale_unit,
@@ -85,9 +87,9 @@ def price_view(db, access, *, can_manage):
             "default_amount": amount_text(default), "default_source": default_source,
             "override_unavailable": basis.unavailable,
             "basis_hash": basis_hash(item, basis),
-            "percentage": snapshot if snapshot else None,
-            "recalculated_price": amount_text(recalculated) if recalculated != grant.unit_price else None,
-            "percentage_drift": bool(snapshot and basis.standard is not None and recalculated != grant.unit_price),
+            "percentage": snapshot,
+            "recalculated_price": amount_text(recalculated),
+            "percentage_drift": drift,
         })
     return {"id": access.public_id, "row_version": access.row_version, "status": access.status,
             "can_manage": can_manage, "can_view_price": access.can_view_price, "currency": "USD",
@@ -173,6 +175,8 @@ def update_prices(db, actor_id, public_id, expected, body):
     db.add_all(CatalogPriceChange(access_id=access.id, catalog_item_id=item.id, actor_id=actor_id,
         created_at=changed_at, reason=body.reason, old_price=grant.unit_price, new_price=price,
         old_quote=old_quote, new_quote=new_quote, standard_price=basis.standard,
+        old_markup_percent=markup_percent(old_quote, basis.standard),
+        new_markup_percent=markup_percent(new_quote, basis.standard),
         old_percentage_json=grant.price_percentage_json, new_percentage_json=meta)
         for item, grant, basis, price, meta, old_quote, new_quote in changes)
     for _, grant, _, price, meta, _, _ in changes:
