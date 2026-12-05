@@ -608,9 +608,22 @@ class SwatchUpdate(CatalogImageInput):
         return self
 
 
+PriceAmountText = Annotated[str, StringConstraints(strict=True, pattern=r"^(?:0|[1-9][0-9]{0,7})\.[0-9]{4}$")]
+PriceBasisHash = Annotated[str, StringConstraints(strict=True, pattern=r"^[a-f0-9]{64}$")]
+
+
+class CustomerPricePercentage(PortalInput):
+    mode: Literal["standard", "current"]
+    percent: Annotated[str, StringConstraints(strict=True, pattern=r"^-?(?:0|[1-9][0-9]{0,7})\.[0-9]{4}$")]
+    basis_price: PriceAmountText | None = None
+
+
 class CustomerItemPrice(PortalInput):
     item_id: UUID
-    unit_price: Annotated[str, StringConstraints(strict=True, pattern=r"^(?:0|[1-9][0-9]{0,7})\.[0-9]{4}$")] | None = None
+    unit_price: PriceAmountText | None
+    basis_hash: PriceBasisHash
+    percentage: CustomerPricePercentage | None = None
+    recalculate: bool = False
 
     @field_validator("unit_price")
     @classmethod
@@ -623,3 +636,6 @@ class CustomerItemPrice(PortalInput):
 
 class CustomerPricesInput(PortalInput):
     items: Annotated[list[CustomerItemPrice], Field(min_length=1, max_length=5000)]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+    risk_confirmed: Annotated[bool, Field(strict=True)] = False
+    confirmed_requests: Annotated[list[PriceBasisHash], Field(max_length=5000)] = Field(default_factory=list)

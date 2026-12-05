@@ -3,7 +3,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 import logging
 
-from sqlalchemy import func, or_, text
+from sqlalchemy import bindparam, func, or_, select, text, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -210,6 +210,10 @@ def _load_active_snapshot(db: Session, product_id: int, sku_id: int) -> dict:
     if not sku_exists:
         raise ValueError("OKKI SKU 不存在、已停用或不属于该产品，请重新搜索并选择有效 SKU")
 
+    return _validated_snapshot(product)
+
+
+def _validated_snapshot(product):
     snapshot = {
         "accessory_name": str(product["accessory_name"] or "").strip(),
         "accessory_model": str(product["accessory_model"] or "").strip(),
@@ -219,6 +223,58 @@ def _load_active_snapshot(db: Session, product_id: int, sku_id: int) -> dict:
     if missing:
         raise ValueError(f"OKKI 产品缺少 {'/'.join(missing)}，请修正产品资料后重新选择")
     return snapshot
+
+
+def load_configured_prices(db: Session, identities, *, currency, rule):
+    """Batch the legacy OKKI pair lookup used by portal quotes."""
+    pairs = sorted(set(identities))
+    if not pairs or local_mode():
+        # The portal's OKKI namespace passes numeric IDs. Native accessory prices
+        # require prefixed local identities and cannot resolve these pairs.
+        return {}
+    configured = {}
+    for offset in range(0, len(pairs), 500):
+        query = select(StdPrice.product_id, StdPrice.sku_id, StdPrice.price, StdPrice.currency).where(
+            StdPrice.product_kind == "accessory",
+            tuple_(StdPrice.product_id, StdPrice.sku_id).in_(pairs[offset:offset + 500]))
+        configured.update({(pid, sid): (price, code) for pid, sid, price, code in db.execute(query)
+                           if str(code or "").upper() == currency})
+    if not configured:
+        return {}
+    try:
+        product_columns, _ = _catalog_columns(db)
+        name = _name_column(product_columns)
+        schema = product_service._schema()
+        statement = text(f"""
+            SELECT p.product_id, s.sku_id, p.`{name}` AS accessory_name,
+                   p.model AS accessory_model, p.color AS accessory_color
+            FROM `{schema}`.okki_products p
+            JOIN `{schema}`.okki_product_skus s ON s.product_id = p.product_id
+            WHERE p.disable_flag = 0 AND s.disable_flag = 0
+                AND (p.product_id, s.sku_id) IN :pairs
+        """).bindparams(bindparam("pairs", expanding=True))
+        results = {}
+        keys = list(configured)
+        for offset in range(0, len(keys), 500):
+            rows = _execute_catalog(db, statement, {"pairs": keys[offset:offset + 500]},
+                                    operation="批量价格快照").mappings()
+            for row in rows:
+                if any(not str(row[key] or "").strip() for key in
+                       ("accessory_name", "accessory_model", "accessory_color")):
+                    continue
+                pair = (int(row["product_id"]), int(row["sku_id"]))
+                price, code = configured[pair]
+                results[pair] = _configured_amounts(price, code, rule)
+        return results
+    except AccessoryCatalogUnavailable:
+        # The schema/query helper has already logged the unavailable mirror.
+        return {}
+
+
+def _configured_amounts(price, currency, rule):
+    standard = Decimal(price).quantize(_API_MONEY, rounding=ROUND_HALF_UP)
+    return {"standard_price": standard, "customer_price": price_service.apply_rule(standard, rule),
+            "currency": currency}
 
 
 def _catalog_columns(db: Session) -> tuple[set[str], set[str]]:
@@ -303,14 +359,8 @@ def resolve_configured_price(
             "请到发票标准价格表重新选择有效的 OKKI 产品/SKU"
         ) from exc
 
-    standard_price = Decimal(row.price).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     rule = price_service.get_customer_rule_row(db, customer_id)
-    return {
-        "standard_price": standard_price,
-        "customer_price": price_service.apply_rule(standard_price, rule),
-        "currency": row.currency,
-        **snapshot,
-    }
+    return {**_configured_amounts(row.price, row.currency, rule), **snapshot}
 
 
 def validate_active_identity(db: Session, *, product_id: int, sku_id: int) -> dict:
