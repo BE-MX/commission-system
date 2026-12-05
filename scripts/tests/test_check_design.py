@@ -2,6 +2,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -9,10 +10,25 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import check_design as design
+from scripts import check_conventions as conventions
 
 
 PAIR = "components.button-disabled"
 BASELINE = {PAIR: 2.31}
+
+
+class ConventionsEntryTests(unittest.TestCase):
+    def test_hook_environment_selects_staged_design(self):
+        with (
+            patch.dict(os.environ, {"ARK_DESIGN_STAGED": "1"}),
+            patch.object(sys, "argv", ["check_conventions.py", "--strict"]),
+            patch.object(conventions, "check_design", return_value=True) as check_design,
+            patch.object(conventions.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+            patch.object(conventions, "check", return_value=[]),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(conventions.main(), 0)
+        check_design.assert_called_once_with(conventions.REPO, "HEAD", staged=True)
 
 
 def contrast(path, ratio):

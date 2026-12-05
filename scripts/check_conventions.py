@@ -14,6 +14,7 @@
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -293,7 +294,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="HEAD", help="diff 基准（默认 HEAD=工作区改动）")
     ap.add_argument("--strict", action="store_true", help="有红项时 exit 1")
-    ap.add_argument("--design-staged", action="store_true", help="从 Git 暂存区读取 DESIGN.md 和对比度基线")
+    ap.add_argument(
+        "--design-staged", action="store_true", default=os.environ.get("ARK_DESIGN_STAGED") == "1",
+        help="从 Git 暂存区读取 DESIGN.md 和对比度基线",
+    )
     args = ap.parse_args()
 
     design_ok = check_design(REPO, args.base, staged=args.design_staged)

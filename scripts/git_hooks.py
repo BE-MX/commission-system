@@ -341,7 +341,8 @@ def run_conventions(repo: Path, files: list[str]) -> tuple[bool, str]:
     ):
         return True, ""
     result = subprocess.run(
-        [sys.executable, str(script), "--strict", "--design-staged"], cwd=repo, capture_output=True,
+        [sys.executable, str(script), "--strict"], cwd=repo, capture_output=True,
+        env={**os.environ, "ARK_DESIGN_STAGED": "1"},
     )
     output = (result.stdout + result.stderr).decode("utf-8", "replace").strip().splitlines()
     ok = result.returncode == 0
