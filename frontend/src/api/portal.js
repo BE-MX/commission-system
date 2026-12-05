@@ -1,12 +1,16 @@
 import { portalAdminClient } from './clients'
 
 export const portalAdminApi = {
-  async customerSettings(id, section, signal) {
-    const response = await portalAdminClient.get(`/customers/${encodeURIComponent(id)}/${section}`, { signal, showLoading: false, suppressToast: true })
+  async customerDelivery(id, signal) {
+    const response = await portalAdminClient.get(`/customers/${encodeURIComponent(id)}/delivery`, { signal, showLoading: false, suppressToast: true })
     return response.data
   },
-  async saveCustomerSettings(id, section, body, version) {
-    const response = await portalAdminClient.put(`/customers/${encodeURIComponent(id)}/${section}`, body, { headers: { 'If-Match': `"${version}"` }, showLoading: false, suppressToast: true })
+  async saveCustomerDelivery(id, body, version) {
+    const response = await portalAdminClient.put(`/customers/${encodeURIComponent(id)}/delivery`, body, { headers: { 'If-Match': `"${version}"` }, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async customerPrices(id, signal) {
+    const response = await portalAdminClient.get(`/customers/${encodeURIComponent(id)}/prices`, { signal, showLoading: false, suppressToast: true })
     return response.data
   },
   async customerPreview(id, signal) {
@@ -208,7 +212,7 @@ export const portalAdminApi = {
     return response.data
   },
   async accessMutation({ action, id, version, key, body }) {
-    const routes = { catalog: ['patch', `/customers/${encodeURIComponent(id)}/catalog`], access: ['patch', `/customers/${encodeURIComponent(id)}`], account: ['patch', `/accounts/${encodeURIComponent(id)}`], createAccount: ['post', `/customers/${encodeURIComponent(id)}/accounts`], password: ['patch', `/accounts/${encodeURIComponent(id)}/password`] }
+    const routes = { catalog: ['patch', `/customers/${encodeURIComponent(id)}/catalog`], prices: ['put', `/customers/${encodeURIComponent(id)}/prices`], access: ['patch', `/customers/${encodeURIComponent(id)}`], account: ['patch', `/accounts/${encodeURIComponent(id)}`], createAccount: ['post', `/customers/${encodeURIComponent(id)}/accounts`], password: ['patch', `/accounts/${encodeURIComponent(id)}/password`] }
     if (!routes[action]) throw new Error('无效操作。')
     if (action !== 'createAccount' && (!Number.isSafeInteger(version) || version < 0)) throw new Error('无效版本，请刷新。')
     const [method, url] = routes[action]
