@@ -61,17 +61,8 @@ const { sortedRows, toggleSort, ariaSort } = useLocalTableSort(toRef(props, 'row
   overflow-x: auto;
   border-radius: 8px;
   border: 1px solid var(--db-border);
-}
-
-.db-detail-table-wrap::-webkit-scrollbar {
-  height: 4px;
-}
-.db-detail-table-wrap::-webkit-scrollbar-track {
-  background: transparent;
-}
-.db-detail-table-wrap::-webkit-scrollbar-thumb {
-  background: var(--db-scrollbar);
-  border-radius: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--db-scrollbar) transparent;
 }
 
 .db-detail-table {

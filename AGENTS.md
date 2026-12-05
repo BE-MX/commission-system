@@ -32,6 +32,10 @@
 - 同一模块避免同时写入。交接时核对双方改动与最新 main，在自己的任务分支解决冲突并验证；日期或巡检提醒不是强制合并、重写他人分支的依据。
 - 存疑旧分支保留并报告归属、未合并内容；不自动归档推送或删除。
 
+## 前端约定
+
+- 前端网页只保证最新版 Chrome 和 Edge，开发时可用 `npx -y modern-web-guidance@1.0.3 search "<关键词>"` 和 `npx -y modern-web-guidance@1.0.3 retrieve <指南 ID>` 查询原生写法。
+
 ## Alembic 迁移
 
 - 建迁移前先查**所有分支**的最新编号：`git log --all --oneline -- backend/alembic/versions/`——两个代理各建同号迁移，合并后 alembic multiple heads 直接报错（2026-07-17 实翻车）

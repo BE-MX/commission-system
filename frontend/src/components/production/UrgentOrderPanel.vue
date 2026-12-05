@@ -93,17 +93,8 @@ function formatDays(product) {
   flex: 1;
   overflow-y: auto;
   padding: 8px 0;
-}
-
-.db-urgent-panel__list::-webkit-scrollbar {
-  width: 4px;
-}
-.db-urgent-panel__list::-webkit-scrollbar-track {
-  background: transparent;
-}
-.db-urgent-panel__list::-webkit-scrollbar-thumb {
-  background: var(--db-scrollbar);
-  border-radius: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--db-scrollbar) transparent;
 }
 
 .db-urgent-panel__item {

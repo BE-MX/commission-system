@@ -94,6 +94,8 @@ miniprogram/  pda-reporting/  tablet-kiosk/  services/whatsapp-connector/  deplo
 
 ### 前端
 
+- 浏览器兼容范围和原生写法的查询命令见 [AGENTS.md 的前端约定](AGENTS.md#前端约定)。
+
 10. **navigation.js 是路由+菜单唯一来源**：新页面只加一条 entry（permission/anyPermission 声明，守卫统一拦截）；全屏页（如 /expo/kiosk）例外，在 router/index.js 顶层注册
 11. **禁止自建 axios**：API 模块从 `api/clients.js` 取 client 并登记（auth.js 是唯一例外）
 12. **按职责拆分前端文件**：超过 500 行时检查是否存在独立职责，可用 `views/<domain>/composables/use<Page>.js` 提取相关状态与方法；不为凑行数移动全部代码。自动约定检查仍需运行，机械阈值命中应说明原因，不伪报无红项

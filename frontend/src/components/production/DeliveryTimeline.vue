@@ -76,17 +76,8 @@ function nodeColor(group) {
 .db-timeline-wrapper {
   overflow-x: auto;
   padding-bottom: 8px;
-}
-
-.db-timeline-wrapper::-webkit-scrollbar {
-  height: 4px;
-}
-.db-timeline-wrapper::-webkit-scrollbar-track {
-  background: transparent;
-}
-.db-timeline-wrapper::-webkit-scrollbar-thumb {
-  background: var(--db-scrollbar);
-  border-radius: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--db-scrollbar) transparent;
 }
 
 .db-timeline {

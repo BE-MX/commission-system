@@ -36,7 +36,7 @@ function unbind() {
 function mount() {
   disposeKubaiIcon(instance)
   instance = mountKubaiIcon(props.name, host.value)
-  if (!instance && host.value) host.value.innerHTML = ''
+  if (!instance && host.value) host.value.replaceChildren()
 }
 
 onMounted(() => { mount(); bind() })

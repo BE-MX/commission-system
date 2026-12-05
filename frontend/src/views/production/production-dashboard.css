@@ -5,6 +5,8 @@
   background: var(--db-bg-deep);
   color: var(--db-text-primary);
   font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  scrollbar-width: thin;
+  scrollbar-color: var(--db-scrollbar) var(--db-bg-deep);
   transition: background .3s, color .3s;
   /* 全出血：抵消 MainLayout 的内边距 */
   margin: -20px;
@@ -120,11 +122,6 @@
 .db-inline-bar > span {
   font-size: 11px; color: var(--db-text-muted); flex-shrink: 0;
 }
-
-/* 滚动条 */
-.db-root ::-webkit-scrollbar { width: 5px; height: 5px; }
-.db-root ::-webkit-scrollbar-track { background: var(--db-bg-deep); }
-.db-root ::-webkit-scrollbar-thumb { background: var(--db-border); border-radius: 3px; }
 
 @media (max-width: 768px) {
   .db-root { margin: 0; min-height: 100dvh; }
