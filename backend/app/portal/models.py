@@ -3,7 +3,7 @@
 from app.portal.identity_models import (Account, AuthChallenge, AuthorityBarrier,
     CustomerAccess, HistoryGrant, Invitation, Membership, PortalAccessRequest, PortalSession,
     PreauthSession, RateBucket, Site)
-from app.portal.catalog_models import (CatalogGrant, CatalogItem, ColorSwatch, MappingRevision,
+from app.portal.catalog_models import (CatalogGrant, CatalogItem, CatalogPriceChange, ColorSwatch, MappingRevision,
     ProductFamily)
 from app.portal.order_models import (CommandReceipt, Conversion, OrderRequest,
     PiAmendment, Publication, Quote, RequestLine, Revision)
@@ -19,7 +19,7 @@ install_invoice_guard()
 __all__ = ["Account", "AuthChallenge", "AuthorityBarrier", "CustomerAccess",
     "HistoryGrant", "Invitation", "Membership", "PortalAccessRequest", "PortalSession", "PreauthSession",
     "RateBucket", "Site", "CatalogGrant", "CatalogItem", "ColorSwatch", "MappingRevision",
-    "ProductFamily",
+    "ProductFamily", "CatalogPriceChange",
     "CommandReceipt", "Conversion", "OrderRequest", "PiAmendment", "Publication",
     "Quote", "RequestLine", "Revision", "AuditEvent", "OutboxEvent", "ContactImage",
     "CustomerNote", "CustomerNoteRevision"]
