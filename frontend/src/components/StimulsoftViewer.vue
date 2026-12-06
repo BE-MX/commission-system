@@ -122,7 +122,7 @@ watch(
   (newVal) => {
     console.log('[StimulsoftViewer] WATCH triggered, new params:', JSON.parse(JSON.stringify(newVal[1])))
     if (viewerContainer.value) {
-      viewerContainer.value.innerHTML = ''
+      viewerContainer.value.replaceChildren()
     }
     loadReport()
   },

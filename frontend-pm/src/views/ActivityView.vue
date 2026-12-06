@@ -138,7 +138,7 @@ function detailText(log) {
 .tone-bg-amber { background: var(--amber); }
 .tone-bg-sage { background: var(--sage); }
 .tone-bg-slate { background: var(--slate); }
-.tone-bg-muted { background: var(--ink-4); }
+.tone-bg-muted { background: var(--decoration-muted); }
 .act-line { font-size: 13.5px; display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
 .act-action { color: var(--ink-3); }
 .act-object { color: var(--ink); }

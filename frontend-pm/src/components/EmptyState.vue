@@ -27,6 +27,7 @@ defineProps({
   color: var(--ink-4);
   text-align: center;
 }
+.empty-mark { color: var(--decoration-muted); }
 .empty-title { color: var(--ink-3); font-size: 14px; }
 .empty-hint { color: var(--ink-4); font-size: 12.5px; }
 </style>

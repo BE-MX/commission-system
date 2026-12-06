@@ -159,7 +159,7 @@ export function useStimulsoft() {
       const viewer = new Stimulsoft.Viewer.StiViewer(options, 'StiViewer_' + Date.now(), false)
 
       // 先渲染 DOM，再赋值 report（赋值会触发 renderAsync2）
-      containerEl.innerHTML = ''
+      containerEl.replaceChildren()
       viewer.renderHtml(containerEl)
 
       // 赋值 report 触发内部渲染（包含 setTimeout + renderAsync2，不 await 也不会阻塞）
@@ -233,7 +233,7 @@ export function useStimulsoft() {
       }
 
       // 清空容器后挂载
-      containerEl.innerHTML = ''
+      containerEl.replaceChildren()
       designer.renderHtml(containerEl)
 
       loading.value = false

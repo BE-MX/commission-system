@@ -118,17 +118,8 @@ function close() {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
-}
-
-.db-modal__body::-webkit-scrollbar {
-  width: 4px;
-}
-.db-modal__body::-webkit-scrollbar-track {
-  background: transparent;
-}
-.db-modal__body::-webkit-scrollbar-thumb {
-  background: var(--db-scrollbar);
-  border-radius: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--db-scrollbar) transparent;
 }
 
 /* 动画：overlay fade */

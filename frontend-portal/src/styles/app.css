@@ -223,6 +223,7 @@ textarea { width: 100%; border: 1px solid var(--portal-border); border-radius: 7
 .commercial-header > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; border-top: 1px solid var(--portal-border); padding: 10px 0; font-size: 13px; }
 .commercial-header dd { margin: 0; overflow-wrap: anywhere; }
 .pi-panel, .order-command-notice { background: var(--portal-soft); border: 1px solid var(--portal-border); padding: 28px; border-radius: 12px; margin: 24px 0; }
+.pi-panel .eyebrow.gold, .diff-columns > section > .eyebrow.gold { color: var(--portal-gold-on-soft); }
 .pi-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; }
 .pi-panel h2, .order-command-notice h2 { font: 27px/1.3 Georgia, serif; margin-bottom: 14px; }
 .pi-panel p:last-child { margin-bottom: 0; }

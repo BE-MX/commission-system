@@ -243,7 +243,9 @@
   transition: background-color var(--motion-base) ease;
 }
 .qr-banner.is-ok { background: var(--qr-ok); }
-.qr-banner.is-warn { background: var(--qr-warn); }
+.qr-banner.is-warn { background: var(--qr-warn-text); }
+.qr-app[data-theme="dark"] .qr-banner { color: var(--qr-bg); }
+.qr-app[data-theme="dark"] .qr-banner.is-warn { background: var(--qr-warn); }
 
 .qr-manual-bar {
   display: flex;

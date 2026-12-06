@@ -29,7 +29,7 @@
   /* modal 专用 */
   --db-overlay-bg: rgba(0,0,0,.6);
   --db-shadow-heavy: rgba(0,0,0,.5);
-  --db-scrollbar: #30363d;
+  --db-scrollbar: var(--db-text-muted);
   /* table */
   --db-table-head-bg: #1c2128;
   --db-border-subtle: rgba(48,54,61,.5);
@@ -72,7 +72,7 @@
   /* modal 专用 */
   --db-overlay-bg: rgba(0,0,0,.3);
   --db-shadow-heavy: rgba(0,0,0,.12);
-  --db-scrollbar: #d0d7de;
+  --db-scrollbar: var(--db-text-muted);
   /* table */
   --db-table-head-bg: #f6f8fa;
   --db-border-subtle: rgba(208,215,222,.5);
