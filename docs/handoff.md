@@ -1,3 +1,12 @@
+## 2026-12-06 价格工作台与前端试点合并到 main 并推送（Claude，部署受阻未执行）
+
+- 按亮哥 12-06 批准，以 `--no-ff` 依次合入 `main`（基点 `bb64ba1e`），均无冲突：`codex/price-workbench`（`0b0eca06`，客户访问 / 采购账号的商品价格批量编辑与分类查看，带迁移 292，只加结构、不改现有价格）→ 合并提交 `bad9c27a`；`codex/frontend-guidance-pilot`（`09c84a71`，改色、对比度设计检查、两处旧写法）→ `a32bebab`。
+- 迁移链单一最新版本 `292_portal_price_workbench`（上一版 `291_portal_customer_notes`），尚未在生产执行。
+- 合并后检查（与 `bb64ba1e` 在无 `.env` 的隔离检出上逐项对比）：约定检查（`--base bb64ba1e`）无违规；设计检查 0 错误、1 条已登记基线（按钮禁用态），基线无需刷新。门户后端 1037 通过、14 失败、2 跳过，14 项与 `bb64ba1e` 完全相同；`scripts/tests` 82 通过（`test_claude_mem_mem0_sync.py` 在两边都因缺依赖无法收集）；前端全部 `tests/*.test.mjs` 2413 项中 61 项失败，与 `bb64ba1e` 的 61 项名单完全相同；主站构建通过。价格工作台浏览器测试因本机未装 Playwright 未跑；门户 MySQL 用例需自带 mysqld，跳过。均未连生产库。
+- 主目录已重新运行 `python scripts/git_hooks.py install`，门禁固定到 `main@a32bebab`。
+- `main` 已推送到 `origin`（未推 `cloud`）。
+- **未部署**：办公室管理 SSH 不可达（本机 127.0.0.1 的 2223/2233/2224/12224 均拒绝连接，GameViewer 当前无映射），未执行迁移 292。北京后端只读实读为 `bb64ba1e`（即 12-04 四分支合并已上线，但本文件缺该次发布记录）；办公室版本因 SSH 不通未能核对。恢复办公室 SSH 后，用 `deploy\deploy.bat`（默认不含新加坡）发布推送后的 main。
+
 ## 2026-12-04 四个分支合并到 main 并推送（Claude，部署见下一条）
 
 - 按亮哥 12-04 批准，以 `--no-ff` 依次合入 `main`（基点 `1fadffe7`）：`codex/portal-catalog-access-redesign`（`b17896b7`，客户访问配置摘要、客户详情与备注、商品授权弹窗重设计，带迁移 291）→ 合并提交 `08e9b468`；`codex/retail-tryon-mall-domain`（`ac34ce1c`，AI 试戴放行 mall.leshine.cloud）→ `990ebf8d`；`codex/announcement-target-correction`（`b2dcd192`，公告目标群填错后可改回）→ `ad248231`；`codex/portal-enable-orders`（`390f4138`，门户配置预检修复与 `--customer-portal-application-revision`）→ `c99187b4`。后两个只在本文件冲突，保留双方条目（10-13、10-23 条目按日期插回原位置）。未动 `codex/alibaba-feed-pilot-admin`、`kimi/invoice-linked-preflight`、`accio/swatch-library`。
