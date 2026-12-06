@@ -1,3 +1,12 @@
+## 2026-12-06 22:56 main 6f57c74e 已发布到办公室和北京（新加坡未更新）
+
+- 办公室和北京均从 `bb64ba1e` 更新至 `6f57c74e1b10e65ad4f11fa39dcb1b4d8656d31d`（含商品价格批量编辑与分类查看、前端试点改色与对比度检查），两地运行版本实读一致；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中，两地 `/health` 均 ok 且数据库已连接，北京 `ark-backend` active。
+- 补记 12-04 那批：`bb64ba1e`（四分支合并，含迁移 291）已于 12-04 发布到两地，本文件此前缺这条记录；本次发布前实读两地均为 `bb64ba1e`、共享库为 `291_portal_customer_notes`。
+- 受管发布回执 `2ff01a388ffc413d8c8ea52260559e22` 为 `succeeded`，`include_singapore=false`，无 deferred。生产迁移 `291_portal_customer_notes` → `292_portal_price_workbench`，读回新列 `ark_order_portal_catalog_grants.price_percentage_json` 与新表 `ark_order_portal_catalog_price_changes`（0 行，未改现有价格）。北京主站、客户订单站已切换，客户媒体站无变化；出库轮询器核验通过并保持原启用状态，邮件 Worker 保持未运行。
+- 办公室管理 SSH 经 GameViewer 映射的 2224 端口。准备后候选源码两份导航 JSON 被构建改写行尾（内容无差异）导致激活前置检查拦截，按 12-02 做法还原行尾后激活成功。证据在办公室 `.deploy_state/main-6f57c74e-20261206/`，临时计划任务已移除。
+- 只读核对：leshine.cloud、lan.leshine.cloud、办公室 8001 提供同一套主站制品（`main-BuoEIqXh.js`、`PortalCustomers-CIKvdPuq.js`），客户访问页的价格工作台代码（「全部批量调价」「定价状态」「调价方式」分组）已在线上制品中；主站深色滚动条改用 `--db-text-muted`、shop.leshine.cloud 的 `--portal-muted: #6b655c`、`--portal-gold-on-soft: #895b17` 已生效。未登录后台做页面走查与截图，未保存价格或改数据。
+- **新加坡未更新**：leshine.work 仍为旧版本；需要时带 `--include-singapore` 另行授权发布。
+
 ## 2026-12-06 价格工作台与前端试点合并到 main 并推送（Claude，部署受阻未执行）
 
 - 按亮哥 12-06 批准，以 `--no-ff` 依次合入 `main`（基点 `bb64ba1e`），均无冲突：`codex/price-workbench`（`0b0eca06`，客户访问 / 采购账号的商品价格批量编辑与分类查看，带迁移 292，只加结构、不改现有价格）→ 合并提交 `bad9c27a`；`codex/frontend-guidance-pilot`（`09c84a71`，改色、对比度设计检查、两处旧写法）→ `a32bebab`。
