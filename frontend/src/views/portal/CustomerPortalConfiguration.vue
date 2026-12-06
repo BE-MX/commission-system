@@ -19,6 +19,7 @@ const date = value => formatBeijingDateTime(value, { seconds: false, fallback: '
   <section class="configuration-section">
     <div class="configuration-heading"><div><h3>商品授权</h3><small>授权最近调整 {{ date(detail.grants_updated_at) }}</small></div><slot name="catalog" /></div>
     <CatalogAccessMatrix :families="catalog.families" />
+    <slot name="price-setup" />
   </section>
   <section class="configuration-section">
     <div class="configuration-heading"><div><h3>定价</h3><small>价格最近修改 {{ date(detail.prices_updated_at) }}</small></div><slot name="prices" /></div>

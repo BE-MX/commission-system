@@ -5,6 +5,12 @@
       "reason": "用户确认授权概览和多列商品表共用 1120px 弹窗，仍受视口减 24px 限制"
     }
   },
+  "frontend/src/views/portal/PriceWorkbenchDialog.vue": {
+    "bad_dialog_width": {
+      "count": 1,
+      "reason": "定稿的商品价格工作台沿用商品授权弹窗的 1120px 规格，窄屏按视口限制宽度。"
+    }
+  },
   "frontend/src/views/portal/CatalogAccessTable.vue": {
     "bad_page_default": {
       "count": 1,

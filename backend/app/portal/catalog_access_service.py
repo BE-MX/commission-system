@@ -68,8 +68,12 @@ def update_catalog(db, actor_id, public_id, expected, body):
         quote.status = "expired"
         expired += 1
     admin.revoke_sessions(db, access_id=access.id)
+    added = {row.id: row.public_id for row in rows if row.public_id not in previous_ids}
     admin.audit(db, actor, access, access, "catalog_access_updated", before=before, reason=body.reason,
-        changes={"added": sorted(set(desired) - previous_ids), "removed": sorted(previous_ids - set(desired)),
+        changes={"added": sorted(added.values()), "removed": sorted(previous_ids - set(desired)),
                  "catalog_version": access.catalog_version, "expired_quotes": expired})
     db.flush()
-    return view(db, access)
+    restored = set(db.scalars(select(CatalogGrant.catalog_item_id).where(CatalogGrant.access_id == access.id,
+        CatalogGrant.catalog_item_id.in_(added), CatalogGrant.unit_price.is_not(None)))) if added else set()
+    return {**view(db, access), "price_setup_ids": [public_id for key, public_id in added.items() if key not in restored],
+            "restored_price_count": len(restored)}

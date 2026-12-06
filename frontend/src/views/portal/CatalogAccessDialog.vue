@@ -11,7 +11,7 @@ import { createAccessMutation } from './customerAccess.mjs'
 import { CATALOG_GRADES, UNCLASSIFIED, canChangeGrant, catalogImpact, changeDraft, desiredGrant, groupKey, matchesCatalogFilters } from './catalogAccessDraft.mjs'
 
 const props = defineProps({ access: { type: Object, required: true } })
-const emit = defineEmits(['close', 'changed', 'denied'])
+const emit = defineEmits(['close', 'changed', 'denied', 'price-setup'])
 const preferenceKey = 'ark.portal.catalog-overview'
 const overviewOpen = ref(window.matchMedia('(min-width: 760px) and (min-height: 820px)').matches)
 const storedPreference = localStorage.getItem(preferenceKey)
@@ -182,6 +182,7 @@ async function save() {
     clearDraft()
     msgSuccess('保存商品授权')
     emit('changed', '商品授权已更新，客户需要重新登录并获取新的报价。')
+    emit('price-setup', { id: props.access.id, itemIds: result.price_setup_ids || [], restored: result.restored_price_count || 0 })
     emit('close')
   } catch (fault) {
     if (identity !== generation || hideDenied(fault)) return

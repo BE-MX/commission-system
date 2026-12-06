@@ -514,3 +514,43 @@
   --qr-info-line:     rgba(96, 165, 250, 0.34);
   --qr-info-text:     #93C5FD;
 }
+
+/* 商品价格工作台跟随系统主题，覆盖其独立弹窗与下拉层。 */
+@media (prefers-color-scheme: dark) {
+  :is(.portal-price-workbench, .price-confirm, .price-workbench-popover) {
+    color-scheme: dark;
+    --card-bg: #1E1B18;
+    --row-hover: #2A251E;
+    --table-head-bg: #25211C;
+    --border-color: #433B31;
+    --text-primary: #F1EEE8;
+    --text-secondary: #C4BBB0;
+    --text-tertiary: #A7A39C;
+    --color-primary-text: #F5CB5C;
+    --color-primary-light: rgba(224, 169, 58, 0.13);
+    --color-warning-text: #F7B57A;
+    --color-danger-text: #FFA1A5;
+    --tag-warning-bg: #3C2B1C;
+    --tag-danger-bg: #3F2425;
+    --tag-gold-bg: var(--color-primary-light);
+    --tag-gold-border: var(--border-color);
+    --tag-gold-text: var(--color-primary-text);
+    --price-workbench-quiet-hover: #342B21;
+    --price-workbench-disabled-bg: #332F29;
+    --el-dialog-bg-color: var(--card-bg);
+    --el-bg-color: var(--card-bg);
+    --el-bg-color-overlay: var(--card-bg);
+    --el-fill-color-blank: var(--card-bg);
+    --el-fill-color-light: var(--row-hover);
+    --el-border-color: var(--border-color);
+    --el-border-color-light: var(--border-color);
+    --el-border-color-lighter: var(--border-color);
+    --el-text-color-primary: var(--text-primary);
+    --el-text-color-regular: var(--text-primary);
+    --el-text-color-secondary: var(--text-secondary);
+    --el-text-color-placeholder: var(--text-tertiary);
+    --el-color-error: var(--color-danger-text);
+    --el-color-error-light-9: var(--tag-danger-bg);
+    color: var(--text-primary);
+  }
+}

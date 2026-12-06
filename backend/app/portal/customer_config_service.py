@@ -134,12 +134,14 @@ def _summary(access, rows, published_total, rule, standards, *, detail):
     adjusted = rule_data(rule)
     custom_count = sum(price is not None for _, price in visible) if show_price else 0
     missing = len(visible) - custom_count if show_price else 0
+    missing_specific = sum(price is None and standards.price(item) is not None
+                           for item, price in visible) if show_price and not unavailable and custom_count and not adjusted else 0
     price = {
         "method": ("hidden" if not show_price else "unavailable" if unavailable else "specific" if custom_count else
                    "rule" if adjusted else "standard"),
         "specific_count": custom_count,
         "without_specific_count": missing,
-        "missing_specific_count": missing if show_price and not unavailable and custom_count and not adjusted else 0,
+        "missing_specific_count": missing_specific,
         "has_customer_rule": show_price and adjusted is not None,
         "without_standard_count": sum(standards.price(item) is None for item, _ in visible) if show_price else 0,
     }

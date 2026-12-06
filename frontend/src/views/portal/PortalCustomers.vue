@@ -14,6 +14,7 @@ import AccessActionDialog from './AccessActionDialog.vue'
 import MappingDialog from './MappingDialog.vue'
 import OnboardingDialog from './OnboardingDialog.vue'
 import CatalogAccessDialog from './CatalogAccessDialog.vue'
+import PriceWorkbenchDialog from './PriceWorkbenchDialog.vue'
 import CatalogAccessMatrix from './CatalogAccessMatrix.vue'
 import BindingReviewDialog from './BindingReviewDialog.vue'
 import CustomerPortalConfiguration from './CustomerPortalConfiguration.vue'
@@ -44,11 +45,48 @@ const pageRefresh = { get value() { return { $el: panelRef.value?.querySelector(
 
 const auth = useAuthStore(), listError = ref(''), detailError = ref(''), notice = ref('')
 const detail = ref(null), detailVisible = ref(false), detailLoading = ref(false), accountPage = ref(1), accountPageSize = ref(20)
-const settingsSection = ref('')
+const deliveryOpen = ref(false), priceAccess = ref(null), priceSetup = ref(null)
+let priceRefresh = Promise.resolve(), priceFocusSequence = 0
+const canManagePrice = row => row.status !== 'review_required' && auth.hasPermission('portal_access:admin')
+function openPrice(row, origin = 'detail') {
+  ++priceFocusSequence
+  priceRefresh = Promise.resolve()
+  priceAccess.value = { id: row.id, company_display_name: row.company_display_name, origin,
+    start: { missing: origin === 'list', itemIds: origin === 'setup' ? [...priceSetup.value.itemIds] : [] } }
+}
+function priceChanged(text, pricedIds) {
+  priceRefresh = changed(text)
+  const setup = priceSetup.value
+  if (setup && setup.id === priceAccess.value?.id) {
+    const priced = new Set(pricedIds)
+    const itemIds = setup.itemIds.filter(id => !priced.has(id))
+    priceSetup.value = itemIds.length ? { ...setup, itemIds } : null
+  }
+}
+async function closePrice() {
+  const closing = priceAccess.value
+  priceAccess.value = null
+  const current = ++priceFocusSequence
+  await priceRefresh
+  await nextTick()
+  if (!closing || disposed || current !== priceFocusSequence || priceAccess.value || otherCustomerDialogOpen()) return
+  const buttons = [...(pageRoot.value?.querySelectorAll('button[data-price-entry]') || [])]
+  const entry = buttons.find(button => button.dataset.priceEntry === closing.origin && button.dataset.priceAccess === closing.id)
+  const listFallback = [...(pageRoot.value?.querySelectorAll('button[data-portal-access]') || [])]
+    .find(button => button.dataset.portalAccess === closing.id)
+  const fallback = detailVisible.value && detail.value?.id === closing.id
+    ? buttons.find(button => button.dataset.priceEntry === 'detail' && button.dataset.priceAccess === closing.id)
+    : listFallback || pageRefresh.value?.$el
+  const button = [entry, fallback].find(candidate => candidate?.isConnected && !candidate.disabled && candidate.getClientRects().length)
+  button?.focus()
+}
 const copySource = ref(null), copyLoading = ref(false)
 let copyGeneration = 0, copyController
 function cancelCopy() { copyGeneration++; copyController?.abort(); copyLoading.value = false }
 const action = ref(null), mappingAccess = ref(null), onboardingVisible = ref(false), catalogAccess = ref(null), bindingAccess = ref(null)
+const otherCustomerDialogOpen = () => deliveryOpen.value || action.value || mappingAccess.value
+  || onboardingVisible.value || catalogAccess.value || bindingAccess.value
+watch(otherCustomerDialogOpen, open => { if (open) ++priceFocusSequence }, { flush: 'sync' })
 let listController, detailController, listSequence = 0, detailSequence = 0, disposed = false, detailId = ''
 const mappingTrigger = ref(null), pageRoot = ref(null), detailContent = ref(null), detailRefresh = ref(null), onboardingTrigger = ref(null)
 let onboardingRefresh = Promise.resolve(), onboardingFocusSequence = 0, onboardingCreatedId = null
@@ -121,8 +159,8 @@ async function loadDetail(id = detailId, pageNumber = accountPage.value) {
   }
   finally { if (current === detailSequence) detailLoading.value = false }
 }
-function openDetail(id) { notice.value = ''; loadDetail(id, 1) }
-function clearDetail() { ++reviewFocusSequence; ++onboardingFocusSequence; ++actionFocusSequence; ++mappingFocusSequence; ++detailSequence; detailController?.abort(); detail.value = null; detailError.value = ''; detailLoading.value = false; detailId = '' }
+function openDetail(id) { notice.value = ''; priceSetup.value = null; loadDetail(id, 1) }
+function clearDetail() { ++reviewFocusSequence; ++onboardingFocusSequence; ++actionFocusSequence; ++mappingFocusSequence; ++priceFocusSequence; ++detailSequence; detailController?.abort(); detail.value = null; detailError.value = ''; detailLoading.value = false; detailId = '' }
 watch(detailVisible, value => { if (!value) clearDetail() })
 function openAction(type, account = null) {
   ++actionFocusSequence; actionRefresh = Promise.resolve(); actionRefreshed = false; actionDenied = false
@@ -189,7 +227,7 @@ function clearPrivate() {
   ++onboardingFocusSequence; onboardingRefresh = Promise.resolve(); onboardingCreatedId = null
   ++actionFocusSequence; actionRefresh = Promise.resolve()
   ++mappingFocusSequence; mappingRefresh = Promise.resolve()
-  ++listSequence; listController?.abort(); list.value = []; total.value = 0; listError.value = ''; notice.value = ''; settingsSection.value = ''; copySource.value = null; action.value = null; mappingAccess.value = null; onboardingVisible.value = false; catalogAccess.value = null; bindingAccess.value = null
+  ++listSequence; listController?.abort(); list.value = []; total.value = 0; listError.value = ''; notice.value = ''; deliveryOpen.value = false; priceAccess.value = null; priceSetup.value = null; copySource.value = null; action.value = null; mappingAccess.value = null; onboardingVisible.value = false; catalogAccess.value = null; bindingAccess.value = null
   detailVisible.value = false; clearDetail()
 }
 watch(() => [auth.accessToken, auth.user], clearPrivate)
@@ -232,7 +270,11 @@ onBeforeUnmount(() => { disposed = true; clearPrivate() })
           <template #default="{ row }">
             <strong>{{ priceLabels[row.price_summary.method] }}</strong>
             <small v-if="row.price_summary.method === 'specific'" class="summary-line">{{ row.price_summary.specific_count }}/{{ row.catalog_summary.visible_count }} 个</small>
-            <small v-if="row.price_summary.missing_specific_count" class="summary-line price-warning">另 {{ row.price_summary.missing_specific_count }} 个未设专属价，按标准价</small>
+            <small v-if="row.price_summary.missing_specific_count" class="summary-line price-warning">
+              另 {{ row.price_summary.missing_specific_count }} 个未设专属价，按标准价
+              <GlassButton v-if="canManagePrice(row)" v-permission="'portal_access:admin'" variant="link" link-tone="warning"
+                data-price-entry="list" :data-price-access="row.id" @click="openPrice(row, 'list')">去设价</GlassButton>
+            </small>
             <small v-else-if="row.price_summary.method === 'specific' && row.price_summary.has_customer_rule && row.price_summary.without_specific_count" class="summary-line">其余按客户规则</small>
           </template>
         </el-table-column>
@@ -266,7 +308,18 @@ onBeforeUnmount(() => { disposed = true; clearPrivate() })
             <GlassButton ref="catalogTrigger" :disabled="auth.hasPermission('portal_access:admin') && detail.status === 'review_required'"
               @click="openReview('catalog')">{{ auth.hasPermission('portal_access:admin') ? '管理商品授权' : '查看商品授权' }}</GlassButton>
           </template>
-          <template #prices><GlassButton v-permission="'portal_access:admin'" @click="settingsSection = 'prices'">商品价格</GlassButton></template>
+          <template #prices>
+            <GlassButton data-price-entry="detail" :data-price-access="detail.id" @click="openPrice(detail)">{{ canManagePrice(detail) ? '管理商品价格' : '查看商品价格' }}</GlassButton>
+          </template>
+          <template #price-setup>
+            <div v-if="priceSetup?.id === detail.id && (priceSetup.itemIds.length || priceSetup.restored) && canManagePrice(detail)"
+              class="price-setup" role="status">
+              <span v-if="priceSetup.itemIds.length">刚授权的 {{ priceSetup.itemIds.length }} 个商品还没有专属价。</span>
+              <span v-if="priceSetup.restored">已恢复 {{ priceSetup.restored }} 个商品原有的专属价。</span>
+              <GlassButton v-if="priceSetup.itemIds.length" v-permission="'portal_access:admin'" variant="primary"
+                data-price-entry="setup" :data-price-access="detail.id" @click="openPrice(detail, 'setup')">给这 {{ priceSetup.itemIds.length }} 个商品设价</GlassButton>
+            </div>
+          </template>
         </CustomerPortalConfiguration>
         <CustomerPortalNotes :key="detail.id" :access-id="detail.id" :notes="detail.notes" @changed="changed('')" @denied="hideCustomerPrivate" />
         <h3>采购账号 <small>共 {{ detail.accounts.total }} 个</small></h3>
@@ -287,7 +340,7 @@ onBeforeUnmount(() => { disposed = true; clearPrivate() })
         <div class="actions">
           <span v-permission="'portal_access:admin'" class="actions">
             <GlassButton :disabled="detail.status === 'review_required'" data-portal-action="access" @click="openAction('access')">设置客户访问</GlassButton>
-            <GlassButton @click="settingsSection = 'delivery'">客户地址</GlassButton>
+            <GlassButton @click="deliveryOpen = true">客户地址</GlassButton>
             <GlassButton ref="bindingTrigger" @click="openReview('binding')">归属与身份复核</GlassButton>
           </span>
           <GlassButton v-permission="'portal_mapping:read'" @click="$router.push({ name: 'PortalCustomerPreview', params: { accessId: detail.id } })">预览客户目录</GlassButton>
@@ -298,8 +351,9 @@ onBeforeUnmount(() => { disposed = true; clearPrivate() })
       </div>
     </DetailDrawer>
     <BindingReviewDialog v-if="bindingAccess" :access="bindingAccess" @close="closeReview('binding')" @changed="reviewChanged" @denied="hideReviewPrivate" />
-    <CustomerSettingsDialog v-if="settingsSection && detail" :access="detail" :section="settingsSection" @close="settingsSection = ''" @changed="changed" />
-    <CatalogAccessDialog v-if="catalogAccess" :access="catalogAccess" @close="closeReview('catalog')" @changed="reviewChanged" @denied="hideReviewPrivate" />
+    <CustomerSettingsDialog v-if="deliveryOpen && detail" :access="detail" @close="deliveryOpen = false" @changed="changed" />
+    <CatalogAccessDialog v-if="catalogAccess" :access="catalogAccess" @close="closeReview('catalog')" @changed="reviewChanged" @denied="hideReviewPrivate" @price-setup="priceSetup = $event" />
+    <PriceWorkbenchDialog v-if="priceAccess" :access="priceAccess" :start="priceAccess.start" @close="closePrice" @changed="priceChanged" @denied="hideCustomerPrivate" />
     <OnboardingDialog v-if="onboardingVisible" :key="copySource?.id || 'new'" :source="copySource" @close="closeOnboarding" @created="created" @denied="hideCustomerPrivate" />
     <MappingDialog v-if="mappingAccess" :access="mappingAccess" @close="closeMapping" @changed="mappingChanged" />
     <AccessActionDialog v-if="action" :access="action.access" :action="action.type" :account="action.account" @close="closeAction" @changed="actionChanged" @denied="hideActionPrivate" />
@@ -313,6 +367,7 @@ p, small { color: var(--text-secondary); overflow-wrap: anywhere; }
 .drawer-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 h3 { margin: 20px 0 8px; font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--text-primary); }
 .drawer-title h3 { margin: 0; }
+.price-setup { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; margin-top: 8px; background: var(--tag-warning-bg); color: var(--color-warning-text); border-radius: var(--card-radius); }
 .el-alert { margin-bottom: 12px; }
 .account-card { border: 1px solid var(--border-color); padding: 14px 16px; border-radius: var(--card-radius); margin: 12px 0; font-size: 13px; background: var(--card-bg); }
 .account-card p { margin: 6px 0; }

@@ -5,7 +5,7 @@ from sqlalchemy import and_, literal, select, union_all
 from sqlalchemy.orm import Bundle
 
 from app.portal.models import CatalogGrant
-from app.invoice import price_service
+from app.invoice import accessory_price_service, price_service
 from app.invoice.models import PriceColorType, StdPrice
 
 
@@ -65,8 +65,25 @@ class StandardHairPrices:
 
 class BrowsePrices(StandardHairPrices):
     def __init__(self, db, access, items):
+        items = list(items)
         super().__init__(db, items)
         self.access = access
+        self.accessory_pairs = {}
+        for item in items:
+            if getattr(item, 'product_kind', None) == 'accessory':
+                try:
+                    self.accessory_pairs[item.id] = (int(item.product_id), int(item.sku_id))
+                except (ValueError, TypeError):
+                    # An invalid external pair remains unquotable.
+                    continue
+
+    @cached_property
+    def accessories(self):
+        return accessory_price_service.load_configured_prices(
+            self.db, self.accessory_pairs.values(), currency='USD', rule=self.rule)
+
+    def accessory(self, item):
+        return self.accessories.get(self.accessory_pairs.get(item.id))
 
     @cached_property
     def overrides(self):

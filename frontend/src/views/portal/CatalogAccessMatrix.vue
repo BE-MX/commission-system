@@ -7,6 +7,7 @@ const props = defineProps({
   family: { type: String, default: '' },
   grade: { type: String, default: '' },
   delta: { type: Map, default: () => new Map() },
+  label: { type: String, default: '系列与等级授权分布' },
 })
 const emit = defineEmits(['filter'])
 const codeOf = group => group.code || UNCLASSIFIED
@@ -22,7 +23,7 @@ function changeLabel(group, grade) {
 </script>
 
 <template>
-  <div v-if="families.length" class="catalog-matrix-scroll" tabindex="0" aria-label="系列与等级授权分布">
+  <div v-if="families.length" class="catalog-matrix-scroll" tabindex="0" :aria-label="label">
     <table class="catalog-matrix" :class="{ 'catalog-matrix--workspace': interactive }">
       <thead>
         <tr><th scope="col">系列</th><th v-for="label in CATALOG_GRADES" :key="label" scope="col">{{ label }}</th></tr>
@@ -36,9 +37,11 @@ function changeLabel(group, grade) {
           </th>
           <td v-for="gradeKey in cellKeys(group)" :key="gradeKey" :colspan="group.code ? 1 : 3">
             <button v-if="interactive && cell(group, gradeKey)" class="matrix-cell" type="button"
-              :aria-label="`${group.name} ${CATALOG_GRADES[gradeKey] || ''}，已授权 ${cell(group, gradeKey).granted} 项，共 ${cell(group, gradeKey).total} 项`"
+              :aria-label="!$slots.cell ? `${group.name} ${CATALOG_GRADES[gradeKey] || ''}，已授权 ${cell(group, gradeKey).granted} 项，共 ${cell(group, gradeKey).total} 项` : undefined"
               :aria-pressed="active(group, group.code ? gradeKey : '')" @click="filter(group, group.code ? gradeKey : '')">
-              <span>{{ cell(group, gradeKey).granted }} / {{ cell(group, gradeKey).total }} <small>{{ changeLabel(group, gradeKey) }}</small></span>
+              <slot name="cell" :group="group" :grade="gradeKey" :cell="cell(group, gradeKey)">
+                <span>{{ cell(group, gradeKey).granted }} / {{ cell(group, gradeKey).total }} <small>{{ changeLabel(group, gradeKey) }}</small></span>
+              </slot>
               <progress :value="cell(group, gradeKey).granted" :max="cell(group, gradeKey).total" aria-hidden="true" />
             </button>
             <span v-else-if="cell(group, gradeKey)" class="matrix-count">{{ cell(group, gradeKey).granted }}</span>

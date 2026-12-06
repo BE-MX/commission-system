@@ -4,7 +4,7 @@ from sqlalchemy import (BigInteger, CheckConstraint, Column, Index, JSON, Numeri
                         String, UniqueConstraint, DateTime)
 
 from app.core.database import Base
-from app.portal.model_base import PREFIX, Record, Versioned, employee, reference
+from app.portal.model_base import ID, PREFIX, Record, Versioned, employee, reference
 
 
 class ProductFamily(Record, Versioned, Base):
@@ -81,12 +81,36 @@ class CatalogGrant(Record, Base):
     __tablename__ = PREFIX + "catalog_grants"
     unit_price = Column(Numeric(12, 4), nullable=True, comment="USD客户专属商品单价；空值沿用定价规则")
     unit_price_set_at = Column(DateTime, comment="当前专属价设置时间，北京时间；历史未记录时为空")
+    price_percentage_json = Column(JSON(none_as_null=True), comment="百分比调价的比例、基准价及标准价快照")
     access_id = reference("customer_access")
     catalog_item_id = reference("catalog_items")
     status = Column(String(16), nullable=False, default="enabled", comment='受服务层状态机约束的业务状态')
     __table_args__ = (
         UniqueConstraint("access_id", "catalog_item_id", name="uq_op_catalog_grant"),
         CheckConstraint("status IN ('enabled','disabled')", name="ck_op_catalog_grant_status"),
+    )
+
+
+class CatalogPriceChange(Base):
+    __tablename__ = PREFIX + "catalog_price_changes"
+    id = Column(ID, primary_key=True, autoincrement=True, comment="数据库主键")
+    access_id = reference("customer_access")
+    catalog_item_id = reference("catalog_items")
+    actor_id = employee()
+    created_at = Column(DateTime, nullable=False, comment="调价时间，北京时间")
+    reason = Column(String(500), nullable=False, comment="调价原因，未填写时为空字符串")
+    old_price = Column(Numeric(12, 4), comment="旧专属价，空值沿用规则")
+    new_price = Column(Numeric(12, 4), comment="新专属价，空值沿用规则")
+    old_quote = Column(Numeric(12, 4), comment="调价前实际报价，空值为无法报价")
+    new_quote = Column(Numeric(12, 4), comment="调价后实际报价，空值为无法报价")
+    standard_price = Column(Numeric(12, 4), comment="调价时有效标准价")
+    old_markup_percent = Column(Numeric(22, 6), comment="调价前实际报价相对标准价的百分比")
+    new_markup_percent = Column(Numeric(22, 6), comment="调价后实际报价相对标准价的百分比")
+    old_percentage_json = Column(JSON(none_as_null=True), comment="修改前的百分比设价依据")
+    new_percentage_json = Column(JSON(none_as_null=True), comment="修改后的百分比设价依据")
+    __table_args__ = (
+        Index("ix_op_price_change_access_item", "access_id", "catalog_item_id", "created_at"),
+        {"comment": "门户客户商品调价明细"},
     )
 
 

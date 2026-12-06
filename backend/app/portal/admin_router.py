@@ -718,7 +718,7 @@ def customer_delivery_save(public_id: UUID, body: DeliveryProfileInput,
 
 @router.get("/customers/{public_id}/prices")
 def customer_prices(public_id: UUID, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
-    from app.portal.customer_settings_service import get_prices
+    from app.portal.customer_price_service import get_prices
     data = get_prices(db, actor, public_id)
     db.commit()
     return ok(data)
@@ -727,7 +727,7 @@ def customer_prices(public_id: UUID, actor=Depends(_require_portal_employee), db
 @router.put("/customers/{public_id}/prices")
 def customer_prices_save(public_id: UUID, body: CustomerPricesInput,
         expected=Depends(expected_version), actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
-    from app.portal.customer_settings_service import update_prices
+    from app.portal.customer_price_service import update_prices
     data = update_prices(db, actor, public_id, expected, body)
     db.commit()
     return ok(data)

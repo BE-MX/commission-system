@@ -6,7 +6,7 @@ from sqlalchemy import select
 from pydantic import ValidationError
 from test_catalog import priced_catalog, catalog, managed, portal_metadata, auth_context
 from types import SimpleNamespace
-from app.portal import customer_settings_service as service, pricing, product_traits
+from app.portal import customer_price_service as prices_service, customer_settings_service as service, pricing, product_traits
 from app.portal.models import CatalogGrant, AuthorityBarrier
 from app.portal.order_service import next_request_number
 from app.portal.schemas import CustomerPricesInput, DeliveryProfileInput
@@ -14,33 +14,39 @@ from app.portal.errors import PortalError
 from app.invoice.models import CustomerProfile
 
 
-def prices(item, value="24.0000"):
-    return CustomerPricesInput(items=[dict(item_id=item.public_id, unit_price=value)])
+def prices(ctx, item, value="24.0000", *, confirmed=True):
+    view = prices_service.get_prices(ctx.db, 1, ctx.access.public_id)
+    row = next(row for row in view["items"] if row["id"] == item.public_id)
+    return CustomerPricesInput(risk_confirmed=confirmed,
+        items=[dict(item_id=item.public_id, unit_price=value, basis_hash=row["basis_hash"])])
 
 
 def test_prices_default_to_standard_then_override_checkout_fingerprint(priced_catalog, monkeypatch):
     ctx, items, _ = priced_catalog
     before = pricing.resolve(ctx.db, ctx.access, items[0], "USD")
-    result = service.get_prices(ctx.db, 1, ctx.access.public_id)
+    result = prices_service.get_prices(ctx.db, 1, ctx.access.public_id)
     assert result["items"][0]["standard_price"] == "30.0000"
     assert result["items"][0]["weight"] == items[0].standard_json["weight"]
     assert result["items"][0]["unit_price"] is None
     assert set(result["items"][0]) >= {"grade", "color_type"}
     assert result["facets"]["models"] == sorted({item.display_name for item in items}, key=str.casefold)
     price_time = datetime(2026, 12, 4, 10)
-    monkeypatch.setattr(service, "beijing_now", lambda: price_time)
-    service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0]))
+    monkeypatch.setattr(prices_service, "beijing_now", lambda: price_time)
+    prices_service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(ctx, items[0]))
     ctx.db.commit()
     after = pricing.resolve(ctx.db, ctx.access, items[0], "USD")
     assert after.amount == Decimal("24") and after.fingerprint != before.fingerprint
     assert pricing.resolve(ctx.db, ctx.access, items[1], "USD").amount == before.amount
     grant = ctx.db.scalar(select(CatalogGrant).where(CatalogGrant.catalog_item_id == items[0].id))
     assert grant.unit_price_set_at == price_time
-    monkeypatch.setattr(service, "beijing_now", lambda: datetime(2026, 12, 4, 11))
-    service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0]))
-    ctx.db.commit()
+    monkeypatch.setattr(prices_service, "beijing_now", lambda: datetime(2026, 12, 4, 11))
+    version = ctx.access.row_version
+    with pytest.raises(PortalError, match="没有需要保存"):
+        prices_service.update_prices(ctx.db, 1, ctx.access.public_id, version, prices(ctx, items[0]))
+    ctx.db.rollback()
+    assert ctx.access.row_version == version
     assert grant.unit_price_set_at == price_time
-    service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(items[0], None))
+    prices_service.update_prices(ctx.db, 1, ctx.access.public_id, ctx.access.row_version, prices(ctx, items[0], None))
     ctx.db.commit()
     assert pricing.resolve(ctx.db, ctx.access, items[0], "USD").amount == before.amount
     assert grant.unit_price_set_at is None
@@ -81,7 +87,7 @@ def test_filters_match_exact_length_weight_and_partial_color():
 def test_price_write_scope_permission_and_version(priced_catalog, actor, version, status):
     ctx, items, _ = priced_catalog
     with pytest.raises(PortalError) as caught:
-        service.update_prices(ctx.db, actor, ctx.access.public_id, version, prices(items[0]))
+        prices_service.update_prices(ctx.db, actor, ctx.access.public_id, version, prices(ctx, items[0]))
     assert caught.value.status == status
     ctx.db.rollback()
     assert ctx.db.scalar(select(CatalogGrant.unit_price).where(CatalogGrant.catalog_item_id == items[0].id)) is None
@@ -91,8 +97,8 @@ def test_price_batch_rejects_foreign_or_duplicate_before_any_change(priced_catal
     ctx, items, _ = priced_catalog
     for ids in ([items[0].public_id, str(uuid4())], [items[0].public_id]*2):
         with pytest.raises(PortalError):
-            service.update_prices(ctx.db, 1, ctx.access.public_id, 1,
-                CustomerPricesInput(items=[dict(item_id=value, unit_price="20.0000") for value in ids]))
+            prices_service.update_prices(ctx.db, 1, ctx.access.public_id, 1,
+                CustomerPricesInput(items=[dict(item_id=value, unit_price="20.0000", basis_hash="0" * 64) for value in ids]))
         ctx.db.rollback()
         assert all(row.unit_price is None for row in ctx.db.scalars(select(CatalogGrant)))
 
@@ -100,7 +106,7 @@ def test_price_batch_rejects_foreign_or_duplicate_before_any_change(priced_catal
 @pytest.mark.parametrize("value", ["0.0000", "-1.0000", "NaN", "1.00001", "100000000.0000"])
 def test_customer_prices_reject_invalid_money(value):
     with pytest.raises(ValidationError):
-        CustomerPricesInput(items=[dict(item_id=uuid4(), unit_price=value)])
+        CustomerPricesInput(items=[dict(item_id=uuid4(), unit_price=value, basis_hash="0" * 64)])
 
 
 def test_shared_address_scoped_admin_readback_and_version(managed):

@@ -17,7 +17,7 @@ from app.core.database import get_db
 from app.invoice import accessory_price_service
 from app.invoice.models import CustomerPriceRule, StdPrice
 from app.portal import access_policy, admin_router, admin_service as admin, catalog_access_service as catalog_service
-from app.portal import customer_notes_service as notes, customer_settings_service as settings
+from app.portal import customer_notes_service as notes, customer_price_service as settings
 from app.portal import pricing
 from app.portal.errors import PortalError
 from app.portal.models import CatalogGrant, ProductFamily
@@ -185,8 +185,10 @@ def test_workspace_withdrawn_and_retained_price_follow_existing_write_contract(c
     old = grant_for(ctx, items[0])
     now = datetime(2026, 12, 4, 0, 0)
     monkeypatch.setattr(settings, "beijing_now", lambda: now)
+    view = settings.get_prices(ctx.db, 1, access_id)
+    price = next(row for row in view["items"] if row["id"] == items[0].public_id)
     settings.update_prices(ctx.db, 1, access_id, ctx.access.row_version, CustomerPricesInput(
-        items=[{"item_id": items[0].public_id, "unit_price": "112.0000"}]))
+        items=[{"item_id": items[0].public_id, "unit_price": "112.0000", "basis_hash": price["basis_hash"]}]))
     ctx.db.commit()
     price_date = admin.customer_detail(ctx.db, 1, access_id)["prices_updated_at"]
     items[1].status = "disabled"
@@ -211,7 +213,8 @@ def test_workspace_withdrawn_and_retained_price_follow_existing_write_contract(c
     with pytest.raises(PortalError, match="记录不存在"):
         catalog_service.get_workspace(ctx.db, 2, access_id)
     ctx.db.rollback()
-    catalog_service.update_catalog(ctx.db, 1, access_id, ctx.access.row_version, grant_items(items))
+    result = catalog_service.update_catalog(ctx.db, 1, access_id, ctx.access.row_version, grant_items(items))
+    assert result["restored_price_count"] == 1 and result["price_setup_ids"] == []
     ctx.db.commit()
     assert old.status == "enabled" and old.unit_price == 112 and old.unit_price_set_at == now
     detail = admin.customer_detail(ctx.db, 1, access_id)
