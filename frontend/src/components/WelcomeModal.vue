@@ -1,7 +1,7 @@
 <template>
   <el-dialog v-model="visible" class="welcome-dialog" width="480px" align-center
-    :show-close="false" append-to-body aria-label="欢迎回来" @close="handleClose">
-          <div class="welcome-modal-card">
+    :show-close="false" modal-class="festival-welcome-overlay" append-to-body aria-label="欢迎回来" @close="handleClose">
+          <div class="welcome-modal-card" :data-festival="festivalTheme?.id">
             <!-- 发光背景 -->
             <div class="welcome-modal-glow" />
 
@@ -46,8 +46,9 @@
               <!-- 日期徽章 -->
               <div class="welcome-date-badge">
                 <el-icon class="date-icon"><Star /></el-icon>
-                <span>{{ todayDate }}</span>
+                <span>{{ todayDate }}<template v-if="festivalTheme"> · {{ festivalTheme.name }}</template></span>
               </div>
+              <div v-if="festivalTheme" class="welcome-festival-greeting">{{ festivalTheme.greeting }}</div>
 
               <!-- TIPS 卡片 -->
               <div class="welcome-tip-card">
@@ -89,11 +90,12 @@
                 <span class="check-label">今日不再显示</span>
               </label>
             </div>
+            <WelcomeFestival v-if="visible && festivalTheme && !festivalReducedMotion" />
           </div>
   </el-dialog>
 </template>
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, onDeactivated, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   Close, Star, ReadingLamp, Sunny, Sunrise, Moon,
@@ -101,7 +103,9 @@ import {
 } from '@element-plus/icons-vue'
 import dailyTipsData from '@/assets/daily-tips.json'
 import greetingsData from '@/assets/greetings.json'
-import { BEIJING_TIME_ZONE, currentBeijingDate, currentBeijingHour } from '@/utils/datetime'
+import { BEIJING_TIME_ZONE, currentBeijingHour, parseApiDateTime } from '@/utils/datetime'
+import { useFestival } from './festival/useFestival'
+import { canShowWelcome, dismissWelcomeToday, markWelcomeShown } from './welcomeDisplay'
 
 const props = defineProps({
   userName: { type: String, default: '' },
@@ -112,6 +116,9 @@ const props = defineProps({
 const authStore = useAuthStore()
 const visible = ref(false)
 const dontShowAgain = ref(false)
+const { theme: festivalTheme, welcomeActive, reducedMotion: festivalReducedMotion } = useFestival()
+const WelcomeFestival = defineAsyncComponent(() => import('./festival/WelcomeFestival.vue'))
+watch(visible, value => { welcomeActive.value = value }, { flush: 'sync' })
 
 // 时段问候
 const greeting = computed(() => {
@@ -129,7 +136,8 @@ const greetingText = computed(() => greeting.value.text)
 const greetingIcon = computed(() => greeting.value.icon)
 // 今日日期
 const todayDate = computed(() => {
-  return new Date().toLocaleDateString('zh-CN', {
+  const date = festivalTheme.value ? parseApiDateTime(festivalTheme.value.day) : new Date()
+  return date.toLocaleDateString('zh-CN', {
     timeZone: BEIJING_TIME_ZONE,
     year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
   })
@@ -180,50 +188,19 @@ function particleStyle(n) {
   }
 }
 
-// localStorage：控制"今天不再显示"
-const LS_KEY = 'leshine_welcome_dont_show'
-// sessionStorage：控制"本次会话已显示过"（防止刷新重复弹）
-const SS_KEY = 'leshine_welcome_shown_session'
-
-function isDontShowToday() {
-  const stored = localStorage.getItem(LS_KEY)
-  if (!stored) return false
-  try {
-    const { date } = JSON.parse(stored)
-    return date === currentBeijingDate()
-  } catch {
-    return false
-  }
-}
-
-function markDontShowToday() {
-  localStorage.setItem(LS_KEY, JSON.stringify({
-    date: currentBeijingDate(),
-  }))
-}
-
-function isShownInSession() {
-  return sessionStorage.getItem(SS_KEY) === '1'
-}
-
-function markShownInSession() {
-  sessionStorage.setItem(SS_KEY, '1')
-}
-
 function handleClose() {
   if (dontShowAgain.value) {
-    markDontShowToday()
+    dismissWelcomeToday()
   }
-  markShownInSession()
+  markWelcomeShown()
   visible.value = false
 }
 
 // 对外暴露的打开方法
 function open() {
-  if (isDontShowToday()) return
-  if (isShownInSession()) return
+  if (!canShowWelcome()) return
   visible.value = true
-  markShownInSession()
+  markWelcomeShown()
 }
 
 let showTimer
@@ -231,17 +208,13 @@ function cancelShow() { clearTimeout(showTimer) }
 
 function tryShow() {
   cancelShow()
-  if (isDontShowToday()) return
-  if (isShownInSession()) return
-  showTimer = setTimeout(() => {
-    visible.value = true
-    markShownInSession()
-  }, 600)
+  if (canShowWelcome()) showTimer = setTimeout(open, 600)
 }
 
 // 自动显示（延迟 600ms）
 onMounted(tryShow)
-onBeforeUnmount(cancelShow)
+onActivated(tryShow)
+onBeforeUnmount(() => { cancelShow(); visible.value = false })
 onDeactivated(() => { cancelShow(); visible.value = false })
 
 // 监听登录状态变化：登出后重新登录时触发
@@ -255,6 +228,23 @@ defineExpose({ open })
 </script>
 
 <style scoped>
+.welcome-festival-greeting {
+  width: fit-content;
+  margin: 0 0 12px;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--festival-gold) 40%, transparent);
+  border-radius: 6px;
+  color: var(--festival-cream);
+  background: color-mix(in srgb, var(--festival-gold) 14%, transparent);
+  font-size: 12px;
+}
+.welcome-modal-card[data-festival] { margin-inline: auto; }
+.welcome-modal-card[data-festival='xmas'] .welcome-modal-topline {
+  background: linear-gradient(90deg, var(--festival-red), var(--festival-gold), var(--festival-green));
+}
+.welcome-modal-card[data-festival='newyear'] .welcome-modal-topline {
+  background: linear-gradient(90deg, transparent, var(--festival-gold), var(--festival-cream), var(--festival-gold), transparent);
+}
 /* ===== 弹框卡片 ===== */
 .welcome-modal-card {
   position: relative;
@@ -644,6 +634,7 @@ defineExpose({ open })
 
 <style>
 .el-dialog.welcome-dialog { padding: 0; background: transparent; }
+.el-dialog.welcome-dialog:has(.welcome-modal-card[data-festival]) { box-shadow: none; }
 .welcome-dialog .el-dialog__header { display: none; }
 .welcome-dialog .el-dialog__body { padding: 0; }
 </style>

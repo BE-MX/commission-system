@@ -48,8 +48,9 @@
           <div class="login-card__rim" aria-hidden="true"><span ref="rimGlowRef" class="login-card__glow"></span></div>
           <div class="login-card__sheen" aria-hidden="true"><span ref="sheenGlowRef" class="login-card__glow login-card__glow--soft"></span></div>
           <!-- Form Header (brand logo serves all viewports) -->
-          <div class="mb-8">
+          <div class="mb-8 login-festival-brand">
             <img :src="logoGold" class="form-logo" alt="leShine Hair" />
+            <FestivalLogo />
             <p class="text-sm text-white/60 mt-4">欢迎登录莱莎方舟企业协同平台</p>
           </div>
 
@@ -147,6 +148,7 @@
 </template>
 
 <script setup>import { msgWarning, msgSuccessText, msgError } from '@/utils/feedback'
+import FestivalLogo from '@/components/festival/FestivalLogo.vue'
 import { ref } from 'vue'
 import { usePointerGlow } from './composables/usePointerGlow'
 import { useRoute, useRouter } from 'vue-router'
@@ -317,6 +319,7 @@ const handleSubmit = async () => {
 }
 .login-card__glow--soft { width: 520px; height: 520px; background: radial-gradient(circle, var(--login-glare-soft), transparent 64%); }
 .form-logo { height: 36px; width: auto; display: block; }
+.login-festival-brand { position: relative; isolation: isolate; }
 .login-card .text-white\/60 { color: var(--login-muted); }
 .tech-input { color: var(--login-text); border-color: var(--login-border); transition: border-color 160ms ease, box-shadow 160ms ease; }
 .tech-input::placeholder { color: var(--login-dim); }

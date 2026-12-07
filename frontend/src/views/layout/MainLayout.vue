@@ -1,13 +1,13 @@
 <template>
   <el-container class="main-layout">
-    <SidebarNavigation v-if="!isNarrow" :collapsed="isCollapse" />
+    <SidebarNavigation v-if="!isNarrow" :collapsed="isCollapse" :festival-playing="festivalScene === 'shell'" />
     <el-drawer v-else v-model="mobileNavigationOpen" direction="ltr" size="280px"
       title="导航" class="mobile-navigation" append-to-body>
       <SidebarNavigation :collapsed="false" />
     </el-drawer>
 
     <el-container class="right-container">
-      <div class="navigation-chrome">
+      <div class="navigation-chrome" :data-festival="festivalTheme?.id">
         <el-header class="header">
           <div class="header-left">
             <button
@@ -45,6 +45,9 @@
                 <el-dropdown-menu>
                   <el-dropdown-item command="profile"><el-icon class="account-menu-icon"><KubaiIcon :name="KUBAI_ACCOUNT_ICONS.profile" /></el-icon> 个人设置</el-dropdown-item>
                   <el-dropdown-item command="password"><el-icon class="account-menu-icon"><KubaiIcon :name="KUBAI_ACCOUNT_ICONS.password" /></el-icon> 修改密码</el-dropdown-item>
+                  <el-dropdown-item v-if="activeFestival" command="festival">
+                    {{ festivalDisabled ? '打开节日装饰' : '关闭节日装饰' }}
+                  </el-dropdown-item>
                   <el-dropdown-item divided command="logout"><el-icon class="account-menu-icon"><KubaiIcon :name="KUBAI_ACCOUNT_ICONS.logout" /></el-icon> 退出登录</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -58,6 +61,7 @@
           @select="selectTab"
           @close="closeTab"
         />
+        <FestivalDrift v-if="festivalScene === 'shell' && !isNarrow && festivalTheme" />
       </div>
 
       <el-main
@@ -95,6 +99,7 @@ import {
   onMounted,
   ref,
   watch,
+  watchEffect,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -111,6 +116,9 @@ import { KUBAI_ACCOUNT_ICONS } from './kubaiNavIcons'
 import { navigationRouteTitle } from '@/composables/useNavigationConfig'
 import { useNavigationTabs } from './navigationTabs'
 import { getRouteTabKey, getTabButtonId, getTabPanelId } from './navigationTabState'
+import { useFestival } from '@/components/festival/useFestival'
+import FestivalDrift from '@/components/festival/FestivalDrift.vue'
+import { canShowWelcome } from '@/components/welcomeDisplay'
 
 const route = useRoute()
 const router = useRouter()
@@ -129,6 +137,12 @@ function openHeaderQuickTask(event) {
 }
 const mobileQuery = globalThis.matchMedia?.('(max-width: 640px)')
 const isNarrow = ref(mobileQuery?.matches ?? false)
+const {
+  festival: activeFestival, theme: festivalTheme, disabled: festivalDisabled, setDisabled: setFestivalDisabled,
+  scene: festivalScene, welcomeActive, canPlay: canPlayFestival, startScene, skip: skipFestival,
+  discardShell,
+} = useFestival()
+const chromeMounted = ref(false)
 const desktopCollapse = ref(false)
 const mobileNavigationOpen = ref(false)
 const isCollapse = computed({
@@ -169,14 +183,33 @@ watch(cachedTabNames, names => {
 function onNarrowChange(event) {
   isNarrow.value = event.matches
   mobileNavigationOpen.value = false
+  if (event.matches) {
+    discardShell()
+    if (festivalScene.value === 'shell') skipFestival()
+  }
 }
 watch(() => route.fullPath, () => { mobileNavigationOpen.value = false })
 
-onMounted(() => mobileQuery?.addEventListener('change', onNarrowChange))
-onBeforeUnmount(() => mobileQuery?.removeEventListener('change', onNarrowChange))
+watchEffect(onCleanup => {
+  if (!chromeMounted.value || isNarrow.value || !canPlayFestival.value || festivalScene.value || welcomeActive.value) return
+  if (route.name === 'Dashboard' && canShowWelcome()) return
+  let valid = true
+  onCleanup(() => { valid = false })
+  startScene('shell', () => valid && !welcomeActive.value && !isNarrow.value)
+})
+
+onMounted(() => {
+  chromeMounted.value = true
+  mobileQuery?.addEventListener('change', onNarrowChange)
+})
+onBeforeUnmount(() => {
+  mobileQuery?.removeEventListener('change', onNarrowChange)
+  skipFestival()
+})
 
 function handleUserCommand(command) {
   if (command === 'profile' || command === 'password') router.push('/profile')
+  else if (command === 'festival') setFestivalDisabled(!festivalDisabled.value)
   else if (command === 'logout') authStore.logout()
 }
 </script>
@@ -201,6 +234,22 @@ function handleUserCommand(command) {
   background: var(--dash-glass-nav-fallback);
   border-bottom: 1px solid var(--dash-glass-nav-border);
   box-shadow: var(--dash-glass-nav-shadow), var(--dash-glass-highlight);
+}
+.navigation-chrome[data-festival]::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  height: 3px;
+  background: var(--festival-top-pattern);
+  pointer-events: none;
+}
+.navigation-chrome[data-festival='xmas'] {
+  --festival-top-pattern: repeating-linear-gradient(-45deg, var(--festival-red) 0 6px, var(--festival-white) 6px 9px, var(--festival-green) 9px 15px, var(--festival-white) 15px 18px);
+}
+.navigation-chrome[data-festival='newyear'] {
+  --festival-top-pattern: radial-gradient(circle at 7px 1.5px, var(--festival-cream) 1px, transparent 1.5px) 0 0 / 14px 3px,
+    linear-gradient(90deg, var(--festival-midnight), var(--festival-amber) 30%, var(--festival-gold) 50%, var(--festival-amber) 70%, var(--festival-midnight));
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .navigation-chrome {

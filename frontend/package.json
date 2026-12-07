@@ -30,6 +30,7 @@
     "test:product-sales": "node --test tests/productSalesRadar.test.mjs",
     "test:kubai-icons": "node --test tests/kubaiNavIcons.test.mjs",
     "test:holidays": "node --test tests/holidays.test.mjs",
+    "test:festival": "node --test tests/festival.test.mjs",
     "test:customer-media-portal": "node --test tests/customerMediaPortalState.test.mjs",
     "test:shipping-print": "node --test tests/shippingPrintDocs.test.mjs",
     "test:whatsapp-translation": "node --test tests/whatsappTranslationAuthorize.test.mjs tests/whatsappTranslationAdmin.test.mjs",

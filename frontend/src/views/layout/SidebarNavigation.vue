@@ -10,6 +10,7 @@
           <span class="logo-sub">Ark Platform</span>
         </div>
       </transition>
+      <FestivalLogo :collapsed="collapsed" :animate="festivalPlaying" />
     </div>
 
     <FavoriteNavigation :collapsed="collapsed" :available="favoriteCandidates" />
@@ -95,10 +96,12 @@ import FavoriteNavigation from './FavoriteNavigation.vue'
 import NavigationMenuBranch from './NavigationMenuBranch.vue'
 import NavigationTextBadge from './NavigationTextBadge.vue'
 import KubaiIcon from '@/components/kubai/KubaiIcon.vue'
+import FestivalLogo from '@/components/festival/FestivalLogo.vue'
 import { kubaiTopLevelIcon } from './kubaiNavIcons'
 
 const props = defineProps({
   collapsed: { type: Boolean, default: false },
+  festivalPlaying: Boolean,
 })
 
 const pendingReviews = useDomesticReviewBadge()

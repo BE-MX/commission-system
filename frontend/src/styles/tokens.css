@@ -5,6 +5,64 @@
    =================================================== */
 
 :root {
+  /* Artwork palette for the Ark festival themes. */
+  --festival-red: #b3202a;
+  --festival-green: #1f6b45;
+  --festival-gold: #f5cb5c;
+  --festival-cream: #fff3d6;
+  --festival-midnight: #1b2238;
+  --festival-amber: #b8892a;
+  --festival-red-light: #e04650;
+  --festival-gold-ink: #d4941c;
+  --festival-paper-light: #23774c;
+  --festival-paper-dark: #16502f;
+  --festival-ribbon-dark: #7d121a;
+  --festival-ribbon-red: #c22a33;
+  --festival-ribbon-light: #e8505a;
+  --festival-glint: #ffe7a3;
+  --festival-sky: #2a3354;
+  --festival-sky-deep: #10152a;
+  --festival-digit-gold: #c98f22;
+  --festival-snow: #f3f8ff;
+  --festival-snow-muted: #c9d6e2;
+  --festival-gift-red: #c8102e;
+  --festival-gift-ivory: #f2eee6;
+  --festival-gift-blue: #2b4c8c;
+  --festival-hoof-brown: #5f3920;
+  --festival-hoof: #2b1d14;
+  --festival-tail: #f0e6d8;
+  --festival-deer: #9a6440;
+  --festival-deer-belly: #c9a07a;
+  --festival-deer-highlight: #b88358;
+  --festival-deer-dark: #7a4b2e;
+  --festival-deer-eye: #1b120c;
+  --festival-antler: #e2c79e;
+  --festival-bell-glint: #fff8dc;
+  --festival-harness: #d8b98e;
+  --festival-bell-shadow: #a9781c;
+  --festival-bell-slit: #5a3d10;
+  --festival-sack: #6b4a2b;
+  --festival-sack-seam: #4a321c;
+  --festival-fur: #f7f4ef;
+  --festival-belt: #1b1b1b;
+  --festival-skin: #f2c9a5;
+  --festival-blush: #e8998a;
+  --festival-eye: #3a2a20;
+  --festival-fur-shadow: #d9d2c6;
+  --festival-sled-edge: #5e0c12;
+  --festival-champagne: #ffd9a0;
+  --festival-apricot: #f2a65a;
+  --festival-rose-gold: #e9b38a;
+  --festival-pale-peach: #ffe7c2;
+  --festival-leaf: #2e8a5a;
+  --festival-berry: #d4313b;
+  --festival-bow-light: #ef5a63;
+  --festival-bow-red: #a81c25;
+  --festival-bow-dark: #6e0d14;
+  --festival-sled-red: #d7263a;
+  --festival-white: #fff;
+  --festival-black: #000;
+
   --domestic-price-review-bg: #f4ff5c;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   /* Buttons & Tags: 科技轻快色系（2026-10-02）——以品牌金 #D4941C 为锚点走亮色阶：
@@ -313,6 +371,7 @@
   --motion-fast:          160ms;   /* 颜色、悬停、小文字换内容、消失 */
   --motion-base:          220ms;   /* 区块出现、层淡入、滑块移动 */
   --motion-sheet:         320ms;   /* 抽屉、底部面板、共享元素位移 */
+  --motion-festival-logo: 900ms;   /* 节日导航标志的一次性入场 */
 
   /* ── Typography ── */
   --font-display:         'Outfit', sans-serif;
