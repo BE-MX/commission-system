@@ -1,5 +1,5 @@
 <template>
-  <nav class="navigation-tabs" aria-label="已打开页面">
+  <nav class="navigation-tabs" aria-label="已打开页面" :data-festival="festivalTheme?.id">
     <div ref="tabStrip" class="tab-strip" role="tablist">
       <div
         v-for="tab in tabs"
@@ -20,7 +20,11 @@
           @click="$emit('select', tab.key)"
           @keydown="handleTabKeydown($event, tab.key)"
         >
-          <span class="tab-dot" aria-hidden="true"></span>
+          <svg v-if="festivalTheme && tab.key === activeKey" class="tab-festival-icon" aria-hidden="true"
+            :viewBox="festivalTheme.id === 'xmas' ? '0 0 20 20' : '0 0 40 40'">
+            <use :href="festivalTheme.id === 'xmas' ? '#festival-i-star' : '#festival-i-burst'" />
+          </svg>
+          <span v-else class="tab-dot" aria-hidden="true"></span>
           <span class="tab-title">{{ tab.title }}</span>
         </button>
         <button
@@ -41,6 +45,9 @@
 import { nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, ref, watch } from 'vue'
 import { Close } from '@element-plus/icons-vue'
 import { getTabButtonId, getTabPanelId } from './navigationTabState'
+import { useFestival } from '@/components/festival/useFestival'
+
+const { theme: festivalTheme } = useFestival()
 
 const props = defineProps({
   tabs: { type: Array, required: true },
@@ -114,6 +121,7 @@ onBeforeUnmount(() => stripResizeObserver?.disconnect())
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .page-tab {
+  position: relative;
   display: inline-flex;
   min-width: 112px;
   max-width: 210px;
@@ -161,6 +169,32 @@ onBeforeUnmount(() => stripResizeObserver?.disconnect())
   opacity: 0.45;
 }
 .is-active .tab-dot { background: var(--color-primary); opacity: 1; }
+.navigation-tabs[data-festival='xmas'] {
+  --festival-tab-line: repeating-linear-gradient(90deg, var(--festival-red) 0 10px, var(--festival-green) 10px 20px);
+  --festival-tab-icon: var(--festival-red);
+}
+.navigation-tabs[data-festival='newyear'] {
+  --festival-tab-line: linear-gradient(90deg, var(--festival-amber), var(--festival-gold), var(--festival-cream), var(--festival-gold), var(--festival-amber));
+  --festival-tab-icon: var(--festival-gold-ink);
+}
+.navigation-tabs[data-festival] .page-tab::before {
+  content: '';
+  position: absolute;
+  inset: 0 8px auto;
+  height: 1px;
+  border-radius: 1px;
+  background: var(--festival-tab-line);
+  opacity: .45;
+  pointer-events: none;
+}
+.navigation-tabs[data-festival] .page-tab.is-active { box-shadow: none; }
+.navigation-tabs[data-festival] .page-tab.is-active::before {
+  inset-inline: -1px;
+  height: 2px;
+  border-radius: 9px 9px 0 0;
+  opacity: 1;
+}
+.tab-festival-icon { width: 12px; height: 12px; flex: none; color: var(--festival-tab-icon); pointer-events: none; }
 .tab-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .tab-close {
   display: inline-flex;

@@ -30,6 +30,7 @@
     "test:product-sales": "node --test tests/productSalesRadar.test.mjs",
     "test:kubai-icons": "node --test tests/kubaiNavIcons.test.mjs",
     "test:holidays": "node --test tests/holidays.test.mjs",
+    "test:festival": "node --test tests/festival.test.mjs tests/festivalState.test.mjs tests/festivalEffects.test.mjs tests/welcomeDisplay.test.mjs",
     "test:customer-media-portal": "node --test tests/customerMediaPortalState.test.mjs",
     "test:shipping-print": "node --test tests/shippingPrintDocs.test.mjs",
     "test:whatsapp-translation": "node --test tests/whatsappTranslationAuthorize.test.mjs tests/whatsappTranslationAdmin.test.mjs",
@@ -63,7 +64,7 @@
     "pinia": "^3.0.4",
     "qrcode": "^1.5.4",
     "three": "0.170.0",
-    "vue": "^3.4.0",
+    "vue": "^3.5.0",
     "vue-router": "^4.4.0",
     "vuedraggable": "^4.1.0"
   },
