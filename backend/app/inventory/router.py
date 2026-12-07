@@ -11,8 +11,8 @@ from app.core.database import get_db
 from app.invoice.native_authority import require_write
 from app.invoice.read_authority import current_user as read_current_user
 from app.core.response import ok
-from app.inventory import service
-from app.inventory.schemas import DocumentCreate, ReversalCreate, WarehouseCreate
+from app.inventory import qr_settings_service, service
+from app.inventory.schemas import DocumentCreate, ReversalCreate, WarehouseCreate, WarehouseQrSettingsUpdate
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -23,10 +23,14 @@ def _write(db, operation):
         result = operation()
         db.commit()
         return ok(result)
-    except (ValueError, IntegrityError) as exc:
+    except (ValueError, IntegrityError, qr_settings_service.WarehouseNotFoundError) as exc:
         db.rollback()
         logger.warning("Inventory command rejected: %s", type(exc).__name__)
         print(f"Inventory command rejected: {type(exc).__name__}", flush=True)
+        if isinstance(exc, qr_settings_service.WarehouseNotFoundError):
+            raise HTTPException(404, str(exc)) from exc
+        if isinstance(exc, qr_settings_service.InvalidWarehouseStaffError):
+            raise HTTPException(422, str(exc)) from exc
         raise HTTPException(409, str(exc) if isinstance(exc, ValueError) else "库存关联冲突，请刷新后重试") from exc
     except Exception:
         db.rollback()
@@ -46,6 +50,23 @@ def create_warehouse(body: WarehouseCreate, db: Session = Depends(get_db),
                      _user=Depends(require_permission("inventory:admin"))):
     _user = require_write(db, _user, 'inventory:admin')
     return _write(db, lambda: service.create_warehouse(db, body))
+
+
+@router.get("/warehouses/{warehouse_id}/qr-settings")
+def warehouse_qr_settings(warehouse_id: int, db: Session = Depends(get_db),
+                          user=Depends(require_permission("inventory:read"))):
+    read_current_user(db, user, "inventory:read")
+    settings = qr_settings_service.get_settings(db, warehouse_id)
+    if settings is None:
+        raise HTTPException(404, "仓库不存在")
+    return ok(settings)
+
+
+@router.put("/warehouses/{warehouse_id}/qr-settings")
+def update_warehouse_qr_settings(warehouse_id: int, body: WarehouseQrSettingsUpdate, db: Session = Depends(get_db),
+                                 user=Depends(require_permission("inventory:admin"))):
+    user = require_write(db, user, "inventory:admin")
+    return _write(db, lambda: qr_settings_service.update_settings(db, warehouse_id, body, actor_id=int(user["sub"])))
 
 
 @router.get("/balances")
