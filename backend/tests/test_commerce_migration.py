@@ -67,9 +67,10 @@ def test_preview_is_read_only_and_apply_replay_has_no_economic_effect(db):
     assert db.get(MigrationBatch, body.batch_key).cutover_date == date(2026, 10, 3)
 
 
-def test_historical_catalog_rejects_gram_unit():
+@pytest.mark.parametrize('unit', ['piece', 'gram'])
+def test_historical_catalog_rejects_explicit_unit(unit):
     body = manifest().model_dump(mode='json')
-    body['catalog'][0]['sku']['unit'] = 'gram'
+    body['catalog'][0]['sku']['unit'] = unit
 
     with pytest.raises(ValidationError, match=r'catalog\.0\.sku\.unit'):
         ImportManifest.model_validate(body)
@@ -116,6 +117,30 @@ def test_existing_master_conflicts_do_not_overwrite_or_partially_import(db):
         apply_manifest(db, body, user)
     assert counts(db) == [0, 0, 1, 0, 0, 0, 0]
     assert db.scalar(select(CatalogProduct.name)) == 'Current native name'
+
+
+def test_historical_catalog_conflicts_with_existing_gram_sku(db):
+    user = actor(db)
+    body = manifest()
+    row = body.catalog[0]
+    product = CatalogProduct(**row.product.model_dump(), active=row.product_active)
+    db.add(product)
+    db.flush()
+    sku_values = {**row.sku.model_dump(), 'unit': 'gram', 'active': row.sku_active}
+    sku = CatalogSku(product_id=product.id, **sku_values)
+    db.add(sku)
+    db.commit()
+
+    report = preview(db, body)
+    assert not report['can_apply']
+    assert [conflict['code'] for conflict in report['conflicts']] == ['sku_conflict']
+    with pytest.raises(ValueError, match='冲突'):
+        apply_manifest(db, body, user)
+
+    db.refresh(sku)
+    assert sku.unit == 'gram'
+    assert counts(db) == [0, 0, 1, 1, 0, 0, 0]
+    assert db.scalar(select(func.count()).select_from(CatalogExternalIdentity)) == 0
 
 
 def test_same_source_second_batch_reuses_immutable_evidence_after_live_rename(db):
