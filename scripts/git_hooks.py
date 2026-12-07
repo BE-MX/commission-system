@@ -25,7 +25,7 @@ pre-commit 拦截：身份；main 只能在主 worktree 提交；ARK_AGENT 与�
 check_conventions 默认只提示，
 ARK_HOOKS_STRICT=1 时阻断。
 pre-merge-commit 拦截：身份、分支与共享锁检查（无冲突的自动合并提交不经过 pre-commit）。
-pre-push 拦截：身份；未知 ARK_AGENT；代理推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；
+pre-push 拦截：身份；未知 ARK_AGENT；代理推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；推送源码的共享锁回归；
 main/master/tag 的删除或非快进（代理对任何分支）须 ARK_PUSH_FORCE_APPROVED=1。
 代理不得使用 --no-verify 绕过（AGENTS.md）。
 """
@@ -90,9 +90,14 @@ DESIGN_PATHS = ("DESIGN.md", "scripts/design_contrast_baseline.json")
 LOCK_TESTS = (
     "backend/tests/test_shared_lock_guard.py",
     "backend/tests/portal/test_shared_lock_guard_portal.py",
+    "backend/tests/test_whatsapp_baileys_sync.py",
+    "backend/tests/portal/test_employee_authorization.py",
+    "backend/tests/portal/test_contact_images.py",
 )
 LOCK_TEST_HELPER = "backend/tests/shared_lock_guard.py"
-LOCK_TEST_INPUTS = ("backend/app", "backend/tests", "backend/pytest.ini")
+LOCK_SCANNER = "scripts/check_shared_locks.py"
+LOCK_DEBT = "backend/tests/shared_lock_debt.json"
+LOCK_TEST_INPUTS = ("backend/app", "backend/tests", "backend/pytest.ini", "backend/config", "backend/assets", LOCK_SCANNER)
 
 SECRET_PATH = re.compile(
     r"(^|/)(\.env(\.[\w.-]+)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|p12|pfx|keystore|jks))$"
@@ -368,20 +373,25 @@ def shared_lock_test_python(repo: Path) -> str:
     return sys.executable
 
 
-def check_shared_locks(repo: Path) -> list[str]:
-    required = (*LOCK_TESTS, LOCK_TEST_HELPER)
-    changed = git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", "--",
+def check_shared_locks(repo: Path, base: str = "HEAD") -> list[str]:
+    core_tests = (*LOCK_TESTS[:2], LOCK_TEST_HELPER)
+    extended = (LOCK_SCANNER, LOCK_DEBT)
+    has_base = git_ok(repo, "rev-parse", "--verify", "-q", base) == 0
+    diff_base = [base] if has_base else []
+    changed = git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", *diff_base, "--",
                   *LOCK_TEST_INPUTS, "backend/requirements.txt", SCRIPT_PATH)
     if not changed:
         return []
 
     paths = git(repo, "ls-files", "-z", "--", *LOCK_TEST_INPUTS)
-    missing = set(required) - set(paths.split("\0"))
+    indexed = set(paths.split("\0"))
+    previous_paths = set(git(repo, "ls-tree", "-r", "--name-only", base, "--", *core_tests, *extended,
+                             check=False).splitlines()) if has_base else set()
+    required = (*LOCK_TESTS, LOCK_TEST_HELPER, *extended) if any(p in indexed | previous_paths for p in extended) else core_tests
+    missing = set(required) - indexed
     if missing:
         # The shared hook also runs in worktrees from before the tests existed.
-        if len(missing) == len(required) and not git(
-            repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *required, check=False,
-        ):
+        if len(missing) == len(required) and not previous_paths:
             return []
         return [f"共享锁检查缺少暂存文件：{', '.join(sorted(missing))}。请恢复测试与观察器。"]
 
@@ -389,16 +399,27 @@ def check_shared_locks(repo: Path) -> list[str]:
     # Use only environment entries needed to start Python and locate its temp directory.
     env = {key: value for key, value in os.environ.items()
            if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR"}}
-    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1",
+               PYTHONIOENCODING="utf-8", ARK_LOCK_TEST_OFFLINE="1")
     try:
         with tempfile.TemporaryDirectory(prefix="ark-shared-locks-") as directory:
             snapshot = Path(directory)
             git(repo, "checkout-index", "--ignore-skip-worktree-bits", f"--prefix={snapshot.as_posix()}/",
                 "-z", "--stdin", stdin=paths.encode("utf-8"))
+            if LOCK_SCANNER in indexed:
+                command = [sys.executable, str(snapshot / LOCK_SCANNER), str(snapshot)]
+                if LOCK_DEBT in previous_paths:
+                    previous_debt = snapshot / "previous-shared-lock-debt.json"
+                    previous_debt.write_text(git(repo, "show", f"{base}:{LOCK_DEBT}"), encoding="utf-8")
+                    command += ["--previous-debt", str(previous_debt)]
+                static = subprocess.run(command, cwd=snapshot, env=env, capture_output=True, timeout=90)
+                if static.returncode:
+                    return ["暂存版本的共享锁静态检查失败。\n" +
+                            (static.stdout + static.stderr).decode("utf-8", "replace").strip()]
             result = subprocess.run(
                 [shared_lock_test_python(repo), "-m", "pytest", "-q", "-p", "pytest_asyncio.plugin",
-                 *(path.removeprefix("backend/") for path in LOCK_TESTS)],
-                cwd=snapshot / "backend", env=env, capture_output=True, timeout=90,
+                 *(path.removeprefix("backend/") for path in LOCK_TESTS if path in indexed)],
+                cwd=snapshot / "backend", env=env, capture_output=True, timeout=180,
             )
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         return [f"共享锁检查无法完成：{error}。请修复测试环境后重新提交。"]
@@ -485,7 +506,37 @@ def check_push(repo: Path, agent: str, updates: list[tuple[str, str, str, str]])
 
 
 def pre_push(repo: Path, stdin_text: str) -> int:
-    return report("pre-push", check_push(repo, agent_name(), parse_push_lines(stdin_text)), [])
+    updates = parse_push_lines(stdin_text)
+    errors = check_push(repo, agent_name(), updates)
+    if not errors:
+        errors += check_pushed_shared_locks(repo, updates)
+    return report("pre-push", errors, [])
+
+
+def check_pushed_shared_locks(repo: Path, updates: list[tuple[str, str, str, str]]) -> list[str]:
+    """Validate the pushed tree, including changes that arrived via a fast-forward."""
+    errors: list[str] = []
+    for _local_ref, local, remote_ref, remote in updates:
+        if local == ZERO_SHA or not remote_ref.startswith("refs/heads/"):
+            continue
+        base = (remote if remote != ZERO_SHA and git_ok(repo, "cat-file", "-e", remote) == 0
+                else (git(repo, "merge-base", SOURCE_REF, local, check=False).strip() or f"{local}^"))
+        if all(git_ok(repo, "cat-file", "-e", f"{ref}:{LOCK_DEBT}") != 0 for ref in (base, local)):
+            continue
+        with tempfile.TemporaryDirectory(prefix="ark-push-locks-") as directory:
+            old_index = os.environ.get("GIT_INDEX_FILE")
+            try:
+                os.environ["GIT_INDEX_FILE"] = str(Path(directory) / "index")
+                git(repo, "read-tree", local)
+                errors.extend(check_shared_locks(repo, base))
+            except RuntimeError as error:
+                errors.append(f"无法核对 {remote_ref} 的共享锁检查：{error}")
+            finally:
+                if old_index is None:
+                    os.environ.pop("GIT_INDEX_FILE", None)
+                else:
+                    os.environ["GIT_INDEX_FILE"] = old_index
+    return errors
 
 
 # ---------------------------------------------------------------- output / install

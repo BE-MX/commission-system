@@ -1,17 +1,24 @@
+import asyncio
+import threading
 from types import SimpleNamespace
 
 import cv2
 import httpx
+import numpy as np
 from PIL import Image
+from PIL.Image import new as imported_image_new
 import pytest
-from sqlalchemy import select
+from sqlalchemy import literal, select, text
 
 from app.portal.identity_models import AuthorityBarrier
 from app.whatsapp import connector_client, event_sync
 from app.whatsapp.models import WhatsAppAccount, WhatsAppMessage
 from tests import shared_lock_guard
-from tests.shared_lock_guard import MAX_HOLD_MS, SIMULATED_SQL_MS, monitor_shared_locks
+from tests.shared_lock_guard import GENERAL_HOLD_MS, MAX_HOLD_MS, SIMULATED_SQL_MS, monitor_shared_locks, row_locks
 from tests.test_whatsapp_baileys_sync import account, msg, page  # noqa: F401
+
+
+pytestmark = pytest.mark.shared_lock_probe
 
 
 def lock_authority_row(db, *, shared=False):
@@ -38,15 +45,19 @@ def test_short_transaction_allows_work_before_lock_and_after_release(db, monkeyp
 
 @pytest.mark.parametrize(("operation", "message"), [
     (lambda: httpx.get("https://fixture.invalid"), "Remote HTTP request"),
-    (lambda: Image.new("RGB", (1, 1)), "Image processing"),
-    (lambda: cv2.imread("must-not-read.png"), "Image processing"),
+    (lambda: httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200)))
+     .get("https://fixture.invalid"), "Remote HTTP request"),
+    (lambda: imported_image_new("RGB", (1, 1)), "Image processing"),
+    (lambda: cv2.GaussianBlur(np.zeros((5, 5)), (3, 3), 0), "Image processing"),
 ])
 def test_guard_blocks_slow_operations_even_when_caught(db, monkeypatch, operation, message):
     with pytest.raises(AssertionError, match=message):
         with monitor_shared_locks(db, monkeypatch):
             assert lock_authority_row(db, shared=True) is not None
-            with pytest.raises(AssertionError, match=message):
+            try:
                 operation()
+            except AssertionError as error:
+                assert message in str(error)
             db.rollback()
 
 
@@ -55,6 +66,7 @@ def test_savepoint_release_does_not_reset_parent_lock_duration(db, monkeypatch):
         with monitor_shared_locks(db, monkeypatch, AuthorityBarrier.__tablename__, sql_latency_ms=MAX_HOLD_MS):
             assert lock_authority_row(db) is not None
             with db.begin_nested():
+                db.scalar(select(AuthorityBarrier))
                 db.scalar(select(AuthorityBarrier))
             db.commit()
 
@@ -66,6 +78,76 @@ def test_guard_counts_elapsed_time_without_another_query(db, monkeypatch):
         with monitor_shared_locks(db, monkeypatch, AuthorityBarrier.__tablename__):
             assert lock_authority_row(db) is not None
             db.rollback()
+
+
+def test_native_write_and_unregistered_thread_lock_block_work(db, monkeypatch):
+    for acquire in (
+        lambda: db.execute(text("UPDATE ark_order_portal_auth_barriers SET version = version + 1")),
+        lambda: thread_lock.acquire(),
+    ):
+        thread_lock = threading.Lock()
+        with pytest.raises(AssertionError, match="Image processing"):
+            with monitor_shared_locks(db, monkeypatch):
+                acquire()
+                imported_image_new("RGB", (1, 1))
+                if thread_lock.locked():
+                    thread_lock.release()
+                db.rollback()
+
+
+def test_named_sql_lock_uses_result_and_survives_rollback(db, monkeypatch):
+    with db.get_bind().connect() as connection, monitor_shared_locks(db, monkeypatch, http_response={"ok": True}) as guard:
+        native = connection.connection.driver_connection
+        native.create_function("GET_LOCK", 2, lambda name, timeout: int(name == "busy"))
+        native.create_function("RELEASE_LOCK", 1, lambda name: 1)
+        assert connection.scalar(text("SELECT GET_LOCK(:key, 0)"), {"key": "failed"}) == 0
+        assert httpx.get("https://fixture.invalid").json() == {"ok": True}
+        assert connection.scalar(text("SELECT GET_LOCK(:key, 0)"), {"key": "busy"}) == 1
+        connection.rollback()
+        assert any(key[1] == "busy" for key in guard.active)
+        assert connection.scalar(text("SELECT RELEASE_LOCK(:key)"), {"key": "busy"}) == 1
+        assert httpx.get("https://fixture.invalid").json() == {"ok": True}
+        connection.rollback()
+
+
+def test_raw_and_compiled_lock_targets_exclude_subquery():
+    assert row_locks(None, "SELECT id FROM item WHERE id IN (SELECT id FROM barrier) FOR SHARE") == [
+        ("item", "shared"),
+    ]
+    assert row_locks(None, "SELECT id FROM item FOR UPDATE") == [("item", "exclusive")]
+    other = WhatsAppAccount.__table__
+    stmt = select(other).where(other.c.id == select(AuthorityBarrier.version).scalar_subquery()).with_for_update(of=other)
+    assert row_locks(stmt, str(stmt)) == [(other.name, "exclusive")]
+
+
+def test_unregistered_shared_lock_has_general_duration_limit(db, monkeypatch):
+    with pytest.raises(AssertionError, match=rf"limit {GENERAL_HOLD_MS} ms"):
+        with monitor_shared_locks(db, monkeypatch, sql_latency_ms=GENERAL_HOLD_MS + 1):
+            lock_authority_row(db, shared=True)
+            db.scalar(select(literal(1)))
+            db.rollback()
+
+
+def test_unlocked_asyncio_loop_and_mock_transport_are_allowed(db, monkeypatch):
+    async def pull():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200))) as client:
+            return await client.get("https://fixture.invalid")
+
+    with monitor_shared_locks(db, monkeypatch):
+        assert asyncio.run(pull()).status_code == 200
+
+
+def test_separate_async_task_can_do_work_while_another_holds_lock(db, monkeypatch):
+    async def pull():
+        return httpx.get("https://fixture.invalid").json()
+
+    async def run():
+        lock_authority_row(db)
+        assert await asyncio.create_task(pull()) == {"ok": True}
+        db.rollback()
+
+    with monitor_shared_locks(db, monkeypatch, http_response={"ok": True}):
+        asyncio.run(run())
 
 
 def test_whatsapp_history_leaves_authorization_lock_short(db, account, monkeypatch, record_property):

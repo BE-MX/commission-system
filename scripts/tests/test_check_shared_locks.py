@@ -1,0 +1,57 @@
+import ast
+import unittest
+
+from scripts.check_shared_locks import SourceCheck, validate_debt
+
+
+class SharedLockSourceTests(unittest.TestCase):
+    def scan(self, source):
+        return SourceCheck("backend/app/probe.py", ast.parse(source)).run()
+
+    def test_new_function_without_a_test_cannot_hide_lock_and_http(self):
+        findings = self.scan("""
+import httpx as wire
+from app.portal.authority import lock_authority
+def danger(db):
+    lock_authority(db, force=True)
+    wire.get("https://fixture.invalid")
+""")
+        self.assertEqual(len(findings), 1)
+        self.assertIn(":danger:remote:", findings[0][0])
+
+    def test_new_native_lock_and_aliased_pillow(self):
+        self.assertEqual(len(self.scan("""
+import threading
+from PIL.Image import new as bitmap
+begin = threading.Lock()
+def danger():
+    with begin:
+        bitmap("RGB", (16,16))
+""")), 1)
+        self.assertEqual(len(self.scan("""
+from sqlalchemy import text
+import httpx
+def danger(db):
+    db.execute(text("select code from items for update"))
+    httpx.get("https://fixture.invalid")
+""")), 1)
+
+    def test_http_outside_transaction_is_allowed(self):
+        self.assertEqual(self.scan("""
+from sqlalchemy import text
+import httpx
+def safe(db):
+    httpx.get("https://fixture.invalid")
+    db.execute(text("UPDATE items SET v = 4"))
+    db.commit()
+    httpx.get("https://fixture.invalid")
+"""), [])
+
+    def test_debt_does_not_grow_and_can_be_narrowed(self):
+        original = {"entry": {"runtime": ["foo:send"], "kinds": ["remote", "image"], "static": {"call": 2}}}
+        narrow = {"entry": {"runtime": ["foo:send"], "kinds": ["remote"], "static": {"call": 1}}}
+        widened = {"entry": {"runtime": ["foo:send"], "kinds": ["remote"], "static": {"call": 3}}}
+        self.assertFalse(validate_debt({}, original))
+        self.assertFalse(validate_debt(narrow, original))
+        self.assertTrue(validate_debt(widened, original))
+        self.assertTrue(validate_debt({**original, "new": narrow["entry"]}, original))
