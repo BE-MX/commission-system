@@ -255,7 +255,7 @@ def outbound_print_data(
         if record is None:
             raise HTTPException(status_code=404, detail="出库单不存在")
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc), headers={'Cache-Control': 'private, no-store'}) from exc
     except outbound_service.OutboundTableError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     qr_data = qr_service.generate_qr_data(record_id)
@@ -284,7 +284,7 @@ def outbound_word(
         if record is None:
             raise HTTPException(status_code=404, detail="出库单不存在")
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc), headers={'Cache-Control': 'private, no-store'}) from exc
     except outbound_service.OutboundTableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     content = build_outbound_word(

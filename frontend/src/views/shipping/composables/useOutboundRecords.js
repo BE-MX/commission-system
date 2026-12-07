@@ -10,6 +10,11 @@ import { buildOutboundDoc, printDocHtml } from '../print/printDocs'
 import { downloadOutboundWord } from '@/api/shipping'
 import { downloadBlob } from '@/utils/download'
 
+function showOutboundActionError(error, detail, fallback) {
+  const message = typeof detail === 'string' && detail ? detail : fallback
+  msgError(error.response?.status === 409 ? { message, duration: 8000, showClose: true } : message)
+}
+
 export function useOutboundRecords() {
 
   const listApi = useListPage(
@@ -123,7 +128,7 @@ export function useOutboundRecords() {
       if (body instanceof Blob) {
         try { body = JSON.parse(await body.text()) } catch { body = null }
       }
-      if (mediaCurrent(ticket)) msgError(body?.detail || '出库单下载失败，请稍后重试')
+      if (mediaCurrent(ticket)) showOutboundActionError(error, body?.detail, '出库单下载失败，请稍后重试')
     } finally {
       if (mediaCurrent(ticket)) downloadingId.value = null
     }
@@ -145,7 +150,7 @@ export function useOutboundRecords() {
       }))
     } catch (error) {
       if (!mediaCurrent(ticket)) return
-      msgError(error.response?.data?.detail || '出库单打印数据加载失败，请稍后重试')
+      showOutboundActionError(error, error.response?.data?.detail, '出库单打印数据加载失败，请稍后重试')
     } finally {
       if (mediaCurrent(ticket)) printingId.value = null
     }

@@ -6,7 +6,7 @@ from sqlalchemy import bindparam, text
 
 from app.core.time import beijing_now
 from app.invoice.outbound_followup_service import DESTINATION_WAREHOUSE_ID
-from app.shipping_inspection import outbound_service as records
+from app.shipping_inspection import outbound_print_guard, outbound_service as records
 
 
 def _amount(value):
@@ -48,6 +48,7 @@ def _source(db, record_id, scope):
         raise HTTPException(404, '出库单不存在')
     from app.shipping_inspection.outbound_sync_state import overlay
     snapshot = overlay(db, record)
+    outbound_print_guard.ensure_current_order_items(db, record, snapshot)
     link, rm, im = records._link(db)
     columns = records._table_columns(db, records.ITEMS_TABLE)
     if not snapshot and (link is None or not {'sku_id', 'product_id'} <= columns or not im['quantity']):
