@@ -110,6 +110,24 @@ def annotate_print_items(db, items: list[dict]) -> list[dict]:
     return result
 
 
+def load_printable_outbound(db, record_id, scope):
+    """Use the same document, synchronization checks and lines for print and Word."""
+    from app.shipping_inspection import outbound_print_guard, outbound_service, outbound_sync_state
+
+    record = outbound_service.get_outbound_record(db, record_id, okki_user_id=scope)
+    if record is None:
+        return None, []
+    event = outbound_sync_state.ensure_printable(db, record_id, record)
+    snapshot = outbound_sync_state.overlay(db, record, event=event)
+    outbound_print_guard.ensure_current_order_items(db, record, snapshot)
+    if snapshot:
+        record = outbound_sync_state.apply_snapshot(record, snapshot)
+        items = snapshot['items']
+    else:
+        items = outbound_service.list_outbound_items(db, record_id, use_overlay=False)
+    return record, sort_outbound_print_items(annotate_print_items(db, items))
+
+
 def _with_live_outbound_handler(db, record: dict) -> dict:
     """Printed responsibility belongs to handlers, not the API account creator."""
     from fastapi import HTTPException

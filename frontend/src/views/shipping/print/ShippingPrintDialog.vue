@@ -104,7 +104,7 @@ async function load() {
       }
       if (current()) payload.value = nextPayload
     } else {
-      const res = await getOutboundPrintData(id, { signal })
+      const res = await getOutboundPrintData(id, { signal, suppressToast: true })
       if (!current()) return
       const data = res.data || {}
       payload.value = {
@@ -113,11 +113,11 @@ async function load() {
         qr_code_base64: data.qr_code_base64 || '',
       }
     }
-  } catch {
+  } catch (error) {
     if (!current()) return
     loadError.value = mode === 'inspection'
       ? '这张验货单加载失败（可能已被删除），原因见右上角报错提示'
-      : '这张出库单加载失败，原因见右上角报错提示'
+      : error.response?.data?.detail || '这张出库单加载失败，请稍后重试'
   } finally {
     if (current()) loading.value = false
   }
@@ -137,7 +137,7 @@ async function doPrint() {
         throw new Error('inspection changed')
       }
     } else {
-      const latest = (await getOutboundPrintData(id)).data || {}
+      const latest = (await getOutboundPrintData(id, { suppressToast: true })).data || {}
       if (!current()) return
       if (JSON.stringify(latest.record) !== JSON.stringify(payload.value.record)
           || JSON.stringify(latest.items) !== JSON.stringify(payload.value.items)) {
@@ -150,9 +150,10 @@ async function doPrint() {
     // 必须先 focus：不聚焦时部分浏览器会把打印指令派给父文档，又变成打印整页
     frame.contentWindow.focus()
     frame.contentWindow.print()
-  } catch {
+  } catch (error) {
     if (!current()) return
-    loadError.value = '单据资料已变化，请关闭后重新打开打印预览'
+    loadError.value = mode === 'outbound' && error.response?.data?.detail
+      ? error.response.data.detail : '单据资料已变化，请关闭后重新打开打印预览'
   } finally { if (current()) loading.value = false }
 }
 

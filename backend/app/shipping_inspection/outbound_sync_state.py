@@ -134,9 +134,14 @@ def overlay(db, record, *, event=None):
 def apply_header(db, record, *, event=None):
     snapshot = overlay(db, record, event=event)
     if snapshot:
-        record.update(outbound_no=snapshot.get('serial_id') or record.get('outbound_no'),
-                      remark=snapshot.get('remark'), item_count=len(snapshot['items']),
-                      total_qty=sum(x['qty'] for x in snapshot['items']))
+        apply_snapshot(record, snapshot)
+    return record
+
+
+def apply_snapshot(record, snapshot):
+    record.update(outbound_no=snapshot.get('serial_id') or record.get('outbound_no'),
+                  remark=snapshot.get('remark'), item_count=len(snapshot['items']),
+                  total_qty=sum(x['qty'] for x in snapshot['items']))
     return record
 
 
