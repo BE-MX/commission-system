@@ -23,7 +23,6 @@ IMAGE_BINDINGS = {
     "design_image_generation_nano_banana_2": ("team-images", "gemini-3.1-flash-image", {"api_style": "chat"}),
     "jiemng": ("seedream", "doubao-seedream-5-5-261028", {"studio": {"enabled": True}}),
     "contract_studio_custom": ("default", "fixture-next-model", {"studio": {"enabled": True}}),
-    "swatch_image_generation": ("team-images", "gpt-image-2", {"test_mode": "image"}),
     "customer_image_generation": ("team-images", "gpt-image-2", {"test_mode": "image"}),
     "expo_wig_composite": ("team-images", "gpt-image-2", {"test_mode": "image"}),
     "expo_scene_generation": ("team-images", "gpt-image-2", {"test_mode": "image"}),
@@ -47,12 +46,13 @@ MODEL_PROVIDERS = {
 
 JSON_ANSWER = '{"summary":"fixture answer"}'
 SHORT_ANSWER = '{"summary":'
+REASONING_ONLY = '{"items":[]}'
 PNG_BYTES = bytes.fromhex("89504e470d0a1a0a") + b"contract image"
 IMAGE_BASE64 = b64encode(PNG_BYTES).decode("ascii")
 IMAGE_DATA_URL = f"data:image/png;base64,{IMAGE_BASE64}"
 
 
-def text_response(api_type, content, *, truncated=False, reasoning=False):
+def text_response(api_type, content, *, truncated=False, reasoning=None):
     if api_type == "anthropic":
         return {
             "content": [{"type": "text", "text": content}],
@@ -61,7 +61,7 @@ def text_response(api_type, content, *, truncated=False, reasoning=False):
         }
     message = {"content": content}
     if reasoning:
-        message["reasoning_content"] = "provider reasoning is separate from the answer"
+        message["reasoning_content"] = reasoning
     return {
         "choices": [{"message": message, "finish_reason": "length" if truncated else "stop"}],
         "usage": {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},

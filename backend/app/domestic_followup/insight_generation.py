@@ -146,13 +146,15 @@ def _public_summaries(db, themes, context, won_ids):
                            "next_step_count": sum(bool(row["next_date"]) for row in won_records)})
     if not aggregates:
         return {}
-    result = chat(db=db, preset_name=INSIGHT_PRESET, caller_module="domestic_followup_insights_public",
-                  snapshot_mode="metadata", timeout_sec=180, enforce_total_timeout=True,
-                  messages=[{"role": "user", "content": json.dumps({
-                      "aggregates": aggregates,
-                      "rules": "只根据匿名聚合给公司建议，不猜客户身份，不引用原话，不推断因果。统计数字只用 {customer_count} 等输入字段槽位。只返回 JSON {items:[{theme_key,title,body,suggested_action}]}，没有依据可返回空数组。",
-                  }, ensure_ascii=False)}])
-    parsed = PublicInsightsOut.model_validate(attachment_service.parse_json(result.get("content", "")))
+    output, _ = attachment_service.request_json(
+        chat, db=db, preset_name=INSIGHT_PRESET, caller_module="domestic_followup_insights_public",
+        timeout_sec=180, retry_instruction="请精简建议并保留主题和动作。",
+        messages=[{"role": "user", "content": json.dumps({
+            "aggregates": aggregates,
+            "rules": "只根据匿名聚合给公司建议，不猜客户身份，不引用原话，不推断因果。统计数字只用 {customer_count} 等输入字段槽位。只返回 JSON {items:[{theme_key,title,body,suggested_action}]}，没有依据可返回空数组。",
+        }, ensure_ascii=False)}],
+    )
+    parsed = PublicInsightsOut.model_validate(output)
     allowed = {row["theme_key"]: row for row in aggregates}
     summaries = {}
     for item in parsed.items:
@@ -235,11 +237,13 @@ def _generate(db: Session, snapshot: DomesticFollowupInsightSnapshot, token: str
             "输出结构：{items:[{category,customer_id,theme_key,title,body,suggested_action,suggested_date,signals,evidence_followup_ids}]}",
         ],
     }
-    result = chat(db=db, preset_name=INSIGHT_PRESET,
-                  messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                  caller_module="domestic_followup_insights", caller_user_id=snapshot.user_id,
-                  snapshot_mode="metadata", timeout_sec=180, enforce_total_timeout=True)
-    parsed = InsightAIOut.model_validate(attachment_service.parse_json(result.get("content", "")))
+    output, _ = attachment_service.request_json(
+        chat, db=db, preset_name=INSIGHT_PRESET,
+        messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+        caller_module="domestic_followup_insights", caller_user_id=snapshot.user_id,
+        timeout_sec=180, retry_instruction="请减少建议条数，保留每条有效证据。",
+    )
+    parsed = InsightAIOut.model_validate(output)
     allowed = {row["id"]: row for row in context}
     public_summaries = _public_summaries(db, themes, context, won_ids) if snapshot.scope == "company" else {}
     created = []

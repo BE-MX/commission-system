@@ -1443,7 +1443,8 @@ Agent 委派只允许现有 customer_order_copilot 的只读准备型工具。re
 - 方案对话和客户生图不再检查固定型号。OCR、知识 AI、展会、翻译等原有业务仍按自己的预设名调用统一 facade；保留业务输出结构、Agent 工具/预算、对外 Gateway 文本参数白名单，不把换型号等同于供应商自动支持新协议。Agent 允许的参数仍服从 Profile 上限；Gateway 可识别管理元数据和嵌套的受允许文本参数。
 - 不再于启动时自动改写已存在的 TeamRouter 地址或发票截图预设模型；种子缺失初始化继续工作。历史提示词升级的原有签名保护保持不变。换型号保留业务预设名；新建任意名称并不会自动重绑已有业务。
 - 新请求用当前配置；排队图片任务继续校验配置指纹，漂移明确失败而非无声换模型。重试是新请求，使用同一预设的当前配置。预设参数 JSON 非法时禁止保存，不再清空原参数。
-- 预设名、型号和供应商的运行绑定统一在 AI 接入管理的预设记录维护。代码中的业务归属登记在 `app.ai.feature_catalog`；直连结构化请求的专用参数由 `app.ai.preset_config` 按供应商域名与型号共同匹配。新增仓库预设时登记归属，换供应商或响应格式时同步更新 `backend/tests/contracts/ai_preset_samples.py` 的脱敏样例。后端变更提交时，固定 Git 门禁用暂存版本、内存库和本地响应验证目录、请求及完整和截断响应。可从 `backend` 运行 `python -m unittest discover -s tests/contracts -p test_ai_preset_contract.py`。后台手工改动的配置需将脱敏绑定加入样例后执行同一验证。
+- 运行时的预设名、型号和供应商绑定在 AI 接入管理维护。代码中的业务归属登记在 `app.ai.feature_catalog`。直连结构化请求的专用参数由 `app.ai.preset_config` 按供应商域名与型号匹配。后端提交验证暂存代码、内存库和供应商样例，覆盖目录、请求、正常和截断响应。可从 `backend` 运行 `python -m unittest discover -s tests/contracts -p test_ai_preset_contract.py`。准备好装有 `backend/requirements.txt` 的后端虚拟环境。门禁新版本合入主分支后需从主目录执行 `python scripts/git_hooks.py install`。
+- 后台管理保存会校验配置字段。离线契约通过相同的新增及修改接口验证自定义生图和聊天预设换型号，覆盖更新后的目录或请求。实际后台记录可直接修改，Git 按暂存代码触发，无法枚举生产数据库记录或推断供应商的实际返回。换到新协议时，将已脱敏的配置和响应样例加入契约即可在隔离环境验证。
 - 完整配置示例、覆盖范围与验证记录见 [交付记录](reports/2026-11-09-ai-runtime-configuration.md)。
 
 

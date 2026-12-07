@@ -1,12 +1,13 @@
 """Offline contract through the preset, request and provider-response entry points."""
 
-import ast
 import json
 import socket
 import unittest
 from contextlib import ExitStack
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -15,26 +16,31 @@ from sqlalchemy.dialects.mysql import LONGTEXT, MEDIUMTEXT
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 
-from app.ai import call_service, image_service
+from app.ai import call_service, image_service, stream_service
 from app.ai.feature_catalog import CUSTOMER_CHAT_PRESET, PRESET_FEATURES, default_feature_for_preset, is_valid_feature_key
 from app.ai.models import AiCallLog, AiPreset, AiProvider
 from app.ai.preset_config import is_image_preset, validate_parameters
 from app.ai.schemas import PresetCreate
-from app.ai.service import chat, edit_image, generate_image
+from app.ai.service import chat, chat_stream, create_preset, edit_image, generate_image, update_preset
 from app.ai.stream_service import parse_provider_stream
 from app.ai.text_snapshot import prepare_text_chat
 from app.ai_chat import workspace_service
 from app.bootstrap import seed_ai, seed_fx_settlement, seed_whatsapp_reply
 from app.client_desk import validator
+from app.client_desk.unlinked import core as unlinked_desk
 from app.core.config import Settings
 from app.design_image import model_catalog
 from app.design_image.schemas import TurnCreate
+from app.domestic_followup import collaboration_models  # noqa: F401 - registers the insight task foreign key
+from app.domestic_followup import insight_generation
 from app.domestic_followup.attachment_service import request_json
+from app.domestic_followup.insight_models import DomesticFollowupInsight, DomesticFollowupInsightSnapshot
 from app.pm.bootstrap import _seed_diff_preset
 
+from ai_preset_references import preset_references
 from ai_preset_samples import (
     FOLLOWUP_PRESETS, IMAGE_BASE64, IMAGE_BINDINGS, IMAGE_DATA_URL, JSON_ANSWER,
-    MODEL_PROVIDERS, PNG_BYTES, PRIVATE_DESK_PRESETS, SHORT_ANSWER, STRUCTURED_TEXT_MODELS,
+    MODEL_PROVIDERS, PNG_BYTES, PRIVATE_DESK_PRESETS, REASONING_ONLY, SHORT_ANSWER, STRUCTURED_TEXT_MODELS,
     STUDIO_PRESETS, text_response,
 )
 
@@ -56,29 +62,60 @@ def _deny_network(*args, **kwargs):
 
 def _unregistered_preset_references():
     app = Path(__file__).resolve().parents[2] / "app"
-    call_entries = ("chat", "chat_stream", "chat_with_timeout_retry", "prepare_text_chat", "generate_image", "edit_image")
     for path in sorted(app.rglob("*.py")):
         source = path.read_text(encoding="utf-8-sig")
-        if not any(name in source for name in ("preset_name", "PRESET", *call_entries)):
+        searchable = source.lower()
+        if not any(name in searchable for name in ("preset", "chat", "delegate", "_invoke_ai", "generate_image", "edit_image")):
             continue
-        for node in ast.walk(ast.parse(source, filename=str(path))):
-            if isinstance(node, ast.keyword) and node.arg == "preset_name":
-                value = node.value
-            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                  and node.func.id in call_entries and len(node.args) > 1):
-                value = node.args[1]
-            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                if not any(isinstance(target, ast.Name) and (
-                    target.id in {"PRESET", "PRESET_NAME"} or target.id.endswith(("_PRESET", "_PRESET_NAME"))
-                ) for target in targets):
-                    continue
-                value = node.value
-            else:
-                continue
-            if (isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value
-                    and value.value not in PRESET_FEATURES):
-                yield f"{path.relative_to(app)}:{node.lineno} ({value.value})"
+        relative = path.relative_to(app.parent).with_suffix("")
+        module = ".".join(relative.parts)
+        for line, name in preset_references(source, module):
+            if not default_feature_for_preset(name):
+                yield f"{path.relative_to(app)}:{line} ({name})"
+
+
+class PresetReferencesTest(unittest.TestCase):
+    def test_detects_literals_in_ai_calls_and_configuration(self):
+        source = '''
+from app.ai import service as ai_service
+from app.ai.service import chat as ask
+from app.ai.models import AiPreset as Preset
+from app.insight.ai_helpers import _try_invoke_ai
+from app.domestic_followup import attachment_service
+from app.training.draft_service import _chat_json
+from sqlalchemy import Column
+PRESET = "constant"
+ai_service.chat(db, PRESET, messages)
+ask(db, preset_name="when_true" if flag else "when_false")
+ai_service.delegate(db, "delegate", task)
+_try_invoke_ai(db, "insight", prompt)
+_chat_json(db, "wrapped", messages)
+attachment_service.request_json(ask, preset_name="retry")
+db.query(Preset).filter(Preset.preset_name == "queried")
+db.query(Preset).filter(Preset.preset_name.in_(["first", "second"]))
+DEFAULT = {"ai_preset": "configured"}
+class Model:
+    ai_preset = Column(String(64), default="column_default")
+'''
+        self.assertCountEqual([name for _, name in preset_references(source, "app.sample")], [
+            "constant", "when_true", "when_false", "delegate", "insight", "wrapped",
+            "retry", "queried", "first", "second", "configured", "column_default",
+        ])
+
+    def test_excludes_unrelated_names_and_accepts_studio_enrollment(self):
+        source = '''
+from app.ai.service import generate_image
+from some_local_module import chat
+DATE_PRESET = "last_30_days"
+chat(room, "general", preset_name="room_layout")
+def unrelated(generate_image):
+    generate_image(canvas, "color_palette")
+STUDIO_PRESET = "design_image_generation_custom"
+generate_image(db, STUDIO_PRESET, prompt)
+'''
+        names = [name for _, name in preset_references(source, "app.sample")]
+        self.assertEqual(names, ["design_image_generation_custom"])
+        self.assertEqual(default_feature_for_preset(names[0]), "design_image")
 
 
 class AiPresetContractTest(unittest.TestCase):
@@ -90,7 +127,7 @@ class AiPresetContractTest(unittest.TestCase):
         stack.enter_context(patch.object(socket, "getaddrinfo", _deny_network))
         engine = create_engine("sqlite://")
         stack.callback(engine.dispose)
-        for model in (AiProvider, AiPreset, AiCallLog):
+        for model in (AiProvider, AiPreset, AiCallLog, DomesticFollowupInsightSnapshot, DomesticFollowupInsight):
             model.__table__.create(engine)
         self.db = stack.enter_context(Session(engine))
         stack.enter_context(patch.object(call_service, "settle_call_log_cost"))
@@ -134,6 +171,18 @@ class AiPresetContractTest(unittest.TestCase):
             binding = IMAGE_BINDINGS.get(name)
             if name == CUSTOMER_CHAT_PRESET:
                 binding = ("anthropic", "claude-fable-5-2", {})
+            if name == "contract_studio_custom":
+                key, model, parameters = binding
+                initial_model = "fixture-before-switch"
+                row = create_preset(self.db, {
+                    "preset_name": name, "model": initial_model, "feature_key": "design_image",
+                    "provider_id": self.providers[key].id, "parameters": deepcopy(parameters),
+                })
+                update_preset(self.db, row.id, {"model": model})
+                self.assertIsNone(model_catalog.configured_model_row(self.db, initial_model))
+                continue
+            if name == "swatch_image_generation":
+                binding = ("team-images", "gpt-image-2", {"test_mode": "text"})
             if row is None:
                 row = AiPreset(preset_name=name, model="gpt-4o", parameters={"max_tokens": 1024},
                                provider_id=self.providers["default"].id)
@@ -201,10 +250,11 @@ class AiPresetContractTest(unittest.TestCase):
         is_private_desk = name in PRIVATE_DESK_PRESETS
         is_followup = name in FOLLOWUP_PRESETS
         snapshot = prepare_text_chat(self.db, name, 4000, structured_json=True) if is_private_desk else None
-        answer = json.loads(JSON_ANSWER)
-        provider_answer = answer if preset.model == "step-5" else JSON_ANSWER
-        normal = text_response(provider.api_type, provider_answer, reasoning=is_private_desk)
-        cut = text_response(provider.api_type, SHORT_ANSWER, truncated=True, reasoning=is_private_desk)
+        answer = self._desk_answer(name) if is_private_desk else json.loads(JSON_ANSWER)
+        provider_answer = answer if preset.model == "step-5" else json.dumps(answer)
+        normal = text_response(provider.api_type, provider_answer,
+                               reasoning="Independent reasoning" if is_private_desk else None)
+        cut = text_response(provider.api_type, SHORT_ANSWER, truncated=True)
         expected_finish = "max_tokens" if provider.api_type == "anthropic" else "length"
 
         def post(url, *, body, **kwargs):
@@ -220,10 +270,24 @@ class AiPresetContractTest(unittest.TestCase):
 
         kwargs = dict(db=self.db, preset_name=name, caller_module="ai_preset_test",
                       trusted_text_snapshot=snapshot)
+        if name == insight_generation.INSIGHT_PRESET:
+            with patch.object(call_service, "post_json", post):
+                responses = self._followup_insight_responses(provider, preset.model)
+                self._run_followup_insights()
+                self.assertIsNone(next(responses, None), "Both insight paths must retry a truncated response.")
+            return
+        if name == "swatch_image_generation":
+            responses = iter((text_response(provider.api_type, IMAGE_DATA_URL), cut))
+            with patch.object(call_service, "post_json", post):
+                self.assertEqual(chat(messages=messages, **kwargs)["content"], IMAGE_DATA_URL)
+                self.assertEqual(chat(messages=messages, **kwargs)["finish_reason"], expected_finish)
+            return
         responses = iter((normal, cut))
         with patch.object(call_service, "post_json", post):
             result = chat(messages=messages, prefer_json_output=is_followup, **kwargs)
             self.assertEqual(json.loads(result["content"]), answer, "Read the complete provider answer without its reasoning.")
+            if is_private_desk:
+                self._check_desk_answer(name, result)
             result = chat(messages=messages, prefer_json_output=is_followup, **kwargs)
         self.assertEqual(result["finish_reason"], expected_finish, "Preserve the provider's output-limit marker.")
         self.assertEqual(result["content"], SHORT_ANSWER)
@@ -231,6 +295,12 @@ class AiPresetContractTest(unittest.TestCase):
         if is_private_desk:
             with self.assertRaisesRegex(validator.InvalidResult, "truncated"):
                 validator.validate(result["content"], None, None, finish_reason=result["finish_reason"])
+            responses = iter((self._reasoning_truncation(provider, preset.model),))
+            with patch.object(call_service, "post_json", post):
+                reasoning_only = chat(messages=messages, **kwargs)
+            self.assertTrue(reasoning_only["reasoning_emitted"])
+            with self.assertRaisesRegex(validator.InvalidResult, "truncated"):
+                validator.validate(reasoning_only["content"], None, None, finish_reason=reasoning_only["finish_reason"])
         if is_followup:
             valid_but_truncated = text_response(provider.api_type, JSON_ANSWER, truncated=True)
             responses = iter((valid_but_truncated, normal))
@@ -240,6 +310,63 @@ class AiPresetContractTest(unittest.TestCase):
             self.assertIsNone(next(responses, None), "Retry output marked truncated even when the partial JSON parses.")
         if name == CUSTOMER_CHAT_PRESET:
             self._check_chat_stream(preset, provider)
+
+    def _reasoning_truncation(self, provider, model):
+        return text_response(provider.api_type, "" if model == "step-5" else None,
+                             truncated=True, reasoning=REASONING_ONLY)
+
+    def _desk_answer(self, name):
+        if name == "client_desk_unlinked":
+            return {"is_business_lead": True, "intent_stage": "quoting", "urgency": "low",
+                    "one_line_summary": "Buyer requested information", "cites": ["M-1"]}
+        return {"brief_md": "Buyer requested information", "grade_hint": None, "recheck": None, "suggestion": {
+            "priority": "medium", "reason": "Waiting for a reply", "strategy": "Check evidence",
+            "check_before_reply": [], "talking_points": [], "draft_message": "May I check?", "cites": ["M-1"],
+        }}
+
+    def _check_desk_answer(self, name, result):
+        refs = {"M-1": {"text": "Can you confirm?", "source": "whatsapp", "event_key": "fixture-event"}}
+        if name == "client_desk_unlinked":
+            parsed = unlinked_desk.validate_daily(result["content"], refs)
+            self.assertEqual(parsed["intent_stage"], "quoting")
+        else:
+            pack = SimpleNamespace(refs=refs, tags={}, messages=[])
+            parsed = validator.validate(result["content"], pack, date(2026, 12, 1),
+                                        finish_reason=result["finish_reason"])
+            self.assertEqual(parsed["suggestion"]["cites"][0]["event_key"], "fixture-event")
+
+    def _followup_insight_responses(self, provider, model):
+        internal = {"items": [{"category": "common", "theme_key": "obstacle:pricing",
+                               "title": "Internal", "body": "Check evidence", "evidence_followup_ids": [1]}]}
+        public = {"items": [{"theme_key": "obstacle:pricing", "title": "Public",
+                             "body": "Observe {customer_count}", "suggested_action": "Review"}]}
+        return iter((self._reasoning_truncation(provider, model), text_response(provider.api_type, json.dumps(internal)),
+                     self._reasoning_truncation(provider, model), text_response(provider.api_type, json.dumps(public))))
+
+    def _run_followup_insights(self):
+        day = date(2026, 12, 1)
+        snapshot = DomesticFollowupInsightSnapshot(
+            scope="company", status="queued", trigger="weekly", period_start=day, period_end=day,
+        )
+        self.db.add(snapshot)
+        self.db.commit()
+        context = [{"id": number, "customer_id": number, "version": 1,
+                    "obstacles": ["pricing"], "state_changes": [], "items": []} for number in range(1, 4)]
+        with (
+            patch.object(insight_generation, "_record_context", return_value=([], context)),
+            patch.object(insight_generation.insight_evidence, "won_customer_ids", return_value=set()),
+            patch.object(insight_generation.config_service, "get_config", return_value={"insight_generation_enabled": True}),
+            patch.object(insight_generation.dict_service, "load_values", return_value={
+                insight_generation.DICT_OBSTACLE: ["pricing"], insight_generation.DICT_CATEGORY: [],
+                insight_generation.DICT_STATE_CHANGE: [], insight_generation.DICT_CHANNEL: [],
+                insight_generation.DICT_RESULT: [],
+            }),
+        ):
+            self.assertTrue(insight_generation.generate_snapshot(self.db, snapshot.id),
+                            "Insights must use the configured JSON request and retry output-limit responses.")
+        row = self.db.query(DomesticFollowupInsight).filter_by(snapshot_id=snapshot.id).one()
+        self.assertEqual(row.title, "Internal")
+        self.assertEqual(row.public_summary["body"], "Observe 3")
 
     def _check_chat_stream(self, preset, provider):
         self.assertTrue(workspace_service._available(preset, provider, set()), "Publish the configured customer chat preset.")
@@ -254,6 +381,39 @@ class AiPresetContractTest(unittest.TestCase):
             self.assertEqual(parsed[-1]["finish_reason"], stop_reason)
         interrupted = list(parse_provider_stream(provider.api_type, ("data: " + json.dumps(event) for event in data)))
         self.assertEqual(interrupted[-1]["code"], "stream_incomplete")
+
+    def test_database_custom_chat_after_model_switch_uses_openai_stream(self):
+        preset = create_preset(self.db, {
+            "preset_name": "operator_chat_example", "feature_key": "ai_chat", "model": "old-messages-model",
+            "provider_id": self.providers["anthropic"].id, "parameters": {"chat": {"enabled": True}},
+        })
+        preset = update_preset(self.db, preset.id, {"model": "new-openai-model", "provider_id": self.providers["default"].id})
+        self.assertTrue(workspace_service._available(preset, self.providers["default"], set()))
+        chunks = [
+            {"choices": [{"delta": {"reasoning_content": "Thinking"}}]},
+            {"choices": [{"delta": {"content": "Answer"}}]},
+            {"choices": [{"delta": {}, "finish_reason": "length"}]},
+        ]
+        lines = ["data: " + json.dumps(chunk) for chunk in chunks]
+
+        for completed in (True, False):
+            def request(factory, parser, api_type, url, headers, body):
+                self.assertEqual(api_type, "openai")
+                self.assertTrue(url.endswith("/chat/completions"))
+                self.assertEqual(body["model"], "new-openai-model")
+                self.assertIs(body["stream"], True)
+                return parser(api_type, [*lines, "data: [DONE]"] if completed else lines)
+
+            with (patch.object(stream_service, "network_events", request),
+                  patch.object(stream_service, "compute_cost_fields", return_value={})):
+                events = list(chat_stream(self.db, preset.preset_name, [{"role": "user", "content": "Hello"}],
+                                          "ai_preset_test"))
+            self.assertIn({"type": "reasoning", "text": "Thinking"}, events)
+            self.assertIn({"type": "delta", "text": "Answer"}, events)
+            if completed:
+                self.assertEqual(events[-1]["finish_reason"], "length")
+            else:
+                self.assertEqual(events[-1]["code"], "stream_incomplete")
 
     def _check_image(self, preset):
         key, model, parameters = IMAGE_BINDINGS[preset.preset_name]
@@ -276,7 +436,7 @@ class AiPresetContractTest(unittest.TestCase):
 
         kwargs = dict(db=self.db, preset_name=preset.preset_name, prompt="Offline image", caller_module="ai_preset_test")
         references = [{"filename": "reference.png", "content": PNG_BYTES, "content_type": "image/png"}]
-        responses = iter((sample, sample, cut))
+        responses = iter((sample, sample, cut, cut))
         with patch.object(image_service.httpx, "Client", side_effect=lambda **options: client_class(
             transport=httpx.MockTransport(respond), **options,
         )):
@@ -284,6 +444,8 @@ class AiPresetContractTest(unittest.TestCase):
             self.assertEqual(edit_image(images=references, **kwargs)["content"], IMAGE_DATA_URL)
             with self.assertRaisesRegex(ValueError, "未找到"):
                 generate_image(**kwargs)
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                edit_image(images=references, **kwargs)
 
         generation_path = "/chat/completions" if chat_style else "/images/generations"
         edit_path = generation_path if chat_style or key == "seedream" else "/images/edits"

@@ -605,7 +605,7 @@ def check_ai_preset_contract(repo: Path) -> list[str]:
 
     test_dir = "backend/tests/contracts"
     test_file = "test_ai_preset_contract.py"
-    required = {f"{test_dir}/{test_file}", f"{test_dir}/ai_preset_samples.py"}
+    required = {f"{test_dir}/{name}" for name in (test_file, "ai_preset_samples.py", "ai_preset_references.py")}
     inputs = ("backend/app", test_dir)
     if not git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", "--",
                *inputs, MIGRATION_DIR, "backend/requirements.txt", SCRIPT_PATH):
@@ -639,7 +639,7 @@ def check_ai_preset_contract(repo: Path) -> list[str]:
     output = (result.stdout + result.stderr).decode("utf-8", "replace").strip()
     if result.returncode or not re.search(r"(?m)^Ran [1-9]\d* tests? in ", output):
         return ["暂存版本的 AI 预设契约失败。请修复报错所指的预设、请求或响应解析。"
-                f"若环境缺依赖，请安装 backend/requirements.txt。\n{output}"]
+                f"若缺少依赖，请在 backend/.venv 安装 backend/requirements.txt。执行解释器：{python}\n{output}"]
     print("[ark-hooks] AI 预设契约通过（暂存版本）")
     return []
 
