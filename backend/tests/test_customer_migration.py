@@ -435,8 +435,11 @@ def test_frozen_core_metadata_matches_orm_except_explicit_later_revisions():
     for table_name in CORE_TABLES:
         orm_table = ORM_CORE_TABLES[table_name]
         frozen_table = migration.TARGET_METADATA.tables[table_name]
-        added = {'ark_customer_orders': {"local_invoice_id"},
-            'ark_customer_order_items': {'local_invoice_item_id', 'projection_role', 'historical_alias_id'}}.get(table_name, set())
+        added = {
+            "ark_customer_orders": {"local_invoice_id"},
+            "ark_customer_order_items": {"local_invoice_item_id", "projection_role", "historical_alias_id"},
+            "ark_customer_research_tasks": {"priority"},  # 264_private_research_tools
+        }.get(table_name, set())
         assert tuple(frozen_table.c.keys()) == tuple(name for name in orm_table.c.keys() if name not in added), table_name
         for column_name in frozen_table.c.keys():
             orm_column = orm_table.c[column_name]
@@ -462,7 +465,14 @@ def test_frozen_core_metadata_matches_orm_except_explicit_later_revisions():
                 ), f"{table_name}.{column_name}"
         added_unique = {tuple([name]) for name in added if name in {'local_invoice_id', 'local_invoice_item_id'}}
         assert unique_columns(frozen_table) == unique_columns(orm_table) - added_unique, table_name
-        assert indexed_columns(orm_table) <= indexed_columns(frozen_table), table_name
+        current_indexes = indexed_columns(orm_table)
+        frozen_indexes = indexed_columns(frozen_table)
+        if table_name == "ark_customer_research_tasks":
+            priority_index = (("priority", "created_at", "id"), False)
+            assert priority_index in current_indexes - frozen_indexes
+            assert orm_table.c.priority.server_default.arg == "0"
+            current_indexes.remove(priority_index)
+        assert current_indexes <= frozen_indexes, table_name
         expected_foreign_keys = foreign_keys(orm_table)
         references = {'local_invoice_id': ('ark_invoices', 'id'),
             'local_invoice_item_id': ('ark_invoice_items', 'id'), 'historical_alias_id': ('ark_customer_order_items', 'id')}
