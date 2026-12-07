@@ -1,5 +1,6 @@
 <template>
   <el-container class="main-layout">
+    <FestivalArtwork v-if="festivalTheme" />
     <SidebarNavigation v-if="!isNarrow" :collapsed="isCollapse" :festival-playing="festivalScene === 'shell'" />
     <el-drawer v-else v-model="mobileNavigationOpen" direction="ltr" size="280px"
       title="导航" class="mobile-navigation" append-to-body>
@@ -116,7 +117,7 @@ import { KUBAI_ACCOUNT_ICONS } from './kubaiNavIcons'
 import { navigationRouteTitle } from '@/composables/useNavigationConfig'
 import { useNavigationTabs } from './navigationTabs'
 import { getRouteTabKey, getTabButtonId, getTabPanelId } from './navigationTabState'
-import { useFestival } from '@/components/festival/useFestival'
+import { FestivalArtwork, provideFestival } from '@/components/festival/useFestival'
 import FestivalDrift from '@/components/festival/FestivalDrift.vue'
 import { canShowWelcome } from '@/components/welcomeDisplay'
 
@@ -141,7 +142,7 @@ const {
   festival: activeFestival, theme: festivalTheme, disabled: festivalDisabled, setDisabled: setFestivalDisabled,
   scene: festivalScene, welcomeActive, canPlay: canPlayFestival, startScene, skip: skipFestival,
   discardShell,
-} = useFestival()
+} = provideFestival()
 const chromeMounted = ref(false)
 const desktopCollapse = ref(false)
 const mobileNavigationOpen = ref(false)

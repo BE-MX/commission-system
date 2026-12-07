@@ -1,5 +1,6 @@
 <template>
   <div class="login-page">
+    <FestivalArtwork v-if="festivalTheme" />
     <!-- Static ambient light and watermark keep the form surface stable. -->
     <div class="login-atmosphere" aria-hidden="true"></div>
     <img :src="logoGold" class="bg-watermark" aria-hidden="true" alt="" />
@@ -149,6 +150,7 @@
 
 <script setup>import { msgWarning, msgSuccessText, msgError } from '@/utils/feedback'
 import FestivalLogo from '@/components/festival/FestivalLogo.vue'
+import { FestivalArtwork, provideFestival } from '@/components/festival/useFestival'
 import { ref } from 'vue'
 import { usePointerGlow } from './composables/usePointerGlow'
 import { useRoute, useRouter } from 'vue-router'
@@ -180,6 +182,7 @@ function reject() {
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const { theme: festivalTheme } = provideFestival({ login: true })
 
 const username = ref('')
 const password = ref('')

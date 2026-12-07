@@ -15,7 +15,7 @@ export function parseFestivalPreview(value) {
 }
 
 export function getFestival(now, preview = null) {
-  const day = preview ?? currentBeijingDate(now)
+  const day = preview ?? (typeof now === 'string' ? now : currentBeijingDate(now))
   const monthDay = day.slice(5)
   const festival = FESTIVALS.find(({ start, end }) => monthDay >= start && monthDay <= end)
   return festival ? { ...festival, day, year: day.slice(0, 4) } : null
@@ -25,16 +25,34 @@ export function canPlayFestival({ theme, userId, hidden, reducedMotion }) {
   return Boolean(theme && userId != null && !hidden && !reducedMotion)
 }
 
-export function claimFestivalDay(storage, userId, day, { preview = false } = {}) {
+export function festivalPreviewQuery(query, redirectQuery, development, user) {
+  const isAdmin = user?.roles?.some(role => role === 'admin' || role === 'super_admin')
+  if (!development && !isAdmin) return { preview: null, forceLite: false }
+  return {
+    preview: parseFestivalPreview(query.festivalDate ?? redirectQuery?.festivalDate),
+    forceLite: (query.lite ?? redirectQuery?.lite) === '1',
+  }
+}
+
+function playbackKey(userId, day, preview) {
   const account = encodeURIComponent(userId)
-  const key = preview ? `ark_festival_played:preview:${day}:${account}` : `ark_festival_played:${account}`
-  const lastDay = storage.getItem(key)
-  if (lastDay && lastDay >= day) return false
-  storage.setItem(key, day)
+  return preview ? `ark_festival_played:preview:${day}:${account}` : `ark_festival_played:${account}`
+}
+
+export function hasPlayedFestivalDay(storage, userId, day, preview = false) {
+  const lastDay = storage.getItem(playbackKey(userId, day, preview))
+  return Boolean(lastDay && lastDay >= day)
+}
+
+export function claimFestivalDay(storage, userId, day, { preview = false } = {}) {
+  if (hasPlayedFestivalDay(storage, userId, day, preview)) return false
+  storage.setItem(playbackKey(userId, day, preview), day)
   return true
 }
 
 export function festivalDensity(width, hardwareConcurrency, deviceMemory, forceLite = false) {
   const small = width <= 640
-  return { small, lite: small || forceLite || (hardwareConcurrency || 8) <= 4 || (deviceMemory || 8) <= 4 }
+  const fewCores = hardwareConcurrency > 0 && hardwareConcurrency <= 4
+  const lowMemory = deviceMemory > 0 && deviceMemory <= 4
+  return { small, lite: small || forceLite || fewCores || lowMemory }
 }

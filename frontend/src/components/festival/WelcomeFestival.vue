@@ -1,9 +1,9 @@
 <template>
-  <Teleport v-if="playing" to=".festival-welcome-overlay .el-overlay-dialog">
-    <div ref="screen" class="festival-screen" aria-hidden="true" />
+  <Teleport defer to=".festival-welcome-overlay .el-overlay-dialog">
+    <div ref="screen" class="festival-screen" :class="{ 'is-lite': density.lite }" aria-hidden="true" />
   </Teleport>
-  <div v-if="playing && showCover" ref="cover" class="festival-cover"
-    :class="{ 'is-newyear': theme.id === 'newyear' }" aria-hidden="true" @click.stop="skip">
+  <div v-if="showCover" ref="cover" class="festival-cover"
+    :class="{ 'is-newyear': theme.id === 'newyear', 'is-lite': density.lite }" aria-hidden="true" @click.stop="skip">
     <template v-if="theme.id === 'xmas'">
       <div class="gift-box gift-paper"><i class="gift-rib-v" /></div>
       <div class="gift-lid gift-paper">
@@ -33,33 +33,22 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { ref, watch } from 'vue'
 import { useFestival } from './useFestival'
 import { festivalDensity } from './festivalCalendar'
 import { playCardFirework, playFestivalScreen } from './festivalEffects'
 import './festivalEffects.css'
 import './festivalCover.css'
 
-const { theme, canPlay, scene, welcomeActive, startScene, skip, forceLite } = useFestival()
-const playing = computed(() => scene.value === 'welcome')
+const { theme, skip, forceLite } = useFestival()
+const density = festivalDensity(window.innerWidth, navigator.hardwareConcurrency, navigator.deviceMemory, forceLite.value)
 const screen = ref(null)
 const cover = ref(null)
 const cardFirework = ref(null)
 const showCover = ref(true)
-const mounted = ref(false)
 const glints = [14, 28, 40, 58, 70, 84]
-// Wait for the visible dialog. A background tab doesn't consume its daily play.
-watchEffect(onCleanup => {
-  if (!mounted.value || !canPlay.value || !welcomeActive.value) return
-  let valid = true
-  onCleanup(() => { valid = false })
-  startScene('welcome', () => valid && welcomeActive.value)
-})
-onMounted(() => { mounted.value = true })
-
 watch(screen, (element, _, onCleanup) => {
   if (!element) return
-  const density = festivalDensity(element.clientWidth, navigator.hardwareConcurrency, navigator.deviceMemory, forceLite.value)
   playFestivalScreen(element, theme.value.id, density)
   onCleanup(() => element.getAnimations({ subtree: true }).forEach(animation => animation.cancel()))
 }, { flush: 'post' })
@@ -75,6 +64,4 @@ watch(cardFirework, (element, _, onCleanup) => {
   playCardFirework(element)
   onCleanup(() => element.getAnimations({ subtree: true }).forEach(animation => animation.cancel()))
 }, { flush: 'post' })
-
-onBeforeUnmount(() => { if (playing.value) skip() })
 </script>

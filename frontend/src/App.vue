@@ -1,18 +1,14 @@
 <template>
   <router-view />
   <GlobalLoading />
-  <FestivalArtwork v-if="festivalTheme" />
 </template>
 
 <script setup>
-import { defineAsyncComponent, onMounted } from 'vue'
+import { onMounted } from 'vue'
 import GlobalLoading from '@/components/GlobalLoading.vue'
-import { provideFestival } from '@/components/festival/useFestival'
 import { clearAuthState, isAuthOperationSuperseded, useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
-const { theme: festivalTheme } = provideFestival()
-const FestivalArtwork = defineAsyncComponent(() => import('@/components/festival/FestivalArtwork.vue'))
 
 // 页面刷新时恢复登录态。
 // 注意：accessToken 会从 localStorage 预恢复，

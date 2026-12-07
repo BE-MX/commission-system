@@ -53,7 +53,7 @@ function giftsFall(screen, W, H, lite) {
     const [box, rib] = looks[i % looks.length], s = (lite ? 22 : 28) + r() * 12
     const x = (i + .2 + r() * .6) / n * W, dx = (r() - .5) * 120, r0 = (r() - .5) * 40, dr = (r() > .5 ? 1 : -1) * (160 + r() * 160)
     const el = particle(screen, 'gift', '<svg viewBox="0 0 40 40" width="100%" height="100%"><use href="#festival-i-gift"/></svg>',
-      `width:${s}px;height:${s}px;color:${box};--rib:${rib};filter:drop-shadow(0 3px 4px rgba(0,0,0,.35))`)
+      `width:${s}px;height:${s}px;color:${box};--rib:${rib}`)
     animate(el, [
       { transform: `translate(${x}px, -60px) perspective(240px) rotate(${r0}deg) rotateY(0deg)`, opacity: 0 },
       { opacity: 1, offset: .1 },
@@ -175,7 +175,7 @@ function burst(box, cx, cy, t0, r, colors, n, fromY, rnd) {
   ring(Math.round(n * .5), r * .55, c2, 820, 70, 18)
   for (let i = 0; i < Math.round(n * .4); i++) {
     const a = rnd() * Math.PI * 2, d = r * (.4 + rnd() * .5), ex = cx + Math.cos(a) * d, ey = cy + Math.sin(a) * d
-    const em = particle(box, 'ember', '', `background:${c2};box-shadow:0 0 6px ${c1}`)
+    const em = particle(box, 'ember', '', `background:${c2};--festival-ember-glow:${c1}`)
     animate(em, [
       { transform: `translate(${cx}px, ${cy}px)`, opacity: 0 }, { transform: `translate(${ex}px, ${ey}px)`, opacity: 1, offset: .25 },
       { opacity: .35, offset: .45 }, { opacity: 1, offset: .6 }, { opacity: .3, offset: .78 },

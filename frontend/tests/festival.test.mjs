@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  canPlayFestival, claimFestivalDay, festivalDensity, getFestival, parseFestivalPreview,
+  canPlayFestival, claimFestivalDay, festivalDensity, festivalPreviewQuery, getFestival, parseFestivalPreview,
 } from '../src/components/festival/festivalCalendar.js'
 
 test('Christmas runs on December 25 in Beijing, even for a browser in a different time zone', () => {
@@ -58,5 +58,19 @@ test('mobile and low-spec hardware use the reduced particle budget', () => {
   assert.deepEqual(festivalDensity(1440, 4, 8), { small: false, lite: true })
   assert.deepEqual(festivalDensity(1440, 8, 4), { small: false, lite: true })
   assert.deepEqual(festivalDensity(1440, undefined, undefined), { small: false, lite: false })
+  assert.deepEqual(festivalDensity(1440, 4, undefined), { small: false, lite: true })
+  assert.deepEqual(festivalDensity(1440, 8, undefined), { small: false, lite: false })
   assert.deepEqual(festivalDensity(1440, 8, 8, true), { small: false, lite: true })
+})
+
+test('only platform administrators can use either override in production', () => {
+  const query = { festivalDate: '2026-12-25', lite: '1' }
+  for (const user of [undefined, { roles: [] }, { roles: ['sales'], permissions: ['expo:admin'] }]) {
+    assert.deepEqual(festivalPreviewQuery(query, null, false, user), { preview: null, forceLite: false })
+  }
+  for (const role of ['admin', 'super_admin']) {
+    assert.deepEqual(festivalPreviewQuery(query, null, false, { roles: [role] }), { preview: '2026-12-25', forceLite: true })
+  }
+  assert.deepEqual(festivalPreviewQuery({}, query, true), { preview: '2026-12-25', forceLite: true })
+  assert.deepEqual(festivalPreviewQuery({}, null, true), { preview: null, forceLite: false })
 })

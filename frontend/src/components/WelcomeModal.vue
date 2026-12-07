@@ -90,12 +90,12 @@
                 <span class="check-label">今日不再显示</span>
               </label>
             </div>
-            <WelcomeFestival v-if="visible && festivalTheme && !festivalReducedMotion" />
+            <component v-if="visible && festivalScene === 'welcome' && welcomeIntro" :is="welcomeIntro" />
           </div>
   </el-dialog>
 </template>
 <script setup>
-import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
+import { ref, computed, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   Close, Star, ReadingLamp, Sunny, Sunrise, Moon,
@@ -104,8 +104,8 @@ import {
 import dailyTipsData from '@/assets/daily-tips.json'
 import greetingsData from '@/assets/greetings.json'
 import { BEIJING_TIME_ZONE, currentBeijingHour, parseApiDateTime } from '@/utils/datetime'
-import { useFestival } from './festival/useFestival'
-import { canShowWelcome, dismissWelcomeToday, markWelcomeShown } from './welcomeDisplay'
+import { loadFestivalArtwork, useFestival } from './festival/useFestival'
+import { canShowWelcome, dismissWelcomeToday, markWelcomeShown, scheduleWelcome } from './welcomeDisplay'
 
 const props = defineProps({
   userName: { type: String, default: '' },
@@ -116,8 +116,8 @@ const props = defineProps({
 const authStore = useAuthStore()
 const visible = ref(false)
 const dontShowAgain = ref(false)
-const { theme: festivalTheme, welcomeActive, reducedMotion: festivalReducedMotion } = useFestival()
-const WelcomeFestival = defineAsyncComponent(() => import('./festival/WelcomeFestival.vue'))
+const { theme: festivalTheme, realDay, welcomeActive, scene: festivalScene, canPlayWelcome, startScene, skip } = useFestival()
+const welcomeIntro = shallowRef(null)
 watch(visible, value => { welcomeActive.value = value }, { flush: 'sync' })
 
 // 时段问候
@@ -136,7 +136,7 @@ const greetingText = computed(() => greeting.value.text)
 const greetingIcon = computed(() => greeting.value.icon)
 // 今日日期
 const todayDate = computed(() => {
-  const date = festivalTheme.value ? parseApiDateTime(festivalTheme.value.day) : new Date()
+  const date = parseApiDateTime(realDay.value)
   return date.toLocaleDateString('zh-CN', {
     timeZone: BEIJING_TIME_ZONE,
     year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
@@ -193,29 +193,45 @@ function handleClose() {
     dismissWelcomeToday()
   }
   markWelcomeShown()
+  if (festivalScene.value === 'welcome') skip()
   visible.value = false
 }
 
 // 对外暴露的打开方法
-function open() {
-  if (!canShowWelcome()) return
+async function open(intro = null, current = () => true) {
+  const eligible = () => current() && !visible.value && canShowWelcome()
+  if (!eligible()) return
+  const play = intro && canPlayWelcome() && await startScene('welcome', eligible)
+  if (!eligible()) return
+  welcomeIntro.value = play ? intro : null
   visible.value = true
   markWelcomeShown()
 }
 
-let showTimer
-function cancelShow() { clearTimeout(showTimer) }
-
-function tryShow() {
+const { schedule: tryShow, cancel: cancelShow } = scheduleWelcome({
+  canShow: canShowWelcome,
+  canPrepare: canPlayWelcome,
+  load: async () => {
+    const [intro] = await Promise.all([import('./festival/WelcomeFestival.vue'), loadFestivalArtwork()])
+    return intro.default
+  },
+  show: open,
+})
+let wasDeactivated = false
+function closeOnLeave() {
   cancelShow()
-  if (canShowWelcome()) showTimer = setTimeout(open, 600)
+  if (festivalScene.value === 'welcome') skip()
+  visible.value = false
 }
 
 // 自动显示（延迟 600ms）
 onMounted(tryShow)
-onActivated(tryShow)
-onBeforeUnmount(() => { cancelShow(); visible.value = false })
-onDeactivated(() => { cancelShow(); visible.value = false })
+onActivated(() => { if (wasDeactivated && festivalTheme.value) tryShow() })
+onBeforeUnmount(closeOnLeave)
+onDeactivated(() => {
+  wasDeactivated = true
+  closeOnLeave()
+})
 
 // 监听登录状态变化：登出后重新登录时触发
 watch(() => authStore.isLoggedIn, (loggedIn) => {
