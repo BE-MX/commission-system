@@ -1,3 +1,9 @@
+## 2026-12-07 节日装饰合并到 main 并推送（Claude，待部署）
+
+- 按亮哥批准，以 `--no-ff` 合入 `main`（基点 `bf7b839e`），无冲突：`codex/festival-theme-decoration`（`3da5620c`，主站圣诞与新年装饰、节日欢迎动画，后台标签页切回可见时才开始播放）→ 合并提交 `becdc0c9`。纯前端改动，无迁移、无权限点。
+- 验证：`check_conventions.py --strict --base bf7b839e` 代码增量无违规；前端节日相关测试（`festival*.test.mjs`、`welcomeDisplay.test.mjs`）40 项全过；前端构建通过（构建改写了两份导航 JSON 的行尾，内容无差异，已还原）。
+- 已推送 `main` 到 origin。**未部署**：亮哥定 12/24 前随下一次部署一起上办公室和北京。
+
 ## 2026-12-06 22:56 main 6f57c74e 已发布到办公室和北京（新加坡未更新）
 
 - 办公室和北京均从 `bb64ba1e` 更新至 `6f57c74e1b10e65ad4f11fa39dcb1b4d8656d31d`（含商品价格批量编辑与分类查看、前端试点改色与对比度检查），两地运行版本实读一致；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中，两地 `/health` 均 ok 且数据库已连接，北京 `ark-backend` active。
