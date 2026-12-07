@@ -334,4 +334,6 @@ def test_migration_mysql_ddl_preserves_unsigned_user_fk_and_has_one_head():
     assert sql.count("user_id INTEGER UNSIGNED NOT NULL") == 2
     assert "NUMERIC(5, 4)" in sql and "ON DELETE RESTRICT" in sql
     assert "INSERT" not in sql and "UPDATE" not in sql
-    assert ScriptDirectory(str(root / "alembic")).get_heads() == ["196_domestic_commission"]
+    scripts = ScriptDirectory(str(root / "alembic"))
+    assert len(scripts.get_heads()) == 1
+    assert module.revision in {revision.revision for revision in scripts.walk_revisions()}
