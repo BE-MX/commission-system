@@ -9,6 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+DEFAULT_IMAGE_PRESET = "design_image_generation"
+CUSTOMER_CHAT_PRESET = "customer_ai_chat"
+PROJECT_RADAR_ANALYZE_PRESET = "ark_project_radar_analyze"
+PROJECT_RADAR_CLASSIFY_PRESET = "ark_project_radar_update_classify"
+
 
 @dataclass(frozen=True, slots=True)
 class FeatureEntry:
@@ -20,6 +25,7 @@ class FeatureEntry:
 
 
 FEATURE_CATALOG: tuple[FeatureEntry, ...] = (
+    FeatureEntry("dashboard", "工作台", "平台内置", "/dashboard", ("dashboard",)),
     FeatureEntry("tracking", "物流跟踪", "物流管理", "/tracking", ("logistics", "tracking")),
     FeatureEntry("expo", "展会营销", "展会营销", "/expo/leads", ("expo", "expo_beautify")),
     FeatureEntry(
@@ -44,10 +50,12 @@ FEATURE_CATALOG: tuple[FeatureEntry, ...] = (
         ("invoice", "order_intelligence", "fx_settlement", "product_sales"),
     ),
     FeatureEntry("aftersales", "售后管理", "售后管理", "/aftersales", ("aftersales",)),
+    FeatureEntry("festival", "采购节看板", "订单管理", "/festival/", ("festival",)),
     FeatureEntry("stock", "备货与工厂到货", "备货管理", "/stock/daily-report", ("stock", "factory_inbound")),
     FeatureEntry("asset", "素材管理", "素材管理", "/assets", ("asset",)),
     FeatureEntry("color", "色彩与色卡", "色彩管理", "/color/library", ("color", "swatch")),
     FeatureEntry("insight", "方舟洞见", "方舟洞见", "/insight/daily", ("insight",)),
+    FeatureEntry("project_radar", "项目雷达", "方舟洞见", "/insight/project-radar", ("project_radar",)),
     FeatureEntry("training", "培训速递", "方舟洞见", "/training", ("training",)),
     FeatureEntry("knowledge", "企业知识库", "企业知识库", "/knowledge", ("knowledge",)),
     FeatureEntry("design_image", "AI 生图", "设计中心", "/design/image-studio", ("design_image", "design_booking")),
@@ -71,8 +79,9 @@ FEATURE_CATALOG: tuple[FeatureEntry, ...] = (
 
 FEATURE_BY_KEY: dict[str, FeatureEntry] = {item.key: item for item in FEATURE_CATALOG}
 
-# 供启动自动种子（seed_ai.py / pm/bootstrap.py 等）查找默认归属
-SEED_PRESET_FEATURES: dict[str, str] = {
+# 代码引用的业务预设统一在此登记，具体型号与参数由 AI 接入管理配置。
+PRESET_FEATURES: dict[str, str] = {
+    "dashboard_greeting": "dashboard",
     "waybill_ocr": "tracking",
     "tracking_summary": "tracking",
     "expo_face_analysis": "expo",
@@ -86,6 +95,7 @@ SEED_PRESET_FEATURES: dict[str, str] = {
     "domestic_followup_strategy": "domestic_followup",
     "domestic_followup_audio_organize": "domestic_followup",
     "domestic_decision_brief": "domestic_followup",
+    "domestic_decision_plan": "domestic_followup",
     "mail_outreach_generate": "mail_outreach",
     "mail_outreach_internal_test": "system_test",
     "client_desk_daily": "client_desk",
@@ -95,6 +105,7 @@ SEED_PRESET_FEATURES: dict[str, str] = {
     "invoice_screenshot_extract": "invoice",
     "fx_settlement_advisor": "invoice",
     "product_sales_grade_insight": "invoice",
+    "festival_screen_tip": "festival",
     "aftersales_solution_advice": "aftersales",
     "factory_delivery_ocr": "stock",
     "factory_inbound_delivery_note": "stock",
@@ -103,11 +114,13 @@ SEED_PRESET_FEATURES: dict[str, str] = {
     "insight_daily_organize": "insight",
     "case_library_format": "insight",
     "training_digest_draft": "training",
+    PROJECT_RADAR_ANALYZE_PRESET: "project_radar",
+    PROJECT_RADAR_CLASSIFY_PRESET: "project_radar",
     "knowledge_ai_edit": "knowledge",
     "knowledge_ai_verify": "knowledge",
-    "design_image_generation": "design_image",
+    DEFAULT_IMAGE_PRESET: "design_image",
     "customer_image_generation": "customer_image",
-    "customer_ai_chat": "ai_chat",
+    CUSTOMER_CHAT_PRESET: "ai_chat",
     "task_draft": "task",
     "task_brief": "task",
     "whatsapp_message_assistant": "whatsapp",
@@ -134,9 +147,9 @@ def get_feature(key: Optional[str]) -> Optional[FeatureEntry]:
 
 
 def default_feature_for_preset(preset_name: str) -> Optional[str]:
-    if preset_name in SEED_PRESET_FEATURES:
-        return SEED_PRESET_FEATURES[preset_name]
-    if preset_name.startswith("design_image_generation_"):
+    if preset_name in PRESET_FEATURES:
+        return PRESET_FEATURES[preset_name]
+    if preset_name.startswith(f"{DEFAULT_IMAGE_PRESET}_"):
         return "design_image"
     return None
 

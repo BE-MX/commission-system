@@ -9,13 +9,13 @@ import re
 import httpx
 from sqlalchemy.orm import Session
 
+from app.ai.feature_catalog import PROJECT_RADAR_ANALYZE_PRESET as ANALYZE_PRESET, PROJECT_RADAR_CLASSIFY_PRESET
 from app.ai.service import chat
 from app.project_radar.classify import rule_level
 from app.project_radar.models import RadarSubscription
 from app.system.models import SysDict
 
 logger = logging.getLogger("commission.project_radar.ai")
-ANALYZE_PRESET = "ark_project_radar_analyze"
 
 
 def chat_with_timeout_retry(db: Session, preset_name: str, payload: dict, *, user_id: int | None = None) -> dict:
@@ -119,7 +119,7 @@ def classify_update(db: Session, *, from_version, to_version, release_notes, lev
         "ark_modules": ark_modules or [], "untrusted_release_notes": (release_notes or "")[:80_000],
     }
     try:
-        result = chat_with_timeout_retry(db, "ark_project_radar_update_classify", payload, user_id=user_id)
+        result = chat_with_timeout_retry(db, PROJECT_RADAR_CLASSIFY_PRESET, payload, user_id=user_id)
         value = _json_value(result.get("content") or "")
         ai_level = value.get("level")
         allowed = {"key": {"key", "normal"}, "normal": {"key", "normal", "noise"}}[level]

@@ -600,6 +600,50 @@ def pinned_self_check() -> list[str]:
     return verify_pinned(here)
 
 
+def check_ai_preset_contract(repo: Path) -> list[str]:
+    from tempfile import TemporaryDirectory
+
+    test_dir = "backend/tests/contracts"
+    test_file = "test_ai_preset_contract.py"
+    required = {f"{test_dir}/{test_file}", f"{test_dir}/ai_preset_samples.py"}
+    inputs = ("backend/app", test_dir)
+    if not git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", "--",
+               *inputs, MIGRATION_DIR, "backend/requirements.txt", SCRIPT_PATH):
+        return []
+
+    paths = git(repo, "ls-files", "-z", "--", *inputs)
+    missing = required.difference(paths.split("\0"))
+    if missing:
+        # Older branches predate the contract; a branch with it must keep both files.
+        if missing == required and not git(repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *required, check=False):
+            return []
+        return [f"AI 预设契约缺少暂存文件：{', '.join(sorted(missing))}。请恢复测试和样例。"]
+
+    executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    candidates = (root / "backend" / ".venv" / executable for root in (repo, main_worktree(repo)) if root)
+    python = next((str(path) for path in candidates if path.is_file()), sys.executable)
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR"}}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8", COMMISSION_DB_HOST="127.0.0.1")
+    try:
+        with TemporaryDirectory(prefix="ark-ai-presets-") as directory:
+            snapshot = Path(directory)
+            git(repo, "checkout-index", "--ignore-skip-worktree-bits", f"--prefix={snapshot.as_posix()}/",
+                "-z", "--stdin", stdin=paths.encode("utf-8"))
+            result = subprocess.run(
+                [python, "-m", "unittest", "discover", "-s", "tests/contracts", "-p", test_file, "-v"],
+                cwd=snapshot / "backend", env=env, capture_output=True, timeout=60,
+            )
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        return [f"无法运行 AI 预设契约：{error}。请修复测试环境后重新提交。"]
+    output = (result.stdout + result.stderr).decode("utf-8", "replace").strip()
+    if result.returncode or not re.search(r"(?m)^Ran [1-9]\d* tests? in ", output):
+        return ["暂存版本的 AI 预设契约失败。请修复报错所指的预设、请求或响应解析。"
+                f"若环境缺依赖，请安装 backend/requirements.txt。\n{output}"]
+    print("[ark-hooks] AI 预设契约通过（暂存版本）")
+    return []
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -610,10 +654,9 @@ def main(argv: list[str]) -> int:
         broken = pinned_self_check()
         if broken:
             return report(command, broken + ["请在主目录重新运行 python scripts/git_hooks.py install"], [])
-    if command == "pre-commit":
-        return pre_commit(repo)
-    if command == "pre-merge-commit":
-        return pre_merge_commit(repo)
+    if command in {"pre-commit", "pre-merge-commit"}:
+        result = pre_commit(repo) if command == "pre-commit" else pre_merge_commit(repo)
+        return result or report(command, check_ai_preset_contract(repo), [])
     if command == "pre-push":
         return pre_push(repo, sys.stdin.read())
     if command == "install":

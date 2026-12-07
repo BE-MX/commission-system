@@ -1,5 +1,8 @@
 """Private management metadata for publishing text presets to the workspace."""
 
+from app.ai.feature_catalog import CUSTOMER_CHAT_PRESET
+
+
 
 def validate_chat_options(value) -> None:
     if not isinstance(value, dict):
@@ -25,7 +28,7 @@ def chat_options(preset) -> dict:
     from app.ai_chat.billing import pricing_options
     value = (preset.parameters or {}).get("chat", {})
     validate_chat_options(value)
-    legacy = preset.preset_name == "customer_ai_chat"
+    legacy = preset.preset_name == CUSTOMER_CHAT_PRESET
     return {
         "enabled": value.get("enabled", legacy),
         "label": value.get("label", "").strip() or preset.model,
