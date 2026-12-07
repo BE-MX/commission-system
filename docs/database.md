@@ -1,5 +1,16 @@
 # 莱莎方舟 数据库表参考
 
+## 二维码库存配码与待处理事项（294_qr_label_allocations_issues）
+
+| 表 / 改造 | 数据与约束 |
+|---|---|
+| `ark_stock_labels`（加列） | 新增 `tag_status VARCHAR(16)`（默认 `stuck`）、可空 `inbound_at DATETIME`、`inbound_seq BIGINT`、`source_document_id BIGINT`（关联生成标签的 `ark_stock_documents.id`），以及 `print_fail_count INT`（默认 0）。 |
+| `ark_stock_label_boxes`（改列、加列） | `document_id` 改为可空，新增可空 `outbound_id BIGINT`，关联 `ark_shipment_outbounds.id`。订单箱码填 `outbound_id`，其他库存出库箱码填 `document_id`，数据库约束要求恰好一列有值。存在订单箱码时迁移拒绝降级。 |
+| `ark_stock_label_allocations`（新表） | 保存仓库、SKU、出库来源、建议码、实际码、占用码、配码数量和已核销数量（件或克）、配码状态、不可读原因、占用到期时间、操作人、创建和更新时间，`version` 默认 1。`outbound_id` 与 `document_id` 恰好一列有值，可空 `hold_label_id` 唯一。索引 `idx_stock_label_allocations_outbound_sku_status(outbound_id, sku_id, status)`、`idx_stock_label_allocations_status_hold_expires(status, hold_expires_at)`。 |
+| `ark_stock_label_issues`（新表） | 保存仓库、SKU、事项类型、有符号数量差异、标签和逐码数量（JSON）、业务来源、负责人、截止时间、处理状态（`open` / `closed` / `escalated`）、处理结果及创建和关闭时间。`unique_key` 按 `type:source_type:source_id:sku_id` 去重。索引 `idx_stock_label_issues_warehouse_status(warehouse_id, status)`、`idx_stock_label_issues_status_due(status, due_at)`。 |
+
+`ark_stock_labels.status` 表示标签在库存业务中的状态，`outbound_pending` 表示出库待核，仅用于单件码。`tag_status` 表示打印和实物贴码进度，包括待打印 `pending_print`、待贴 `pending_stick`、已贴 `stuck` 和作废 `void`。迁移将已打印且待贴的 `printed` 回填为 `pending_stick`，将 `voided` 回填为 `void`，其余历史记录回填为 `stuck`。入库时间和序号取按流水 ID 排序的第一条 `inbound` 或 `opening` 流水，无匹配时分别取标签的 `created_at` 和 `id`。业务时间使用北京时间。
+
 ## 订单发票 PayPal 账单号（288_invoice_paypal_bill_no）
 
 迁移在 `ark_invoices` 增加可空的 `paypal_invoice_no VARCHAR(64)`。PayPal 与 DHL9610 同时选用时保存账单号。历史订单的该字段初始为空。

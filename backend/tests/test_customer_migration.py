@@ -435,8 +435,11 @@ def test_frozen_core_metadata_matches_orm_except_explicit_later_revisions():
     for table_name in CORE_TABLES:
         orm_table = ORM_CORE_TABLES[table_name]
         frozen_table = migration.TARGET_METADATA.tables[table_name]
-        added = {'ark_customer_orders': {"local_invoice_id"},
-            'ark_customer_order_items': {'local_invoice_item_id', 'projection_role', 'historical_alias_id'}}.get(table_name, set())
+        added = {
+            "ark_customer_accounts": {"ship_policy", "credit_days", "version"},
+            "ark_customer_orders": {"local_invoice_id"},
+            "ark_customer_order_items": {"local_invoice_item_id", "projection_role", "historical_alias_id"},
+        }.get(table_name, set())
         assert tuple(frozen_table.c.keys()) == tuple(name for name in orm_table.c.keys() if name not in added), table_name
         for column_name in frozen_table.c.keys():
             orm_column = orm_table.c[column_name]

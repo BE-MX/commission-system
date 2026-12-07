@@ -5,6 +5,12 @@ from app.core.database import Base
 from app.core.time import beijing_now
 
 
+def _payment_term_from_quote(context):
+    quote = context.get_current_parameters().get("quote") or {}
+    payment_term = quote.get("payment_term")
+    return "pay_first" if payment_term is None else payment_term
+
+
 class OutboundLinkProof(Base):
     """Association evidence written by the OKKI mirror after a closed version second."""
 
@@ -27,6 +33,11 @@ class ShipmentSettlement(Base):
     state = Column(String(32), nullable=False, default="awaiting_payment")
     is_final = Column(Integer, nullable=False)
     quote = Column(JSON, nullable=False)
+    payment_term = Column(String(16), nullable=False, default=_payment_term_from_quote,
+                          server_default="pay_first", comment="结算付款条件：pay_first 先款后货，ship_first 先货后款")
+    shipped_date = Column(Date, nullable=True, comment="发货业务日期（北京时间）")
+    due_date = Column(Date, nullable=True, comment="先货后款发货后的到期业务日期（北京时间）")
+    aftersales_reduction = Column(Numeric(14, 2), nullable=False, default=0, server_default="0", comment="本批售后冲减未收款的累计金额，按结算币种")
     quote_hash = Column(String(64), nullable=False)
     request_key = Column(String(64), nullable=False, unique=True)
     request_hash = Column(String(64), nullable=False)
