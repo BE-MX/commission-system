@@ -3257,7 +3257,7 @@ MCP `find_product` 通过同一本地目录匹配，并移除 `available_stock/s
 - `GET /api/commerce-migration/records/page`：管理员工作台分页；source/tenant/object_type/role联合精确筛选，page从1开始，page_size默认20最大100。返回items/total；列表仅含来源摘要和当前订单/生产状态，不下发原始snapshot。
 - `GET /api/commerce-migration/records/{record_id}`：单条不可变来源快照、强类型关联和原批次结果/核验依据；不存在404。
 
-catalog条目显式提供外部产品/SKU身份、本地ProductCreate/SkuCreate及启用状态。同一来源产品的所有SKU必须属于同一本地产品；本地ASCII业务编码按数据库大小写等价判冲突。来源身份使用二进制排序规则，大小写不同的来源ID或租户分别保存。archive只接受order/payment/outbound/inspection/production/material/commission，单条JSON256KiB、整份清单4MiB；保留快照原始字段名与值。归档不会创建订单、核销、提成或出入库，未结业务责任与期初仍需后续专门承接协议。
+catalog条目显式提供外部产品/SKU身份、本地产品与SKU规格及启用状态。历史SKU统一按件导入，`sku`字段只接收`code`、`color`、`size`、`curl`、`weight_grams`。同一来源产品的所有SKU必须属于同一本地产品；本地ASCII业务编码按数据库大小写等价判冲突。来源身份使用二进制排序规则，大小写不同的来源ID或租户分别保存。archive只接受order/payment/outbound/inspection/production/material/commission，单条JSON256KiB、整份清单4MiB；保留快照原始字段名与值。归档不会创建订单、核销、提成或出入库，未结业务责任与期初仍需后续专门承接协议。
 
 ### 核验库存与半成品期初
 
