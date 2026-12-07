@@ -94,7 +94,11 @@ class _References(ast.NodeVisitor):
         self.imports, self.values = imports, values
 
     def _is_preset_field(self, key):
-        return key == "ai_preset" or key == "model_preset" and self.module.startswith("app.agent_runtime.")
+        return (
+            key == "ai_preset"
+            or (key == "model_preset" and self.module.startswith("app.agent_runtime."))
+            or (self.module == "app.core.config" and isinstance(key, str) and key.endswith(("_PRESET", "_PRESET_NAME")))
+        )
 
     def _assign(self, targets, value):
         for target in targets:

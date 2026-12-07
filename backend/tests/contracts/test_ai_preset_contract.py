@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -60,8 +61,10 @@ def _deny_network(*args, **kwargs):
     raise AssertionError("AI preset contract attempted a real network call. Use a local response sample.")
 
 
-def _unregistered_preset_references():
-    app = Path(__file__).resolve().parents[2] / "app"
+APP_DIR = Path(__file__).resolve().parents[2] / "app"
+
+
+def _unregistered_preset_references(app: Path = APP_DIR):
     for path in sorted(app.rglob("*.py")):
         source = path.read_text(encoding="utf-8-sig")
         searchable = source.lower()
@@ -75,6 +78,28 @@ def _unregistered_preset_references():
 
 
 class PresetReferencesTest(unittest.TestCase):
+    def test_settings_reject_unregistered_preset_defaults(self):
+        relative = Path("core/config.py")
+        source = (APP_DIR / relative).read_text(encoding="utf-8-sig").rstrip()
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "app"
+            config = app / relative
+            config.parent.mkdir(parents=True)
+            config.write_text(source, encoding="utf-8")
+            self.assertEqual(list(_unregistered_preset_references(app)), [])
+
+            config.write_text(source + '''
+
+class ReviewSettings:
+    NEW_LEAK_PRESET_NAME: str = "unregistered_in_settings"
+    ANOTHER_LEAK_PRESET = "unregistered_short_suffix"
+''', encoding="utf-8")
+            line = len(source.splitlines())
+            self.assertEqual(list(_unregistered_preset_references(app)), [
+                f"{relative}:{line + 3} (unregistered_in_settings)",
+                f"{relative}:{line + 4} (unregistered_short_suffix)",
+            ])
+
     def test_detects_literals_in_ai_calls_and_configuration(self):
         source = '''
 from app.ai import service as ai_service
