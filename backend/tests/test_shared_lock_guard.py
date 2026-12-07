@@ -1,4 +1,5 @@
 import asyncio
+import queue
 import threading
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from PIL.Image import new as imported_image_new
 import pytest
 from sqlalchemy import literal, select, text
 
+from app.mini import wx_client
 from app.portal.identity_models import AuthorityBarrier
 from app.whatsapp import connector_client, event_sync
 from app.whatsapp.models import WhatsAppAccount, WhatsAppMessage
@@ -38,7 +40,8 @@ def test_short_transaction_allows_work_before_lock_and_after_release(db, monkeyp
         assert lock_authority_row(db) is not None
         db.scalar(select(AuthorityBarrier))
         getattr(db, finish)()
-        assert SIMULATED_SQL_MS <= guard.completed_ms[table] <= MAX_HOLD_MS
+        assert 0 <= guard.completed_ms[table] <= MAX_HOLD_MS
+        assert guard.completed_simulated_ms[table] == SIMULATED_SQL_MS
         Image.new("RGB", (1, 1))
         assert httpx.get("https://fixture.invalid").json() == {"fake": True}
 
@@ -71,21 +74,65 @@ def test_savepoint_release_does_not_reset_parent_lock_duration(db, monkeypatch):
             db.commit()
 
 
-def test_guard_counts_elapsed_time_without_another_query(db, monkeypatch):
+@pytest.mark.parametrize("sql_latency_ms", [0, SIMULATED_SQL_MS])
+def test_guard_counts_elapsed_time_without_another_query(db, monkeypatch, sql_latency_ms):
     ticks = iter((0, 0.6))
     monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: next(ticks))
-    with pytest.raises(AssertionError, match=r"shared lock held 600 ms \(limit"):
-        with monitor_shared_locks(db, monkeypatch, AuthorityBarrier.__tablename__):
+    with pytest.raises(AssertionError, match=r"shared lock held 600 ms \(limit 500 ms; elapsed time"):
+        with monitor_shared_locks(db, monkeypatch, AuthorityBarrier.__tablename__, sql_latency_ms=sql_latency_ms):
             assert lock_authority_row(db) is not None
             db.rollback()
 
 
+def test_short_elapsed_time_and_simulated_budget_are_not_added(db, monkeypatch):
+    ticks = iter((0, 0.3))
+    monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: next(ticks))
+    table = AuthorityBarrier.__tablename__
+    with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=300) as guard:
+        assert lock_authority_row(db) is not None
+        db.scalar(select(literal(1)))
+        db.commit()
+    assert guard.completed_ms[table] == pytest.approx(300)
+    assert guard.completed_simulated_ms[table] == 300
+
+
+def test_guard_fails_if_scope_ends_with_an_active_lock(db, monkeypatch):
+    try:
+        with pytest.raises(AssertionError, match="locks still held.*auth_barriers"):
+            with monitor_shared_locks(db, monkeypatch, AuthorityBarrier.__tablename__):
+                assert lock_authority_row(db) is not None
+    finally:
+        db.rollback()
+
+
+def test_guard_reports_caught_violation_when_business_code_raises(db, monkeypatch):
+    with pytest.raises(AssertionError, match="Remote HTTP request"):
+        with monitor_shared_locks(db, monkeypatch):
+            assert lock_authority_row(db, shared=True) is not None
+            try:
+                httpx.get("https://fixture.invalid")
+            except AssertionError:
+                db.rollback()
+                raise ValueError("business error after the remote call")
+
+
+def test_standard_library_lock_is_not_tracked_or_reported(db, monkeypatch):
+    configured_factory = threading.Lock
+    with monitor_shared_locks(db, monkeypatch, http_response={"ok": True}) as guard:
+        work_queue = queue.Queue()
+        assert not isinstance(work_queue.mutex, shared_lock_guard.TrackedLock)
+        assert threading.Lock is configured_factory
+        with work_queue.mutex:
+            assert not guard.active
+            assert httpx.get("https://fixture.invalid").json() == {"ok": True}
+
+
 def test_native_write_and_unregistered_thread_lock_block_work(db, monkeypatch):
+    thread_lock = wx_client._token_lock
     for acquire in (
         lambda: db.execute(text("UPDATE ark_order_portal_auth_barriers SET version = version + 1")),
         lambda: thread_lock.acquire(),
     ):
-        thread_lock = threading.Lock()
         with pytest.raises(AssertionError, match="Image processing"):
             with monitor_shared_locks(db, monkeypatch):
                 acquire()
@@ -167,3 +214,4 @@ def test_whatsapp_history_leaves_authorization_lock_short(db, account, monkeypat
     assert applied == len(payloads) == db.query(WhatsAppMessage).count()
     assert [request.url.path for request in guard.http_requests] == ["/internal/v2/changes"]
     record_property("authorization_lock_ms", round(guard.completed_ms[table], 2))
+    record_property("authorization_simulated_sql_ms", guard.completed_simulated_ms[table])

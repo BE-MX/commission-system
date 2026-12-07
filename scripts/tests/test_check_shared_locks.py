@@ -48,17 +48,26 @@ def safe(db):
 """), [])
 
     def test_debt_does_not_grow_and_can_be_narrowed(self):
-        original = {"entry": {"runtime": ["foo:send"], "kinds": ["remote", "image"], "static": {"call": 2}}}
-        narrow = {"entry": {"runtime": ["foo:send"], "kinds": ["remote"], "static": {"call": 1}}}
-        widened = {"entry": {"runtime": ["foo:send"], "kinds": ["remote"], "static": {"call": 3}}}
+        rule = {"runtime": ["foo:send"], "reason": "持锁发送"}
+        original = {"entry": {**rule, "kinds": ["remote", "image"], "static": {"call": 2}}}
+        narrow = {"entry": {**rule, "kinds": ["remote"], "static": {"call": 1}}}
+        widened = {"entry": {**rule, "kinds": ["remote"], "static": {"call": 3}}}
         self.assertFalse(validate_debt({}, original))
         self.assertFalse(validate_debt(narrow, original))
         self.assertTrue(validate_debt(widened, original))
         self.assertTrue(validate_debt({**original, "new": narrow["entry"]}, original))
 
     def test_duration_debt_ceiling_can_only_decrease(self):
-        rule = {"runtime": ["foo:seed"], "kinds": ["duration"], "static": {"call": 1}}
+        rule = {"runtime": ["foo:seed"], "kinds": ["duration"], "static": {"call": 1}, "reason": "持锁初始化权限"}
         original = {"entry": {**rule, "max_simulated_ms": 1000}}
         self.assertFalse(validate_debt({"entry": {**rule, "max_simulated_ms": 900}}, original))
         self.assertTrue(validate_debt({"entry": {**rule, "max_simulated_ms": 1100}}, original))
         self.assertTrue(validate_debt({"entry": rule}, original))
+
+    def test_debt_reason_requires_readable_utf8_chinese(self):
+        self.assertFalse(validate_debt({"entry": {"reason": "持锁调用 HTTP 接口"}}, None))
+        for reason in ("????????? HTTP", "持锁???发送", "持锁\ufffd发送", ""):
+            with self.subTest(reason=reason):
+                errors = validate_debt({"entry": {"reason": reason}}, None)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("shared_lock_debt.json: entry.reason", errors[0])

@@ -30,6 +30,7 @@ def test_repeat_permission_seed_keeps_review_lock_short(authorization_db, monkey
     with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=SIMULATED_SQL_MS) as guard:
         seed_role_permissions(db)
     record_property("review_lock_ms", round(guard.completed_ms[table], 2))
+    record_property("review_simulated_sql_ms", guard.completed_simulated_ms[table])
     assert set(db.scalars(select(ArkRolePermission.permission_id).filter_by(role_id=role_id))) == before
 
 
@@ -43,17 +44,18 @@ def test_first_permission_seed_debt_is_reproducible(authorization_db, monkeypatc
     table = AuthorityBarrier.__tablename__
     debt = json.loads(DEBT_PATH.read_text(encoding="utf-8"))
     if "permission_first_seed" in debt:
-        with pytest.raises(AssertionError, match=r"auth_barriers: shared lock held .*limit 500 ms"):
+        with pytest.raises(AssertionError, match=r"auth_barriers: shared lock held .*limit 500 ms; simulated SQL"):
             with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=SIMULATED_SQL_MS) as guard:
                 seed_role_permissions(db)
         ceiling = debt["permission_first_seed"]["max_simulated_ms"]
-        assert guard.completed_ms[table] <= ceiling, (
+        assert guard.completed_simulated_ms[table] <= ceiling, (
             f"First startup lock debt grew beyond {ceiling} ms of simulated SQL. Batch permission inserts."
         )
     else:
         with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=SIMULATED_SQL_MS) as guard:
             seed_role_permissions(db)
-    record_property("first_seed_lock_ms", guard.completed_ms[table])
+    record_property("first_seed_lock_ms", round(guard.completed_ms[table], 2))
+    record_property("first_seed_simulated_sql_ms", guard.completed_simulated_ms[table])
 
 
 def test_contact_image_reencodes_between_authority_transactions(configured, monkeypatch):

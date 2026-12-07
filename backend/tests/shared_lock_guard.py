@@ -119,6 +119,7 @@ class SharedLockGuard:
         self.connections = {}
         self.active = {}
         self.completed_ms = {}
+        self.completed_simulated_ms = {}
         self.violations = set()
         self.http_requests = []
         self.image_operations = 0
@@ -166,15 +167,17 @@ class SharedLockGuard:
             return
         started, sql_start, site, _, _ = self.active.pop(key)
         scope, name, mode = key
-        duration = (perf_counter() - started) * 1000
+        elapsed_ms = (perf_counter() - started) * 1000
         sql_budget = self.connections.get(scope, 0) - sql_start
         cap = MAX_HOLD_MS if name in self.budgeted_tables and mode != "shared" else GENERAL_HOLD_MS
-        measured = sql_budget if self.sql_latency_ms else duration
         if mode != "shared" or name not in self.budgeted_tables:
-            self.completed_ms[name] = max(measured, self.completed_ms.get(name, 0))
-        if measured > cap and (not self.only_app or site):
-            metric = "simulated SQL round trips" if self.sql_latency_ms else "elapsed time"
-            self.record("duration", f"{name}: shared lock held {measured:.0f} ms (limit {cap} ms; {metric}).", site)
+            self.completed_ms[name] = max(elapsed_ms, self.completed_ms.get(name, 0))
+            if self.sql_latency_ms:
+                self.completed_simulated_ms[name] = max(sql_budget, self.completed_simulated_ms.get(name, 0))
+        if not self.only_app or site:
+            for measured, metric in ((elapsed_ms, "elapsed time"), (sql_budget, "simulated SQL round trips")):
+                if measured > cap:
+                    self.record("duration", f"{name}: shared lock held {measured:.0f} ms (limit {cap} ms; {metric}).", site)
 
     def end(self, conn):
         for key in list(self.active):
@@ -253,13 +256,17 @@ class TrackedLock:
 
 
 def process_factory(original, name):
+    if getattr(original, "_ark_tracked_factory", False):
+        return original
+
     @wraps(original)
     def factory(*args, **kwargs):
         module = sys._getframe(1).f_globals.get("__name__", "")
         lock = original(*args, **kwargs)
-        if module.startswith(("app.", "tests.", "test_")) and not isinstance(lock, TrackedLock):
+        if module.startswith("app."):
             return TrackedLock(lock, name)
         return lock
+    factory._ark_tracked_factory = True
     return factory
 
 
@@ -409,8 +416,14 @@ def instrument(guard, monkeypatch, engine=Engine, http_response=None):
 def monitor_shared_locks(db, monkeypatch, *budgeted_tables, sql_latency_ms=0, http_response=None):
     guard = SharedLockGuard(budgeted_tables, sql_latency_ms)
     with instrument(guard, monkeypatch, db.get_bind(), http_response):
-        yield guard
-    guard.assert_clean()
+        try:
+            yield guard
+        finally:
+            guard.assert_clean()
+            if guard.active:
+                active = ", ".join(sorted({f"{name} ({mode})" for _, name, mode in guard.active}))
+                raise AssertionError(f"Detected locks still held when leaving the shared-lock probe: {active}. "
+                                     "End the transaction or release the lock inside the probe.")
 
 
 @pytest.hookimpl(hookwrapper=True)

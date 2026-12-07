@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Find hold-and-work patterns in backend source even when tests never exercise them."""
+"""Find hold-and-work patterns in backend source even when tests never exercise them.
+
+The scan can miss indirect lock acquisition (for example admin.begin), methods
+and nested functions, locks carried between loop iterations, and locks that
+remain held after an unrelated close(). Review these cases using the independent
+review section of .agents/skills/completion-checklist/SKILL.md.
+"""
 import argparse
 import ast
 from collections import Counter
@@ -215,6 +221,12 @@ def scan(files, root):
 
 def validate_debt(baseline, previous):
     errors = []
+    for key, entry in baseline.items():
+        reason = entry.get("reason")
+        if (not isinstance(reason, str) or not re.search(r"[\u3400-\u9fff]", reason)
+            or "\ufffd" in reason or re.search(r"[?？]{2,}", reason)):
+            errors.append(f"{DEBT}: {key}.reason must be readable UTF-8 Chinese. "
+                          "Restore the original description and save the file as UTF-8.")
     if previous is not None:
         for key, entry in baseline.items():
             prior = previous.get(key)
@@ -237,7 +249,11 @@ def main():
     if args.list:
         print(json.dumps(findings, indent=2))
         return 0
-    debt = json.loads((root / DEBT).read_text(encoding="utf-8"))
+    try:
+        debt = json.loads((root / DEBT).read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        print(f"{DEBT}: save as valid UTF-8 JSON: {error}", file=sys.stderr)
+        return 1
     old_debt = json.loads(args.previous_debt.read_text(encoding="utf-8")) if args.previous_debt else None
     config = ConfigParser(interpolation=None)
     config.read(root / "backend/pytest.ini", encoding="utf-8-sig")
