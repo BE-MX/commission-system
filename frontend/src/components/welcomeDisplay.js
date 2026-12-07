@@ -24,27 +24,62 @@ export function markWelcomeShown() {
   try { sessionStorage.setItem(SESSION_KEY, '1') } catch { /* storage may be disabled */ }
 }
 
-export function scheduleWelcome({ canShow, canPrepare, load, show, timers = globalThis }) {
+export function scheduleWelcome({
+  canShow, canPrepare, load, show, waitForVisible = () => false,
+  timers = globalThis,
+}) {
   let timer
   let pending
+  let scheduled = false
 
-  function cancel() {
+  function clearAttempt() {
     timers.clearTimeout(timer)
     pending = null
+  }
+
+  function cancel() {
+    clearAttempt()
+    scheduled = false
+  }
+
+  function syncVisibility() {
+    if (!scheduled) return
+    if (waitForVisible()) clearAttempt()
+    else if (!pending) prepare()
+  }
+
+  function prepare() {
+    if (!canShow()) {
+      cancel()
+      return
+    }
+    const attempt = { intro: null }
+    pending = attempt
+    if (canPrepare()) load().then(intro => { attempt.intro = intro }, () => {})
+    timer = timers.setTimeout(async () => {
+      if (pending !== attempt) return
+      if (waitForVisible()) {
+        clearAttempt()
+        return
+      }
+      // Take the prepared result once. A late download cannot cover an open dialog.
+      try {
+        await show(attempt.intro, () => pending === attempt && !waitForVisible())
+      } finally {
+        if (pending === attempt) {
+          if (waitForVisible()) clearAttempt()
+          else cancel()
+        }
+      }
+    }, 600)
   }
 
   function schedule() {
     cancel()
     if (!canShow()) return
-    const attempt = { intro: null }
-    pending = attempt
-    if (canPrepare()) load().then(intro => { attempt.intro = intro }, () => {})
-    timer = timers.setTimeout(() => {
-      if (pending !== attempt) return
-      // Take the prepared result once. A late download cannot cover an open dialog.
-      show(attempt.intro, () => pending === attempt)
-    }, 600)
+    scheduled = true
+    syncVisibility()
   }
 
-  return { schedule, cancel }
+  return { schedule, cancel, syncVisibility }
 }

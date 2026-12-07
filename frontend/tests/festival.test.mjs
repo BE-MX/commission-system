@@ -65,7 +65,10 @@ test('mobile and low-spec hardware use the reduced particle budget', () => {
 
 test('only platform administrators can use either override in production', () => {
   const query = { festivalDate: '2026-12-25', lite: '1' }
-  for (const user of [undefined, { roles: [] }, { roles: ['sales'], permissions: ['expo:admin'] }]) {
+  for (const user of [
+    undefined, { roles: [] }, { roles: 'admin' }, { roles: { name: 'admin' } },
+    { roles: ['sales'], permissions: ['expo:admin'] },
+  ]) {
     assert.deepEqual(festivalPreviewQuery(query, null, false, user), { preview: null, forceLite: false })
   }
   for (const role of ['admin', 'super_admin']) {

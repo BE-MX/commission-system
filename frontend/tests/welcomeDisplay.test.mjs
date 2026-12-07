@@ -35,7 +35,7 @@ test('welcome respects the session and real Beijing dismissal date', t => {
   assert.equal(canShowWelcome(), true)
 })
 
-function pendingWelcome({ allowShow = true, allowPrepare = true } = {}) {
+function pendingWelcome({ allowShow = true, allowPrepare = true, festival = false, hidden = false, onShow } = {}) {
   const loads = []
   const shown = []
   let deadline
@@ -49,11 +49,22 @@ function pendingWelcome({ allowShow = true, allowPrepare = true } = {}) {
   }
   const opening = scheduleWelcome({
     canShow: () => allowShow, canPrepare: () => allowPrepare,
+    waitForVisible: () => festival && hidden,
     load: () => new Promise((resolve, reject) => loads.push({ resolve, reject })),
-    show: (intro, current) => shown.push({ intro, current }),
+    show(intro, current) {
+      shown.push({ intro, current })
+      return onShow?.(intro, current)
+    },
     timers,
   })
-  return { opening, loads, shown, fire: () => deadline?.() }
+  return {
+    opening, loads, shown, fire: () => deadline?.(),
+    hasDeadline: () => !!deadline,
+    changeVisibility(value) {
+      hidden = value
+      opening.syncVisibility()
+    },
+  }
 }
 
 test('ready artwork is available for the first render at the original deadline', async () => {
@@ -104,4 +115,71 @@ test('an ineligible animation does not load and cancelled dialogs stay closed', 
   cancelled.opening.cancel()
   cancelled.fire()
   assert.equal(cancelled.shown.length, 0)
+})
+
+test('a background festival tab starts the normal preparation and 600 ms countdown when first visible', async () => {
+  const welcome = pendingWelcome({ festival: true, hidden: true })
+  welcome.opening.schedule()
+  assert.equal(welcome.loads.length, 0)
+  assert.equal(welcome.hasDeadline(), false)
+  welcome.fire()
+  assert.equal(welcome.shown.length, 0)
+
+  welcome.changeVisibility(false)
+  await Promise.resolve()
+  assert.equal(welcome.loads.length, 1)
+  assert.equal(welcome.hasDeadline(), true)
+  assert.equal(welcome.shown.length, 0)
+  welcome.loads[0].resolve('festive intro')
+  await Promise.resolve()
+  welcome.fire()
+  assert.deepEqual(welcome.shown.map(({ intro }) => intro), ['festive intro'])
+})
+
+test('hiding during festival preparation cancels the countdown and leaving cancels the wait', async () => {
+  const welcome = pendingWelcome({ festival: true })
+  welcome.opening.schedule()
+  assert.equal(welcome.loads.length, 1)
+  welcome.changeVisibility(true)
+  assert.equal(welcome.hasDeadline(), false)
+  welcome.fire()
+  assert.equal(welcome.shown.length, 0)
+  welcome.changeVisibility(false)
+  await Promise.resolve()
+  assert.equal(welcome.loads.length, 2)
+  assert.equal(welcome.hasDeadline(), true)
+  welcome.changeVisibility(true)
+  welcome.opening.cancel()
+  welcome.changeVisibility(false)
+  await Promise.resolve()
+  assert.equal(welcome.hasDeadline(), false)
+  assert.equal(welcome.loads.length, 2)
+})
+
+test('an ordinary day still opens after the normal delay in a background tab', () => {
+  const welcome = pendingWelcome({ allowPrepare: false, hidden: true })
+  welcome.opening.schedule()
+  assert.equal(welcome.hasDeadline(), true)
+  welcome.fire()
+  assert.deepEqual(welcome.shown.map(({ intro }) => intro), [null])
+})
+
+test('switching away while opening is awaiting the daily claim invalidates that attempt', async () => {
+  let finishClaim
+  const welcome = pendingWelcome({
+    festival: true,
+    onShow: () => new Promise(resolve => { finishClaim = resolve }),
+  })
+  welcome.opening.schedule()
+  welcome.loads[0].resolve('festive intro')
+  await Promise.resolve()
+  welcome.fire()
+  assert.equal(welcome.shown[0].current(), true)
+  welcome.changeVisibility(true)
+  assert.equal(welcome.shown[0].current(), false)
+  finishClaim()
+  await Promise.resolve()
+  welcome.changeVisibility(false)
+  assert.equal(welcome.hasDeadline(), true)
+  assert.equal(welcome.loads.length, 2)
 })

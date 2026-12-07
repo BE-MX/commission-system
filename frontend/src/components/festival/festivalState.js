@@ -153,7 +153,7 @@ export function createFestivalState({ route, auth, redirectQuery = () => undefin
   })
 
   return {
-    festival, theme, realDay, disabled, setDisabled, canPlay, canPlayWelcome, scene, welcomeActive,
+    festival, theme, realDay, hidden, disabled, setDisabled, canPlay, canPlayWelcome, scene, welcomeActive,
     startScene, skip, discardShell, forceLite,
   }
 }

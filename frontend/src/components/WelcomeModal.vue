@@ -116,7 +116,9 @@ const props = defineProps({
 const authStore = useAuthStore()
 const visible = ref(false)
 const dontShowAgain = ref(false)
-const { theme: festivalTheme, realDay, welcomeActive, scene: festivalScene, canPlayWelcome, startScene, skip } = useFestival()
+const {
+  festival, theme: festivalTheme, realDay, hidden, welcomeActive, scene: festivalScene, canPlayWelcome, startScene, skip,
+} = useFestival()
 const welcomeIntro = shallowRef(null)
 watch(visible, value => { welcomeActive.value = value }, { flush: 'sync' })
 
@@ -208,15 +210,17 @@ async function open(intro = null, current = () => true) {
   markWelcomeShown()
 }
 
-const { schedule: tryShow, cancel: cancelShow } = scheduleWelcome({
+const { schedule: tryShow, cancel: cancelShow, syncVisibility } = scheduleWelcome({
   canShow: canShowWelcome,
   canPrepare: canPlayWelcome,
+  waitForVisible: () => !!festival.value && document.hidden,
   load: async () => {
     const [intro] = await Promise.all([import('./festival/WelcomeFestival.vue'), loadFestivalArtwork()])
     return intro.default
   },
   show: open,
 })
+watch(hidden, syncVisibility)
 let wasDeactivated = false
 function closeOnLeave() {
   cancelShow()

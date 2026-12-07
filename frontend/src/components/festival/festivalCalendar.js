@@ -26,7 +26,8 @@ export function canPlayFestival({ theme, userId, hidden, reducedMotion }) {
 }
 
 export function festivalPreviewQuery(query, redirectQuery, development, user) {
-  const isAdmin = user?.roles?.some(role => role === 'admin' || role === 'super_admin')
+  const roles = user?.roles
+  const isAdmin = Array.isArray(roles) && roles.some(role => role === 'admin' || role === 'super_admin')
   if (!development && !isAdmin) return { preview: null, forceLite: false }
   return {
     preview: parseFestivalPreview(query.festivalDate ?? redirectQuery?.festivalDate),
