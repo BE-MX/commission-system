@@ -83,6 +83,32 @@ def patch_env(values):
 
 
 class PreCommitTests(RepoCase):
+    def test_shared_lock_suite_blocks_without_strict_and_reads_staged_checkout(self):
+        for path in (*HOOKS.LOCK_TESTS, HOOKS.LOCK_TEST_HELPER):
+            self.stage(path, "# lock regression tests\n")
+        self.stage("backend/app/model.py", "staged = True\n")
+        self.write("backend/app/model.py", "staged = False\n")
+        self.write("backend/.env", "EXAMPLE=ignored\n")
+        real_run = subprocess.run
+
+        def run_suite(args, **kwargs):
+            if args[:3] != [sys.executable, "-m", "pytest"]:
+                return real_run(args, **kwargs)
+            backend = kwargs["cwd"]
+            self.assertEqual((backend / "app/model.py").read_text(), "staged = True\n")
+            self.assertFalse((backend / ".env").exists())
+            return subprocess.CompletedProcess(args, 1, b"lock failure", b"")
+
+        with mock.patch.object(HOOKS.subprocess, "run", side_effect=run_suite):
+            self.assertEqual(self.pre_commit(), 1)
+
+    def test_shared_lock_suite_cannot_be_removed_from_index(self):
+        for path in (*HOOKS.LOCK_TESTS, HOOKS.LOCK_TEST_HELPER):
+            self.stage(path, "# lock regression tests\n")
+        run(self.repo, "commit", "-q", "-m", "add lock tests").check_returncode()
+        run(self.repo, "rm", "--", *HOOKS.LOCK_TESTS, HOOKS.LOCK_TEST_HELPER).check_returncode()
+        self.assertEqual(self.pre_commit(), 1)
+
     def test_lints_single_staged_design_file_or_baseline(self):
         self.write("scripts/check_conventions.py", "import os\nraise SystemExit(os.getenv('ARK_DESIGN_STAGED') == '1')\n")
         for path in ("DESIGN.md", "scripts/design_contrast_baseline.json"):

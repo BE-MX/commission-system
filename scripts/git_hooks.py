@@ -21,9 +21,10 @@ install。没有标记（从未 install，包括合并后、install 前）时垫
 一律阻断；声明与检测到的运行时不一致也阻断；两者都没有才按人工处理。
 
 pre-commit 拦截：身份；main 只能在主 worktree 提交；ARK_AGENT 与分支前缀不符；暂存区空白/冲突标记；
-密钥文件与私钥内容；暂存后 Alembic 出现多个 head 或重复 revision。check_conventions 默认只提示，
+密钥文件与私钥内容；暂存后 Alembic 出现多个 head 或重复 revision；暂存后端的共享锁回归失败。
+check_conventions 默认只提示，
 ARK_HOOKS_STRICT=1 时阻断。
-pre-merge-commit 拦截：身份与分支检查（无冲突的自动合并提交不经过 pre-commit）。
+pre-merge-commit 拦截：身份、分支与共享锁检查（无冲突的自动合并提交不经过 pre-commit）。
 pre-push 拦截：身份；未知 ARK_AGENT；代理推送须 ARK_PUSH_APPROVED=1；推送他人前缀分支；
 main/master/tag 的删除或非快进（代理对任何分支）须 ARK_PUSH_FORCE_APPROVED=1。
 代理不得使用 --no-verify 绕过（AGENTS.md）。
@@ -36,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MIN_PYTHON = (3, 10)
@@ -85,6 +87,12 @@ PROTECTED_BRANCHES = ("refs/heads/main", "refs/heads/master")
 MIGRATION_DIR = "backend/alembic/versions"
 CODE_SUFFIXES = (".py", ".vue", ".js")
 DESIGN_PATHS = ("DESIGN.md", "scripts/design_contrast_baseline.json")
+LOCK_TESTS = (
+    "backend/tests/test_shared_lock_guard.py",
+    "backend/tests/portal/test_shared_lock_guard_portal.py",
+)
+LOCK_TEST_HELPER = "backend/tests/shared_lock_guard.py"
+LOCK_TEST_INPUTS = ("backend/app", "backend/tests", "backend/pytest.ini")
 
 SECRET_PATH = re.compile(
     r"(^|/)(\.env(\.[\w.-]+)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|p12|pfx|keystore|jks))$"
@@ -350,6 +358,58 @@ def run_conventions(repo: Path, files: list[str]) -> tuple[bool, str]:
     return ok, "\n    ".join(relevant)
 
 
+def shared_lock_test_python(repo: Path) -> str:
+    executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    for root in (repo, main_worktree(repo)):
+        if root is not None:
+            candidate = root / "backend" / ".venv" / executable
+            if candidate.is_file():
+                return str(candidate)
+    return sys.executable
+
+
+def check_shared_locks(repo: Path) -> list[str]:
+    required = (*LOCK_TESTS, LOCK_TEST_HELPER)
+    changed = git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames", "--",
+                  *LOCK_TEST_INPUTS, "backend/requirements.txt", SCRIPT_PATH)
+    if not changed:
+        return []
+
+    paths = git(repo, "ls-files", "-z", "--", *LOCK_TEST_INPUTS)
+    missing = set(required) - set(paths.split("\0"))
+    if missing:
+        # The shared hook also runs in worktrees from before the tests existed.
+        if len(missing) == len(required) and not git(
+            repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *required, check=False,
+        ):
+            return []
+        return [f"共享锁检查缺少暂存文件：{', '.join(sorted(missing))}。请恢复测试与观察器。"]
+
+    # Exercise exactly the index contents in a temporary checkout with no local .env.
+    # Use only environment entries needed to start Python and locate its temp directory.
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR"}}
+    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    try:
+        with tempfile.TemporaryDirectory(prefix="ark-shared-locks-") as directory:
+            snapshot = Path(directory)
+            git(repo, "checkout-index", "--ignore-skip-worktree-bits", f"--prefix={snapshot.as_posix()}/",
+                "-z", "--stdin", stdin=paths.encode("utf-8"))
+            result = subprocess.run(
+                [shared_lock_test_python(repo), "-m", "pytest", "-q", "-p", "pytest_asyncio.plugin",
+                 *(path.removeprefix("backend/") for path in LOCK_TESTS)],
+                cwd=snapshot / "backend", env=env, capture_output=True, timeout=90,
+            )
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        return [f"共享锁检查无法完成：{error}。请修复测试环境后重新提交。"]
+
+    if result.returncode == 0:
+        return []
+    output = (result.stdout + result.stderr).decode("utf-8", "replace").strip()
+    return [f"暂存版本的共享锁检查失败。请按测试报错调整锁范围。"
+            f"若缺依赖，请让钩子使用已安装 backend/requirements.txt 的 Python。\n{output}"]
+
+
 def pre_commit(repo: Path) -> int:
     agent = agent_name()
     merging = in_merge(repo)
@@ -361,6 +421,8 @@ def pre_commit(repo: Path) -> int:
     (warnings if merging else errors).extend(whitespace)
     errors += check_secrets(repo, files)
     errors += check_migrations(repo, files)
+    if not errors:
+        errors += check_shared_locks(repo)
     if not merging:
         ok, tail = run_conventions(repo, files)
         if not ok:
@@ -376,6 +438,8 @@ def pre_commit(repo: Path) -> int:
 def pre_merge_commit(repo: Path) -> int:
     """自动生成的合并提交（无冲突的 git merge）不走 pre-commit，在这里补身份与分支检查。"""
     errors = identity_errors("pre-merge-commit", repo) + check_branch(repo, agent_name())
+    if not errors:
+        errors += check_shared_locks(repo)
     return report("pre-merge-commit", errors, [])
 
 
