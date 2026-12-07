@@ -220,6 +220,7 @@ def validate_debt(baseline, previous):
             prior = previous.get(key)
             if (prior is None or set(entry["kinds"]) - set(prior["kinds"])
                 or set(entry["runtime"]) - set(prior["runtime"])
+                or entry.get("max_simulated_ms", float("inf")) > prior.get("max_simulated_ms", float("inf"))
                 or Counter(entry["static"]) - Counter(prior["static"])):
                 errors.append(f"Shared-lock debt may only shrink: remove added or broadened exception {key}.")
     return errors

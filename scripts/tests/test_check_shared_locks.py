@@ -55,3 +55,10 @@ def safe(db):
         self.assertFalse(validate_debt(narrow, original))
         self.assertTrue(validate_debt(widened, original))
         self.assertTrue(validate_debt({**original, "new": narrow["entry"]}, original))
+
+    def test_duration_debt_ceiling_can_only_decrease(self):
+        rule = {"runtime": ["foo:seed"], "kinds": ["duration"], "static": {"call": 1}}
+        original = {"entry": {**rule, "max_simulated_ms": 1000}}
+        self.assertFalse(validate_debt({"entry": {**rule, "max_simulated_ms": 900}}, original))
+        self.assertTrue(validate_debt({"entry": {**rule, "max_simulated_ms": 1100}}, original))
+        self.assertTrue(validate_debt({"entry": rule}, original))

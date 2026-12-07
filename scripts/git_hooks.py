@@ -387,13 +387,15 @@ def check_shared_locks(repo: Path, base: str = "HEAD") -> list[str]:
     indexed = set(paths.split("\0"))
     previous_paths = set(git(repo, "ls-tree", "-r", "--name-only", base, "--", *core_tests, *extended,
                              check=False).splitlines()) if has_base else set()
-    required = (*LOCK_TESTS, LOCK_TEST_HELPER, *extended) if any(p in indexed | previous_paths for p in extended) else core_tests
+    adopted = git_ok(repo, "cat-file", "-e", f"{SOURCE_REF}:{LOCK_DEBT}") == 0
+    expanded = adopted or any(path in indexed | previous_paths for path in extended)
+    required = (*LOCK_TESTS, LOCK_TEST_HELPER, *extended) if expanded else core_tests
     missing = set(required) - indexed
     if missing:
-        # The shared hook also runs in worktrees from before the tests existed.
-        if len(missing) == len(required) and not previous_paths:
+        if len(missing) == len(required) and not previous_paths and not adopted:
             return []
-        return [f"共享锁检查缺少暂存文件：{', '.join(sorted(missing))}。请恢复测试与观察器。"]
+        return [f"共享锁检查缺少暂存文件：{', '.join(sorted(missing))}。请恢复检查文件，"
+                "旧分支请先同步包含共享锁检查的 main。"]
 
     # Exercise exactly the index contents in a temporary checkout with no local .env.
     # Use only environment entries needed to start Python and locate its temp directory.
@@ -521,7 +523,7 @@ def check_pushed_shared_locks(repo: Path, updates: list[tuple[str, str, str, str
             continue
         base = (remote if remote != ZERO_SHA and git_ok(repo, "cat-file", "-e", remote) == 0
                 else (git(repo, "merge-base", SOURCE_REF, local, check=False).strip() or f"{local}^"))
-        if all(git_ok(repo, "cat-file", "-e", f"{ref}:{LOCK_DEBT}") != 0 for ref in (base, local)):
+        if all(git_ok(repo, "cat-file", "-e", f"{ref}:{LOCK_DEBT}") != 0 for ref in (base, local, SOURCE_REF)):
             continue
         with tempfile.TemporaryDirectory(prefix="ark-push-locks-") as directory:
             old_index = os.environ.get("GIT_INDEX_FILE")

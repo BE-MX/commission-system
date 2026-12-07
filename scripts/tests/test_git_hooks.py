@@ -109,6 +109,14 @@ class PreCommitTests(RepoCase):
         run(self.repo, "rm", "--", *HOOKS.LOCK_TESTS, HOOKS.LOCK_TEST_HELPER).check_returncode()
         self.assertEqual(self.pre_commit(), 1)
 
+    def test_older_backend_branch_must_adopt_shared_lock_gate(self):
+        run(self.repo, "branch", "codex/before-lock-gate").check_returncode()
+        self.stage(HOOKS.LOCK_DEBT, "{}\n")
+        run(self.repo, "commit", "-q", "-m", "adopt shared lock gate").check_returncode()
+        run(self.repo, "switch", "codex/before-lock-gate").check_returncode()
+        self.stage("backend/app/model.py", "value = 1\n")
+        self.assertEqual(self.pre_commit(), 1)
+
     def test_lints_single_staged_design_file_or_baseline(self):
         self.write("scripts/check_conventions.py", "import os\nraise SystemExit(os.getenv('ARK_DESIGN_STAGED') == '1')\n")
         for path in ("DESIGN.md", "scripts/design_contrast_baseline.json"):

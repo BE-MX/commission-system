@@ -46,6 +46,10 @@ def test_first_permission_seed_debt_is_reproducible(authorization_db, monkeypatc
         with pytest.raises(AssertionError, match=r"auth_barriers: shared lock held .*limit 500 ms"):
             with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=SIMULATED_SQL_MS) as guard:
                 seed_role_permissions(db)
+        ceiling = debt["permission_first_seed"]["max_simulated_ms"]
+        assert guard.completed_ms[table] <= ceiling, (
+            f"First startup lock debt grew beyond {ceiling} ms of simulated SQL. Batch permission inserts."
+        )
     else:
         with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=SIMULATED_SQL_MS) as guard:
             seed_role_permissions(db)

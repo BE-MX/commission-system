@@ -80,6 +80,7 @@
     "reason": "?????????????"
   },
   "permission_first_seed": {
+    "max_simulated_ms": 3240,
     "runtime": [
       "auth.service:seed_role_permissions"
     ],
