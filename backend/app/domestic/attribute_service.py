@@ -2,13 +2,14 @@
 
 import logging
 
-from sqlalchemy import String, cast, func, literal
+from sqlalchemy import String, cast, literal
 from sqlalchemy.dialects.mysql import BINARY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.domestic import constants as C
 from app.domestic.models import DomesticCraftRoute
+from app.domestic.order_kind_service import order_route_options
 from app.domestic.schemas import ProductAttrs
 from app.production.models import ProcessRoute, ProcessRouteStep
 from app.system.models import SysDict
@@ -65,32 +66,9 @@ def get_order_options(db: Session) -> dict:
     for row in rows:
         by_type[row.type].append(row)
 
-    default_routes = {}
-    route_rows = db.query(ProcessRoute).filter(
-        ProcessRoute.name.in_(C.DEFAULT_ROUTE_NAMES.values()),
-        ProcessRoute.status == 1,
-    ).all()
-    step_counts = dict(
-        db.query(ProcessRouteStep.route_id, func.count(ProcessRouteStep.id))
-        .filter(ProcessRouteStep.route_id.in_([row.id for row in route_rows] or {0}))
-        .group_by(ProcessRouteStep.route_id)
-        .all()
-    )
-    route_by_name = {row.name: row for row in route_rows}
-    for product_type, route_name in C.DEFAULT_ROUTE_NAMES.items():
-        route = route_by_name.get(route_name)
-        step_count = step_counts.get(route.id, 0) if route else 0
-        if route and step_count:
-            default_routes[product_type] = {
-                "id": route.id,
-                "name": route.name,
-                "step_count": step_count,
-            }
-
-    from app.domestic.order_kind_service import order_routes_view
-
+    order_routes, default_routes = order_route_options(db)
     return {
-        "order_routes": order_routes_view(db),
+        "order_routes": order_routes,
         "product_types": [
             {"value": value, "label": label}
             for value, label in C.PRODUCT_TYPES.items()

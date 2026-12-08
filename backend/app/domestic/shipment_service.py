@@ -1,4 +1,5 @@
 """Cross-order shipments. Writers share order -> item locks with production reporting."""
+from collections import defaultdict
 import hashlib
 import json
 import logging
@@ -22,12 +23,22 @@ def payload_hash(payload):
 
 
 def shipped_unit_ids(db, item_id, lock=False):
-    query = db.query(DomesticShipmentUnit.unit_id).join(
-        DomesticItemUnit, DomesticItemUnit.id == DomesticShipmentUnit.unit_id,
-    ).filter(DomesticItemUnit.item_id == item_id)
+    query = _shipped_units_query(db, [item_id]).with_entities(DomesticShipmentUnit.unit_id)
     if lock:
         query = query.with_for_update()
     return {value for (value,) in query.all()}
+
+
+def _shipped_units_query(db, item_ids):
+    return db.query(DomesticItemUnit.item_id, DomesticShipmentUnit.unit_id).select_from(DomesticShipmentUnit).join(
+        DomesticItemUnit, DomesticItemUnit.id == DomesticShipmentUnit.unit_id,
+    ).filter(DomesticItemUnit.item_id.in_(item_ids))
+
+
+def _completed_units_query(db, progress_ids):
+    return db.query(DomesticReportUnit.progress_id, DomesticReportUnit.unit_id).join(
+        DomesticReportLog, DomesticReportLog.id == DomesticReportUnit.log_id,
+    ).filter(DomesticReportUnit.progress_id.in_(progress_ids), DomesticReportLog.revoked == 0)
 
 
 def assert_units_unshipped(db, unit_ids):
@@ -60,23 +71,62 @@ def assert_item_unshipped(db, item):
 
 
 def ready_units(db, item, lock=False):
-    if item.status == C.ITEM_TERMINATED:
-        return [], 0, 0
-    if item.status == C.ITEM_SHIPPED:
-        return [], item.order_qty, item.order_qty
+    terminal = _terminal_readiness(item)
+    if terminal is not None:
+        return terminal
     last = db.query(DomesticItemProgress).filter_by(item_id=item.id).order_by(
         DomesticItemProgress.step_order.desc(),
     ).first()
     units_query = db.query(DomesticItemUnit).filter_by(item_id=item.id, status=1).order_by(DomesticItemUnit.unit_no)
-    reports = db.query(DomesticReportUnit.unit_id).join(DomesticReportLog, DomesticReportLog.id == DomesticReportUnit.log_id).filter(DomesticReportUnit.progress_id == (last.id if last else -1), DomesticReportLog.revoked == 0)
+    reports = _completed_units_query(db, [last.id if last else -1]).with_entities(DomesticReportUnit.unit_id)
     if lock:
         units_query = units_query.with_for_update()
         reports = reports.with_for_update()
     units = units_query.all()
     completed = {value for (value,) in reports.all()}
     shipped = shipped_unit_ids(db, item.id, lock=lock)
+    return _ready_units(units, completed, shipped)
+
+
+def _terminal_readiness(item):
+    if item.status == C.ITEM_TERMINATED:
+        return [], 0, 0
+    if item.status == C.ITEM_SHIPPED:
+        return [], item.order_qty, item.order_qty
+    return None
+
+
+def _ready_units(units, completed, shipped):
     done = [unit for unit in units if unit.id in completed]
     return [unit for unit in done if unit.id not in shipped], len(done), len(shipped)
+
+
+def ready_units_by_item(db, items, progress_by_item, units_by_item):
+    """Read delivery counts for order detail using the already loaded units and progress."""
+    result = {}
+    last_progress_ids = {}
+    for item in items:
+        terminal = _terminal_readiness(item)
+        if terminal is not None:
+            result[item.id] = terminal
+        else:
+            steps = progress_by_item.get(item.id, [])
+            last_progress_ids[item.id] = steps[-1].id if steps else -1
+    if not last_progress_ids:
+        return result
+
+    # Delivery counts actual reports at the last step, independently of skips or upstream passage.
+    completed_by_progress = defaultdict(set)
+    for progress_id, unit_id in _completed_units_query(db, set(last_progress_ids.values())):
+        completed_by_progress[progress_id].add(unit_id)
+    shipped_by_item = defaultdict(set)
+    for item_id, unit_id in _shipped_units_query(db, list(last_progress_ids)):
+        shipped_by_item[item_id].add(unit_id)
+    for item_id, progress_id in last_progress_ids.items():
+        result[item_id] = _ready_units(
+            units_by_item.get(item_id, []), completed_by_progress[progress_id], shipped_by_item[item_id],
+        )
+    return result
 
 
 def candidate_rows(db, customer_id, user_id, can_read_all=False):
