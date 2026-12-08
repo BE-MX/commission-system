@@ -40,6 +40,13 @@ export function createInboxController({ state, api, afterRender = () => Promise.
     state.detailLoading = false; state.readSaving = false
   }
 
+  function handleSessionFailure(owner, error) {
+    if (owner !== session) return true
+    if (!isAccessDenied(error)) return false
+    reset()
+    return true
+  }
+
   async function refreshSummary() {
     if (summaryPending) return
     summaryPending = true
@@ -48,9 +55,9 @@ export function createInboxController({ state, api, afterRender = () => Promise.
       const data = await api.summary(options())
       if (owner === session && version === countsVersion) counts(data)
     } catch (error) {
-      if (owner !== session) return
-      if (isAccessDenied(error)) reset()
-      else console.warn('Announcement summary unavailable', error?.response?.status || 'network')
+      if (!handleSessionFailure(owner, error)) {
+        console.warn('Announcement summary unavailable', error?.response?.status || 'network')
+      }
     } finally {
       if (owner === session) summaryPending = false
     }
@@ -74,9 +81,8 @@ export function createInboxController({ state, api, afterRender = () => Promise.
       state.items = data.items; state.total = data.total
       if (version === countsVersion) counts(data)
     } catch (error) {
-      if (owner === session && request === listRequest) {
-        if (isAccessDenied(error)) reset()
-        else state.listError = errorMessage(error, '公告加载失败，请重试')
+      if (!handleSessionFailure(owner, error) && request === listRequest) {
+        state.listError = errorMessage(error, '公告加载失败，请重试')
       }
     } finally {
       if (owner === session && request === listRequest) state.listLoading = false
@@ -108,7 +114,7 @@ export function createInboxController({ state, api, afterRender = () => Promise.
         }
         if (state.open && state.filter === 'unread') await loadList()
       } catch (error) {
-        if (owner === session && request === detailRequest && state.open) {
+        if (!handleSessionFailure(owner, error) && request === detailRequest && state.open) {
           state.readError = errorMessage(error, '已读状态保存失败，请重试')
           state.status = ''
         }
@@ -129,7 +135,7 @@ export function createInboxController({ state, api, afterRender = () => Promise.
       if (owner !== session || request !== detailRequest || !state.open) return
       await acknowledge(detail, request, owner)
     } catch (error) {
-      if (owner === session && request === detailRequest && state.open) {
+      if (!handleSessionFailure(owner, error) && request === detailRequest && state.open) {
         state.detail = null
         state.detailError = errorMessage(error, '公告详情加载失败，请重新打开')
       }
@@ -163,12 +169,13 @@ export function createInboxController({ state, api, afterRender = () => Promise.
         state.status = state.unreadCount ? `已更新 · 剩余 ${state.unreadCount} 条未读` : '全部公告已读 · 未读提醒已清除'
         // Requery instead of marking versions returned by an older list as read.
         await loadList()
-        if (state.detail) {
-          const data = await api.detail(state.detail.id, options())
-          if (owner === session && state.detail?.revision_id === data.revision_id) state.detail.is_read = data.is_read
+        if (owner === session && state.detail) {
+          const detail = state.detail
+          const data = await api.detail(detail.id, options())
+          if (owner === session && state.detail === detail && detail.revision_id === data.revision_id) detail.is_read = data.is_read
         }
       } catch (error) {
-        if (owner === session) state.readError = errorMessage(error, '已读状态保存失败，请重试')
+        if (!handleSessionFailure(owner, error)) state.readError = errorMessage(error, '已读状态保存失败，请重试')
       }
     })
     if (owner === session) state.markingAll = false
@@ -184,7 +191,9 @@ export function createInboxController({ state, api, afterRender = () => Promise.
       if (data.items.length) await selectNotice(data.items[0].id)
       else state.status = '全部公告已读'
     } catch (error) {
-      if (owner === session) state.readError = errorMessage(error, '公告加载失败，请重试')
+      if (!handleSessionFailure(owner, error) && request === detailRequest && state.open) {
+        state.readError = errorMessage(error, '公告加载失败，请重试')
+      }
     }
   }
 

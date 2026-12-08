@@ -10,6 +10,7 @@
     "check": "vite build",
     "lint:design": "designmd lint ../DESIGN.md",
     "audit:status-badges": "node scripts/auditStatusBadgeColumns.mjs",
+    "test:initial-bundle": "node --test tests/initialBundle.test.mjs",
     "test:devlog": "node --test tests/devlog.test.mjs",
     "test:mobile-waybills": "node --experimental-vm-modules --test tests/mobileWaybills.test.mjs tests/mobileWaybillFlow.test.mjs",
     "test:cross-border": "node --test tests/crossBorder.test.mjs",

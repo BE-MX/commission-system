@@ -16,9 +16,9 @@ export function useForegroundPolling(refresh, intervalMs) {
     window.clearTimeout(resumeTimer)
     resumeTimer = undefined
   }
-  function poll() {
+  function poll(...args) {
     cancelResume()
-    if (!document.hidden) refresh()
+    if (!document.hidden) refresh(...args)
   }
   function resume() {
     if (document.hidden) cancelResume()
@@ -55,8 +55,10 @@ export function useScopedPolling({ auth, allowed, intervalMs, changeEvent, load,
       if (!controller.signal.aborted) apply(data)
     } catch (error) {
       if (controller.signal.aborted) return
-      if (isAccessDenied(error)) reset()
-      else onError(error)
+      if (isAccessDenied(error)) {
+        queued = false
+        reset()
+      } else onError(error)
     } finally {
       if (active === controller) {
         active = undefined
@@ -65,7 +67,7 @@ export function useScopedPolling({ auth, allowed, intervalMs, changeEvent, load,
     }
   }
 
-  const poll = useForegroundPolling(() => refresh(), intervalMs)
+  const poll = useForegroundPolling(refresh, intervalMs)
   watch(() => pollingIdentity(auth), () => {
     active?.abort()
     active = undefined
@@ -73,7 +75,7 @@ export function useScopedPolling({ auth, allowed, intervalMs, changeEvent, load,
     reset()
     poll()
   }, { immediate: true, flush: 'sync' })
-  const changed = () => refresh(true)
+  const changed = () => poll(true)
   window.addEventListener(changeEvent, changed)
   onScopeDispose(() => {
     disposed = true

@@ -160,6 +160,28 @@ test('server-side access denial clears the last confirmed count', async () => {
   assert.equal(state.count.value, null)
 })
 
+test('access denial discards a queued business refresh', async () => {
+  const state = setup()
+  state.listeners.get(DOMESTIC_REVIEW_CHANGED)()
+  state.pending.shift().reject({ response: { status: 403 } })
+  await flush()
+  assert.equal(state.pending.length, 0)
+  state.callbacks.timer()
+  await succeed(state, 2)
+  assert.equal(state.count.value, 2)
+})
+
+test('a business refresh consumes the scheduled foreground refresh', async () => {
+  const state = setup()
+  await succeed(state, 3)
+  state.listeners.get('focus')()
+  assert.equal(state.timeouts.size, 1)
+  state.listeners.get(DOMESTIC_REVIEW_CHANGED)()
+  await succeed(state, 2)
+  state.resume()
+  assert.equal(state.pending.length, 0)
+})
+
 test('hiding a tab cancels its scheduled resume until it becomes visible', async () => {
   const state = setup()
   await succeed(state, 3)

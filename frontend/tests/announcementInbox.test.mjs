@@ -38,6 +38,59 @@ test('opening the inbox does not mark anything read; rendering precedes acknowle
   assert.equal(state.items[0].is_read, true)
 })
 
+for (const status of [401, 403]) {
+  for (const [label, method, action] of [
+    ['打开详情', 'detail', controller => controller.selectNotice(1)],
+    ['标记已读', 'markRead', controller => controller.selectNotice(1)],
+    ['全部已读', 'markAll', controller => controller.markAllRead()],
+    ['下一条未读', 'list', controller => controller.nextUnread()],
+  ]) {
+    test(`${label}收到 ${status} 后立即关闭并清空收件箱`, async () => {
+      const count = { total: 1, unread_count: 1 }
+      const item = { id: 1, revision_id: 10, is_read: false }
+      const api = {
+        list: async () => ({ ...count, items: [item] }),
+        detail: async () => item,
+        markRead: async () => count,
+        markAll: async () => count,
+      }
+      const state = initialInboxState()
+      let signal, resets = 0
+      const controller = createInboxController({ state, api, onReset: () => { resets++ } })
+      await controller.open()
+      assert.equal(state.unreadCount, 1)
+      api[method] = async (...args) => {
+        signal = args.at(-1).signal
+        throw { response: { status } }
+      }
+      await action(controller)
+      assert.deepEqual(state, initialInboxState())
+      assert.equal(signal.aborted, true)
+      assert.equal(resets, 1)
+    })
+  }
+}
+
+test('an old-account denial cannot close a new inbox, but a superseded detail denial from the current account can', async () => {
+  let detail = deferred()
+  const { state, controller } = fixture({ detail: () => detail.promise })
+  await controller.open()
+  const old = controller.selectNotice(1)
+  controller.reset()
+  await controller.open()
+  detail.reject({ response: { status: 403 } })
+  await old
+  assert.equal(state.open, true)
+  assert.equal(state.unreadCount, 1)
+
+  detail = deferred()
+  const current = controller.selectNotice(1)
+  controller.back()
+  detail.reject({ response: { status: 403 } })
+  await current
+  assert.deepEqual(state, initialInboxState())
+})
+
 test('failed detail or read requests preserve unread counts and support retry', async () => {
   let fail = true
   const { state, controller } = fixture({ markRead: async () => {
