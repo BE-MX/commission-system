@@ -113,7 +113,7 @@ def mark_load(function):
     return wrapped
 
 
-class ProfileCache(OrderedDict):
+class ObservedCache(OrderedDict):
     def get(self, key, default=None):
         counters = _cache_lookup.get()
         if counters is not None:
@@ -131,7 +131,9 @@ def cache_metrics():
         stack.enter_context(patch.object(receipt, 'page_orders', lookup(receipt.page_orders, 'receipt-snapshot')))
         stack.enter_context(patch.object(receipt, '_read', mark_load(receipt._read)))
         stack.enter_context(patch.object(order, '_profile_analysis', lookup(order._profile_analysis, 'order-profile', requires_lookup=True)))
-        stack.enter_context(patch.object(order, '_PROFILE_CACHE', ProfileCache(order._PROFILE_CACHE)))
+        stack.enter_context(patch.object(order, '_PROFILE_CACHE', ObservedCache(order._PROFILE_CACHE)))
+        stack.enter_context(patch.object(order, 'get_filter_options', lookup(order.get_filter_options, 'order-filters', requires_lookup=True)))
+        stack.enter_context(patch.object(order, '_FILTER_CACHE', ObservedCache(order._FILTER_CACHE)))
         stack.enter_context(patch.object(order, '_load_orders', mark_load(order._load_orders)))
         stack.enter_context(patch.object(radar, '_span_lines', lookup(radar._span_lines, 'radar-lines')))
         stack.enter_context(patch.object(radar.metrics, 'load_lines', mark_load(radar.metrics.load_lines)))

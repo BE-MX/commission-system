@@ -1,7 +1,10 @@
 import gzip
 import unittest
 from argparse import Namespace
+from collections import Counter
+from contextlib import nullcontext
 from datetime import date
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi import FastAPI
@@ -9,10 +12,38 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from api import Case, distribution, probe, run_cases, summarize
+from beijing import allowed_sql, sample_cases
 from internal import capture, lookup, mark_load, measure_app, request_metrics
 
 
 class BaselineTests(unittest.TestCase):
+    def test_beijing_sql_guard_allows_reads_and_rejects_locks_and_output(self):
+        for statement in ('SELECT 1', 'WITH rows AS (SELECT 1) SELECT * FROM rows', 'SHOW FULL COLUMNS FROM items'):
+            self.assertTrue(allowed_sql(statement), statement)
+        for statement in ('UPDATE items SET status=1', 'COMMIT', 'SET SESSION TRANSACTION READ WRITE',
+                          'SELECT id FROM items FOR UPDATE', 'SELECT id FROM items FOR SHARE',
+                          "SELECT 'x' INTO DUMPFILE '/tmp/file'", "SELECT GET_LOCK('name', 1)"):
+            self.assertFalse(allowed_sql(statement), statement)
+
+    def test_beijing_cold_warm_pairs_skip_side_effect_cases(self):
+        args = Namespace(as_of=date(2026, 12, 8), keyword='hair', samples=10, interval=0, output=None,
+                         case=['health', 'workbench-customer-work', 'invoice-stock', 'domestic-order', 'workbench-me'])
+        engine = Mock()
+        calls = []
+        evidence = {'cases': {}}
+
+        def sample(client, case):
+            calls.append(case.name)
+            return {'status': 200, 'app_ms': 1, 'sql_count': 1}
+
+        with (patch('beijing.request_metrics', return_value=nullcontext()),
+              patch('beijing.reset_process_caches', side_effect=lambda: calls.append('reset')),
+              patch('beijing.capture', side_effect=sample), patch('beijing.write_json'), patch('beijing.print')):
+            sample_cases(args, None, engine, Counter(), evidence)
+        self.assertEqual(calls, ['reset', 'workbench-me', 'workbench-me'] * 10)
+        self.assertEqual(engine.dispose.call_count, 10)
+        self.assertEqual([len(evidence['cases']['workbench-me'][phase]['samples']) for phase in ('cold', 'warm')], [10, 10])
+
     def test_http_never_invokes_gets_with_possible_side_effects(self):
         args = Namespace(as_of=date(2026, 12, 8), invoice_id=1, order_id=1, keyword='hair',
                          case=['invoice-stock', 'domestic-order', 'workbench-customer-work'], samples=1, interval=0)

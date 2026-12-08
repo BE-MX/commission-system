@@ -44,3 +44,16 @@ python scripts/performance_baseline/frontend.py --dist frontend/dist --output tm
 ```powershell
 python -m unittest discover -s scripts/performance_baseline -v
 ```
+
+## 北京生产进程内只读采样
+
+仅在得到生产只读采样授权时使用 `beijing.py`。通过既有 SSH 连接，在 `/tmp` 建立权限为 `0700` 的临时目录，将 `api.py`、`internal.py` 和 `beijing.py` 复制到该目录。用线上已安装的解释器从临时目录运行。结果复制回本地 `tmp/` 后删除该临时目录。保留发布版本号和 `same_backend_pid_and_revision`，以确认采样期间后端没有切换。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 /home/ubuntu/commission-system/backend/.venv/bin/python3 beijing.py --as-of 2026-12-08 --scope existing-full-read --samples 10 --interval 0.5 --output "$PWD/result.json"
+```
+
+- 使用正在运行的北京后端配置，但在独立进程中加载当前发布代码。已有 `super_admin` 的实际权限仅传给进程内路由依赖，账号和令牌无需创建。跳过清单中已识别的 3 个有副作用的 GET，禁用应用生命周期，每条新连接先设为并验证 MySQL 会话只读。应用侧拒绝写入、表锁定所需的读语句和向数据库地址之外发起的连接。
+- 每个用例按冷、热配对。冷样本前释放本采样进程的连接池，并清除此进程的回款索引、订单画像与筛选、风向标四处应用缓存。热样本复用前一个冷请求形成的连接和应用缓存。生产服务缓存、数据库缓冲池、磁盘和镜像状态保持其自然状态。无上述应用缓存的用例仍区分连接池首次取用与复用。
+- 生产现场有超时、权限、条件分支或业务错误时，保留问题对应的状态和已取得的样本。缓存结果按实际访问计，冷热标记表示测量环境准备方式，具体命中、未命中和未触发仍以探针观察为准。
+- `--receipt-snapshot-metadata` 在采样结束后另查回款快照是否存在及水位年龄。它不读取快照明细，不改变采样计时或缓存命中统计。

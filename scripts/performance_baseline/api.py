@@ -32,12 +32,12 @@ def cases(as_of, invoice_id, order_id, keyword):
     page = {'page': 1, 'page_size': 20}
     return [
         Case('health', '/health'),
-        Case('order-filters', '/api/order-intelligence/filters', date_range),
+        Case('order-filters', '/api/order-intelligence/filters', date_range, 'order-filters'),
         Case('order-overview', '/api/order-intelligence/overview', date_range, 'order-profile'),
         Case('order-countries', '/api/order-intelligence/countries', date_range),
         Case('order-people', '/api/order-intelligence/people', date_range),
         Case('order-customer-profiles', '/api/order-intelligence/customer-profiles', date_range, 'order-profile'),
-        Case('radar-scopes', '/api/product-sales/radar/scopes'),
+        Case('radar-scopes', '/api/product-sales/radar/scopes', cache='radar-lines'),
         Case('radar', '/api/product-sales/radar', {'grade': 'B1', 'window': 90}, 'radar-lines'),
         Case('radar-cockpit', '/api/product-sales/radar/cockpit', {'grade': 'ALL', 'dim': 'sku', 'window': 90}, 'radar-lines'),
         Case('invoice-list', '/api/invoice/invoices', page | date_range, 'receipt-snapshot'),
