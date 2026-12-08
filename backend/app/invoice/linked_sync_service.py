@@ -101,6 +101,23 @@ def current(db, invoice):
     return row
 
 
+def _pre_inspection_request_hash(body, omitted):
+    # These fields were added to the invoice and its lines after migration 208.
+    # Keep any explicitly supplied values so changed commands cannot match the old hash.
+    header_fields = {
+        "transaction_route", "expected_authority_epoch", "expected_commerce_version", "request_key",
+        "local_customer_id", "local_deposit_amount", "local_deposit_charge", "commercial_source",
+        "is_private_order", "item_groups", "expected_groups_version",
+    }
+    item_fields = {"local_sku_id", "commercial_kind", "group_key"}
+    absent = header_fields - body.invoice.model_fields_set
+    exclude = {field: True for field in absent | omitted | {"inspection_requirement"}}
+    exclude["items"] = {
+        index: item_fields - item.model_fields_set for index, item in enumerate(body.invoice.items)
+    }
+    return hashlib.sha256(body.model_dump_json(exclude={"invoice": exclude}).encode()).hexdigest()
+
+
 def replay(db, invoice, body, actor):
     """Validate the durable original command before reading new external evidence."""
     # Preserve hashes for commands recorded before these optional fields existed.
@@ -115,7 +132,10 @@ def replay(db, invoice, body, actor):
                 and "inspection_requirement" not in body.invoice.model_fields_set):
             # A pre-208 command did not serialize the new default-null field.
             old_json = body.model_dump_json(exclude={"invoice": omitted | {"inspection_requirement"}})
-            same_command = existing.request_hash == hashlib.sha256(old_json.encode()).hexdigest()
+            same_command = (
+                existing.request_hash == hashlib.sha256(old_json.encode()).hexdigest()
+                or existing.request_hash == _pre_inspection_request_hash(body, omitted)
+            )
         if existing.invoice_id != invoice.id or existing.created_by != actor or not same_command:
             raise ValueError("该提交标识已用于其他修改，请刷新后重新提交")
     return existing, digest
