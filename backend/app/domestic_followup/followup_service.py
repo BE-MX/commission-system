@@ -376,10 +376,31 @@ def serialize_item(item: DomesticFollowupItem) -> dict:
 def serialize(db: Session, followup: Followup, *, with_items: bool = True) -> dict:
     customer = db.get(DomesticCustomer, followup.customer_id) if followup.customer_id else None
     author = db.get(ArkUser, followup.author_user_id)
+    return _serialize_followup(
+        followup, customer.shop_name if customer else None, author.real_name if author else None,
+        attachment_service.list_for(db, [followup.id]).get(followup.id, []),
+        recording_service.list_for(db, [followup.id]).get(followup.id, []),
+        _items_by_followup(db, [followup.id]).get(followup.id, []) if with_items else None,
+    )
+
+
+def _items_by_followup(db: Session, followup_ids: list[int]) -> dict[int, list[dict]]:
+    rows = (db.query(DomesticFollowupItem)
+            .filter(DomesticFollowupItem.followup_id.in_(followup_ids),
+                    or_(DomesticFollowupItem.status.is_(None), DomesticFollowupItem.status != "withdrawn"))
+            .order_by(DomesticFollowupItem.followup_id, DomesticFollowupItem.kind, DomesticFollowupItem.seq)
+            .all())
+    grouped: dict[int, list[dict]] = {}
+    for item in rows:
+        grouped.setdefault(item.followup_id, []).append(serialize_item(item))
+    return grouped
+
+
+def _serialize_followup(followup: Followup, shop_name, author_name, attachments, recordings, items) -> dict:
     data = {
         "id": followup.id, "customer_id": followup.customer_id,
-        "shop_name": customer.shop_name if customer else None,
-        "author_user_id": followup.author_user_id, "author_name": author.real_name if author else None,
+        "shop_name": shop_name,
+        "author_user_id": followup.author_user_id, "author_name": author_name,
         "followup_date": followup.followup_date.isoformat(), "channel": followup.channel,
         "raw_text": followup.raw_text, "summary": followup.summary, "state_changes": followup.state_changes or [],
         "result_code": followup.result_code, "obstacles": followup.obstacles or [],
@@ -396,15 +417,31 @@ def serialize(db: Session, followup: Followup, *, with_items: bool = True) -> di
         "template_answers": followup.template_answers,
         "warnings": getattr(followup, "_confirmation_warnings", []),
         "created_at": followup.created_at.isoformat() if followup.created_at else None,
-        "attachments": attachment_service.list_for(db, [followup.id]).get(followup.id, []),
-        "recordings": recording_service.list_for(db, [followup.id]).get(followup.id, []),
+        "attachments": attachments,
+        "recordings": recordings,
     }
-    if with_items:
-        items = (db.query(DomesticFollowupItem).filter(DomesticFollowupItem.followup_id == followup.id,
-                 or_(DomesticFollowupItem.status.is_(None), DomesticFollowupItem.status != "withdrawn"))
-                 .order_by(DomesticFollowupItem.kind, DomesticFollowupItem.seq).all())
-        data["items"] = [serialize_item(i) for i in items]
+    if items is not None:
+        data["items"] = items
     return data
+
+
+def _serialize_followup_page(db: Session, rows: list[Followup]) -> list[dict]:
+    if not rows:
+        return []
+    followup_ids = [row.id for row in rows]
+    customer_ids = {row.customer_id for row in rows if row.customer_id}
+    shop_names = dict(db.query(DomesticCustomer.id, DomesticCustomer.shop_name)
+                      .filter(DomesticCustomer.id.in_(customer_ids)).all()) if customer_ids else {}
+    author_names = dict(db.query(ArkUser.id, ArkUser.real_name)
+                        .filter(ArkUser.id.in_({row.author_user_id for row in rows})).all())
+    attachments = attachment_service.list_for(db, followup_ids)
+    recordings = recording_service.list_for(db, followup_ids)
+    items = _items_by_followup(db, followup_ids)
+    return [
+        _serialize_followup(row, shop_names.get(row.customer_id), author_names.get(row.author_user_id),
+                            attachments.get(row.id, []), recordings.get(row.id, []), items.get(row.id, []))
+        for row in rows
+    ]
 
 
 AI_STALE_MINUTES = 10
@@ -555,7 +592,7 @@ def list_followups(db: Session, current_user: dict, *, customer_id: int | None =
     total = query.count()
     rows = (query.order_by(Followup.followup_date.desc(), Followup.id.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
-    return {"items": [serialize(db, r) for r in rows], "total": total, "page": page, "page_size": page_size}
+    return {"items": _serialize_followup_page(db, rows), "total": total, "page": page, "page_size": page_size}
 
 
 def list_authors(db: Session, current_user: dict, *, potential_only: bool = False) -> list[dict]:

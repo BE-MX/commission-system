@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, aliased
 from app.api.deps import get_db
 from app.auth.dependencies import require_any_permission, require_permission
 from app.auth.models import ArkUser, ArkUserExternalBinding
+from app.commission.query_service import batch_progress_by_id, parse_business_user_ids
 from app.models.commission import (
     CommissionBatch, CommissionDetail, SyncedPayment, PaymentCommissionStatus,
     CommissionBatchFeedback, CommissionBatchConfirmation,
@@ -162,71 +163,7 @@ def _role_commissions(detail: CommissionDetail, user_ids: list[str]) -> tuple[fl
     return sp, sv, sv2
 
 
-def _parse_business_user_ids(value: str | None) -> set[str]:
-    if not value:
-        return set()
-    return {item.strip() for item in value.split(",") if item.strip()}
-
-
-def _batch_expected_business_user_ids(db: Session, batch_id: int) -> set[str]:
-    rows = db.query(
-        CommissionDetail.salesperson_id,
-        CommissionDetail.supervisor_id,
-        CommissionDetail.second_supervisor_id,
-    ).filter(
-        CommissionDetail.batch_id == batch_id,
-        CommissionDetail.status != "voided",
-    ).all()
-
-    user_ids = set()
-    for salesperson_id, supervisor_id, second_supervisor_id in rows:
-        for user_id in (salesperson_id, supervisor_id, second_supervisor_id):
-            if user_id:
-                user_ids.add(user_id)
-    return user_ids
-
-
-def _confirmed_business_user_ids(db: Session, batch_id: int) -> set[str]:
-    rows = db.query(CommissionBatchConfirmation.business_user_ids).filter(
-        CommissionBatchConfirmation.batch_id == batch_id,
-        CommissionBatchConfirmation.status == "confirmed",
-    ).all()
-    confirmed_ids = set()
-    for row in rows:
-        confirmed_ids.update(_parse_business_user_ids(row.business_user_ids))
-    return confirmed_ids
-
-
-def _confirmation_progress(db: Session, batch_id: int) -> CommissionConfirmationProgress:
-    expected_ids = _batch_expected_business_user_ids(db, batch_id)
-    confirmed_ids = _confirmed_business_user_ids(db, batch_id) & expected_ids
-    feedback_count = db.query(func.count(CommissionBatchFeedback.id)).filter(
-        CommissionBatchFeedback.batch_id == batch_id,
-    ).scalar() or 0
-
-    expected_count = len(expected_ids)
-    confirmed_count = len(confirmed_ids)
-    pending_count = max(expected_count - confirmed_count, 0)
-    if expected_count == 0:
-        status = "not_required"
-    elif confirmed_count == 0:
-        status = "not_started"
-    elif pending_count == 0:
-        status = "all_confirmed"
-    else:
-        status = "partial_confirmed"
-
-    return CommissionConfirmationProgress(
-        expected_confirm_count=expected_count,
-        confirmed_count=confirmed_count,
-        pending_confirm_count=pending_count,
-        feedback_count=feedback_count,
-        confirmation_status=status,
-    )
-
-
-def _batch_list_item(db: Session, batch: CommissionBatch) -> CommissionBatchListItem:
-    progress = _confirmation_progress(db, batch.id)
+def _batch_list_item(batch: CommissionBatch, progress: CommissionConfirmationProgress) -> CommissionBatchListItem:
     return CommissionBatchListItem(
         id=batch.id,
         batch_name=batch.batch_name,
@@ -255,7 +192,7 @@ def _my_confirmation(db: Session, batch_id: int, ark_user_id: str, user_ids: lis
     for row in rows:
         if row.ark_user_id == ark_user_id:
             return row
-        if _parse_business_user_ids(row.business_user_ids) & user_id_set:
+        if parse_business_user_ids(row.business_user_ids) & user_id_set:
             return row
     return None
 
@@ -797,7 +734,8 @@ def list_batches(
     materialize = sort_field in derived_fields and sort_order in ("asc", "desc")
     rows = query.all() if materialize else query.offset((page - 1) * page_size).limit(page_size).all()
 
-    items = [_batch_list_item(db, b) for b in rows]
+    progress_by_id = batch_progress_by_id(db, [batch.id for batch in rows])
+    items = [_batch_list_item(batch, progress_by_id[batch.id]) for batch in rows]
     if materialize:
         sorted_items = apply_items_sort([item.model_dump() for item in items], sort_field, sort_order, derived_fields)
         items = [CommissionBatchListItem(**item) for item in sorted_items[(page - 1) * page_size:page * page_size]]
@@ -1059,7 +997,7 @@ def get_batch_summary(
     total_sp = float(agg.total_sp_commission) if agg else 0
     total_sv = float(agg.total_sv_commission) if agg else 0
     total_sv2 = float(agg.total_sv2_commission) if agg else 0
-    progress = _confirmation_progress(db, batch_id)
+    progress = batch_progress_by_id(db, [batch_id])[batch_id]
 
     return ResponseModel(data=CommissionBatchSummary(
         batch_name=batch.batch_name,

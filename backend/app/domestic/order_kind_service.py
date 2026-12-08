@@ -2,6 +2,8 @@
 
 from decimal import Decimal
 
+from sqlalchemy import case, func
+
 from app.domestic import constants as C
 from app.production.models import ProcessRoute, ProcessRouteStep
 
@@ -47,22 +49,32 @@ def resolve_order_route(db, *, order_kind, order_category, product_type) -> int 
     return route.id
 
 
-def order_routes_view(db) -> dict:
-    """和实际下单共用同一匹配表，不再用产品的单一 route_id 推测。"""
-    result = {}
-    for group, kind, category in (
-        ("production", "production", None),
-        ("normal", "business", "normal"),
-        ("special", "business", "special"),
-    ):
-        result[group] = {}
-        for product_type in C.PRODUCT_TYPES:
-            rid = resolve_order_route(
-                db, order_kind=kind, order_category=category, product_type=product_type,
-            )
-            if rid is not None:
-                result[group][product_type] = {
-                    "route_id": rid,
-                    "route_name": route_name(kind, category, product_type),
-                }
-    return result
+def order_route_options(db) -> tuple[dict, dict]:
+    """一次读取三种订单路线及原有默认路线的工序数。"""
+    names_by_group = {
+        group: {product: route_name(kind, category, product) for product in C.PRODUCT_TYPES}
+        for group, kind, category in (
+            ("production", "production", None),
+            ("normal", "business", "normal"),
+            ("special", "business", "special"),
+        )
+    }
+    names = [name for group in names_by_group.values() for name in group.values()]
+    # Match configured names with the same database collation as single-route resolution.
+    matched_name = case(*[(ProcessRoute.name == name, name) for name in names])
+    rows = db.query(
+        matched_name, ProcessRoute.id, ProcessRoute.name, func.count(ProcessRouteStep.id),
+    ).join(ProcessRouteStep, ProcessRouteStep.route_id == ProcessRoute.id).filter(
+        ProcessRoute.name.in_(names), ProcessRoute.status == 1,
+    ).group_by(ProcessRoute.id, ProcessRoute.name).all()
+    route_ids = {key: route_id for key, route_id, _name, _count in rows}
+    order_routes = {
+        group: {
+            product: {"route_id": route_ids[name], "route_name": name}
+            for product, name in products.items() if name in route_ids
+        }
+        for group, products in names_by_group.items()
+    }
+    by_name = {name: {"id": route_id, "name": name, "step_count": count} for _key, route_id, name, count in rows}
+    default_routes = {product: by_name[name] for product, name in C.DEFAULT_ROUTE_NAMES.items() if name in by_name}
+    return order_routes, default_routes
