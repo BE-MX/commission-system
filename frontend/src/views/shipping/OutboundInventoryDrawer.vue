@@ -92,10 +92,14 @@ async function load() {
   error.value = ''
   details.value = null
   try {
-    const response = await getOutboundInventory(props.row.outbound_record_id, { signal: controller.signal })
+    const response = await getOutboundInventory(props.row.outbound_record_id, {
+      signal: controller.signal, suppressToast: true,
+    })
     if (current === version) details.value = response.data
   } catch (err) {
-    if (current === version && !controller.signal.aborted) error.value = err.response?.data?.message || err.response?.data?.detail || '库存详情加载失败，请重试'
+    if (current === version && !controller.signal.aborted) {
+      error.value = err.response?.data?.detail || err.response?.data?.message || '库存详情加载失败，请重试'
+    }
   } finally {
     if (current === version) loading.value = false
   }
