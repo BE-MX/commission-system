@@ -3,10 +3,9 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
-from app.ai.preset_config import validate_parameters
+from app.ai.preset_config import structured_output_parameters, validate_parameters
 from app.ai.models import AiPreset, AiProvider
 
 TEXT_PARAMETERS = {"max_tokens", "temperature", "top_p", "stop", "frequency_penalty", "presence_penalty"}
@@ -64,15 +63,8 @@ def prepare_text_chat(
     if type(configured) is not int or configured <= 0 or max_output_tokens <= 0:
         raise ValueError("invalid output limit")
     parameters["max_tokens"] = min(configured, max_output_tokens)
-    if structured_json and provider.api_type == "openai":
-        host = urlsplit(provider.api_base).hostname
-        if (host, preset.model) == ("api.deepseek.com", "deepseek-flash"):
-            parameters["response_format"] = {"type": "json_object"}
-            parameters["thinking"] = {"type": "disabled"}
-        elif (host, preset.model) == ("api.stepfun.com", "step-5"):
-            # The unlinked daily budget also covers reasoning tokens.
-            parameters["response_format"] = {"type": "json_object"}
-            parameters["reasoning_effort"] = "low"
+    if structured_json:
+        parameters.update(structured_output_parameters(provider, preset.model))
     if transport is not None:
         parameters["transport"] = transport
     return TextChatSnapshot(

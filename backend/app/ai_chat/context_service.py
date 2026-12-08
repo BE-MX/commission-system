@@ -7,6 +7,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
 
+from app.ai.feature_catalog import CUSTOMER_CHAT_PRESET as PRESET_NAME
 from app.ai.models import AiPreset, AiProvider
 from app.ai_chat import file_service, mode_service
 from app.ai_chat.models import AiChatAttachment, AiChatMessage, AiChatSession
@@ -14,7 +15,6 @@ from app.core.config import get_settings
 
 
 logger = logging.getLogger("commission")
-PRESET_NAME = "customer_ai_chat"
 NOT_CONFIGURED_MESSAGE = "方案对话服务尚未配置，请联系管理员"
 TRUNCATION_MARKER = "[附件正文已按本次请求总上限截断]"
 
