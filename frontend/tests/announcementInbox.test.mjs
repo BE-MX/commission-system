@@ -105,6 +105,30 @@ test('empty and fully read lists are safe and next-unread handles zero', async (
   assert.deepEqual(state.items, [])
 })
 
+test('summary refreshes coalesce per session and denial clears the open inbox', async () => {
+  const first = deferred(), next = deferred()
+  const signals = []
+  const { state, controller } = fixture({ summary: ({ signal }) => {
+    signals.push(signal)
+    return signals.length === 1 ? first.promise : next.promise
+  } })
+  const old = controller.refreshSummary()
+  await controller.refreshSummary()
+  assert.equal(signals.length, 1)
+  controller.reset()
+  assert.equal(signals[0].aborted, true)
+  await controller.open()
+  const current = controller.refreshSummary()
+  first.resolve({ total: 20, unread_count: 20 })
+  await old
+  await controller.refreshSummary()
+  assert.equal(signals.length, 2)
+  assert.equal(state.unreadCount, 1)
+  next.reject({ response: { status: 403 } })
+  await current
+  assert.deepEqual(state, initialInboxState())
+})
+
 test('snapshots requested during a write cannot restore unread counts or rows', async () => {
   const write = deferred(), staleList = deferred(), staleSummary = deferred()
   let listCalls = 0, started = deferred()

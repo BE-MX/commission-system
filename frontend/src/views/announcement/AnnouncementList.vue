@@ -105,7 +105,7 @@
 <script setup>
 import { tableSortParams } from "@/utils/tableSort"
 import { confirmAction, promptAction, confirmDanger, msgSuccess } from '@/utils/feedback'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 
 import { Document, Search } from '@element-plus/icons-vue'
@@ -115,11 +115,11 @@ import { useTableView } from '@/composables/useTableView'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import DetailDrawer from '@/components/DetailDrawer.vue'
 import TableTools from '@/components/TableTools.vue'
-import AnnouncementEditor from './AnnouncementEditor.vue'
 import AnnouncementSettings from './AnnouncementSettings.vue'
 import AnnouncementWeekly from './AnnouncementWeekly.vue'
 import { deliveryLabel } from './presentation.js'
 
+const AnnouncementEditor = defineAsyncComponent(() => import('./AnnouncementEditor.vue'))
 const route = useRoute(), router = useRouter()
 const config = ref({ initialized: false }), categories = ref([])
 const settingsOpen = ref(false), weeklyOpen = ref(false), editorOpen = ref(false), editing = ref(false)

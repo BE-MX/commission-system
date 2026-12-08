@@ -1,3 +1,5 @@
+import { isAccessDenied } from '../../utils/errors.js'
+
 /** Inbox request ownership and read acknowledgement, independent of rendering. */
 export const ANNOUNCEMENT_PERMISSIONS = ['announcement:read', 'announcement:write', 'announcement:admin']
 
@@ -15,9 +17,10 @@ function errorMessage(error, fallback) {
   return typeof message === 'string' ? message : fallback
 }
 
-export function createInboxController({ state, api, afterRender = () => Promise.resolve() }) {
+export function createInboxController({ state, api, afterRender = () => Promise.resolve(), onReset = () => {} }) {
   let session = 0, listRequest = 0, detailRequest = 0, countsVersion = 0
   let mutations = Promise.resolve(), abort = new AbortController()
+  let summaryPending = false
   const options = () => ({ signal: abort.signal })
   const counts = data => {
     state.unreadCount = Math.max(0, Number(data.unread_count) || 0)
@@ -27,7 +30,9 @@ export function createInboxController({ state, api, afterRender = () => Promise.
   function reset() {
     session++; listRequest++; detailRequest++; countsVersion++
     abort.abort(); abort = new AbortController(); mutations = Promise.resolve()
+    summaryPending = false
     Object.assign(state, initialInboxState())
+    onReset()
   }
 
   function close() {
@@ -36,14 +41,18 @@ export function createInboxController({ state, api, afterRender = () => Promise.
   }
 
   async function refreshSummary() {
+    if (summaryPending) return
+    summaryPending = true
     const owner = session, version = countsVersion
     try {
       const data = await api.summary(options())
       if (owner === session && version === countsVersion) counts(data)
     } catch (error) {
-      if (owner === session && !abort.signal.aborted) {
-        console.warn('Announcement summary unavailable', error?.response?.status || 'network')
-      }
+      if (owner !== session) return
+      if (isAccessDenied(error)) reset()
+      else console.warn('Announcement summary unavailable', error?.response?.status || 'network')
+    } finally {
+      if (owner === session) summaryPending = false
     }
   }
 
@@ -66,7 +75,8 @@ export function createInboxController({ state, api, afterRender = () => Promise.
       if (version === countsVersion) counts(data)
     } catch (error) {
       if (owner === session && request === listRequest) {
-        state.listError = errorMessage(error, '公告加载失败，请重试')
+        if (isAccessDenied(error)) reset()
+        else state.listError = errorMessage(error, '公告加载失败，请重试')
       }
     } finally {
       if (owner === session && request === listRequest) state.listLoading = false

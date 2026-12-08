@@ -2,25 +2,34 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
+import { effectScope, onScopeDispose, reactive, ref, watch } from 'vue'
 import { requestReviewsChanged, DOMESTIC_REVIEW_CHANGED } from '../src/utils/domesticReviewEvents.js'
+import { isAccessDenied } from '../src/utils/errors.js'
+import { newRequestKey } from '../src/utils/requestKey.js'
 
-const source = await readFile(new URL('../src/views/layout/useDomesticReviewBadge.js', import.meta.url), 'utf8')
-const body = source.replace(/^import .*\r?\n/gm, '').replace('export function', 'function')
+const sources = await Promise.all([
+  '../src/composables/useForegroundPolling.js',
+  '../src/views/layout/useDomesticReviewBadge.js',
+].map(path => readFile(new URL(path, import.meta.url), 'utf8')))
+const body = sources.join('\n').replace(/^import .*\r?\n/gm, '').replaceAll('export function', 'function')
 
 function setup({ allowed = true, hidden = false } = {}) {
   const callbacks = {}, pending = [], listeners = new Map(), timeouts = new Map(), warnings = []
   let timeoutId = 0
-  const auth = { user: { id: 1 }, allowed, hasAnyPermission() { return this.allowed } }
+  const auth = reactive({
+    user: { id: 1, permissions: allowed ? ['domestic:review'] : [] },
+    hasAnyPermission(permissions) { return permissions.some(permission => this.user?.permissions?.includes(permission)) },
+  })
   const window = { setInterval(fn, delay) { callbacks.timer = fn; callbacks.interval = delay; return 1 }, clearInterval() { callbacks.timer = null },
     setTimeout(fn) { const id = ++timeoutId; timeouts.set(id, fn); return id }, clearTimeout(id) { timeouts.delete(id) },
     addEventListener(name, fn) { listeners.set(name, fn) }, removeEventListener(name) { listeners.delete(name) } }
   const document = { hidden, addEventListener(name, fn) { listeners.set(name, fn) }, removeEventListener(name) { listeners.delete(name) } }
-  const factory = new Function('ref', 'watch', 'onMounted', 'onUnmounted', 'useAuthStore', 'getCustomerRequestPendingCount', 'DOMESTIC_REVIEW_CHANGED', 'window', 'document', 'console', body + ';return useDomesticReviewBadge()')
-  const count = factory(value => ({ value }), (_id, fn) => { callbacks.watch = fn; fn() },
-    fn => { callbacks.mount = fn }, fn => { callbacks.unmount = fn }, () => auth,
+  const factory = new Function('ref', 'watch', 'onScopeDispose', 'isAccessDenied', 'useAuthStore', 'getCustomerRequestPendingCount', 'DOMESTIC_REVIEW_CHANGED', 'window', 'document', 'console', body + ';return useDomesticReviewBadge()')
+  const scope = effectScope()
+  const count = scope.run(() => factory(ref, watch, onScopeDispose, isAccessDenied, () => auth,
     config => new Promise((resolve, reject) => pending.push({ resolve, reject, config })), DOMESTIC_REVIEW_CHANGED, window, document,
-    { warn: (...args) => warnings.push(args) })
-  callbacks.mount()
+    { warn: (...args) => warnings.push(args) }))
+  callbacks.unmount = () => scope.stop()
   const resume = () => { for (const [id, fn] of [...timeouts]) { timeouts.delete(id); fn() } }
   return { count, callbacks, pending, listeners, auth, document, timeouts, warnings, resume }
 }
@@ -46,12 +55,11 @@ test('logout invalidates an in-flight response and hidden tabs do not poll', asy
   const state = setup()
   const old = state.pending.shift()
   state.auth.user = null
-  state.callbacks.watch()
   assert.equal(old.config.signal.aborted, true)
   old.resolve({ data: { count: 9 } }); await flush()
   assert.equal(state.count.value, null)
-  state.auth.user = { id: 2 }
   state.document.hidden = true
+  state.auth.user = { id: 2, permissions: ['domestic:review'] }
   state.callbacks.timer()
   assert.equal(state.pending.length, 0)
 })
@@ -123,8 +131,7 @@ test('hidden tabs and accounts without review permissions do not query', () => {
 test('account changes abort old reads and reject stale responses', async () => {
   const state = setup()
   const old = state.pending.shift()
-  state.auth.user = { id: 2 }
-  state.callbacks.watch()
+  state.auth.user = { id: 2, permissions: ['domestic:review'] }
   assert.equal(old.config.signal.aborted, true)
   await succeed(state, 2)
   old.resolve({ data: { count: 99 } }); await flush()
@@ -136,13 +143,21 @@ test('permission loss clears the previous count and cancels its pending read', a
   await succeed(state, 7)
   state.callbacks.timer()
   const old = state.pending.shift()
-  state.auth.allowed = false
-  state.callbacks.watch()
+  state.auth.user.permissions = []
   assert.equal(old.config.signal.aborted, true)
   old.resolve({ data: { count: 99 } }); await flush()
   state.callbacks.timer()
   assert.equal(state.count.value, null)
   assert.equal(state.pending.length, 0)
+})
+
+test('server-side access denial clears the last confirmed count', async () => {
+  const state = setup()
+  await succeed(state, 7)
+  state.callbacks.timer()
+  state.pending.shift().reject({ response: { status: 403 } })
+  await flush()
+  assert.equal(state.count.value, null)
 })
 
 test('hiding a tab cancels its scheduled resume until it becomes visible', async () => {
@@ -183,9 +198,13 @@ test('pending-count API is always quiet and forwards transport cancellation', as
   const apiSource = await readFile(new URL('../src/api/domestic.js', import.meta.url), 'utf8')
   const api = new vm.SourceTextModule(apiSource, { context })
   await api.link(name => {
-    const exports = name === './clients'
-      ? { domesticClient: { get: (path, config) => { requests.push({ path, config }); return Promise.resolve({ data: { count: 3 } }) } } }
-      : { requestReviewsChanged }
+    const modules = {
+      './clients': { domesticClient: { get: (path, config) => { requests.push({ path, config }); return Promise.resolve({ data: { count: 3 } }) } } },
+      '@/utils/domesticReviewEvents': { requestReviewsChanged },
+      '../utils/requestKey.js': { newRequestKey },
+    }
+    const exports = modules[name]
+    assert.ok(exports, `Unexpected import: ${name}`)
     return new vm.SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) this.setExport(name, value)
     }, { context })
