@@ -1,3 +1,11 @@
+## 2026-12-08 「12-07 可合并清单」五个分支合并到 main 并推送（Claude，待部署）
+
+- 按亮哥批准，以 `--no-ff` 依次合入 `main`（基点 `8fb585e1`），全部无冲突：`codex/dispatch-review-docs`（`af7d6887`）→ `58416bd2`；`codex/fix-three-failing-tests`（`53b22890`）→ `b6163e97`；`codex/fix-order-alias-tests`（`600d3058`）→ `075ac881`；`codex/fix-pending-outbound-order-specs`（`008d58b9`）→ `a1bdd996`；`codex/ai-preset-contract`（`b6ea7b14`）→ `011e4475`。合并结果与预验的五项组合 `c8dec6e4` 内容完全一致；无迁移。`codex/shared-lock-guard` 本次未合，待修复后重验。
+- 验证：`check_conventions.py --base 8fb585e1` 代码增量无违规；`scripts/tests/test_git_hooks.py` 71 过（预验的 74 含共享锁分支的 3 项）；出库打印两份前端测试 7 过。后端全量在无 `.env` 的临时工作树跑（数据库指向不可用端口）：普通组 64 失败、门户 SQLite 组 14 失败、门户 MySQL 组 34 过 2931 跳过。与预验对照：基点已有的 75 个失败全部仍在，`test_complete_original_opening_runs_real_transfer_callback_and_preserves_quantities` 转为通过；另 3 项（`perf_goal` 画布截图 1 项、`test_cos_object_store` 2 项）因本机开发 venv 未装 `playwright`、`qcloud_cos` 报模块缺失，与本批改动无关。
+- `codex/ai-preset-contract` 改了提交门禁，已在主目录重新 `python scripts/git_hooks.py install`，固定门禁 main@011e4475。
+- 已清理五个分支的本地分支和对应 Orca 工作区（catfish、chromis、diatom、seanettle、whiting），远端分支未动。
+- 已推送 `main` 到 origin。**未部署**。
+
 ## 2026-12-07 节日装饰合并到 main 并推送（Claude，待部署）
 
 - 按亮哥批准，以 `--no-ff` 合入 `main`（基点 `bf7b839e`），无冲突：`codex/festival-theme-decoration`（`3da5620c`，主站圣诞与新年装饰、节日欢迎动画，后台标签页切回可见时才开始播放）→ 合并提交 `becdc0c9`。纯前端改动，无迁移、无权限点。
