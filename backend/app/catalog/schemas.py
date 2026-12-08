@@ -25,15 +25,18 @@ class ProductUpdate(BaseModel):
     active: bool
 
 
-class SkuCreate(BaseModel):
+class SkuSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     color: str = Field(default="", max_length=128)
     size: str = Field(default="", max_length=128)
     curl: str | None = Field(None, max_length=64)
-    unit: Literal["piece", "gram"] = "piece"
     weight_grams: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=3)
+
+
+class SkuCreate(SkuSpec):
+    unit: Literal["piece", "gram"] = "piece"
 
 
 class SkuStatus(BaseModel):

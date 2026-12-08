@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
 from app.auth.models import ArkUser
@@ -62,6 +63,42 @@ def test_revoked_catalog_reader_cannot_use_stale_read_grant(db):
     app.dependency_overrides[get_db] = lambda: (db.rollback(), db)[1]
     with TestClient(app) as client:
         assert client.get('/api/catalog/products').status_code == 403
+
+
+def test_catalog_http_creates_gram_sku_and_updates_unreferenced_unit(db, engine):
+    from tests.authority_helpers import seed_authority
+
+    permissions = ['catalog:write', 'catalog:read']
+    seed_authority(db, 1, *permissions)
+    app = FastAPI()
+    app.include_router(catalog_router, prefix='/api/catalog')
+    app.dependency_overrides[get_current_user] = lambda: {'sub': '1', 'roles': [], 'permissions': permissions}
+
+    def request_db():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = request_db
+    with TestClient(app) as client:
+        product = {'code': 'P1', 'name': 'Hair', 'display_name': 'Hair'}
+        created_product = client.post('/api/catalog/products', json=product)
+        assert created_product.status_code == 200, created_product.text
+        product_id = created_product.json()['data']['id']
+
+        sku = {'code': 'S1', 'unit': 'gram'}
+        created_sku = client.post(f'/api/catalog/products/{product_id}/skus', json=sku)
+        assert created_sku.status_code == 200, created_sku.text
+        sku_id = created_sku.json()['data']['id']
+        assert created_sku.json()['data']['unit'] == 'gram'
+
+        for unit in ('piece', 'gram'):
+            updated = client.put(f'/api/catalog/skus/{sku_id}', json={**sku, 'unit': unit})
+            assert updated.status_code == 200, updated.text
+            assert updated.json()['data']['id'] == sku_id
+            assert updated.json()['data']['unit'] == unit
+            products = client.get('/api/catalog/products')
+            assert products.status_code == 200, products.text
+            assert products.json()['data']['items'][0]['skus'][0]['unit'] == unit
 
 
 def test_catalog_to_stock_http_flow_and_permission_boundaries(db):
