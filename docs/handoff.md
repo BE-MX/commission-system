@@ -1,3 +1,37 @@
+## 2026-12-08 从小满同步客户本地复审完成（待发布）
+
+- 本地分支 `codex/okki-customer-reconcile`。普通库存单在小满改好原订单、回款和出库客户后，可从订单列表「更多 → 从小满同步客户」核对差异并确认。方舟只读小满，单据不一致要求重新预览。验货条件有完整证据且一致时保留原照片，条件变化或证据不足时继续复验。
+- 最终独立复审通过。隔离 MySQL 8.4.13 验证首次录入等级并发、同凭据防重、撤权、失败回滚和业务提交后回执丢失；正式小满接口与生产 MySQL 版本仍待验。合成浏览器环境复验普通成功、照片处理和两种实际 300 秒客户端超时；确认超时提示先刷新核对。浏览器证据以实屏记录及合成审计为准，报告末段有编码问题，未保存截图。
+- 本次仅本地交付。发布需要公司授权，覆盖前端、后端和小满镜像服务。无数据库迁移。新版镜像只为后续撤回记录原验货证据，已撤回且缺少可靠基线的历史单仍需复验。
+
+## 2026-12-08 从小满同步客户（Codex 实现候选，未提交、未上线）
+
+- 工作区 `orca/workspaces/commission-system/okki-customer-reconcile`，分支 `WINDBREAKASH/okki-customer-reconcile`，基点 `86e8c691`。按协调者核实的启动回执使用 `gpt-6-astra`（high）；本次被调度任务禁止继续委派、提交、生产访问与远端操作。
+- 订单列表「更多 → 从小满同步客户」新增独立预览和确认；普通保存/同步原限制未变。复用 `invoice:write + receipt:admin + shipping_inspection:admin`，四类数据范围分别核实，无新权限点。实时只读原订单、完整原回款与唯一原出库，五分钟确认绑定具体快照；远程读取不持本地单据锁，执行重新锁定和验证权限/版本。原单号、金额/手续费、币种、凭证、结清事实、业务员不变；客户、已转换回款意图、验货显示名称在同一事务校准，无小满业务写入、业务镜像写入、同步入队或通知。
+- 电话仅来自上游本单明确绑定且身份匹配的唯一联系人；多号码无法唯一判断时清空。收货地址无本单可信字段时明确预览清空，不复用旧客户资料。客户等级读取目标客户的 `CustomerProfile`，确认事务锁定并核对等级快照，无可信等级才清空。联系人身份不完整或重复则阻断。
+- 照片按原订单行 ID、产品/SKU、规格、数量、包装验货条件、仓库、备注唯一映射，空单位沿用既有 Piece/件语义。复用 carry 处理明细照，整单照及文件保留。镜像撤回审计增加受控旧明细/原提交/照片基线；只有无历史复验、新上传或人工操作且完整一致才恢复原提交人/时间。风险可独立时客户继续校准，照片保持复验，不豁免实物变化。
+- 核心文件：`backend/app/invoice/customer_reconcile_{router,service,scope,evidence,photos}.py`；`frontend/src/views/invoice/components/InvoiceCustomerReconcileDialog.vue`；`services/okki-sync/inspection-contract.mjs` 与 `outbound-store.mjs`。接口已同步 `docs/api-reference.md`，无数据库迁移。
+- 隔离验证：数据库配置指向 `127.0.0.1:1`，测试使用内存 SQLite 与合成上游数据。`cd backend; python -m pytest tests/test_invoice_customer_reconcile.py tests/test_outbound_invoice_sync.py tests/test_outbound_sync_manual_review.py -q --tb=short`：193 passed，48 条既有 jose UTC 弃用提示；其中新增42项涵盖三单一致、来源不一致、直接 API 权限/范围撤回、过期/重复确认、读取中版本变更、事务回滚、四条数量100/200/100/100与五张照片、Node 基线实际传入 Python 恢复。`node --test services/okki-sync/outbound-store.test.mjs`：33 passed。
+- `npm --prefix frontend run build` 通过（既有动态导入及大包提示），最后构建日志 `tmp/customer-reconcile-build.log`；`node --test frontend/tests/invoiceLayout.test.mjs` 10 passed（既有编辑器布局回归，非新弹窗实际交互验收）；`python scripts/check_conventions.py` 通过，保留既有禁用按钮对比度提示；`git diff --check` 通过；`python scripts/git_sweep.py --no-fetch` 完成，仅本地远端快照，有其他工作区/分支欠账，未处置。构建生成的无内容变化导航文件已还原。
+- 验收边界：未连接正式小满、生产库或主机，未写真实单。SQLite 验证了中途版本变化与重复/失败行为，不证明 MySQL 多连接锁等待。镜像新增基线仅对发布后的撤回生效；已被旧版本撤回且无完整证据，不能自动恢复历史照片。已有 verified overlay 的提交暂不作为新的恢复基线，保持复验。上线需协调后端、前端、镜像服务版本；若要保护后续客户改动的照片恢复能力，先让镜像记录基线，再在小满改客户。
+- 协调者后续：独立代码审查、隔离 MySQL 并发确认/撤权/镜像交错验证、真实浏览器桌面/窄屏及深浅色关键流程、正式只读接口字段适配核验。`.agents/skills/completion-checklist/SKILL.md` 要求「涉及……发票、回款……跨模块契约时，派独立 agent 审查风险相关差异」；本任务明确禁止继续委派，因此交回协调者执行，未以自查代替独立审查。浏览器未启动，按任务要求交由指定模型执行。
+
+### 2026-12-08 R1–R4 审查修复（同工作区，仍未提交、未上线）
+
+- R1：完整扫描后再读原回款集合/详情、原出库关联/详情、客户和订单，比较全部读取字段并再次核验业务条件与有效状态；变化返回 409。远端读取前释放本地锁，读完再核对四类单据范围。两轮 GET 并不构成原子快照：各单据最后读取之后、其他末尾读取期间和本地提交前仍有变化窗口；不写小满或靠持有本地锁冻结远端。
+- R2：仓库变化纳入镜像验货撤回条件，审计保留覆盖前仓库/明细/原验货/照片；verified 快照增加仓库，旧快照缺仓库时不能证明仍一致。镜像同秒或晚于原提交且无旧基线时，保守保持复验，避免已覆盖镜像充当旧依据。实际 `saveOutboundSnapshot` 产物交给 Python API 的配对测试覆盖仓库变化、明细编号保留/替换与仅编号变化可恢复。
+- R3：Python/Node 基线版本升为 2，保留缺字段与显式空值差别；Python 额外检查真实历史表列，移除展示查询补出的 NULL 别名。版本 1 曾填补空值，无法证明完整，继续复验；空单位仍沿用 Piece/件规则。覆盖真实 SQLite 缺列、明确 NULL 和 Node→Python 跨端恢复。
+- R4/范围：目标等级仅按已授权原小满单据的目标客户 ID 读取并锁定，等级新增/删除/修改或 GET 期间改变均要求重新预览；保留组织级客户资料可见性，无新私海权限。仅人工和导入来源 `manual/okki_screenshot/external_api` 进入；门户和未知来源在预览前中文拒绝，列表隐藏。确认体额外目标字段返回 422，客户端不能选择其他客户。
+- 本轮验证：沿用审查者禁用 `.env`/环境/secret 来源和网络的 runner，`test_invoice_customer_reconcile.py + test_invoice_customer_reconcile_review.py + test_outbound_invoice_sync.py + test_outbound_sync_manual_review.py` **234 passed**，48 条既有 jose 弃用提示；Node 原镜像+新回归 **41 passed**；原审查回归 **8 passed / 1 deselected**（旧门户诊断预期已由新中文早拒绝回归替代），原 Node 仓库复现 **1 passed**；前端入口/布局 **11 passed**，构建通过，约定检查无违规（既有禁用按钮对比度提示）。证据与相对本轮开工状态的补丁在 `tmp/customer-reconcile-r1-r4/`，最终交付见其中 `report.md`。
+- 尚未验证隔离 MySQL 多连接等待/撤权/镜像交错或真实浏览器；SQLite 不证明 MySQL 行锁。未读凭据、未连接生产或正式小满、未提交/推送/部署、未启子代理。原候选与其他修改保留，构建生成且经内容核验无变化的导航文件已恢复。
+
+### 2026-12-08 C1：READ COMMITTED 下目标等级缺行并发保护（Codex，未提交、未上线）
+
+- 原 C1 在全新独享 MySQL 8.4.13 实例复现：真实 `client_desk.router.put_grade` 先插入并提交等级，改户仍使用空等级成功，安全回归退出 1。最终本地事务改用一次性 RR，保留新事务授权守卫；客户主键缺行也加间隙锁，既有等级仍加记录锁。远端 GET 前释放锁，不改全局/连接默认隔离，不插入占位档案，不改等级写入口、前端或镜像实现。
+- 新增 `backend/tests/portal_mysql/test_mysql_invoice_customer_reconcile_grade.py`，复用独享 MySQL 启动器和原业务夹具：**18 passed**，两种会话隔离均通过真实改户 HTTP 与等级 router 入口；观察真实锁等待、提交顺序、主键单一记录/间隙范围及范围外写入；同物理连接在成功、授权拒绝、启动/审计/提交前异常和锁超时后恢复原隔离及等待预算，超时后原凭据可重试。
+- 原 MySQL 矩阵 **102/102**，RC 缺行用例已要求阻塞，不再接受旧不安全结果；独立 C1 安全回归退出 0。原后端 **234 passed**，原复审 **8 passed / 1 deselected**，Node **41 passed**，原仓库回归 **1 passed**；约定检查、差异检查、本地 Git 巡检通过（既有禁用按钮对比度提示、其他分支欠账未处置）。本轮证据、基线、补丁和冻结指纹在 `C:/Users/windb/AppData/Local/Temp/ark-c1-fix-92a0ce57/report.md`。
+- 限制：测试使用合成领域表、真实本地事务和合成上游 GET，未覆盖生产 MySQL 8.0.30 的实际运行、历史迁移/全部外键、正式小满、浏览器或 COMMIT 已成功但响应丢失。间隙锁会阻塞同索引间隙的其他首次插入，空表时覆盖整个键空间；只在最终本地事务持有，等待沿用既有有限预算。注入事务启动失败时现有通用授权异常为 HTTP 500，完整回滚和连接恢复已验证；未扩展本轮为全局异常改造。独立审查按本任务禁止继续委派的约束交回协调者；无提交、推送或部署。
+
 ## 2026-12-08 「12-07 可合并清单」五个分支合并到 main 并推送（Claude，待部署）
 
 - 按亮哥批准，以 `--no-ff` 依次合入 `main`（基点 `8fb585e1`），全部无冲突：`codex/dispatch-review-docs`（`af7d6887`）→ `58416bd2`；`codex/fix-three-failing-tests`（`53b22890`）→ `b6163e97`；`codex/fix-order-alias-tests`（`600d3058`）→ `075ac881`；`codex/fix-pending-outbound-order-specs`（`008d58b9`）→ `a1bdd996`；`codex/ai-preset-contract`（`b6ea7b14`）→ `011e4475`。合并结果与预验的五项组合 `c8dec6e4` 内容完全一致；无迁移。`codex/shared-lock-guard` 本次未合，待修复后重验。

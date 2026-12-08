@@ -182,6 +182,11 @@
                 <el-button link>更多<el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
+                    <div v-if="!row.delegate_read_only && !row.delegate_portal_followup && !invoiceIsLocal(row) && row.order_type === 'stock' && row.xiaoman_order_id && ['manual', 'okki_screenshot', 'external_api'].includes(row.source_type)" v-permission="'invoice:write'" role="none">
+                      <div v-permission="'receipt:admin'" role="none"><div v-permission="'shipping_inspection:admin'" role="none">
+                        <el-dropdown-item :disabled="isInvoiceSyncing(row.id) || isInvoiceDeleting(row.id)" @click="customerReconcileId = row.id">从小满同步客户</el-dropdown-item>
+                      </div></div>
+                    </div>
                     <el-dropdown-item v-if="!row.delegate_read_only && !row.delegate_portal_followup && invoiceIsLocal(row)" @click="router.push({ path: '/invoice/native', query: { invoice: String(row.id) } })">订单履约与资金</el-dropdown-item>
                     <el-dropdown-item :icon="Download" @click="handleExport('excel', row)">导出 Excel</el-dropdown-item>
                     <el-dropdown-item :icon="Download" @click="handleExport('pdf', row)">导出 PDF</el-dropdown-item>
@@ -459,6 +464,7 @@
     <InvoiceLifecycle v-if="lifecycleInvoiceId !== null" :key="lifecycleInvoiceId" ref="lifecycleRef" :invoice-id="lifecycleInvoiceId" @changed="refreshUpdate" />
 
     <InvoiceDetailDialog ref="invoiceDetailRef" @print="row => handleExport('print', row)" />
+    <InvoiceCustomerReconcileDialog v-if="customerReconcileId" :invoice-id="customerReconcileId" @close="customerReconcileId = null" @saved="refreshUpdate" />
     <InvoiceSyncLogsDialog
       v-model="syncLogsVisible"
       :title="syncLogsTitle"
@@ -473,6 +479,7 @@
 <script setup>
 import { onBeforeRouteLeave } from 'vue-router'
 import InvoiceSyncCompletion from './components/InvoiceSyncCompletion.vue'
+import InvoiceCustomerReconcileDialog from './components/InvoiceCustomerReconcileDialog.vue'
 import ShipmentSettlementDialog from './components/ShipmentSettlementDialog.vue'
 import InvoiceDetailDialog from './components/InvoiceDetailDialog.vue'
 import InvoiceAnomalyBadge from './components/InvoiceAnomalyBadge.vue'
@@ -516,6 +523,7 @@ import ListPageStatus from '@/components/ListPageStatus.vue'
 const { shipmentInvoice, shipmentCapabilities } = useInvoiceShipments()
 const listPage = useInvoiceManagePage()
 const invoiceDetailRef = ref(null)
+const customerReconcileId = ref(null)
 const stockMonthlyVisible = ref(false)
 // 结算栏收起状态按用户记忆：明细列多的人长期要宽表格，不必每次手动收
 const SIDE_COLLAPSE_KEY = 'invoice-drawer-side-collapsed'
