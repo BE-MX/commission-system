@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.commission import router as commission_router
 from app.auth.utils import create_access_token
+from app.commission.query_service import batch_progress_by_id
 from app.core.database import get_db
 from app.domestic import constants as C, order_kind_service
 from app.domestic.models import (
@@ -271,3 +272,42 @@ def test_http_contract_and_query_budget(measured_api, case, path, role, params, 
     print(f"{case}: {baseline['queries']} -> {len(statements)} SQL (limit {limit})")
     assert len(statements) <= limit
     assert all(statement == "SELECT" for statement in statements)
+
+
+def test_commission_progress_chunks_unique_batches_and_detail_roles(db, engine):
+    seed_batches(db)
+    db.add_all(CommissionDetail(batch_id=2, payment_id=f"R{index}", order_id="D1", customer_id="C1",
+                                payment_amount=100, salesperson_id=user, salesperson_rate=0.02,
+                                salesperson_commission=2, status="pending")
+               for index, user in enumerate(("user", "user", "USER")))
+    db.add(CommissionBatchConfirmation(batch_id=2, ark_user_id="3", confirmation_text="合计",
+                                       business_user_ids="user,USER"))
+    db.flush()
+
+    unique_batch_ids = [3, *range(1000, 1499), 2]
+    statements = []
+
+    def record(_conn, _cursor, statement, parameters, _context, _many):
+        statements.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        progress = batch_progress_by_id(db, [*unique_batch_ids, 3, 2])
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert len(statements) == 6
+    first_chunk, second_chunk = tuple(unique_batch_ids[:-1]), (unique_batch_ids[-1],)
+    assert [tuple(value for value in params if isinstance(value, int)) for _, params in statements] == (
+        [first_chunk] * 3 + [second_chunk] * 3
+    )
+    assert list(progress) == unique_batch_ids
+    assert (progress[3].expected_confirm_count, progress[3].confirmed_count, progress[3].feedback_count) == (2, 1, 2)
+    assert progress[2].model_dump() == {
+        "expected_confirm_count": 4, "confirmed_count": 2, "pending_confirm_count": 2,
+        "feedback_count": 1, "confirmation_status": "partial_confirmed",
+    }
+    detail_sql, params = next((sql, params) for sql, params in statements
+                              if "FROM commission_detail" in sql and 2 in params)
+    detail_rows = db.connection().exec_driver_sql(detail_sql, params).all()
+    assert sorted(row[1] for row in detail_rows) == ["USER", "user", "销售"]

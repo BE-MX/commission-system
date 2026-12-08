@@ -1,7 +1,7 @@
 """Commission detail and batch read models."""
 from collections import defaultdict
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import LargeBinary, cast, func, or_, select
 from sqlalchemy.orm import Session
 from app.commission.models import CommissionBasis, CommissionEventProjection
 from app.customer.models import CustomerAccount
@@ -12,18 +12,32 @@ from app.receipt.models import Receipt
 from app.schemas.commission import CommissionConfirmationProgress
 
 
+_BATCH_PROGRESS_CHUNK_SIZE = 500
+
+
 def parse_business_user_ids(value: str | None) -> set[str]:
     return {item.strip() for item in (value or "").split(",") if item.strip()}
 
 
 def batch_progress_by_id(db: Session, batch_ids: list[int]) -> dict[int, CommissionConfirmationProgress]:
-    if not batch_ids:
-        return {}
+    """Bound the IN lists even when sorting across every historical batch."""
+    unique_ids = list(dict.fromkeys(batch_ids))
+    result = {}
+    for start in range(0, len(unique_ids), _BATCH_PROGRESS_CHUNK_SIZE):
+        chunk = unique_ids[start:start + _BATCH_PROGRESS_CHUNK_SIZE]
+        result.update(_batch_progress_chunk(db, chunk))
+    return result
+
+
+def _batch_progress_chunk(db: Session, batch_ids: list[int]) -> dict[int, CommissionConfirmationProgress]:
     expected_ids: dict[int, set[str]] = defaultdict(set)
-    for batch_id, salesperson, supervisor, second_supervisor in db.query(
-        CommissionDetail.batch_id, CommissionDetail.salesperson_id,
-        CommissionDetail.supervisor_id, CommissionDetail.second_supervisor_id,
-    ).filter(CommissionDetail.batch_id.in_(batch_ids), CommissionDetail.status != "voided"):
+    role_columns = (CommissionDetail.salesperson_id, CommissionDetail.supervisor_id,
+                    CommissionDetail.second_supervisor_id)
+    # Keep byte-distinct IDs separate under MySQL's case-insensitive text collation.
+    detail_roles = db.query(CommissionDetail.batch_id, *role_columns).filter(
+        CommissionDetail.batch_id.in_(batch_ids), CommissionDetail.status != "voided",
+    ).group_by(CommissionDetail.batch_id, *role_columns, *(cast(column, LargeBinary) for column in role_columns))
+    for batch_id, salesperson, supervisor, second_supervisor in detail_roles:
         expected_ids[batch_id].update(user_id for user_id in (salesperson, supervisor, second_supervisor) if user_id)
 
     confirmed_ids: dict[int, set[str]] = defaultdict(set)
