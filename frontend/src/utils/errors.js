@@ -1,3 +1,7 @@
+export function isAccessDenied(error) {
+  return [401, 403].includes(error?.response?.status)
+}
+
 /** Keep structured API validation errors readable in inline states and feedback. */
 export function errorMessage(error, fallback = '加载失败，请重试') {
   const detail = error?.response?.data?.detail

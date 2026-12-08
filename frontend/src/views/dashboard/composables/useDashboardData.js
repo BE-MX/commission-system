@@ -7,7 +7,7 @@ import { formatMoney } from '../../../utils/money.js'
  *   - computed: subtitleText / showTodoArea / donutTotal / donutSegments / greeting
  *   - methods: pickDailyTip / loadAllData / 状态映射工具函数
  *
- * 可选摘要和最近记录各用独立资源；失败保留同一账号/权限范围内的上次数据，
+ * 每个业务查询使用独立资源；失败保留同一账号/权限范围内的上次数据，
  * 单个 API 报错不会阻塞 Dashboard 其他资源。
  */
 import { ref, computed, onMounted, onActivated, onUnmounted, watch } from 'vue'
@@ -100,22 +100,14 @@ export function useDashboardData() {
       return value
     }),
     incomplete: useAsyncResource(async (_, { signal }) => page(await getSnapshotList({ is_complete: 'false', page_size: 1 }, quiet(signal)))),
-    batches: useAsyncResource(async (_, { signal }) => page(await getBatchList({ page: 1, page_size: 1 }, quiet(signal)))),
-    recentCommissions: useAsyncResource(async (_, { signal }) => items(await getBatchList({ page: 1, page_size: 5 }, quiet(signal))).map((item, idx) => ({
-      id: item.id || idx, name: item.batch_name || '未命名批次', status: normalizeStatus(item.status),
-      statusText: batchStatusLabel(item.status), time: formatDate(item.created_at),
-    }))),
+    batches: useAsyncResource(async (_, { signal }) => page(await getBatchList({ page: 1, page_size: 5 }, quiet(signal)))),
     employees: useAsyncResource(async (_, { signal }) => page(await getEmployeeList({ page: 1, page_size: 1 }, quiet(signal)))),
-    trackingCount: useAsyncResource(async (_, { signal }) => page(await getShipmentList({ page: 1, page_size: 1 }, quiet(signal)))),
+    shipments: useAsyncResource(async (_, { signal }) => page(await getShipmentList({ page: 1, page_size: 5 }, quiet(signal)))),
     trackingStats: useAsyncResource(async (_, { signal }) => {
       const value = (await getTrackingStats(undefined, quiet(signal))).data
       if (!value || !['in_transit', 'delivered', 'exception'].every(key => typeof value[key] === 'number' && Number.isFinite(value[key]))) throw new Error('物流统计格式不正确')
       return value
     }),
-    recentTrackings: useAsyncResource(async (_, { signal }) => items(await getShipmentList({ page: 1, page_size: 5 }, quiet(signal))).map((item, idx) => ({
-      id: item.id || idx, waybillNo: item.waybill_no || '-', status: normalizeStatus(item.current_status),
-      statusText: item.current_status || '-', time: formatDate(item.last_event_time || item.updated_at),
-    }))),
     recentShipments: useAsyncResource(async (_, { signal }) => items(await getShipmentList({
       is_active: '1', page: 1, page_size: 5, sort_field: 'updated_at', sort_order: 'desc',
     }, quiet(signal)))),
@@ -133,25 +125,21 @@ export function useDashboardData() {
       statusText: translateDesignStatus(item.status),
       meta: item.expect_start_date ? `期望日期：${item.expect_start_date}${item.expect_end_date && item.expect_end_date !== item.expect_start_date ? ' ~ ' + item.expect_end_date : ''}` : formatDate(item.created_at),
     }))),
-    latestPayment: useAsyncResource(async (_, { signal }) => items(await getSyncedPayments(paymentParams(1), quiet(signal)))[0] || null),
-    recentPayments: useAsyncResource(async (_, { signal }) => items(await getSyncedPayments(paymentParams(5), quiet(signal))).map((item, idx) => ({
-      id: item.id || idx, customerName: item.customer_name || '-', amount: dashboardMoney(item.payment_amount),
-      time: formatDate(item.payment_date),
-    }))),
+    payments: useAsyncResource(async (_, { signal }) => items(await getSyncedPayments(paymentParams(), quiet(signal)))),
   }
-  function paymentParams(pageSize) {
+  function paymentParams() {
     const today = currentBeijingDate()
     const start = new Date(new Date(`${today}T00:00:00+08:00`).getTime() - 30 * 86400000)
-    return { date_start: formatBeijingDate(start), date_end: today, page: 1, page_size: pageSize }
+    return { date_start: formatBeijingDate(start), date_end: today, page: 1, page_size: 5 }
   }
   const access = {
     customerWork: ['customer_pcw:read', 'customer_radar:read', 'customer:read', 'customer:read_all'],
-    incomplete: ['customer:read'], batches: ['commission:read'], recentCommissions: ['commission:read'],
-    employees: ['employee:read'], trackingCount: ['tracking:read'], trackingStats: ['tracking:read'],
-    recentTrackings: ['tracking:read'], recentShipments: ['tracking:read'],
+    incomplete: ['customer:read'], batches: ['commission:read'],
+    employees: ['employee:read'], shipments: ['tracking:read'], trackingStats: ['tracking:read'],
+    recentShipments: ['tracking:read'],
     designTasks: ['design:read', 'design:audit', 'design:manage'], approvals: ['design:audit'],
     designStats: ['design:audit', 'design:manage'], recentDesigns: ['design:read', 'design:audit', 'design:manage'],
-    latestPayment: ['payment:read'], recentPayments: ['payment:read'],
+    payments: ['payment:read'],
   }
   const enabledResources = computed(() => Object.keys(resources).filter(key => authStore.hasAnyPermission(access[key])))
   const totalOf = key => computed(() => resources[key].data.value?.total ?? null)
@@ -159,18 +147,27 @@ export function useDashboardData() {
   const batchCount = totalOf('batches')
   const latestBatch = computed(() => resources.batches.data.value?.items?.[0] ?? null)
   const employeeCount = totalOf('employees')
-  const trackingCount = totalOf('trackingCount')
+  const trackingCount = totalOf('shipments')
   const trackingAbnormal = computed(() => resources.trackingStats.data.value?.exception ?? null)
   const todayShootCount = totalOf('designTasks')
   const pendingApprovals = totalOf('approvals')
-  const latestPayment = computed(() => resources.latestPayment.data.value)
+  const latestPayment = computed(() => resources.payments.data.value?.[0] ?? null)
   const customerWorkSummary = computed(() => resources.customerWork.data.value)
   const customerWorkSummaryError = computed(() => resources.customerWork.error.value ? '客户事项摘要暂时无法读取，请重试或打开客户工作台核验' : '')
-  const recentCommissions = computed(() => resources.recentCommissions.data.value ?? [])
-  const recentTrackings = computed(() => resources.recentTrackings.data.value ?? [])
+  const recentCommissions = computed(() => (resources.batches.data.value?.items ?? []).map((item, idx) => ({
+    id: item.id || idx, name: item.batch_name || '未命名批次', status: normalizeStatus(item.status),
+    statusText: batchStatusLabel(item.status), time: formatDate(item.created_at),
+  })))
+  const recentTrackings = computed(() => (resources.shipments.data.value?.items ?? []).map((item, idx) => ({
+    id: item.id || idx, waybillNo: item.waybill_no || '-', status: normalizeStatus(item.current_status),
+    statusText: item.current_status || '-', time: formatDate(item.last_event_time || item.updated_at),
+  })))
   const recentShipments = computed(() => resources.recentShipments.data.value ?? [])
   const recentDesigns = computed(() => resources.recentDesigns.data.value ?? [])
-  const recentPayments = computed(() => resources.recentPayments.data.value ?? [])
+  const recentPayments = computed(() => (resources.payments.data.value ?? []).map((item, idx) => ({
+    id: item.id || idx, customerName: item.customer_name || '-', amount: dashboardMoney(item.payment_amount),
+    time: formatDate(item.payment_date),
+  })))
   const donutData = computed(() => {
     const tracking = resources.trackingStats.data.value
     const design = resources.designStats.data.value
@@ -351,7 +348,7 @@ export function useDashboardData() {
     } catch { /* ignore */ }
   }
 
-  // 摘要与最近集合分别请求：某个业务或某个统计失败，不阻断其他已授权资源。
+  // 单个业务查询失败时，其他已授权资源仍可更新。
   async function loadAllData() {
     await Promise.all(enabledResources.value.map(key => resources[key].load()))
   }

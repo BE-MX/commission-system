@@ -36,31 +36,54 @@ function controller(t, api, permissions, clock = datetime) {
   return { dash, auth }
 }
 
-test('dashboard keeps successful counts and recent records when another recent source fails, then retries it', async t => {
-  let commissionRecentAttempts = 0
+test('dashboard shares the first batch and total with its recent list, preserving independent sources and retry', async t => {
+  const batchPages = []
   const { dash } = controller(t, {
     getBatchList: ({ page_size }) => {
-      if (page_size === 1) return Promise.resolve(response(12, [{ id: 1, status: 'draft' }]))
-      commissionRecentAttempts++
-      return commissionRecentAttempts === 2
+      batchPages.push(page_size)
+      return batchPages.length === 2
         ? Promise.resolve(response(12, [{ id: 2, batch_name: '九月批次', status: 'confirmed' }]))
         : Promise.reject(new Error('commission unavailable'))
     },
-    getSyncedPayments: ({ page_size }) => Promise.resolve(response(3, page_size === 1
-      ? [{ id: 8, payment_amount: 100 }] : [{ id: 8, customer_name: '客户甲', payment_amount: 100 }])),
+    getSyncedPayments: () => Promise.resolve(response(3, [{ id: 8, customer_name: '客户甲', payment_amount: 100 }])),
   }, ['commission:read', 'payment:read'])
   await dash.loadAllData()
-  assert.equal(dash.batchCount.value, 12)
+  assert.deepEqual(batchPages, [5])
+  assert.equal(dash.batchCount.value, null)
   assert.equal(dash.recentCommissions.value.length, 0)
-  assert.equal(dash.resources.recentCommissions.hasLoaded.value, false)
-  assert.ok(dash.resources.recentCommissions.error.value)
+  assert.equal(dash.resources.batches.hasLoaded.value, false)
+  assert.ok(dash.resources.batches.error.value)
   assert.equal(dash.recentPayments.value[0].customerName, '客户甲')
-  await dash.resources.recentCommissions.load()
+  assert.equal(dash.latestPayment.value.payment_amount, 100)
+  await dash.resources.batches.load()
+  assert.equal(dash.batchCount.value, 12)
+  assert.equal(dash.latestBatch.value.id, 2)
   assert.equal(dash.recentCommissions.value[0].name, '九月批次')
-  assert.equal(dash.resources.recentCommissions.error.value, null)
-  await dash.resources.recentCommissions.load()
+  assert.equal(dash.resources.batches.error.value, null)
+  await dash.resources.batches.load()
   assert.equal(dash.recentCommissions.value[0].name, '九月批次')
-  assert.equal(dash.resources.recentCommissions.isStale.value, true)
+  assert.equal(dash.resources.batches.isStale.value, true)
+})
+
+test('dashboard shares unfiltered shipment totals and recent items, keeping the active updated-at query separate', async t => {
+  const queries = []
+  const { dash } = controller(t, {
+    getShipmentList: params => {
+      queries.push(params)
+      return Promise.resolve(params.is_active
+        ? response(3, [{ id: 2, waybill_no: 'active' }])
+        : response(18, [{ id: 1, waybill_no: 'latest' }]))
+    },
+    getTrackingStats: () => Promise.resolve({ data: { in_transit: 3, delivered: 15, exception: 0 } }),
+  }, ['tracking:read'])
+  await dash.loadAllData()
+  assert.deepEqual(queries, [
+    { page: 1, page_size: 5 },
+    { is_active: '1', page: 1, page_size: 5, sort_field: 'updated_at', sort_order: 'desc' },
+  ])
+  assert.equal(dash.trackingCount.value, 18)
+  assert.equal(dash.recentTrackings.value[0].waybillNo, 'latest')
+  assert.equal(dash.recentShipments.value[0].waybill_no, 'active')
 })
 
 test('dashboard clears changed account or permission scope, aborts old requests, and rejects late responses', async t => {
@@ -114,8 +137,8 @@ test('mounted overview does not present a failed recent source as an empty activ
   const idle = Vue.reactive({ error: null, hasLoaded: false, loading: false, load() {} })
   const data = Vue.reactive({
     recentCommissions: [], recentTrackings: [], recentDesigns: [], recentPayments: [],
-    donutData: [], donutSegments: [], enabledResources: ['recentCommissions'],
-    resources: { recentCommissions: failed, trackingStats: idle, designStats: idle },
+    donutData: [], donutSegments: [], enabledResources: ['batches'],
+    resources: { batches: failed, trackingStats: idle, designStats: idle },
   })
   const component = loadComponent('../../src/views/dashboard/components/OverviewPanels.vue', {
     '@element-plus/icons-vue': { ArrowRight: slotShell, DataAnalysis: slotShell, Document: slotShell },
@@ -142,6 +165,5 @@ test('dashboard month and last-thirty-day boundaries use Beijing date across mon
   }, ['design:manage', 'payment:read'], clock)
   await dash.loadAllData()
   assert.deepEqual(calls.design, { start_date: '2026-10-01', end_date: '2026-10-31' })
-  assert.equal(calls.payments.length, 2)
-  assert.ok(calls.payments.every(params => params.date_start === '2026-09-01' && params.date_end === '2026-10-01'))
+  assert.deepEqual(calls.payments, [{ date_start: '2026-09-01', date_end: '2026-10-01', page: 1, page_size: 5 }])
 })

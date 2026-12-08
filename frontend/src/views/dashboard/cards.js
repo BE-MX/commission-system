@@ -40,7 +40,7 @@ export const METRIC_CARDS = [
     footer: () => ({ kind: 'status', text: '在职人员' }),
   },
   {
-    key: 'tracking', label: '在途运单', perms: ['tracking:read'], dot: 'cyan', resource: 'trackingCount',
+    key: 'tracking', label: '在途运单', perms: ['tracking:read'], dot: 'cyan', resource: 'shipments',
     value: d => d.trackingCount ?? '—',
     footer: () => ({ kind: 'status', text: '实时跟踪中' }),
   },
@@ -56,7 +56,7 @@ export const METRIC_CARDS = [
     footer: d => (d.pendingApprovals == null ? { kind: 'status', text: '等待数据' } : d.pendingApprovals > 0 ? { kind: 'pill', text: '待审批' } : { kind: 'status', text: '暂无待审' }),
   },
   {
-    key: 'latest_payment', label: '最近回款', perms: ['payment:read'], dot: 'gold', resource: 'latestPayment',
+    key: 'latest_payment', label: '最近回款', perms: ['payment:read'], dot: 'gold', resource: 'payments',
     // 接口字段是 payment_amount（旧模板取 amount 恒为 '-'，2026-07-25 注册表化时修正）
     value: d => d.formatMoney(d.latestPayment?.payment_amount ?? d.latestPayment?.amount),
     footer: d => ({ kind: 'status', text: d.formatDate(d.latestPayment?.payment_date || d.latestPayment?.synced_at || d.latestPayment?.paid_at) }),

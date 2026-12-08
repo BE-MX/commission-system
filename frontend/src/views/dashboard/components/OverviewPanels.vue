@@ -134,8 +134,8 @@ const props = defineProps({
   data: { type: Object, required: true },
 })
 const recentLabels = {
-  recentCommissions: '提成批次', recentTrackings: '物流动态',
-  recentDesigns: '设计预约', recentPayments: '回款记录',
+  batches: '提成批次', shipments: '物流动态',
+  recentDesigns: '设计预约', payments: '回款记录',
 }
 const recentResources = computed(() => Object.keys(recentLabels)
   .filter(key => props.data.enabledResources.includes(key))
