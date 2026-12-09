@@ -42,7 +42,7 @@ perfGoalApi.reportBoard = async id => {
   }
   const attainment = { ...base.attainment, gmv: { achieved: 1, total: 2, percentage: 50 } }
   const highlight = { metric: 'repeat_customers', achieved: 86, target: 80, rate: 1.075, gap: 6 }
-  return { source: 'frozen_report', notice: '示例数据 · 自动验证', advice: { summary: '新签连续两个月没完成，复购稳定。', suggestions: ['本周梳理重点客户，至少新增 3 个有效商机', '下月新签不少于 12 个'] }, root: { ...base, progress, follow_ups: team.follow_ups, attainment, highlight, scope: 'company', scope_id: 'all', scope_name: '示例公司', people: [teamMember, secondSeller, missingSeller], children: [team, { ...team, scope_id: '2', scope_name: '负值战队', metrics: { ...metrics, gmv: { achieved: -20000, target: 100000, rate: -.2 } } }, { ...team, scope_id: '3', scope_name: '缺项战队', metrics: { ...metrics, gmv: { achieved: null, target: null, rate: null } } }] } }
+  return { source: 'frozen_report', notice: '示例数据 · 自动验证', advice: { summary: '新签连续两个月没完成，复购稳定。', suggestions: ['本周梳理重点客户，至少新增 3 个有效商机', '下月新签不少于 12 个'] }, root: { ...base, progress, follow_ups: team.follow_ups, attainment, highlight, scope: 'company', scope_id: 'all', scope_name: '示例公司', people: [teamMember, secondSeller, missingSeller], children: [team, { ...team, progress: undefined, scope_id: '2', scope_name: '负值战队', metrics: { ...metrics, gmv: { achieved: -20000, target: 100000, rate: -.2 } } }, { ...team, progress: undefined, scope_id: '3', scope_name: '缺项战队', metrics: { ...metrics, gmv: { achieved: null, target: null, rate: null } } }] } }
 }
 const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:id', component: ReportBoard }] })
 await router.push('/1')

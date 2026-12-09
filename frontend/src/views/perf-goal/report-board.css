@@ -86,10 +86,10 @@ html:has(.report-board) {
 .report-board-figure small { font-size: 11px; color: var(--rb-muted); }
 .report-board-metric-sub { color: var(--rb-muted); font-size: 11px; line-height: 1.45; }
 .report-board-metric-sub b { color: var(--rb-ink); font-weight: 650; }
-.report-board-metric.is-complete .report-board-metric-sub b { color: var(--rb-gold-ink); }
+/* 还差/超出跟随该指标的红黄绿 */
+.report-board-metric .report-board-metric-sub b { color: var(--level, var(--rb-ink)); }
 .report-board-metric-rate { display: flex; align-items: center; gap: 4px; color: var(--rb-muted); }
 .report-board-metric-rate b { color: var(--rb-ink); font-size: 15px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
-.report-board-metric.is-complete .report-board-metric-rate b { color: var(--rb-gold-ink); }
 .report-board-metric .report-ring-center { font-size: 15px; }
 .report-board .report-board-metric.is-lead {
   --ring-fill: var(--rb-hero-fill); --ring-done: var(--rb-hero-done); --ring-pace: var(--rb-hero-pace); --ring-track: var(--rb-hero-track);
@@ -106,8 +106,7 @@ html:has(.report-board) {
 .report-board-ring-rate b { font-size: 21px; letter-spacing: -.04em; color: var(--rb-hero-ink); }
 .report-board-metric.is-complete .report-board-ring-rate b { color: var(--rb-hero-accent); }
 .report-board-ring-rate small { font-size: 10px; font-weight: 500; color: var(--rb-hero-soft); }
-.report-board-pace { justify-self: start; margin-top: 5px; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 650; color: var(--rb-hero-pill-ink); background: var(--rb-hero-pill); }
-.report-board-pace.is-behind { color: var(--rb-hero-ink); background: var(--rb-hero-chip); }
+.report-board-pace { justify-self: start; margin-top: 5px; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 650; color: var(--level, var(--rb-muted)); background: var(--level-wash, var(--rb-track)); }
 .report-board-attainment { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--rb-muted); font-size: 11px; }
 .report-board-attainment-pie { flex: 0 0 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--rb-gold) var(--attainment-share), var(--rb-track) 0); }
 .report-board-attainment b { color: var(--rb-ink); white-space: nowrap; }
@@ -128,8 +127,7 @@ html:has(.report-board) {
 .report-board-rank-figure strong { color: var(--rb-ink); font-size: 13px; white-space: nowrap; }
 .report-board-rank-figure small { font-size: 11px; color: var(--rb-muted); white-space: nowrap; }
 .report-board-rank-bar { display: block; position: relative; height: 4px; background: var(--rb-track); border-radius: 4px; }
-.report-board-rank-fill { position: absolute; inset-block: 0; background: var(--rb-gold); border-radius: 4px; }
-.report-board-rank-fill.is-negative { background: var(--rb-muted); }
+.report-board-rank-fill { position: absolute; inset-block: 0; background: var(--level, var(--rb-muted)); border-radius: 4px; }
 .report-board-rank-zero { position: absolute; top: -2px; height: 8px; width: 1px; background: var(--rb-muted); }
 .report-board-rank-missing, .report-board-rank-caption { color: var(--rb-muted); font-size: 11px; }
 .report-board .report-board-state { padding: 17px 0; color: var(--rb-muted); }
@@ -164,14 +162,13 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
 .report-board-sales-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; overflow-wrap: anywhere; }
 .report-board-sales-name span { color: var(--rb-muted); font-size: 11px; }
 .report-board-sales-bar { grid-area: bar; display: block; height: 4px; border-radius: 4px; background: var(--rb-track); overflow: hidden; }
-.report-board-sales-bar i { display: block; height: 100%; border-radius: inherit; background: var(--rb-ink); }
-.report-board-sales-row.is-complete .report-board-sales-bar i { background: var(--rb-gold); }
+.report-board-sales-bar i { display: block; height: 100%; border-radius: inherit; background: var(--level, var(--rb-muted)); }
 .report-board-sales-row dl, .report-board-sales-row dl > div { display: contents; }
 .report-board-sales-row dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .report-board-sales-row dd { overflow-wrap: anywhere; }
 .report-board-sales-row .is-achieved dd { grid-area: value; justify-self: end; font-size: 14px; font-weight: 700; }
 .report-board-sales-row .is-rate dd { grid-area: rate; justify-self: end; font-size: 12px; font-weight: 650; }
-.report-board-sales-row.is-complete .is-rate dd { color: var(--rb-gold-ink); }
+.report-board-sales-row .is-rate dd { color: var(--level, var(--rb-ink)); }
 .report-board-sales-row .is-target dd { grid-area: target; font-size: 11px; color: var(--rb-muted); }
 .report-board-sales-row .has-target dd::before { content: "目标 "; }
 .report-board-sales-list.is-single .report-board-sales-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name value" "bar rate" "target target"; }
@@ -271,3 +268,4 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
   .report-board .report-board-metric:active, .report-board-metric-tabs button:active, .report-board-rank-row:active { transform: none; }
 }
 .report-board-trend-value.is-negative { color: var(--rb-red); }
+.report-board .report-board-metric { --ring-pace: var(--rb-ink); } /* 时间刻度是参照线，不参与红黄绿 */

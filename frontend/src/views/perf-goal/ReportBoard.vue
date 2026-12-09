@@ -58,7 +58,7 @@
                   <span class="report-board-metric-sub">
                     {{ boardTargetText(metric.key, metric.cell) }}<template v-if="metric.gap"><span v-if="!metric.lead"> · </span><b>{{ metric.gap }}</b></template>
                   </span>
-                  <span v-if="metric.pace?.text" class="report-board-pace" :class="{ 'is-behind': !metric.pace.ahead }">
+                  <span v-if="metric.pace?.text" class="report-board-pace">
                     {{ metric.pace.text }}
                   </span>
                   <span v-if="metric.attainment" class="report-board-attainment">
@@ -103,7 +103,7 @@
                   <span class="report-board-rank-name">{{ row.node.scope_name }}</span>
                   <span v-if="row.known" class="report-board-rank-bar" aria-hidden="true">
                     <i class="report-board-rank-zero" :style="{ left: teamRank.zero + '%' }"></i>
-                    <i class="report-board-rank-fill" :class="{ 'is-negative': row.value < 0 }" :style="{ left: row.left + '%', width: row.width + '%' }"></i>
+                    <i class="report-board-rank-fill" :class="'is-' + boardLevel(row.node, row.node.metrics?.[rankMetric], rankMetric)" :style="{ left: row.left + '%', width: row.width + '%' }"></i>
                   </span>
                   <span v-else class="report-board-rank-missing">数据缺失</span>
                 </span>
@@ -154,7 +154,7 @@
           <p v-if="node?.scope !== 'person'" class="report-board-rank-caption">按完成值从高到低排名</p>
           <ul class="report-board-sales-list" :class="{ 'is-single': node?.scope === 'person' }" role="list">
             <li v-for="row in salesRows" :key="row.id" class="report-board-sales-row"
-              :class="{ 'is-complete': row.cell?.rate >= 1, 'is-top': row.rank !== null && row.rank <= 3 }">
+              :class="['is-' + boardLevel(node, row.cell), { 'is-complete': row.cell?.rate >= 1, 'is-top': row.rank !== null && row.rank <= 3 }]">
               <span v-if="node?.scope !== 'person'" class="report-board-sales-rank">
                 <template v-if="row.rank !== null"><span class="report-board-sr">第 </span>{{ row.rank }}<span class="report-board-sr"> 名</span></template>
                 <template v-else><span aria-hidden="true">—</span><span class="report-board-sr">未排名</span></template>

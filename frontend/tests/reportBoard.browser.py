@@ -4,6 +4,9 @@ import os
 from playwright.sync_api import expect, sync_playwright
 
 
+RED, AMBER, GREEN = 'rgb(194, 58, 43)', 'rgb(168, 101, 0)', 'rgb(43, 122, 75)'
+
+
 def expect_in_viewport(locator):
     expect(locator).to_be_in_viewport(ratio=0.95)
 
@@ -52,6 +55,12 @@ with sync_playwright() as playwright:
     expect(page.locator('.report-board-follow')).to_contain_text('新签客户连续 2 个月没完成目标')
     expect(page.locator('.report-board-members')).to_have_count(0)
     expect(page.locator('.report-board-advice li')).to_have_count(2)
+    # Every completion bar and figure is coloured by its data, not by brand gold.
+    fills = page.locator('.report-board-rank-fill')
+    expect(fills.nth(0)).to_have_css('background-color', AMBER)   # 93.2%
+    expect(fills.nth(1)).to_have_css('background-color', RED)     # negative sales
+    expect(gmv.locator('.report-board-metric-sub b')).to_have_css('color', AMBER)
+    expect(cards.get_by_role('button', name='复购客户').locator('.report-board-metric-sub b')).to_have_css('color', GREEN)
 
     gmv.scroll_into_view_if_needed()
     scroll_before = page.evaluate('scrollY')
@@ -65,6 +74,10 @@ with sync_playwright() as playwright:
     expect(rows.nth(1).locator('dd')).to_have_text(['95 万美元', '80 万美元', '118.8%'])
     expect(rows.nth(2).locator('dd')).to_have_text(['—', '未设目标', '暂不可计算'])
     expect(rows.nth(2).locator('.report-board-sales-rank')).to_have_text('—未排名')
+    expect(rows.nth(0).locator('.report-board-sales-bar i')).to_have_css('background-color', AMBER)
+    expect(rows.nth(0).locator('.is-rate dd')).to_have_css('color', AMBER)
+    expect(rows.nth(1).locator('.report-board-sales-bar i')).to_have_css('background-color', GREEN)
+    expect(rows.nth(1).locator('.is-rate dd')).to_have_css('color', GREEN)
     expect(rows.nth(2).locator('.report-board-sales-bar')).to_have_count(0)
     assert rows.nth(2).locator('.is-target dd').evaluate('(el) => getComputedStyle(el, "::before").content') == 'none'
     assert rows.nth(0).locator('.is-target dd').evaluate('(el) => getComputedStyle(el, "::before").content') == '"目标 "'
@@ -121,6 +134,8 @@ with sync_playwright() as playwright:
 
     page.evaluate("window.reportBoardTestRouter.push('/live')")
     expect(cards.get_by_role('button', name='业绩').locator('.report-board-pace')).to_have_text('本月已过 60%，完成 50%，进度偏慢')
+    expect(cards.get_by_role('button', name='业绩').locator('.report-board-pace')).to_have_css('color', AMBER)
+    expect(cards.get_by_role('button', name='复购客户').locator('.report-board-pace')).to_have_css('color', GREEN)
     expect(page.locator('.report-board-alert')).to_contain_text('有指标还没完成')
     expect(page.locator('.report-board-time-note')).to_contain_text('时间进度 60.0%')
     expect(page.locator('.report-ring-pace')).to_have_count(1)
