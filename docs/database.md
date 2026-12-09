@@ -599,7 +599,7 @@ ark_order_portal_accounts.password_hash为nullable VARCHAR(255)，保存员工�
 
 - `ark_domestic_adjustment_vouchers`（296 迁移）记录预上传编号、客户、上传人、图片类型、内容指纹、存储路径和首次绑定的调整申请。提交申请时在同一事务绑定。未绑定图片 24 小时后失效，由每小时清理任务删除，失败时保留记录等下一次重试。原申请在凭证快照中保留图片类型、路径和上传编号，撤回重提不会改写原证据。
 
-296 迁移保留凭证审计证据，采用前向修复。发布前核对合并后的迁移只有一个头；若 293 至 295 先合入，整合时将 296 接到其链尾。资金流水外键变更可能短时阻塞写入，安排在低峰执行。
+296 接在 295 后，是当前唯一的最新迁移。回退前先暂停写入，只有预上传表无记录、申请无凭证快照、资金流水无调整申请关联时才允许回退。任一项已有数据，迁移会在修改表结构前拒绝回退，以保留审计证据。资金流水外键变更可能短时阻塞写入，安排在低峰执行。
 - `ark_domestic_products`：下单选属性后 find-or-create 沉淀，`attrs_key` 使用稳定 JSON 数组编码 `product_type/craft/net_color/size/length/density/hair_style_series`，UNIQUE 即产品身份，避免属性值含分隔符时碰撞；`route_id` 按工艺映射自动绑定，可人工改绑。129 新增可空 `hair_style_series`，并将 `size/density` 放宽为可空：头套使用工艺、发长、可选网帽颜色、必填尺码和发型系列，只有 `15厘米` 头套有必填发量；发片将工艺和尺寸合并存入 `craft`，只再保存发长，其余头套专属字段均为 `NULL`。标准属性值存 `domestic_cap_*` 与 `domestic_piece_*` 字典，特单自定义值存对应 `_special` 字典。
 - `ark_domestic_base_prices`：共享原价表，唯一键为 `(product_type, craft, length)`；发片的尺寸已合并进 `craft`，因此不另设 size 列。`original_price > 0`，`version >= 1`，每次维护递增版本并记录操作人。130 内置截图确认的 131 条种子；标准和特单 SKU 都可由管理员补充精确价格，缺价时可以进入产品清单和创建生产订单，但不能报价或创建业务订单。
 - `ark_domestic_craft_routes`：`(product_type, craft)` UNIQUE → `route_id`。此表维护产品档案默认路线；140 起新订单明细由订单大类/类别/产品类型独立选路线，不能用共享 SKU 的路线覆盖明细快照。
