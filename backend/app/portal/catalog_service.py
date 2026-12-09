@@ -7,7 +7,7 @@ from app.portal import mapping_service, pricing
 from app.portal.domain import normalize_text
 from app.portal.errors import PortalError, reject
 from app.portal.inventory import item_safety_buffer, public_stock_limit, sellable_units, validate_item_quantity
-from app.portal.models import CatalogGrant, CatalogItem
+from app.portal.models import CatalogGrant, CatalogItem, ProductFamily
 
 
 def load_observations(db, items):
@@ -23,6 +23,22 @@ def authorized_items(db, principal, *, public_id=None):
     if public_id is not None:
         query = query.where(CatalogItem.public_id == public_id)
     return db.scalars(query.order_by(CatalogItem.id).limit(5001)).all()
+
+
+def enabled_families(db, principal):
+    return {row.id: row for row in db.scalars(select(ProductFamily).where(
+        ProductFamily.site_id == principal.site.id, ProductFamily.status == "enabled"))}
+
+
+def visible_in_family(row, families):
+    family = families.get(row.family_id)
+    return family is not None and row.grade in family.allowed_grades
+
+
+def item_image_url(row):
+    if row.image_asset_id:
+        return f"/api/portal/v1/catalog/{row.public_id}/image?version={row.row_version}"
+    return None
 
 
 def availability(item, observation):
@@ -77,7 +93,7 @@ def projected_items(db, principal, *, keep=None):
             "model_name": alias["model_name"], "color_name": alias["color_name"],
             "customer_sku": alias["customer_sku"], "length_display": str(alias["length"]),
             "weight_display": str(alias["weight"]), "sale_unit": row.sale_unit,
-            "image_url": f"/api/portal/v1/catalog/{row.public_id}/image?version={row.row_version}" if row.image_asset_id else None, "availability": state, "inventory_observed_at": observed_at,
+            "image_url": item_image_url(row), "availability": state, "inventory_observed_at": observed_at,
             "stock_display": stock_display(row, observation, state),
             "min_order_qty": row.min_qty, "step_qty": row.step_qty, "currency": principal.site.currency}
         if principal.access.can_order and principal.access.can_view_price:
@@ -99,10 +115,15 @@ def with_price(db, principal, row, item, *, browse=None):
 
 
 def list_catalog(db, principal, *, keyword="", category=None, in_stock_only=False,
-                 page=1, page_size=24, sort="curated"):
+                 page=1, page_size=24, sort="curated", ungrouped_only=False):
     matches = []
     needle = normalize_text(keyword).casefold()
-    for row, item in projected_items(db, principal):
+    keep = None
+    if ungrouped_only:
+        principal.require("catalog")
+        families = enabled_families(db, principal)
+        keep = lambda row: not visible_in_family(row, families)
+    for row, item in projected_items(db, principal, keep=keep):
         haystack = " ".join(str(item[key] or "") for key in ("model_name", "color_name", "customer_sku"))
         if needle and needle not in normalize_text(haystack).casefold():
             continue

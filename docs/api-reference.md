@@ -226,7 +226,7 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - `GET /color-swatches?keyword=&missing_image=`：色块列表（含色型及来源 exact/inferred/missing、使用商品数）与 unregistered_colors。`POST /color-swatches/sync`：为目录颜色登记缺失色块。`PATCH /color-swatches/{id}`：If-Match；换图或移除图另需 `asset:admin`，keep_image=true 仅改标签；色号只能改写法不能改成其他色号。
 
 客户端（前缀 `/api/portal/v1`，客户会话，`no-store`，与平铺目录同一授权/别名/定价/库存校验）：
-- `GET /catalog/families`：已启用且客户有已发布授权商品的产品族（展示工艺档过滤后），含 variant_count、grades、lengths、封面图；`ungrouped_count` 为未归族商品数。
+- `GET /catalog/families`：已启用且客户有已发布授权商品的产品族（展示工艺档过滤后），含 variant_count、grades、lengths、封面图。`ungrouped_count` 为未展示在这些产品族内的已发布授权商品数，`ungrouped_image_url` 指向其中首个已配图商品的受保护图片，无图时为空。
 - `GET /catalog/families/{code}`：variants 为工艺档×长度×颜色组合，含客户价、availability、`stock_display`、color_code/color_label/color_type、swatch_url、unit_weight_grams。不存在/停用/无授权 404，编码不合法 422。
 - `GET /catalog/families/{code}/availability`：仅库存字段，供前端每 30 秒轮询，不做价格计算。
 - `GET /catalog/swatches/{swatch_id}/image?version=`：仅当客户持有该颜色的已发布授权商品时返回图片。
@@ -2404,7 +2404,7 @@ Agent候选入库入口专用鉴权依赖在token首次查询前获取屏障；r
 
 ### 客户目录读取（实现增量）
 
-GET /api/portal/v1/catalog 支持keyword（最长100）、category=hair/accessory、in_stock_only、page、page_size（1–100，默认24）、sort=curated/name。返回当前授权且已发布的商品、过滤后total/facets、catalog_version/mapping_version。GET /api/portal/v1/catalog/{item_id} 使用UUID和同一授权范围，目录外或不存在统一404。两者使用客户会话和受信代理，no-store，员工JWT不能替代客户Cookie。
+GET /api/portal/v1/catalog 支持keyword（最长100）、category=hair/accessory、in_stock_only、page、page_size（1–100，默认24）、sort=curated/name。传入 `ungrouped_only=true` 时，仅返回未展示在已启用产品族内的商品，与产品族列表的 `ungrouped_count` 使用同一范围。返回当前授权且已发布的商品、过滤后total/facets、catalog_version/mapping_version。GET /api/portal/v1/catalog/{item_id} 使用UUID和同一授权范围，目录外或不存在统一404。两者使用客户会话和受信代理，no-store，员工JWT不能替代客户Cookie。
 
 公开商品字段为item_id/category/model_name/color_name/customer_sku/length_display/weight_display/sale_unit/image_url/availability/inventory_observed_at/min_order_qty/step_qty/currency。允许查价时另含unit_price（四位小数字符串或null）及price_status；无查价权限不调用价格服务且不含这两个字段。不返回源SKU ID、库存数量、标准价或价格规则。
 
