@@ -593,7 +593,13 @@ ark_order_portal_accounts.password_hash为nullable VARCHAR(255)，保存员工�
 
 - `ark_domestic_customers`：内贸客户，`shop_name` UNIQUE，`custom_code` 可选且 UNIQUE，另存派生会员等级、`last_recharge_amount/last_recharged_at` 和 `balance`。会员只看最近一次成功充值金额，与余额和历史合计无关；充值事务在客户行锁下同时更新余额、会员快照和流水。有订单的客户禁删只停用。133 迁移补客户档案列：`customer_source`（来源）、`store_type`（门店类型）、`customer_level`（S/A/B/C）、`lifecycle_status`（活跃/潜在/沉默/流失，四个值域均为 sys_dict，与 `status` 停用开关不同）、`owner_user_id`（归属销售 FK ark_users）、`first_contact_date/first_order_date/last_order_date`、`total_order_count/total_sales_amount`（历史档案口径，不随系统订单联动）。 263 迁移加 `owner_claimed_at`（DATETIME 北京时间，可空）：最近一次从公海认领的时间，公海跟进钟从此重新计时，订单钟不受影响；只在认领入口写，客户编辑改派不写。同一迁移把跟进设置里恰好为旧默认 60 的 C 级频率改为 30（另写标记行 `_c_level_aligned_by_263`，降级只还原它改过的值）。
 - `ark_domestic_customer_ledger`：客户充值/订单扣款/差额补扣/退款流水。`amount` 是有符号变动额，`balance_after` 是变动后快照，`business_key` 唯一；充值时将客户端 `request_id` 编码为业务键实现幂等。所有余额变动在客户行锁下完成，不允许透支。
-- `ark_domestic_customer_requests`（148 迁移，2026-09-14）：客户充值/调整的先申请后审核单。`request_type`（recharge/adjust）、`amount`、`change_membership`+`membership_level`（调整等级目标，NULL=取消会员）、`voucher_path`（充值必传的银行流水/转账截图相对路径）、`status`（pending/approved/rejected）、`request_id` UNIQUE（提交幂等）、`business_key` UNIQUE（审核通过执行时写入账本的 `recharge:/adjust:` 幂等键，申请行与账行一一对应）、申请/审核双方经办人与审核意见。审核通过前余额与会员等级不变；驳回不落账本。
+- `ark_domestic_customer_requests`（148 迁移，2026-09-14）：客户资金申请审核单。`request_type` 为 recharge/adjust/receipt，`amount`、`change_membership` 和 `membership_level` 描述金额与等级变化。`voucher_path` 保存充值或收款凭证相对路径。`request_id` 和 `business_key` 分别是提交与入账的唯一幂等键。另存状态、申请/审核经办人与审核意见。审核通过前余额与会员等级不变，驳回不落账本。296 迁移新增可空 `adjustment_vouchers`，保存调整图片的私有相对路径和内容指纹。调整入账的余额与等级流水均通过 `ark_domestic_customer_ledger.adjustment_request_id` 关联同一申请，历史行保持原样。
+
+调整图片沿用内贸私有存储，在 `domestic` 存储域的 `adjustment-vouchers/` 下保存。未启用该域的对象存储时，使用 `DOMESTIC_STORAGE_ROOT` 的同名子目录。
+
+- `ark_domestic_adjustment_vouchers`（296 迁移）记录预上传编号、客户、上传人、图片类型、内容指纹、存储路径和首次绑定的调整申请。提交申请时在同一事务绑定。未绑定图片 24 小时后失效，由每小时清理任务删除，失败时保留记录等下一次重试。原申请在凭证快照中保留图片类型、路径和上传编号，撤回重提不会改写原证据。
+
+296 迁移保留凭证审计证据，采用前向修复。发布前核对合并后的迁移只有一个头；若 293 至 295 先合入，整合时将 296 接到其链尾。资金流水外键变更可能短时阻塞写入，安排在低峰执行。
 - `ark_domestic_products`：下单选属性后 find-or-create 沉淀，`attrs_key` 使用稳定 JSON 数组编码 `product_type/craft/net_color/size/length/density/hair_style_series`，UNIQUE 即产品身份，避免属性值含分隔符时碰撞；`route_id` 按工艺映射自动绑定，可人工改绑。129 新增可空 `hair_style_series`，并将 `size/density` 放宽为可空：头套使用工艺、发长、可选网帽颜色、必填尺码和发型系列，只有 `15厘米` 头套有必填发量；发片将工艺和尺寸合并存入 `craft`，只再保存发长，其余头套专属字段均为 `NULL`。标准属性值存 `domestic_cap_*` 与 `domestic_piece_*` 字典，特单自定义值存对应 `_special` 字典。
 - `ark_domestic_base_prices`：共享原价表，唯一键为 `(product_type, craft, length)`；发片的尺寸已合并进 `craft`，因此不另设 size 列。`original_price > 0`，`version >= 1`，每次维护递增版本并记录操作人。130 内置截图确认的 131 条种子；标准和特单 SKU 都可由管理员补充精确价格，缺价时可以进入产品清单和创建生产订单，但不能报价或创建业务订单。
 - `ark_domestic_craft_routes`：`(product_type, craft)` UNIQUE → `route_id`。此表维护产品档案默认路线；140 起新订单明细由订单大类/类别/产品类型独立选路线，不能用共享 SKU 的路线覆盖明细快照。

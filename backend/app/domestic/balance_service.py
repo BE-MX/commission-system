@@ -17,6 +17,7 @@ from app.domestic import constants as C
 from app.domestic.models import (
     DomesticCustomer,
     DomesticCustomerLedger,
+    DomesticCustomerRequest,
     DomesticOrder,
     DomesticOrderItem,
 )
@@ -298,6 +299,14 @@ def list_customer_ledger(
     order_nos = dict(db.query(DomesticOrder.id, DomesticOrder.domestic_no).filter(
         DomesticOrder.id.in_({row.order_id for row in rows if row.order_id} or {0})
     ).all())
+    adjustment_ids = {row.adjustment_request_id for row in rows if row.adjustment_request_id is not None}
+    voucher_counts = {
+        request_id: len(vouchers or [])
+        for request_id, vouchers in db.query(DomesticCustomerRequest.id, DomesticCustomerRequest.adjustment_vouchers)
+        .filter(DomesticCustomerRequest.id.in_(adjustment_ids), DomesticCustomerRequest.customer_id == customer_id,
+                DomesticCustomerRequest.request_type == C.REQUEST_TYPE_ADJUST,
+                DomesticCustomerRequest.status == C.REQUEST_STATUS_APPROVED)
+    } if adjustment_ids else {}
     return [{
         "id": row.id,
         "transaction_type": row.transaction_type,
@@ -307,6 +316,7 @@ def list_customer_ledger(
         "order_id": row.order_id,
         "domestic_no": order_nos.get(row.order_id),
         "remark": row.remark,
+        "adjustment_voucher_count": voucher_counts.get(row.adjustment_request_id, 0),
         "created_by_name": user_names.get(row.created_by),
         "created_at": row.created_at,
     } for row in rows], total

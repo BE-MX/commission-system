@@ -9,6 +9,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     Date,
@@ -468,6 +469,9 @@ class DomesticCustomerLedger(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
     customer_id = Column(Integer, ForeignKey("ark_domestic_customers.id", ondelete="RESTRICT"), nullable=False)
     order_id = Column(Integer, ForeignKey("ark_domestic_orders.id", ondelete="RESTRICT"))
+    adjustment_request_id = Column(BigInteger, ForeignKey(
+        "ark_domestic_customer_requests.id", name="fk_dom_ledger_adjustment_request", ondelete="RESTRICT",
+    ), comment="来源调整申请ID")
     transaction_type = Column(String(32), nullable=False, comment="recharge/order_charge/order_adjustment/order_refund")
     amount = Column(Numeric(14, 2), nullable=False, comment="充值/退款为正，扣款为负")
     balance_before = Column(Numeric(14, 2), nullable=False, comment="变动前余额")
@@ -480,6 +484,7 @@ class DomesticCustomerLedger(Base):
     __table_args__ = (
         Index("idx_dom_ledger_customer_time", "customer_id", "created_at"),
         Index("idx_dom_ledger_order", "order_id"),
+        Index("idx_dom_ledger_adjustment_request", "adjustment_request_id"),
     )
 
 
@@ -487,8 +492,8 @@ class DomesticCustomerRequest(Base):
     """客户资金申请：充值/调整先落申请单，审核通过才真正入账。
 
     business_key 即执行时写入账本的幂等键（recharge:/adjust: 前缀），
-    申请行与账行靠它一一对应；审核通过前余额与会员等级不变。
-    充值必须带银行流水/转账截图（voucher_path），调整可选。
+    审核通过前余额与会员等级不变；同一次调整的余额和等级流水均可关联申请。
+    充值凭证使用 voucher_path，调整凭证图片使用 adjustment_vouchers。
     """
 
     __tablename__ = "ark_domestic_customer_requests"
@@ -502,6 +507,7 @@ class DomesticCustomerRequest(Base):
     change_membership = Column(SmallInteger, nullable=False, default=0, comment="1=调整会员等级到 membership_level（NULL=取消会员）")
     membership_level = Column(String(16), comment="目标会员等级 silver/black/supreme；change_membership=1 且为 NULL 表示取消会员")
     voucher_path = Column(String(255), comment="银行流水/转账截图相对路径（充值必填）")
+    adjustment_vouchers = Column(JSON(none_as_null=True), comment="调整凭证图片相对路径和内容指纹")
     remark = Column(String(500), comment="申请说明/调整原因")
     status = Column(String(16), nullable=False, default="pending", comment="pending/approved/rejected/withdrawn")
     withdrawn_at = Column(DateTime, comment="申请人撤回时间（北京时间）")
@@ -525,6 +531,28 @@ class DomesticCustomerRequest(Base):
         ),
         Index("idx_dom_request_status", "status", "created_at"),
         Index("idx_dom_request_customer", "customer_id"),
+    )
+
+
+class DomesticAdjustmentVoucher(Base):
+    __tablename__ = "ark_domestic_adjustment_vouchers"
+
+    id = Column(String(32), primary_key=True, comment="上传编号")
+    # Draft uploads must not prevent deleting a customer or user.
+    customer_id = Column(Integer, nullable=False, comment="客户ID")
+    created_by = Column(_UINT, nullable=False, comment="上传人ID")
+    created_at = Column(DateTime, nullable=False, default=beijing_now, comment="上传时间")
+    file_path = Column(String(255), nullable=False, comment="凭证私有存储相对路径")
+    content_type = Column(String(32), nullable=False, comment="按内容识别的图片类型")
+    sha256 = Column(String(64), nullable=False, comment="图片内容指纹")
+    discard_pending = Column(Boolean, nullable=False, default=False, server_default="0", comment="已过期，等待存储清理")
+    bound_request_id = Column(BigInteger, ForeignKey(
+        "ark_domestic_customer_requests.id", name="fk_dom_adjust_voucher_request", ondelete="RESTRICT",
+    ), comment="首次绑定的调整申请ID，待绑定时为空")
+
+    __table_args__ = (
+        Index("idx_dom_adjust_voucher_cleanup", "bound_request_id", "created_at"),
+        {"comment": "内贸调整凭证的预上传与首次绑定记录"},
     )
 
 

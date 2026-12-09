@@ -203,6 +203,27 @@ def test_routing_changes_only_voucher_paths_and_is_repeatable(region):
     assert "proxy_buffering off;" in candidate
 
 
+@pytest.mark.parametrize("region", ["office", "cloud"])
+def test_voucher_preupload_coexists_with_existing_storage_upload_routes(region, monkeypatch):
+    monkeypatch.syspath_prepend(str(DEPLOY))
+    import storage_routing_remote as storage
+    from storage_upload_routes import snippet as uploads
+
+    original = config(region)
+    storage_snippet = uploads(region)
+    with_storage = storage.render(original, storage_snippet, region)
+    voucher_snippet = snippet(region)
+    candidate = routing.render(with_storage, voucher_snippet, region)
+    pattern = re.search(r"location ~ (.+) \{", voucher_snippet).group(1)
+    assert re.fullmatch(pattern, "/api/domestic/customers/12/adjustment-vouchers")
+    assert routing.render(candidate, voucher_snippet, region) == candidate
+    refreshed = storage.render(candidate, storage_snippet, region)
+    assert refreshed.count(routing.BEGIN) == routing.SPECS[region][2]
+    assert storage.render(refreshed, storage_snippet, region) == refreshed
+    assert "/api/domestic/customers/" not in storage_snippet
+    assert "181m" not in candidate
+
+
 def test_voucher_cloud_uses_beijing_cos_backend_without_office_hop():
     source = snippet("cloud")
     assert "proxy_pass http://127.0.0.1:8001;" in source

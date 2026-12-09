@@ -365,9 +365,10 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="adjustDialog.visible" title="临时调整余额 / 等级（提交后需审核）" width="480px">
+    <el-dialog v-model="adjustDialog.visible" title="临时调整余额 / 等级（提交后需审核）" width="480px" align-center
+      :close-on-click-modal="!adjustDialog.saving" :close-on-press-escape="!adjustDialog.saving" :show-close="!adjustDialog.saving">
       <el-alert type="warning" show-icon :closable="false" class="tips" title="余额正数加、负数减；等级覆盖是临时的，下一次充值会按金额重新核定。提交后进入审核，审核通过才生效。" />
-      <el-form label-position="top">
+      <el-form label-position="top" :disabled="adjustDialog.saving" @paste="adjustVoucherUpload?.paste($event)">
         <el-form-item label="客户"><strong>{{ adjustDialog.customer?.shop_name }}</strong></el-form-item>
         <el-form-item label="当前状态">
           <span>{{ adjustDialog.customer?.membership_label }} · 余额 {{ formatMoney(Number(adjustDialog.customer?.balance || 0), { currency: 'CNY', currencyDisplay: 'narrowSymbol' }) }}</span>
@@ -385,10 +386,14 @@
         <el-form-item label="调整原因" required>
           <el-input v-model="adjustDialog.remark" type="textarea" :rows="2" maxlength="500" placeholder="必填：为什么调，如「多扣退回」「老板特批至尊」" />
         </el-form-item>
+        <el-form-item label="凭证图片（选填）">
+          <AdjustmentVoucherUpload v-if="adjustDialog.visible" ref="adjustVoucherUpload" v-model="adjustDialog.vouchers"
+            v-model:uploading="adjustDialog.uploading" :customer-id="adjustDialog.customer.id" :disabled="adjustDialog.saving" />
+        </el-form-item>
       </el-form>
       <template #footer>
-        <GlassButton variant="ghost" @click="adjustDialog.visible = false">取消</GlassButton>
-        <GlassButton variant="primary" :loading="adjustDialog.saving" @click="confirmAdjust">提交审核</GlassButton>
+        <GlassButton variant="ghost" :disabled="adjustDialog.saving" @click="adjustDialog.visible = false">取消</GlassButton>
+        <GlassButton variant="primary" :disabled="adjustDialog.uploading" :loading="adjustDialog.saving" @click="confirmAdjust">提交审核</GlassButton>
       </template>
     </el-dialog>
 
@@ -408,6 +413,13 @@
         </el-table-column>
         <el-table-column prop="domestic_no" label="关联订单" min-width="130" sortable="custom" />
         <el-table-column prop="remark" label="说明" min-width="180" show-overflow-tooltip sortable="custom" />
+        <el-table-column label="凭证" min-width="122" :sortable="false">
+          <template #default="{ row }">
+            <AdjustmentVoucherPreview v-if="row.adjustment_voucher_count" :count="row.adjustment_voucher_count"
+              :load="(index, signal) => fetchLedgerAdjustmentVoucher(ledgerDrawer.customer.id, row.id, index, signal)" />
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="created_by_name" label="操作人" min-width="90" sortable="custom" />
       </el-table>
       <el-pagination :page-sizes="[20, 50, 100]"
@@ -432,6 +444,7 @@ import { formatMoney } from '../../utils/money.js'
 /** 内贸客户管理。下单页可就地新建客户，这里做集中维护；逻辑在 composables/useDomesticCustomers.js。 */
 import { CHINA_REGIONS } from '@/data/chinaRegions'
 import { followupApi } from '@/api/domesticFollowup'
+import { fetchLedgerAdjustmentVoucher } from '@/api/domestic'
 import { useAuthStore } from '@/stores/auth'
 import AppUpload from '@/components/AppUpload.vue'
 import GlassButton from '@/components/GlassButton.vue'
@@ -440,10 +453,13 @@ import { useTableView } from '@/composables/useTableView'
 import { useOrderTableHeight } from './composables/useOrderTableHeight'
 import { useDomesticCustomers } from './composables/useDomesticCustomers'
 import { customersColumnDefs as columnDefs } from './domesticTableColumns'
+import AdjustmentVoucherUpload from './components/AdjustmentVoucherUpload.vue'
+import AdjustmentVoucherPreview from './components/AdjustmentVoucherPreview.vue'
 
 const chinaRegions = CHINA_REGIONS
 const router = useRouter()
 const auth = useAuthStore()
+const adjustVoucherUpload = ref(null)
 // t 只为让同一客户重复点击也产生新路由，工作台据此重新打开时间线
 const openFollowup = row => router.push({ path: '/domestic/followups', query: { customer: row.id, t: Date.now() } })
 const { tableRef, filtersRef, tableHeight } = useOrderTableHeight()

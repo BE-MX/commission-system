@@ -211,6 +211,7 @@ class TestSchedulerRegistration:
                 "domestic_followup_insight_daily",
                 "domestic_followup_insight_resume",
                 "waybill_photo_cleanup",
+                "domestic_adjustment_voucher_cleanup",
             }
             whatsapp_events = scheduler.get_job('whatsapp_event_sync')
             linked_queue = scheduler.get_job('invoice_linked_pending')

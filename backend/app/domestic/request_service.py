@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.auth.models import ArkUser
 from app.core.time import beijing_now
-from app.domestic import balance_service, customer_service
+from app.domestic import adjustment_voucher_service, balance_service, customer_service
 from app.domestic import constants as C
-from app.domestic.models import DomesticCustomer, DomesticCustomerRequest
+from app.domestic.models import DomesticAdjustmentVoucher, DomesticCustomer, DomesticCustomerLedger, DomesticCustomerRequest
 from app.domestic.pricing_service import membership_label
 from app.domestic.schemas import CustomerAdjust, FundRequestResubmit
 
@@ -41,7 +41,8 @@ def _lock_customer(db: Session, customer_id: int, user_id: int, can_operate_all:
 
 
 def _replay_check(existing: DomesticCustomerRequest, *, customer_id: int, request_type: str,
-                  amount: Decimal, change_membership: bool, membership_level: str | None) -> dict:
+                  amount: Decimal, change_membership: bool, membership_level: str | None,
+                  adjustment_content: tuple[int, str, tuple[str, ...]] | None = None) -> dict:
     """同一 request_id 重复提交：同人同客户同内容返回原申请（replayed），不一致报错。"""
     same = (
         existing.customer_id == customer_id
@@ -50,21 +51,26 @@ def _replay_check(existing: DomesticCustomerRequest, *, customer_id: int, reques
         and bool(existing.change_membership) == change_membership
         and (existing.membership_level if change_membership else None) == membership_level
     )
+    if adjustment_content is not None:
+        same = same and adjustment_content == (
+            existing.created_by, existing.remark,
+            adjustment_voucher_service.identities(existing.adjustment_vouchers),
+        )
     if not same:
         raise ValueError("该请求号已用于不同申请内容，请刷新后重试")
     return _request_view(existing, replayed=True)
 
 
 def _add_request_commit_or_replay(db: Session, req: DomesticCustomerRequest,
-                                  *, replay_kwargs: dict) -> dict:
+                                  *, replay_kwargs: dict, uploads: tuple[DomesticAdjustmentVoucher, ...] = ()) -> dict:
     """提交申请行；并发下同 request_id 撞唯一键时回退为幂等重放校验。
 
     客户行锁只串行化同客户请求；跨客户同键并发仍可能撞 uq_dom_request_request_id，
     撞键后重查并走 _replay_check（内容不一致会被它拒绝）。
     """
-    db.add(req)
     try:
-        db.commit()
+        db.add(req)
+        db.flush()
     except IntegrityError:
         db.rollback()
         existing = db.query(DomesticCustomerRequest).filter(
@@ -73,6 +79,9 @@ def _add_request_commit_or_replay(db: Session, req: DomesticCustomerRequest,
         if existing is None:
             raise
         return _replay_check(existing, **replay_kwargs)
+    for upload in uploads:
+        upload.bound_request_id = req.id
+    db.commit()
     return _request_view(req)
 
 
@@ -138,15 +147,19 @@ def create_adjust_request(
     change_membership = "membership_level" in payload.model_fields_set
     if amount == 0 and not change_membership:
         raise ValueError("没有需要调整的内容：请填余额调整额或选择会员等级")
+    replay_kwargs = {
+        "customer_id": customer_id, "request_type": C.REQUEST_TYPE_ADJUST,
+        "amount": amount, "change_membership": change_membership,
+        "membership_level": payload.membership_level if change_membership else None,
+        "adjustment_content": (user_id, payload.remark, tuple(payload.voucher_ids)),
+    }
     customer = _lock_customer(db, customer_id, user_id, can_operate_all)
     existing = db.query(DomesticCustomerRequest).filter(
         DomesticCustomerRequest.request_id == request_id
     ).first()
     if existing:
-        return _replay_check(existing, customer_id=customer_id,
-                             request_type=C.REQUEST_TYPE_ADJUST,
-                             amount=amount, change_membership=change_membership,
-                             membership_level=payload.membership_level if change_membership else None)
+        return _replay_check(existing, **replay_kwargs)
+    uploads = adjustment_voucher_service.lock_uploads(db, customer.id, user_id, payload.voucher_ids)
     req = DomesticCustomerRequest(
         customer_id=customer.id,
         request_type=C.REQUEST_TYPE_ADJUST,
@@ -154,17 +167,14 @@ def create_adjust_request(
         change_membership=1 if change_membership else 0,
         membership_level=payload.membership_level if change_membership else None,
         voucher_path=None,
+        adjustment_vouchers=adjustment_voucher_service.snapshots(uploads) or None,
         remark=payload.remark,
         status=C.REQUEST_STATUS_PENDING,
         request_id=request_id,
         business_key=f"adjust:{customer.id}:{request_id}",
         created_by=user_id,
     )
-    return _add_request_commit_or_replay(db, req, replay_kwargs={
-        "customer_id": customer_id, "request_type": C.REQUEST_TYPE_ADJUST,
-        "amount": amount, "change_membership": change_membership,
-        "membership_level": payload.membership_level if change_membership else None,
-    })
+    return _add_request_commit_or_replay(db, req, replay_kwargs=replay_kwargs, uploads=tuple(uploads))
 
 
 def _request_view(req: DomesticCustomerRequest, *, replayed: bool = False) -> dict:
@@ -183,6 +193,7 @@ def _request_view(req: DomesticCustomerRequest, *, replayed: bool = False) -> di
             membership_label(req.membership_level) if req.change_membership else None
         ),
         "has_voucher": bool(req.voucher_path),
+        "adjustment_voucher_count": len(req.adjustment_vouchers or []),
         "remark": req.remark,
         "status": req.status,
         "created_by": req.created_by,
@@ -194,6 +205,15 @@ def _request_view(req: DomesticCustomerRequest, *, replayed: bool = False) -> di
         "resubmitted_request_id": req.resubmitted_request_id,
         "replayed": replayed,
     }
+
+
+def ledger_adjustment_vouchers(db: Session, ledger: DomesticCustomerLedger) -> list[dict[str, str]]:
+    if ledger.adjustment_request_id is None:
+        return []
+    return db.query(DomesticCustomerRequest.adjustment_vouchers).filter_by(
+        id=ledger.adjustment_request_id, customer_id=ledger.customer_id,
+        request_type=C.REQUEST_TYPE_ADJUST, status=C.REQUEST_STATUS_APPROVED,
+    ).scalar() or []
 
 
 def pending_request_count(db: Session, *, viewer_user_id: int, can_review_all: bool) -> int:
@@ -308,7 +328,7 @@ def approve_request(
             payload_kwargs["membership_level"] = req.membership_level
         result = customer_service.adjust_customer(
             db, req.customer_id, CustomerAdjust(**payload_kwargs), req.created_by,
-            can_operate_all=True, commit=False,
+            can_operate_all=True, commit=False, adjustment_request_id=req.id,
         )
     req.status = C.REQUEST_STATUS_APPROVED
     req.reviewed_by = reviewer_id
@@ -372,13 +392,26 @@ def resubmit_request(db: Session, request_id: int, payload: FundRequestResubmit,
         raise ValueError("收款撤回后请从交付对账重新登记，原申请保留")
     if req.status != C.REQUEST_STATUS_WITHDRAWN:
         raise ValueError("只有已撤回的申请可以重新提交")
+    retained = []
+    if req.request_type == C.REQUEST_TYPE_ADJUST:
+        original = req.adjustment_vouchers or []
+        indexes = payload.keep_voucher_indexes if payload.keep_voucher_indexes is not None else range(len(original))
+        if len(indexes) + len(payload.voucher_ids) > C.ADJUSTMENT_VOUCHER_LIMIT:
+            raise ValueError(f"最多上传 {C.ADJUSTMENT_VOUCHER_LIMIT} 张凭证图片")
+        if any(index >= len(original) for index in indexes):
+            raise ValueError("原凭证图片不存在，请刷新后重试")
+        retained = [dict(original[index]) for index in indexes]
+    elif payload.voucher_ids or payload.keep_voucher_indexes is not None:
+        raise ValueError("充值申请请使用转账凭证")
+    requested_vouchers = adjustment_voucher_service.identities(retained) + tuple(payload.voucher_ids)
     if req.resubmitted_request_id:
         replacement = db.get(DomesticCustomerRequest, req.resubmitted_request_id)
         if replacement and replacement.request_id == payload.request_id:
             if (balance_service.money(replacement.amount) != balance_service.money(payload.amount)
                     or bool(replacement.change_membership) != payload.change_membership
                     or replacement.membership_level != payload.membership_level
-                    or (replacement.remark or "") != (payload.remark or "")):
+                    or (replacement.remark or "") != (payload.remark or "")
+                    or adjustment_voucher_service.identities(replacement.adjustment_vouchers) != requested_vouchers):
                 raise ValueError("该请求号已用于不同申请内容")
             return _request_view(replacement, replayed=True)
         raise ValueError("该撤回记录已重新提交，请查看新申请")
@@ -398,15 +431,19 @@ def resubmit_request(db: Session, request_id: int, payload: FundRequestResubmit,
         voucher_path = None
     if db.query(DomesticCustomerRequest.id).filter_by(request_id=payload.request_id).first():
         raise ValueError("该请求号已用于其他申请，请使用新的请求号")
+    uploads = adjustment_voucher_service.lock_uploads(db, req.customer_id, user_id, payload.voucher_ids)
     replacement = DomesticCustomerRequest(
         customer_id=req.customer_id, request_type=req.request_type, amount=amount,
         change_membership=int(payload.change_membership), membership_level=payload.membership_level,
         voucher_path=voucher_path, remark=payload.remark, status=C.REQUEST_STATUS_PENDING,
+        adjustment_vouchers=(retained + adjustment_voucher_service.snapshots(uploads)) or None,
         request_id=payload.request_id, business_key=f"{req.request_type}:{req.customer_id}:{payload.request_id}",
         created_by=user_id,
     )
     db.add(replacement)
     db.flush()
+    for upload in uploads:
+        upload.bound_request_id = replacement.id
     req.resubmitted_request_id = replacement.id
     db.commit()
     return _request_view(replacement)

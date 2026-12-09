@@ -336,9 +336,9 @@ backend\.venv\Scripts\python.exe -m pytest deploy/tests -q
 生产排障先直接读取配置文件、worker 账号、目录元数据及日志，不把 `nginx -T` 当成无副作用读取。恢复目录权限属于生产操作，先获得授权、记录原属主/模式并核对实际路径和 worker；不递归修改业务目录，不使用 777。用超过缓冲区大小的匿名请求检查传输层时，预期到达后端并返回鉴权失败，不能将其当作真实充值审核成功。
 
 
-`deploy\deploy.bat --voucher-routing-only --prepare-only` 准备北京的两个凭证路由并执行独立 Nginx 语法检查。加 `--include-singapore` 才同时准备新加坡；经授权后移除 `--prepare-only` 应用。此专项使用当前工作目录中的路由脚本及配置，执行前必须完成 diff 审查。
+`deploy\deploy.bat --voucher-routing-only --prepare-only` 准备北京的凭证路由并执行独立 Nginx 语法检查。加 `--include-singapore` 才同时准备新加坡。应用路由时移除 `--prepare-only`。此专项使用当前工作目录中的路由脚本及配置，执行前必须完成 diff 审查。
 
-- 新加坡 `/api/domestic/customers/{id}/recharges` 和 `/api/domestic/customer-requests/{id}/voucher` 保持办公室 `127.0.0.1:8002` 隧道；北京同路径直接走当前 `127.0.0.1:8001` 后端，取消 `.cloud → .work → 办公室` 的历史转发。专项覆盖 `ark-cloud.conf` 中两个主域 server；独立平板 IP 配置原本直连北京，不在此专项修改范围。
+- 充值提交 `/api/domestic/customers/{id}/recharges`、充值凭证读取 `/api/domestic/customer-requests/{id}/voucher` 和调整凭证预上传 `/api/domestic/customers/{id}/adjustment-vouchers` 在新加坡走办公室 `127.0.0.1:8002` 隧道，在北京直接走 `127.0.0.1:8001`。专项覆盖 `ark-cloud.conf` 中两个主域 server，独立平板 IP 配置使用原有的北京直连路由。
 - 各入口后端保留原始 URI、表单和用户 Authorization，执行相同的归属/审核权限、文件类型及大小检查。`domestic` 必须已启用并纳管 COS，数据库保存逻辑键，原件存入共享 COS，鉴权后用有容量预算的本机缓存读取。其他内贸 API 不变；此专项不迁移对象、不修改数据库或应用代码。
 - 请求体限额 21MiB（后端文件上限20MiB），上传与响应均关闭 Nginx buffering，凭证禁止缓存，充值禁止 upstream 自动重试；读写超时 300 秒。`.cloud` 充值不再依赖办公室隧道；`.work` 保持原有业务入口归属。
 - 准备和激活均先验证北京正在运行的 `ark-backend` 服务身份，继承该进程环境，拒绝配置/相关代码晚于服务启动或检查期间重启。以 `ubuntu` 服务账号显式只读查询全部历史凭证键，逐一 COS HEAD 验证大小和 SHA256 元数据，抽样下载三个校验摘要，并检查容量预算下缓存可写；任何失败阻断北京切换。探针不写业务记录或 COS 对象，不证明生产 PUT 权限或满上限上传成功。
@@ -445,6 +445,8 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 `storage_snapshot.py` 只复制文件，默认计算当前原件 SHA 后复用匹配的云回读收据；缺少源目录需显式空源审计。用户明确同意时可指定 `--reuse-asset-receipts`，对大小/mtime 未变的素材复用原回执，不能把该模式称为新一轮完整内容校验。
 
 `--storage-routing-only` 切换公开文件与上传入口，新加坡到北京仍启用 TLS 校验，链深度为3。Nginx reload 后短暂等待新 worker 接管。办公室原件保留，局域网上传先持久化原件与队列，再由后台同步 COS。
+
+内贸客户调整凭证沿用 `domestic` 私有文件存储。发布该功能时按内贸凭证路由流程应用更新后的 `--voucher-routing-only` 路由，将单张预上传入口 `/api/domestic/customers/{id}/adjustment-vouchers` 纳入现有 21 MiB 请求上限。调整提交只传 JSON 和已上传的凭证编号，凭证读取经应用鉴权。
 
 `--finalize-release PLAN --include-singapore` 仅恢复已经完成办公室/北京后端激活与 schema 升级、但后续原范围静态发布失败的已记录发布；重新核对日志、revision、tracked 状态及受管候选，不重复DDL。
 
