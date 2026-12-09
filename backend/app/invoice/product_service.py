@@ -6,6 +6,7 @@ side, keyed by a normalized attribute tuple so re-entry reuses the same row.
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Iterable
@@ -26,6 +27,14 @@ settings = get_settings()
 
 def _schema() -> str:
     return settings.BUSINESS_DB_NAME
+
+
+def okki_accessory_source_color(name, color):
+    """Read the Cotton Thread color from its standard name if the mirror omits it."""
+    if str(color or "").strip():
+        return color
+    cotton_thread = re.fullmatch(r"Thread/(#[1-9][0-9]*)/Cotton", str(name or "").strip())
+    return cotton_thread[1] if cotton_thread else color
 
 
 def _table_columns(db: Session, table_name: str) -> set[str]:
