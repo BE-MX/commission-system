@@ -219,7 +219,8 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 ## 客户下单门户产品族与色块库（2026-10-19）
 
 前缀 `/api/portal/admin/v1`，全部要求 `portal_site:admin`，统一信封与 `Cache-Control: private, no-store`。
-- `GET /catalog-families`：产品族列表及各工艺档商品数（total/published）。`POST /catalog-families/defaults`（body `reason`）：只创建缺失的 7 个默认产品族，不覆盖已有配置。
+- `GET /catalog-families`：产品族列表及各工艺档商品数（total/published），含独立封面 `cover_image_asset_id`（素材 ID，未配置为 null）。`GET /catalog-families/{code}` 返回相同产品族对象，供保存结果不确定时精确重读。`POST /catalog-families/defaults`（body `reason`）：只创建缺失的 7 个默认产品族，不覆盖已有配置。
+- `PATCH /catalog-families/{code}/image`：If-Match 产品族版本；body asset_id/asset_reference/reason，asset_id=null 移除独立封面。需 portal_site:admin 和 asset:admin；绑定必须匹配素材预览返回的已批准版本引用。只递增产品族版本并记审计，不改成员商品、客户目录版本或报价。
 - `PATCH /catalog-families/{code}`：If-Match 版本；body display_name/unit_weight_grams/min_qty/step_qty/out_of_stock_below/allowed_grades/sort_order/status/reason。成员商品同步继承规则并使授权客户的目录版本+1、有效报价失效。
 - `POST /catalog-families/assign`：body item_ids(1–200)/family_code/grade/reason；family_code 与 grade 同为 null 表示移出。整批原子，销售单位与产品族不一致整批 422。
 - `GET /catalog?family=<code|unassigned>`：商品列表新增产品族筛选，行内返回 family_code/grade。
@@ -229,6 +230,7 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - `GET /catalog/families`：已启用且客户有已发布授权商品的产品族（展示工艺档过滤后），含 variant_count、grades、lengths、封面图。`ungrouped_count` 为未展示在这些产品族内的已发布授权商品数，`ungrouped_image_url` 指向其中首个已配图商品的受保护图片，无图时为空。
 - `GET /catalog/families/{code}`：variants 为工艺档×长度×颜色组合，含客户价、availability、`stock_display`、color_code/color_label/color_type、swatch_url、unit_weight_grams。不存在/停用/无授权 404，编码不合法 422。
 - `GET /catalog/families/{code}/availability`：仅库存字段，供前端每 30 秒轮询，不做价格计算。
+- `GET /catalog/families/{code}/image?version={row_version}`：独立封面，需有效客户会话、同站点启用产品族及已发布授权且工艺档可见的成员商品。渲染前后复核权限、族版本、素材当前批准状态，响应 no-store。列表配置独立封面时 image_url 指向此路由，并返回 fallback_image_url（旧商品图/色卡候补，可为 null）；未配置时保持原 image_url 契约且不新增 fallback_image_url。详情的规格图片与色卡不受影响。
 - `GET /catalog/swatches/{swatch_id}/image?version=`：仅当客户持有该颜色的已发布授权商品时返回图片。
 - 目录、详情和产品族库存刷新提供 `stock_display`，按销售单位分档，有货时 100 件起返回 `"100+"`，低于 100 返回精确数值的字符串。仅有下单及价格权限的客户可读 `max_order_qty`，字段定义见下文的购物车库存校验。
 

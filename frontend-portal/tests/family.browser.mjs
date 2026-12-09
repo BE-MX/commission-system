@@ -13,6 +13,8 @@ const identity = { me: { account_public_id: '11111111-1111-4111-8111-11111111111
 const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
 const variant = (n, grade, length, color, type, availability = 'available', stock = '100+') => ({ item_id: id(n), category: 'hair', model_name: 'Genius Weft', color_name: color, customer_sku: null, length_display: length, weight_display: '20', sale_unit: 'piece', image_url: null, availability, inventory_observed_at: availability === 'unknown' ? null : '2026-10-19T10:00:00', stock_display: availability === 'available' ? stock : null, min_order_qty: 1, step_qty: 1, currency: 'USD', unit_price: '27.3500', price_status: 'available', grade, grade_label: grade === 'super' ? 'Super Double Drawn' : 'Standard Double Drawn', length, color_key: color.toLowerCase().replace('#', '').replace('/', '-'), color_code: color, color_label: color === '#9ATP9A/613' ? 'Rose Golden' : color, color_type: type, swatch_url: `/api/portal/v1/catalog/swatches/${id(n)}/image?version=1&size=thumb`, unit_weight_grams: '20' })
 const lowStock = { ...variant(2, 'super', '18', '#2', 'solid', 'available', '35'), min_order_qty: 10, step_qty: 5, max_order_qty: 35 }
+const familyCover = '/api/portal/v1/catalog/families/genius_weft_20g/image?version=4'
+const familyFallback = `/api/portal/v1/catalog/swatches/${id(1)}/image?version=1&size=thumb`
 const variants = [variant(1, 'standard', '18', '#2', 'solid'), lowStock, variant(3, 'super', '18', '#P2/8', 'piano', 'unavailable'), variant(4, 'super', '18', '#9ATP9A/613', 'balayage'), variant(5, 'super', '20', '#2', 'solid')]
 const mainProductPhoto = `/api/portal/v1/catalog/${id(1)}/image?version=1`
 variants[0].image_url = mainProductPhoto
@@ -34,6 +36,7 @@ async function run(viewport, name) {
     const url = new URL(route.request().url())
     const send = (data, status = 200, message = 'OK') => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message, data }) })
     if (url.pathname.endsWith('/image')) {
+      if (name === 'landscape' && url.pathname.endsWith('/catalog/families/genius_weft_20g/image')) return send(null, 404)
       if (url.pathname.endsWith(`/catalog/${id(3)}/image`)) return send(null, 404)
       const dimension = url.searchParams.get('size') === 'full' ? 1200 : 96
       return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${dimension}" height="${dimension}"><rect width="100%" height="100%" fill="sienna"/></svg>` })
@@ -52,7 +55,7 @@ async function run(viewport, name) {
     if (url.pathname.endsWith('/sales-contact')) return send({ assigned: false })
     if (url.pathname.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
     if (url.pathname.endsWith('/ordering-terms')) return send({ payment_terms: [], default_payment_term_code: null, auto_fees: { enabled: false, shipping_tiers: [] } })
-    if (url.pathname.endsWith('/catalog/families')) return send({ items: [{ code: 'genius_weft_20g', display_name: 'Genius Weft 20g/piece', sale_unit: 'piece', unit_weight_grams: '20', min_order_qty: 1, step_qty: 1, image_url: `/api/portal/v1/catalog/swatches/${id(1)}/image?version=1&size=thumb`, variant_count: variants.length, grades: ['standard', 'super'], lengths: ['18', '20'] }], ungrouped_count: otherItems.length, ungrouped_image_url: otherCover, catalog_version: 1 })
+    if (url.pathname.endsWith('/catalog/families')) return send({ items: [{ code: 'genius_weft_20g', display_name: 'Genius Weft 20g/piece', sale_unit: 'piece', unit_weight_grams: '20', min_order_qty: 1, step_qty: 1, image_url: familyCover, fallback_image_url: familyFallback, variant_count: variants.length, grades: ['standard', 'super'], lengths: ['18', '20'] }], ungrouped_count: otherItems.length, ungrouped_image_url: otherCover, catalog_version: 1 })
     if (url.pathname.endsWith('/catalog/families/genius_weft_20g/availability')) { polls++; return send({ items: [], catalog_version: 1 }) }
     if (url.pathname.endsWith('/catalog/families/genius_weft_20g')) return send({ code: 'genius_weft_20g', display_name: 'Genius Weft 20g/piece', sale_unit: 'piece', unit_weight_grams: '20', min_order_qty: 1, step_qty: 1, grades: ['standard', 'super'], variants, catalog_version: 1, mapping_version: 1 })
     if (url.pathname.endsWith('/catalog')) {
@@ -69,7 +72,11 @@ async function run(viewport, name) {
     await page.getByRole('heading', { name: 'Genius Weft 20g/piece' }).waitFor()
     assert.ok(await page.getByRole('heading', { name: 'Other products' }).isVisible())
     await page.locator('.family-grid .product-art').first().scrollIntoViewIfNeeded()
-    await page.waitForFunction(() => document.querySelector('.family-grid img')?.naturalWidth === 1200)
+    const expectedFamilyImage = name === 'landscape' ? familyFallback.replace('size=thumb', 'size=full') : familyCover + '&size=full'
+    await page.waitForFunction(source => {
+      const img = document.querySelector('.family-grid a img')
+      return img?.dataset.source === source && img.naturalWidth === 1200
+    }, expectedFamilyImage)
     const otherTile = page.getByRole('button', { name: /Other products/ })
     const cover = otherTile.locator('img')
     await otherTile.scrollIntoViewIfNeeded()

@@ -216,6 +216,15 @@ def catalog_family(request: Request, code: str = FAMILY_CODE,
     return ok(result)
 
 
+@router.get("/catalog/families/{code}/image")
+def catalog_family_image(request: Request, code: str = FAMILY_CODE, version: int = Query(..., ge=1),
+                         client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):
+    from app.portal.image_service import customer_family_image
+    content = customer_family_image(db, request.cookies.get(cookie_name("session")), code, version)
+    return Response(content, media_type='image/jpeg', headers={'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"})
+
+
 @router.get("/catalog/families/{code}/availability")
 def catalog_family_availability(request: Request, code: str = FAMILY_CODE,
                                 client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):

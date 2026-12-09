@@ -60,7 +60,11 @@ def list_families(db, principal):
         if cover is None:
             cover = next(filter(None, (_swatch_url(swatches.get(color_key((row.standard_json or {}).get("color"))))
                                        for row in items)), None)
-        result.append({**_family_head(family), "image_url": cover, "variant_count": len(items),
+        imagery = {"image_url": cover}
+        if family.cover_image_asset_id:
+            imagery = {"image_url": f"/api/portal/v1/catalog/families/{family.code}/image?version={family.row_version}",
+                       "fallback_image_url": cover}
+        result.append({**_family_head(family), **imagery, "variant_count": len(items),
             "grades": [grade for grade in sorted(family.allowed_grades, key=GRADE_ORDER.get)
                        if any(row.grade == grade for row in items)],
             "lengths": sorted({str((row.standard_json or {}).get("length") or "") for row in items} - {""},

@@ -447,6 +447,27 @@ def assign_catalog_family(body: FamilyAssign, actor=Depends(_require_portal_empl
     return ok(data)
 
 
+@router.get("/catalog-families/{code}")
+def catalog_family(code: str, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.family_service import get_family
+    if not re.fullmatch(r"[a-z0-9_]{1,32}", code):
+        reject("INVALID_INPUT", "无效产品族编码。", 422)
+    data = get_family(db, actor, code)
+    db.commit()
+    return ok(data)
+
+
+@router.patch("/catalog-families/{code}/image")
+def bind_catalog_family_image(code: str, body: CatalogImageInput, expected=Depends(expected_version),
+                              actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    from app.portal.family_service import bind_family_image
+    if not re.fullmatch(r"[a-z0-9_]{1,32}", code):
+        reject("INVALID_INPUT", "无效产品族编码。", 422)
+    data = bind_family_image(db, actor, code, expected, body)
+    db.commit()
+    return ok(data)
+
+
 @router.patch("/catalog-families/{code}")
 def update_catalog_family(code: str, body: FamilyUpdate, expected=Depends(expected_version),
                           actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
