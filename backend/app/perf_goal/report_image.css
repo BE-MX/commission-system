@@ -3,7 +3,7 @@
 :root {
   --page: #faf6ee; --paper: #fff; --ink: #201b16; --muted: #615d55; --line: #e7e3db; --track: #ece9e2;
   --gold-ink: #795018;
-  --red: #c23a2b; --red-wash: #fdecea; --amber: #b45309; --amber-fill: #f5b301; --amber-wash: #fef3c7; --green: #2b7a4b; --green-wash: #e6f3ea;
+  --red: #c23a2b; --red-wash: #fdecea; --amber: #8d6700; --amber-fill: #f5b301; --amber-wash: #fef3c7; --green: #2b7a4b; --green-wash: #e6f3ea;
 }
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--ink); background: var(--page); font-family: ReportCJK, sans-serif; font-variant-numeric: tabular-nums; }

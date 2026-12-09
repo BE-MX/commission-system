@@ -4,7 +4,7 @@ import os
 from playwright.sync_api import expect, sync_playwright
 
 
-RED, AMBER, GREEN = 'rgb(194, 58, 43)', 'rgb(180, 83, 9)', 'rgb(43, 122, 75)'
+RED, AMBER, GREEN = 'rgb(194, 58, 43)', 'rgb(141, 103, 0)', 'rgb(43, 122, 75)'
 YELLOW = 'rgb(245, 179, 1)'  # bar fill; AMBER is the readable text colour
 
 

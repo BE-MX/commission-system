@@ -17,7 +17,7 @@ html:has(.report-board) {
   /* 红黄绿三级提醒，与钉钉缩略图同色 */
   --rb-red: #c23a2b; --rb-red-wash: #fdecea;
   /* 黄色分两档：色块用明黄，文字用深黄褐保证可读；都与品牌金区分开 */
-  --rb-amber: #b45309; --rb-amber-fill: #f5b301; --rb-amber-wash: #fef3c7;
+  --rb-amber: #8d6700; --rb-amber-fill: #f5b301; --rb-amber-wash: #fef3c7;
   --rb-green: #2b7a4b; --rb-green-wash: #e6f3ea;
   --ring-done: var(--rb-green);
   /* 主卡：香槟浅金渐变 + 金色进度环 */
