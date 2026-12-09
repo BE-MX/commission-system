@@ -270,3 +270,4 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
   .report-board .report-board-metric, .report-board-metric-tabs button, .report-board-rank-row { transition: none; }
   .report-board .report-board-metric:active, .report-board-metric-tabs button:active, .report-board-rank-row:active { transform: none; }
 }
+.report-board-trend-value.is-negative { color: var(--rb-red); }

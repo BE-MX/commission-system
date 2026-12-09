@@ -101,8 +101,9 @@ def render_html(board: dict, historical_markdown: str = "") -> str:
         detail = f"目标 {target_value}{target_unit}" if _number(target) is not None else "未设目标"
         rate_text = f"{rate * 100:.0f}%" if rate is not None else "—"
         bar = min(1.0, max(0.0, rate)) if rate is not None else 0
+        size = " long" if len(value) > 5 else ""
         cards.append(f'<section class="metric {level}" data-metric="{metric}"><h2>{NAMES[metric]}</h2>'
-                     f'<div class="amount">{escape(value)}<small>{unit}</small></div>'
+                     f'<div class="amount{size}">{escape(value)}<small>{unit}</small></div>'
                      f'<p>{escape(detail)}</p>'
                      f'<div class="rate"><i style="--share:{bar:.4f}"></i><b>{escape(rate_text)}</b></div></section>')
     if cards:

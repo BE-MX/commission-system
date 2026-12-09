@@ -4,7 +4,7 @@ Pure functions over order facts and a target lookup so the snapshot builder,
 the board and the DingTalk thumbnail all read the same frozen numbers.
 """
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Callable
 
 from app.perf_goal import statistics as stats
@@ -39,15 +39,21 @@ def _achieved(facts: list[dict], okki_ids: list[str]) -> dict:
 
 
 def month_level(rate: float | None, time_progress: float, complete: bool) -> str:
-    """Full months compare with the target; open months with elapsed working time."""
+    """Full months compare with the target; open months with elapsed working time.
+
+    Decimal arithmetic keeps exact thresholds exact (60% done at 75% elapsed is 80%, not red)."""
     if rate is None:
         return "none"
-    if rate >= 1:
+    value = Decimal(str(rate))
+    if value >= 1:
         return "green"
-    pace = rate if complete or time_progress >= 1 else (rate / time_progress if time_progress > 0 else None)
-    if pace is None:
+    if complete or time_progress >= 1:
+        pace = value
+    elif time_progress > 0:
+        pace = value / Decimal(str(time_progress))
+    else:
         return "none"
-    if pace < RED_BELOW:
+    if pace < Decimal(str(RED_BELOW)):
         return "red"
     return "amber" if pace < 1 else "green"
 
@@ -72,13 +78,19 @@ def _fmt(metric: str, value) -> str:
 
 
 def _pct(rate: float) -> str:
-    return f"{rate * 100:.0f}%"
+    """Round down so a shortfall never reads as the threshold (79.99% -> 79.9%, not 80%)."""
+    value = (Decimal(str(rate)) * 100).quantize(Decimal("0.1"), rounding=ROUND_FLOOR)
+    text = f"{value:f}".rstrip("0").rstrip(".")
+    return f"{text}%"
 
 
 def build_progress(facts: list[dict], okki_ids: list[str], target_of: TargetOf, *,
                    year: int, month: int, as_of: date, time_progress: float,
-                   is_full_month: bool) -> dict:
-    """Year context for one scope; facts must cover 1 Jan through as_of of the report year."""
+                   is_full_month: bool, prior_misses: dict[str, int] | None = None) -> dict:
+    """Year context for one scope; facts must cover 1 Jan through as_of of the report year.
+
+    prior_misses: consecutive missed full months right before 1 Jan (from last year's frozen
+    monthly results), continued only when every finished month this year also missed."""
     months = []
     for m in range(1, month + 1):
         quarter = (m - 1) // 3 + 1
@@ -99,22 +111,29 @@ def build_progress(facts: list[dict], okki_ids: list[str], target_of: TargetOf, 
     for metric in TRACKED:
         year_target = target_of(metric, "year", None, None)
         month_targets = [target_of(metric, "month", (m - 1) // 3 + 1, m) for m in range(1, month + 1)]
-        if all(t is not None for t in month_targets) and month_targets:
-            share = Decimal(str(1.0 if is_full_month else time_progress))
-            planned = sum(month_targets[:-1], ZERO) + month_targets[-1] * share
-        elif year_target is not None:
+        if all(t is None for t in month_targets) and year_target is not None:
             planned = year_target * Decimal(str(stats.workday_time_progress(date(year, 1, 1), date(year, 12, 31), as_of)))
+        elif all(t is not None for t in month_targets) or year_target is not None:
+            # Keep every month target that was set; an unset month counts as a twelfth of the year.
+            filled = [t if t is not None else year_target / 12 for t in month_targets]
+            share = Decimal(str(1.0 if is_full_month else time_progress))
+            planned = sum(filled[:-1], ZERO) + filled[-1] * share
         else:
             planned = None
         achieved = Decimal(str(ytd[metric]))
         remaining = max(year_target - achieved, ZERO) if year_target is not None else None
         need = remaining / months_left if remaining is not None and months_left > 0 else None
+        if need is not None and metric in COUNT_METRICS:
+            need = need.quantize(Decimal("1"), rounding=ROUND_CEILING)  # at least one customer while any remain
+        finished = [row for row in months if row["complete"]]
         streak = 0
-        for row in reversed([row for row in months if row["complete"]]):
+        for row in reversed(finished):
             cell = row["metrics"][metric]
             if cell["rate"] is None or cell["rate"] >= 1:
                 break
             streak += 1
+        if streak == len(finished):
+            streak += (prior_misses or {}).get(metric, 0)
         current = months[-1]["metrics"][metric]
         metrics[metric] = {
             "year_target": _num(metric, year_target),

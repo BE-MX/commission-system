@@ -27,8 +27,9 @@
       <li v-for="row in rows" :key="row.key" class="report-board-card">
         <span>{{ row.name }}</span>
         <strong>{{ row.remaining }}</strong>
-        <small v-if="row.monthlyNeed">每月需完成 <b>{{ row.monthlyNeed }}</b></small>
-        <small v-else>全年目标已完成</small>
+        <small v-if="row.done">全年目标已完成</small>
+        <small v-else-if="row.monthlyNeed">每月需完成 <b>{{ row.monthlyNeed }}</b></small>
+        <small v-else>今年已结束，目标未完成</small>
       </li>
     </ul>
   </section>

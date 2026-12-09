@@ -164,9 +164,14 @@ def _month_progress(db: Session, period, goals: dict, team_targets: dict, roster
         return trend._target_for(db, period, goals, team_targets, scope, scope_key, metric,
                                  granularity, quarter, slot_month, people, listed)
 
+    scope_id = "company" if scope == "company" else str(scope_key)
     progress = report_progress.build_progress(
-        facts, [p["okki_user_id"] for p in year_people], scope_target, **common)
+        facts, [p["okki_user_id"] for p in year_people], scope_target,
+        prior_misses=_prior_misses(db, year, scope, scope_id), **common)
     okki_by_user = {p["user_id"]: p["okki_user_id"] for p in people}
+    facts_by_owner: dict[str, list[dict]] = {}
+    for fact in facts:
+        facts_by_owner.setdefault(str(fact["owner"]), []).append(fact)
     for row in people_rows:
         user_id = row.get("user_id")
         if user_id not in listed or user_id not in okki_by_user:
@@ -175,9 +180,31 @@ def _month_progress(db: Session, period, goals: dict, team_targets: dict, roster
         def person_target(metric, granularity, quarter, slot_month, uid=user_id):
             return goals.get((uid, metric, granularity, quarter, slot_month))
 
+        okki = okki_by_user[user_id]
         row["progress"] = report_progress.build_progress(
-            facts, [okki_by_user[user_id]], person_target, **common)
+            facts_by_owner.get(str(okki), []), [okki], person_target,
+            prior_misses=_prior_misses(db, year, "person", str(user_id)), **common)
     return progress
+
+
+def _prior_misses(db: Session, year: int, scope: str, scope_id: str) -> dict[str, int]:
+    """Consecutive missed months at the end of last year, read from its frozen full-month snapshots."""
+    misses = {metric: 0 for metric in report_progress.TRACKED}
+    open_metrics = set(misses)
+    for month in range(12, 0, -1):
+        if not open_metrics:
+            break
+        snap = get_month_snapshot(db, year - 1, month, scope, scope_id)
+        payload = (snap.payload or {}) if snap is not None else {}
+        if not payload.get("is_full_month"):
+            break
+        for metric in list(open_metrics):
+            rate = ((payload.get("metrics") or {}).get(metric) or {}).get("rate")
+            if rate is None or rate >= 1:
+                open_metrics.discard(metric)
+            else:
+                misses[metric] += 1
+    return misses
 
 
 def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,

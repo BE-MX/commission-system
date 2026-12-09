@@ -29,6 +29,7 @@ h1 { font-size: 15px; line-height: 1.2; margin: 0; font-weight: 750; }
 .metric { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; padding: 6px 8px 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 h2 { margin: 0; font-size: 11.5px; line-height: 1.2; font-weight: 650; color: var(--muted); }
 .amount { font-size: 22px; font-weight: 750; letter-spacing: -.03em; line-height: 1.22; white-space: nowrap; }
+.amount.long { font-size: 17px; line-height: 1.55; }
 .amount small { font-size: 10.5px; margin-left: 2px; font-weight: 500; letter-spacing: normal; color: var(--muted); }
 .metric p { font-size: 10.5px; line-height: 1.25; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .rate { display: flex; align-items: center; gap: 5px; }

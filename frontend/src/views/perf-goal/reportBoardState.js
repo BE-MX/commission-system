@@ -68,8 +68,11 @@ export function boardPace(node, rate) {
 export const LEVEL_TEXT = { red: '需关注', amber: '待提速', green: '正常', none: '未设目标' }
 const LEVEL_RANK = { none: 0, green: 0, amber: 1, red: 2 }
 
-// Same rule as the backend: a closed month compares with the target, an open one with elapsed time.
-export function boardLevel(node, cell) {
+// Prefer the level the backend froze with exact decimals; otherwise apply the same rule:
+// a closed month compares with the target, an open one with elapsed time.
+export function boardLevel(node, cell, key) {
+  const frozen = key && node?.progress?.months?.at(-1)?.metrics?.[key]?.level
+  if (frozen) return frozen
   const rate = cell?.rate
   if (!hasBoardNumber(rate) || !hasBoardNumber(cell?.target) || cell.target <= 0) return 'none'
   if (rate >= 1) return 'green'
@@ -77,7 +80,8 @@ export function boardLevel(node, cell) {
   const open = hasBoardNumber(time) && time < 1 && node.as_of !== node.end
   const pace = open ? (time > 0 ? rate / time : null) : rate
   if (pace == null) return 'none'
-  return pace < .8 ? 'red' : pace < 1 ? 'amber' : 'green'
+  const EPSILON = 1e-9 // 0.6 / 0.75 is 0.7999999999999999 in floating point
+  return pace < .8 - EPSILON ? 'red' : pace < 1 - EPSILON ? 'amber' : 'green'
 }
 
 export function boardWorstLevel(levels) {
@@ -88,14 +92,14 @@ export function boardAlerts(node) {
   const alerts = node?.progress?.alerts
   if (Array.isArray(alerts)) return alerts
   // Older frozen reports have no year history: fall back to this month's levels only.
-  return METRICS.filter(metric => boardLevel(node, node?.metrics?.[metric.key]) === 'red')
+  return METRICS.filter(metric => boardLevel(node, node?.metrics?.[metric.key], metric.key) === 'red')
     .map(metric => ({ metric: metric.key, level: 'red', text: `${metric.name}本月完成 ${boardRate(node.metrics[metric.key].rate)}，低于 80%` }))
 }
 
 export function boardOverall(node) {
   const alerts = boardAlerts(node)
   if (alerts.length) return boardWorstLevel(alerts.map(alert => alert.level))
-  const levels = METRICS.map(metric => boardLevel(node, node?.metrics?.[metric.key]))
+  const levels = METRICS.map(metric => boardLevel(node, node?.metrics?.[metric.key], metric.key))
   return levels.every(level => level === 'none') ? 'none' : boardWorstLevel(levels)
 }
 
@@ -112,27 +116,39 @@ export function boardYearRows(node) {
     }
     return { ...metric, cell, level: cell.year_level || 'none', achieved: value(cell.achieved), target: value(cell.year_target),
       rate: boardRate(cell.rate), progress: boardProgress(cell.rate), plan: hasBoardNumber(cell.plan_rate) ? boardProgress(cell.plan_rate) : null,
-      planText: plan, remaining: value(cell.remaining), monthlyNeed: hasBoardNumber(cell.monthly_need) ? value(cell.monthly_need) : '' }
+      planText: plan, remaining: value(cell.remaining), monthlyNeed: hasBoardNumber(cell.monthly_need) ? value(cell.monthly_need) : '',
+      done: hasBoardNumber(cell.remaining) && cell.remaining <= 0 }
   })
 }
 
+// One unit for the whole chart, so neighbouring bars read on the same scale.
+export function boardTrendUnit(node, key) {
+  if (!metricMeta(key).money) return '个'
+  const values = (node?.progress?.months || []).slice(-6).map(row => Math.abs(row.metrics?.[key]?.achieved ?? 0))
+  return Math.max(0, ...values) >= 10000 ? '万美元' : '美元'
+}
+
 export function boardTrend(node, key) {
-  const months = node?.progress?.months || []
+  const months = (node?.progress?.months || []).slice(-6)
+  const unit = boardTrendUnit(node, key)
+  const divisor = unit === '万美元' ? 10000 : 1
   const values = months.flatMap(row => [row.metrics?.[key]?.achieved, row.metrics?.[key]?.target]).filter(hasBoardNumber)
   const max = Math.max(1, ...values)
-  return months.slice(-6).map(row => {
+  return months.map(row => {
     const cell = row.metrics?.[key] || {}
-    return { month: row.month, complete: row.complete, level: cell.level || 'none',
-      actual: hasBoardNumber(cell.achieved) ? Math.max(0, cell.achieved) / max * 100 : 0,
+    const known = hasBoardNumber(cell.achieved)
+    const label = !known ? '—' : divisor === 1 ? formatMoney(cell.achieved, 0) : formatMoney(cell.achieved / divisor, 1).replace(/\.0$/, '')
+    return { month: row.month, complete: row.complete, level: cell.level || 'none', unit, negative: known && cell.achieved < 0,
+      actual: known ? Math.max(0, cell.achieved) / max * 100 : 0,
       target: hasBoardNumber(cell.target) ? cell.target / max * 100 : null,
-      label: hasBoardNumber(cell.achieved) ? boardMetricValue(key, cell.achieved, { compact: true }).replace(/ (个|万美元|美元)$/, '') : '—',
-      rate: boardRate(cell.rate) }
+      label, rate: boardRate(cell.rate),
+      targetLabel: hasBoardNumber(cell.target) ? boardMetricValue(key, cell.target, { compact: true }) : '未设目标' }
   })
 }
 
 export function boardMembers(node) {
   return (node?.people || []).map(person => {
-    const levels = METRICS.map(metric => boardLevel(node, person.metrics?.[metric.key]))
+    const levels = METRICS.map(metric => boardLevel({ ...node, progress: person.progress }, person.metrics?.[metric.key], metric.key))
     const streak = METRICS.some(metric => (person.progress?.metrics?.[metric.key]?.miss_streak || 0) >= 2)
     const level = streak ? 'red' : levels.every(level => level === 'none') ? 'none' : boardWorstLevel(levels)
     return { id: person.user_id, name: person.name, captain: person.is_captain, level,

@@ -182,7 +182,7 @@ def _finite_number(value) -> bool:
 
 
 def _highlight(metrics: dict) -> dict | None:
-    for metric in ("gmv", "new_sign", "repeat_amount", "repeat_customers"):
+    for metric in ("gmv", "new_sign", "repeat_customers"):  # repeat amount is no longer on the board
         cell = metrics.get(metric) or {}
         achieved, target = cell.get("achieved"), cell.get("target")
         if not (_finite_number(achieved) and _finite_number(target) and achieved >= target > 0):

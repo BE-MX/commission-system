@@ -109,7 +109,7 @@
                 </span>
                 <span class="report-board-rank-figure">
                   <strong>{{ boardMetricValue(rankMetric, row.value, { compact: true }) }}</strong>
-                  <small v-if="row.node.metrics?.[rankMetric]?.rate != null" :class="'is-' + boardLevel(row.node, row.node.metrics[rankMetric])">完成 {{ boardRate(row.node.metrics[rankMetric].rate) }}</small>
+                  <small v-if="row.node.metrics?.[rankMetric]?.rate != null" :class="'is-' + boardLevel(row.node, row.node.metrics[rankMetric], rankMetric)">完成 {{ boardRate(row.node.metrics[rankMetric].rate) }}</small>
                 </span>
                 <i class="report-board-chevron" aria-hidden="true"></i>
               </button>
@@ -223,7 +223,7 @@ const selfLine = computed(() => {
 const cards = computed(() => METRICS.map(metric => {
   const cell = node.value?.metrics?.[metric.key]
   const [value, unit] = boardMetricValue(metric.key, cell?.achieved, { compact: true }).split(' ')
-  return { ...metric, cell, value, unit, lead: false, level: boardLevel(node.value, cell), rateKnown: hasBoardNumber(cell?.rate),
+  return { ...metric, cell, value, unit, lead: false, level: boardLevel(node.value, cell, metric.key), rateKnown: hasBoardNumber(cell?.rate),
     gap: boardGapText(metric.key, cell), pace: boardPace(node.value, cell?.rate), attainment: node.value?.attainment?.[metric.key] }
 }))
 const timeNote = computed(() => {

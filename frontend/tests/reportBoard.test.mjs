@@ -94,6 +94,10 @@ test('levels: closed months compare with the target, open months with elapsed ti
   assert.equal(boardLevel(open, { rate: .4, target: 10 }), 'red')
   assert.equal(boardLevel(closed, { rate: null, target: null }), 'none')
   assert.equal(boardLevel(closed, { rate: 0, target: 0 }), 'none')
+  assert.equal(boardLevel({ ...open, time_progress: .75 }, { rate: .6, target: 10 }), 'amber') // exactly 80% of pace
+  const frozen = { ...closed, progress: { months: [{ metrics: { gmv: { level: 'amber' } } }] } }
+  assert.equal(boardLevel(frozen, { rate: .5, target: 10 }, 'gmv'), 'amber')
+  assert.equal(boardLevel(frozen, { rate: .5, target: 10 }, 'new_sign'), 'red')
 })
 
 test('alerts come from the frozen year context, falling back to this month for older reports', () => {
@@ -117,6 +121,11 @@ test('year rows say how far behind plan in units, and what is needed each remain
   assert.equal(rows[0].monthlyNeed, '11 个')
   assert.equal(rows[0].plan, 50)
   assert.equal(rows[1].planText, '比计划多完成 160 万美元')
+  assert.equal(rows[0].done, false)
+  const ended = boardYearRows({ progress: { metrics: { new_sign: { year_target: 10, achieved: 8, remaining: 2, monthly_need: null } } } })
+  assert.equal(ended[0].done, false)
+  assert.equal(ended[0].monthlyNeed, '')
+  assert.equal(boardYearRows({ progress: { metrics: { new_sign: { year_target: 10, achieved: 12, remaining: 0 } } } })[0].done, true)
   assert.deepEqual(boardYearRows({}), [])
 })
 
@@ -128,6 +137,11 @@ test('trend keeps the last six months on one scale and marks the open month', ()
   assert.equal(bars[5].actual, 70)
   assert.equal(bars[5].complete, false)
   assert.equal(bars[5].label, '7')
+  const money = [9000, 10000, -2000].map((achieved, i) => ({ month: i + 1, complete: true, metrics: { gmv: { achieved, target: 10000, rate: achieved / 10000 } } }))
+  const sales = boardTrend({ progress: { months: money } }, 'gmv')
+  assert.deepEqual(sales.map(bar => [bar.label, bar.unit]), [['0.9', '万美元'], ['1', '万美元'], ['-0.2', '万美元']])
+  assert.equal(sales[2].negative, true)
+  assert.equal(sales[2].actual, 0)
 })
 
 test('members put the ones needing attention first, including two-month misses', () => {
