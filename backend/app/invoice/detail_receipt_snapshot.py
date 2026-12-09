@@ -33,13 +33,20 @@ def load(db):
 
 
 def page_orders(db, order_ids):
-    """Read only the checksum per page; validate and index once per publication."""
+    """Read metadata per page; validate and index fresh publications once."""
     global _page_cache
     source, bind = receipt_index._source(), db.get_bind()
-    digest = db.scalar(select(ReceiptIndexState.snapshot["sha256"].as_string())
-                       .where(ReceiptIndexState.source == source))
-    if not digest:
+    metadata = db.execute(select(
+        ReceiptIndexState.snapshot["sha256"].as_string(),
+        ReceiptIndexState.snapshot["payload"]["watermark"].as_string(),
+    ).where(ReceiptIndexState.source == source)).one_or_none()
+    if not metadata or not metadata[0] or not isinstance(metadata[1], str):
         raise ValueError("回款快照尚未就绪")
+    digest, watermark = metadata
+    # Reject expired evidence before fetching the full JSON. A failed _read
+    # never fills the page cache, so every summary batch otherwise reloads it.
+    # This is rejection only: acceptance still requires the validated payload.
+    _require_fresh(datetime.strptime(watermark, "%Y-%m-%d %H:%M:%S"))
     with _page_cache_lock:
         key = (bind, source, digest)
         if _page_cache is None or _page_cache[0] != key:
