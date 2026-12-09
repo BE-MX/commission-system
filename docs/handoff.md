@@ -1,3 +1,11 @@
+## 2026-12-09 「12-09 可合并清单」五个分支合并到 main 并推送（Claude，随后全局部署，部署结果见下一条发布记录）
+
+- 按亮哥 12-09 批准，先把远端已有的绩效战报合并（`61b3b956`）快进到本地，再以 `--no-ff` 依次合入，全部无冲突：`codex/qr-pay-integ-r2`（`e47b8b21`，二维码试点 + 发货付款条件，迁移 293–295）→ `2555c3f8`；`codex/customer-adjustment-vouchers-r2`（`c694b9a2`，客户余额调整凭证，迁移 296，含 `deploy/` 与凭证上传 nginx 片段）→ `1d2f48d7`；`codex/receipt-refresh-db-timeout-r2`（`921d786b`，回款快照刷新卡住）→ `5ac3c965`；`codex/portal-other-product-display`（`714eb2d9`，下单网页 Other products 封面与规格）→ `f56057e2`；`codex/cotton-accessory-standard-price`（`65a81d89`，棉线色号识别 + 配件标准价）→ `ca52055e`。北京此前专项发布的 `5965906c`（门户封面修复）内容已全部包含在合并结果中。迁移链单一最新版本 `296_domestic_adjustment_vouchers`。
+- **补测试隔离**：全量混跑时新文件 `tests/test_receipt_refresh_database.py` 有 7 项失败（单独跑 12 项全过）。原因是 `tests/portal/conftest.py` 在导入时全局替换 `pymysql.connect` 并挂 Engine 级连接拦截，同进程里先跑过门户测试就会拦住这批只连 127.0.0.1 假对端的测试。按亮哥定的做法只改该测试文件：新增局部夹具 `loopback_pymysql`，每个用例内临时解除守卫、结束后恢复；门户守卫和所有断言未改。分支 `claude/receipt-test-isolation`（`b0370231`）→ `d551d1ff`。
+- 验证（无 `.env` 的临时检出，数据库指向 `127.0.0.1:1`，未连共享库）：后端全量 72 失败、13244 通过、91 跳过，72 项与基点 `61b3b956` 名单逐项一致；门户 MySQL 组 34 通过；前端全部 `tests/*.test.mjs` 失败文件 33 个，与基点完全相同；`check_conventions.py --base 61b3b956` 代码增量无违规（设计检查 1 条已登记基线）；主站与门户构建通过（构建改写的两份导航 JSON 仅行尾变化，已还原）。
+- 清理：本批 5 个分支和被 r2 取代的 6 个旧分支（`codex/qr-pay-integ`、`codex/qr-a0-r3`、`codex/qr-a1-r3`、`codex/pay-b1-r3`、`codex/customer-adjustment-vouchers`、`codex/receipt-refresh-db-timeout`）逐个核对内容已包含后删除本地分支及其 10 个工作区。保留：`codex/portal-thread-cotton-color` 及其工作区（内含 12-09 北京专项发布的 `.deploy_state` 回执与候选源码）；`D:/MyProgram/commission-system-codex-portal-other-product-display` 只剩 pnpm `node_modules`（含链接），未删；`codex/pay-b1`、`pay-b1-r2`、`qr-a0`、`qr-a0-r2`、`qr-a1` 五个停在旧 main `8fb585e1`、无独有提交的工作区不在本次清单，未动。远端分支未动。
+- 办公室 12-08 遗留：`.deploy_state/main-c6b38687-20261208/prepare-result.json` 为 exit 0，`publish-current.json` 为 `prepared`（从未激活、未切换），计划任务 `ArkOfficeBeijingc6b38687-prepare` 已移除。办公室另有 `ArkPortalCartContact84ddd741r2-prepare` 等旧一次性任务，未在本次范围内，未动。
+
 ## 2026-12-09 绩效月度战报：三级预警、年度进度与手机看板（Claude，分支 `claude/perf-report-alerts` 已于 12-09 合并并推送 main，未部署）
 
 - 以已上线的「钉钉缩略图 + 手机看板」为底座（亮哥 12-09 定），看板与预警按参考图只看新签客户、复购客户、业绩三项；文字战报正文仍是原四项，历史报告解析不受影响。
