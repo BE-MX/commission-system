@@ -16,7 +16,8 @@ html:has(.report-board) {
   --rb-on-night: #faf4e9;
   /* 红黄绿三级提醒，与钉钉缩略图同色 */
   --rb-red: #c23a2b; --rb-red-wash: #fdecea;
-  --rb-amber: #a86500; --rb-amber-wash: #fdf1dc;
+  /* 黄色分两档：色块用明黄，文字用深黄褐保证可读；都与品牌金区分开 */
+  --rb-amber: #b45309; --rb-amber-fill: #f5b301; --rb-amber-wash: #fef3c7;
   --rb-green: #2b7a4b; --rb-green-wash: #e6f3ea;
   --ring-done: var(--rb-green);
   /* 主卡：香槟浅金渐变 + 金色进度环 */
@@ -127,7 +128,7 @@ html:has(.report-board) {
 .report-board-rank-figure strong { color: var(--rb-ink); font-size: 13px; white-space: nowrap; }
 .report-board-rank-figure small { font-size: 11px; color: var(--rb-muted); white-space: nowrap; }
 .report-board-rank-bar { display: block; position: relative; height: 4px; background: var(--rb-track); border-radius: 4px; }
-.report-board-rank-fill { position: absolute; inset-block: 0; background: var(--level, var(--rb-muted)); border-radius: 4px; }
+.report-board-rank-fill { position: absolute; inset-block: 0; background: var(--level-fill, var(--rb-muted)); border-radius: 4px; }
 .report-board-rank-zero { position: absolute; top: -2px; height: 8px; width: 1px; background: var(--rb-muted); }
 .report-board-rank-missing, .report-board-rank-caption { color: var(--rb-muted); font-size: 11px; }
 .report-board .report-board-state { padding: 17px 0; color: var(--rb-muted); }
@@ -162,7 +163,7 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
 .report-board-sales-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; overflow-wrap: anywhere; }
 .report-board-sales-name span { color: var(--rb-muted); font-size: 11px; }
 .report-board-sales-bar { grid-area: bar; display: block; height: 4px; border-radius: 4px; background: var(--rb-track); overflow: hidden; }
-.report-board-sales-bar i { display: block; height: 100%; border-radius: inherit; background: var(--level, var(--rb-muted)); }
+.report-board-sales-bar i { display: block; height: 100%; border-radius: inherit; background: var(--level-fill, var(--rb-muted)); }
 .report-board-sales-row dl, .report-board-sales-row dl > div { display: contents; }
 .report-board-sales-row dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .report-board-sales-row dd { overflow-wrap: anywhere; }
@@ -178,16 +179,16 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
   .report-board-ring-rate b { font-size: 17px; }
 }
 /* ---- 红黄绿提醒 ---- */
-.report-board .is-red { --level: var(--rb-red); --level-wash: var(--rb-red-wash); }
-.report-board .is-amber { --level: var(--rb-amber); --level-wash: var(--rb-amber-wash); }
-.report-board .is-green { --level: var(--rb-green); --level-wash: var(--rb-green-wash); }
-.report-board .is-none { --level: var(--rb-muted); --level-wash: var(--rb-track); }
-.report-board-metric.is-red, .report-board-metric.is-amber, .report-board-metric.is-green { --ring-fill: var(--level); }
+.report-board .is-red { --level: var(--rb-red); --level-fill: var(--rb-red); --level-wash: var(--rb-red-wash); }
+.report-board .is-amber { --level: var(--rb-amber); --level-fill: var(--rb-amber-fill); --level-wash: var(--rb-amber-wash); }
+.report-board .is-green { --level: var(--rb-green); --level-fill: var(--rb-green); --level-wash: var(--rb-green-wash); }
+.report-board .is-none { --level: var(--rb-muted); --level-fill: var(--rb-muted); --level-wash: var(--rb-track); }
+.report-board-metric.is-red, .report-board-metric.is-amber, .report-board-metric.is-green { --ring-fill: var(--level-fill); }
 .report-board .report-board-metric .report-board-metric-rate b { color: var(--level, var(--rb-ink)); }
 .report-board-rank-figure small[class] { color: var(--level); font-weight: 650; }
 .report-board-alert { margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; background: var(--level-wash); color: var(--rb-ink); }
 .report-board-alert > strong { display: flex; align-items: center; gap: 7px; color: var(--level); font-size: 14px; }
-.report-board-alert > strong::before { content: ""; flex: 0 0 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.report-board-alert > strong::before { content: ""; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--level-fill); }
 .report-board-alert ul { margin: 6px 0 0; padding: 0 0 0 15px; display: grid; gap: 3px; font-size: 13px; line-height: 1.5; }
 .report-board-alert li::marker { color: var(--level); }
 .report-board .report-board-text-button { min-height: 36px; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--rb-gold-ink); font-size: 12px; font-weight: 650; }
@@ -203,7 +204,7 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
 .report-board-year-head span { color: var(--rb-muted); font-size: 12px; text-align: right; }
 .report-board-level-text { color: var(--level); font-size: 15px; }
 .report-board-year-bar { position: relative; display: block; height: 8px; margin-top: 8px; border-radius: 4px; background: var(--rb-track); }
-.report-board-year-bar i { position: absolute; inset-block: 0; left: 0; border-radius: inherit; background: var(--level); }
+.report-board-year-bar i { position: absolute; inset-block: 0; left: 0; border-radius: inherit; background: var(--level-fill); }
 .report-board-year-bar em { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: var(--rb-ink); }
 .report-board-year-plan { margin-top: 6px !important; color: var(--rb-muted); font-size: 12px; }
 .is-red > .report-board-year-plan, .is-amber > .report-board-year-plan { color: var(--level); }
@@ -222,14 +223,14 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
 .report-board-trend-plot { position: relative; width: 100%; max-width: 34px; height: 96px; }
 .report-board-trend-plot i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 6px 6px 2px 2px; }
 .report-board-trend-target { background: var(--rb-track); }
-.report-board-trend-actual { left: 22% !important; right: 22% !important; background: var(--level); min-height: 2px; }
+.report-board-trend-actual { left: 22% !important; right: 22% !important; background: var(--level-fill); min-height: 2px; }
 .is-open .report-board-trend-actual { opacity: .55; }
 .report-board-trend-month { font-size: 11px; color: var(--rb-muted); }
-.report-board-trend-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--level); }
-.is-open .report-board-trend-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--level); }
+.report-board-trend-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--level-fill); }
+.is-open .report-board-trend-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--level-fill); }
 .report-board-legend { display: flex; gap: 12px; justify-content: center; margin-top: 10px !important; color: var(--rb-muted); font-size: 11px; }
 .report-board-legend span { display: inline-flex; align-items: center; gap: 4px; }
-.report-board-legend span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--level); }
+.report-board-legend span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--level-fill); }
 .report-board-follow { padding: 4px 14px; border-color: color-mix(in srgb, var(--rb-red) 30%, var(--rb-line)); }
 .report-board-follow li { display: grid; gap: 2px; padding: 10px 0; font-size: 13px; }
 .report-board-follow li + li { border-top: 1px solid var(--rb-line); }

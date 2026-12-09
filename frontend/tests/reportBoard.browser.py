@@ -4,7 +4,8 @@ import os
 from playwright.sync_api import expect, sync_playwright
 
 
-RED, AMBER, GREEN = 'rgb(194, 58, 43)', 'rgb(168, 101, 0)', 'rgb(43, 122, 75)'
+RED, AMBER, GREEN = 'rgb(194, 58, 43)', 'rgb(180, 83, 9)', 'rgb(43, 122, 75)'
+YELLOW = 'rgb(245, 179, 1)'  # bar fill; AMBER is the readable text colour
 
 
 def expect_in_viewport(locator):
@@ -57,7 +58,7 @@ with sync_playwright() as playwright:
     expect(page.locator('.report-board-advice li')).to_have_count(2)
     # Every completion bar and figure is coloured by its data, not by brand gold.
     fills = page.locator('.report-board-rank-fill')
-    expect(fills.nth(0)).to_have_css('background-color', AMBER)   # 93.2%
+    expect(fills.nth(0)).to_have_css('background-color', YELLOW)   # 93.2%
     expect(fills.nth(1)).to_have_css('background-color', RED)     # negative sales
     expect(gmv.locator('.report-board-metric-sub b')).to_have_css('color', AMBER)
     expect(cards.get_by_role('button', name='复购客户').locator('.report-board-metric-sub b')).to_have_css('color', GREEN)
@@ -74,7 +75,7 @@ with sync_playwright() as playwright:
     expect(rows.nth(1).locator('dd')).to_have_text(['95 万美元', '80 万美元', '118.8%'])
     expect(rows.nth(2).locator('dd')).to_have_text(['—', '未设目标', '暂不可计算'])
     expect(rows.nth(2).locator('.report-board-sales-rank')).to_have_text('—未排名')
-    expect(rows.nth(0).locator('.report-board-sales-bar i')).to_have_css('background-color', AMBER)
+    expect(rows.nth(0).locator('.report-board-sales-bar i')).to_have_css('background-color', YELLOW)
     expect(rows.nth(0).locator('.is-rate dd')).to_have_css('color', AMBER)
     expect(rows.nth(1).locator('.report-board-sales-bar i')).to_have_css('background-color', GREEN)
     expect(rows.nth(1).locator('.is-rate dd')).to_have_css('color', GREEN)

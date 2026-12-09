@@ -3,7 +3,7 @@
 :root {
   --page: #faf6ee; --paper: #fff; --ink: #201b16; --muted: #615d55; --line: #e7e3db; --track: #ece9e2;
   --gold-ink: #795018;
-  --red: #c23a2b; --red-wash: #fdecea; --amber: #a86500; --amber-wash: #fdf1dc; --green: #2b7a4b; --green-wash: #e6f3ea;
+  --red: #c23a2b; --red-wash: #fdecea; --amber: #b45309; --amber-fill: #f5b301; --amber-wash: #fef3c7; --green: #2b7a4b; --green-wash: #e6f3ea;
 }
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--ink); background: var(--page); font-family: ReportCJK, sans-serif; font-variant-numeric: tabular-nums; }
@@ -20,7 +20,8 @@ h1 { font-size: 15px; line-height: 1.2; margin: 0; font-weight: 750; }
 .state.green { color: var(--green); background: var(--green-wash); }
 .state.none { color: var(--muted); background: var(--track); }
 .headline { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 650; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.headline span { flex: 0 0 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.headline span { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--fill, currentColor); }
+.headline.amber span { --fill: var(--amber-fill); }
 .headline.red { color: var(--red); }
 .headline.amber { color: var(--amber); }
 .headline.green { color: var(--green); }
@@ -33,10 +34,10 @@ h2 { margin: 0; font-size: 11.5px; line-height: 1.2; font-weight: 650; color: va
 .amount small { font-size: 10.5px; margin-left: 2px; font-weight: 500; letter-spacing: normal; color: var(--muted); }
 .metric p { font-size: 10.5px; line-height: 1.25; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .rate { display: flex; align-items: center; gap: 5px; }
-.rate i { flex: 1; height: 5px; border-radius: 3px; background: linear-gradient(90deg, currentColor calc(var(--share) * 100%), var(--track) 0); }
+.rate i { flex: 1; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--fill, currentColor) calc(var(--share) * 100%), var(--track) 0); }
 .rate b { font-size: 13px; font-weight: 750; line-height: 1.25; }
 .metric.red .rate { color: var(--red); }
-.metric.amber .rate { color: var(--amber); }
+.metric.amber .rate { color: var(--amber); --fill: var(--amber-fill); }
 .metric.green .rate { color: var(--green); }
 .metric.none .rate { color: var(--muted); }
 .metric.red { border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
