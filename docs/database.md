@@ -504,7 +504,7 @@ ark_order_portal_accounts.password_hash为nullable VARCHAR(255)，保存员工�
   - `ark_std_prices`（049，073 扩展，074 唯一键隔离）— 标准价矩阵。`product_kind=hair` 使用 product_kind+series_grade+length+weight_unit+color_type 唯一键；`product_kind=accessory` 使用 product_kind+product_id+sku_id 唯一组合及 accessory_name/model/color 快照。配件不从 OKKI `group_name` 推断，一个 SKU 一条标准价。
   - `ark_customer_price_rules`（049）— 客户调价规则（customer_id UNIQUE, adjust_type fixed/percent, adjust_value 有符号, enabled, preferred_template）
   - `ark_invoice_sync_logs`（049）— OKKI 推送日志（invoice_id FK CASCADE, action, success, request_digest/response_body/error_message, operator_id）
-  - `ark_invoice_delegate_grants`（107）— 订单代创建授权（delegate_user_id 代办人、sales_user_id 归属业务员、created_by 授权操作人；代办人+归属业务员唯一，三列均关联 ark_users，用户删除时授权级联清理/操作人置空）
+  - `ark_invoice_delegate_grants`（107、297）— 订单代创建授权（delegate_user_id 代办人、sales_user_id 归属业务员、created_by 授权操作人；代办人和归属业务员组合唯一，三列均关联 ark_users）。`can_register_receipts` 默认关闭，开启后允许代办人在现有回款操作权限下补登记本人代开的普通订单回款。
   - `ark_invoice_time_backup_108` / `ark_invoice_item_time_backup_108` / `ark_invoice_sync_log_time_backup_108` — 108 历史 UTC→北京时间迁移前逐行时间备份，仅用于核对与可逆回滚，不参与业务查询
   - `ark_xiaoman_settings`（049）— OKKI 推送配置单行表（generic_product_no/id/sku_id 通用产品, default_order_status, default_currency, access_token）
   - `ark_invoice_customer_overlays`（135）— 发票客户手动同步 overlay（company_id PK, company_name, country_name, origin_name, archive_type, trail_status_name, owner_user_ids JSON, source_update_time=OKKI 侧 update_time, synced_by）。补客户展示资料延迟；`search_customers` 合并两源，镜像 update_time 追上后自动让位。手动同步同时修复 `lsordertest.customer_info.owner_user_ids`；已有行只改归属，缺行插入最小客户记录（ID/名称/国家/负责人），不代替外部全量资料管道。

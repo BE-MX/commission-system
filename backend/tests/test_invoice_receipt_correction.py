@@ -159,6 +159,25 @@ def test_summary_requires_receipt_action_and_salesperson_scope(db, records):
             assert client.get(f"/api/receipts/invoice-summary/{order.id}").status_code == expected
 
 
+@pytest.mark.parametrize(("viewer", "permissions", "roles", "blocked"), [
+    ("2", ["invoice:write", "invoice:read_all", "receipt:write"], [], True),
+    ("2", ["invoice:write", "receipt:write"], [], True),
+    ("2", ["invoice:write", "receipt:write", "receipt:read_all"], [], False),
+    ("1", ["invoice:write", "receipt:write"], [], False),
+    ("2", [], ["super_admin"], False),
+])
+def test_editor_reports_when_receipt_scope_blocks_an_order_creator(db, records, viewer, permissions, roles, blocked):
+    from app.invoice.service import serialize_editor_detail
+
+    order, _, _ = records
+    order.created_by = 2
+    user = {"sub": viewer, "permissions": permissions, "roles": roles}
+
+    detail = serialize_editor_detail(order, db, user)
+
+    assert detail["receipt_scope_blocked"] is blocked
+
+
 def _admin_user(db, user_id=1):
     """DB-backed current authority: the hardened remote-change path reads live roles."""
     from app.auth.models import ArkUser, ArkRole, ArkPermission, ArkUserRole, ArkRolePermission

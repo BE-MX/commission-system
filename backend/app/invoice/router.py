@@ -106,6 +106,7 @@ def _ensure_invoice_visible(db: Session, invoice, current_user, *, include_all_d
 
 class DelegateGrantPayload(BaseModel):
     sales_user_ids: list[int] = Field(default_factory=list, max_length=200)
+    receipt_sales_user_ids: list[int] | None = Field(default=None, max_length=200)
 
 
 @router.get("/delegations/assignees", summary="Salespeople available for invoice creation")
@@ -127,6 +128,7 @@ def get_delegate_grants(
 ):
     return ok({
         "sales_user_ids": sorted(delegation_service.granted_sales_user_ids(db, delegate_user_id)),
+        "receipt_sales_user_ids": sorted(delegation_service.receipt_sales_user_ids(db, delegate_user_id)),
         "candidates": delegation_service.list_grant_candidates(db, delegate_user_id),
     })
 
@@ -144,6 +146,7 @@ def put_delegate_grants(
     try:
         delegation_service.replace_grants(
             db, delegate_user_id, body.sales_user_ids, operator_id=_user_id(current_user),
+            receipt_grants=body.receipt_sales_user_ids,
         )
         db.commit()
     except ValueError as exc:
@@ -990,7 +993,7 @@ def create_invoice(
     )
     db.refresh(invoice)
     invoice = service.get_invoice(db, invoice.id)
-    return ok(service.serialize_detail(invoice, db, current_user))
+    return ok(service.serialize_editor_detail(invoice, db, current_user))
 
 
 @router.post("/import/screenshot/create", summary="Create invoice from a signed screenshot preview", status_code=201)
@@ -1013,7 +1016,7 @@ def create_invoice_from_screenshot(
     )
     db.refresh(invoice)
     invoice = service.get_invoice(db, invoice.id)
-    return ok(service.serialize_detail(invoice, db, current_user))
+    return ok(service.serialize_editor_detail(invoice, db, current_user))
 
 
 @router.get("/invoices/{invoice_id}", summary="Invoice detail")

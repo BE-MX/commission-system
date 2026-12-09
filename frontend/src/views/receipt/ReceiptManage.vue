@@ -140,22 +140,23 @@
         <h1 class="detail-amount">{{ detail.currency }} {{ money(detail.amount) }}</h1>
         <el-alert v-if="detail.last_error" :title="detail.last_error" type="warning" :closable="false" />
         <el-alert v-if="detail.funding_projection_error" :title="detail.funding_projection_error" type="warning" :closable="false" />
-        <ResponsiveDescriptions :column="1" border class="receipt-descriptions"><el-descriptions-item label="订单发票">{{ detail.invoice_no }}</el-descriptions-item><el-descriptions-item label="客户">{{ detail.customer_name }}</el-descriptions-item><el-descriptions-item label="回款日期">{{ detail.collection_date }}</el-descriptions-item><el-descriptions-item label="回款方式">{{ detail.payment_type }}</el-descriptions-item><el-descriptions-item label="银行手续费">{{ money(detail.bank_charge) }}</el-descriptions-item><el-descriptions-item label="小满回款编号">{{ detail.xiaoman_receipt_no || '尚未取得' }}</el-descriptions-item><el-descriptions-item label="截图传输">仅方舟留存</el-descriptions-item><el-descriptions-item label="备注"><DocumentRemarkEditor :key="detail.id" :document="detail" kind="receipt" :disabled="saving || deletionBusy || deletionOpen || detail.deletion_pending" @editing="value => remarkEditing = value" @saving="value => remarkSaving = value" @updated="row => { detail = row; refreshUpdate() }" /></el-descriptions-item></ResponsiveDescriptions>
+        <ResponsiveDescriptions :column="1" border class="receipt-descriptions"><el-descriptions-item label="订单发票">{{ detail.invoice_no }}</el-descriptions-item><el-descriptions-item label="客户">{{ detail.customer_name }}</el-descriptions-item><el-descriptions-item label="回款日期">{{ detail.collection_date }}</el-descriptions-item><el-descriptions-item label="回款方式">{{ detail.payment_type }}</el-descriptions-item><el-descriptions-item label="银行手续费">{{ money(detail.bank_charge) }}</el-descriptions-item><el-descriptions-item label="小满回款编号">{{ detail.xiaoman_receipt_no || '尚未取得' }}</el-descriptions-item><el-descriptions-item label="截图传输">仅方舟留存</el-descriptions-item><el-descriptions-item label="备注"><span v-if="detail.registration_only">{{ detail.remark || '—' }}</span><DocumentRemarkEditor v-else :key="detail.id" :document="detail" kind="receipt" :disabled="saving || deletionBusy || deletionOpen || detail.deletion_pending" @editing="value => remarkEditing = value" @saving="value => remarkSaving = value" @updated="row => { detail = row; refreshUpdate() }" /></el-descriptions-item></ResponsiveDescriptions>
         <p>收款用途：{{ purposeLabel(detail.purpose) }}</p>
         <p v-for="application in detail.shipment_applications" :key="`${application.settlement_id}:${application.component}`">关联发货批次：{{ application.settlement_no }} · 分配 {{ detail.currency }} {{ money(application.amount) }}{{ application.status === 'released' ? '（已释放）' : '' }}</p>
-        <ReceiptPurposeCorrection :receipt="detail" :disabled="saving" @updated="row => { detail = row; refreshUpdate() }" />
+        <ReceiptPurposeCorrection v-if="!detail.registration_only" :receipt="detail" :disabled="saving" @updated="row => { detail = row; refreshUpdate() }" />
         <h3>回款凭证</h3><ReceiptProofs :key="detail.id" :model-value="detail.attachments?.map(a => a.id) || []" readonly />
         <h3>同步记录</h3><el-timeline><el-timeline-item v-for="(log,i) in detail.logs" :key="i" :timestamp="formatBeijingDateTime(log.created_at)">{{ log.message }}</el-timeline-item></el-timeline>
         <el-alert v-if="candidates.length" title="以下仅为候选，管理员需核对真实凭证后绑定。" type="warning" :closable="false" /><p v-for="c in candidates" :key="c.xiaoman_receipt_id">小满 ID {{ c.xiaoman_receipt_id }} · {{ c.xiaoman_receipt_no }} · {{ money(c.amount) }}</p>
       </template>
       <template #footer>
         <template v-if="detail && !isLocalReturnReceipt(detail)">
+          <GlassButton v-if="detail.sync_status === 'failed' && detail.status === 'active'" v-permission="'receipt:write'" variant="primary"
+            :disabled="deletionBusy || deletionOpen" :loading="saving" @click="retry(detail)">重试同步</GlassButton>
+          <template v-if="!detail.registration_only">
           <ReceiptRemoteChange v-if="detail.status === 'active' && detail.xiaoman_receipt_id" :receipt-id="detail.id"
             :disabled="saving || deletionBusy || deletionOpen || detail.deletion_pending" @busy="value => remoteBusy = value" @open="value => remoteOpen = value" @updated="row => { detail = row; refreshUpdate() }" />
           <GlassButton v-if="editable" v-permission="'receipt:write'" :disabled="deletionBusy || deletionOpen" @click="editCurrent">修正资料</GlassButton>
           <GlassButton v-if="editable" v-permission="'receipt:write'" :disabled="deletionBusy || deletionOpen" @click="voidCurrent">作废</GlassButton>
-          <GlassButton v-if="detail.sync_status === 'failed' && detail.status === 'active'" v-permission="'receipt:write'" variant="primary"
-            :disabled="deletionBusy || deletionOpen" :loading="saving" @click="retry(detail)">重试同步</GlassButton>
           <GlassButton v-if="detail.status === 'active' && ['synced','uncertain'].includes(detail.sync_status)" v-any-permission="['receipt:write','receipt:admin']"
             :disabled="deletionBusy || deletionOpen || detail.deletion_pending" :loading="saving" @click="reconcile">刷新小满结果</GlassButton>
           <template v-if="detail.sync_status === 'uncertain' && !detail.xiaoman_receipt_id">
@@ -164,6 +165,7 @@
           </template>
           <ReceiptDelete :key="detail.id" :receipt="detail" :disabled="saving || uploading || editorVisible || remoteBusy || remoteOpen || remarkEditing || remarkSaving" @busy="value => deletionBusy = value"
             @open="value => deletionOpen = value" @updated="row => { detail = row; refreshUpdate() }" />
+          </template>
         </template>
       </template>
     </DetailDrawer>

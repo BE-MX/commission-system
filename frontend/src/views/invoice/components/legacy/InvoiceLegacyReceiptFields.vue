@@ -1,9 +1,10 @@
 <template>
-  <section v-if="form.order_type === 'stock'" class="head-section receipt-section">
+  <section v-if="form.order_type === 'stock' || form.id" class="head-section receipt-section">
+    <template v-if="form.order_type === 'stock'">
     <div class="col-title">本次回款 <StatusBadge effect="plain" type="warning">选填</StatusBadge></div>
-    <p>{{ form.receipt_draft?.status === 'converted' ? '本次回款已生成，订单重新同步不会重复建款。' : '回款金额默认 0，可留空；为 0 时不生成回款单，后续可补登记回款。有实际回款时请填写日期、方式并上传到账截图。' }}</p>
+    <p>{{ intentHint }}</p>
     <ReceiptFields v-if="form.receipt_draft" :form="form.receipt_draft" :currency="form.currency"
-      :readonly="frozen" :optional="!frozen || noAutoReceipt" :hide-proofs="canEditProofs" :hide-remark="canEditProofs" @uploading="v => form.receipt_uploading = v" />
+      :readonly="frozen" :optional="!frozen || noAutoReceipt" :hide-proofs="hideReceiptProofs" :hide-remark="canEditProofs" @uploading="v => form.receipt_uploading = v" />
     <InvoiceConvertedProofs v-if="canEditProofs" :key="`${form.receipt_draft.receipt_id}:${form.receipt_draft.receipt_version}`" :receipt-id="form.receipt_draft.receipt_id"
       :locked="locked || form.receipt_action_open || form.receipt_action_busy"
       @saved="(id, ids) => { if (form.receipt_draft?.receipt_id === id) form.receipt_draft.attachment_ids = ids }"
@@ -13,7 +14,8 @@
       @uploading="value => form.receipt_uploading = value"
       @dirty="value => form.receipt_proof_dirty = value" />
     <p v-if="form.receipt_draft?.last_error" role="alert">{{ form.receipt_draft.last_error }}</p>
-    <p v-if="noAutoReceipt">本单已跳过首次回款；后续实际到账请在下方补登记，订单须先完成同步。</p>
+    <p v-if="noAutoReceipt && !form.receipt_scope_blocked">本单已跳过首次回款；后续实际到账请在下方补登记，订单须先完成同步。</p>
+    </template>
     <InvoiceReceiptActions v-if="form.id" :form="form" :total="total" :locked="locked" @sync="$emit('sync')" />
   </section>
 </template>
@@ -30,10 +32,20 @@ import { currentBeijingDate } from '@/utils/datetime'
 const props = defineProps({ form: { type: Object, required: true }, total: Number, locked: Boolean })
 defineEmits(['sync'])
 const noAutoReceipt = computed(() => props.form.receipt_draft?.eligible === false && !Number(props.form.receipt_draft?.amount || 0))
+const intentHint = computed(() => {
+  if (props.form.receipt_draft?.status === 'converted') return '本次回款已生成，订单重新同步不会重复建款。'
+  if (props.form.receipt_scope_blocked) return noAutoReceipt.value
+    ? '本单已跳过首次回款。'
+    : '回款金额默认为 0。有实际首次回款时，请填写金额、日期、方式并上传到账截图。'
+  return '回款金额默认 0，可留空；为 0 时不生成回款单，后续可补登记回款。有实际回款时请填写日期、方式并上传到账截图。'
+})
 const frozen = computed(() => noAutoReceipt.value || (props.form.receipt_draft?.status && props.form.receipt_draft.status !== 'draft'))
 const auth = useAuthStore()
-const canEditProofs = computed(() => props.form.receipt_draft?.status === 'converted' &&
+const canEditProofs = computed(() => !limitedReceiptScope.value && props.form.receipt_draft?.status === 'converted' &&
   props.form.receipt_draft?.receipt_status === 'active' && props.form.receipt_draft?.receipt_id && auth.hasPermission('receipt:write'))
+const limitedReceiptScope = computed(() => props.form.receipt_scope_blocked || props.form.receipt_registration_only)
+const hideReceiptProofs = computed(() => canEditProofs.value ||
+  (limitedReceiptScope.value && props.form.receipt_draft?.status === 'converted'))
 watch(() => props.form.receipt_draft, value => {
   if (!value) props.form.receipt_draft = { amount: 0,
     collection_date: currentBeijingDate(), payment_type: '', attachment_ids: [], remark: '', status: 'draft' }

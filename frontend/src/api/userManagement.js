@@ -53,8 +53,8 @@ export function getInvoiceDelegateGrants(userId) {
   return getInvoiceDelegateGrantsFromInvoice(userId)
 }
 
-export function updateInvoiceDelegateGrants(userId, salesUserIds) {
-  return updateInvoiceDelegateGrantsFromInvoice(userId, salesUserIds)
+export function updateInvoiceDelegateGrants(userId, salesUserIds, receiptSalesUserIds) {
+  return updateInvoiceDelegateGrantsFromInvoice(userId, salesUserIds, receiptSalesUserIds)
 }
 
 // ── 角色管理 ──────────────────────────────────────────

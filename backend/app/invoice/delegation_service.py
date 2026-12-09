@@ -1,6 +1,7 @@
 """订单代创建授权与候选业务员。"""
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from app.portal.authority import authority_changed
 from sqlalchemy.orm import Session
 
@@ -41,6 +42,25 @@ def granted_sales_user_ids(db: Session, delegate_user_id: int) -> set[int]:
             InvoiceDelegateGrant.delegate_user_id == delegate_user_id,
         ).all()
     }
+
+
+def receipt_sales_user_ids(db: Session, delegate_user_id: int) -> set[int]:
+    return set(db.scalars(select(InvoiceDelegateGrant.sales_user_id).where(
+        InvoiceDelegateGrant.delegate_user_id == delegate_user_id,
+        InvoiceDelegateGrant.can_register_receipts.is_(True),
+    )))
+
+
+def receipt_grant_exists(delegate_user_id, sales_user_id):
+    return select(InvoiceDelegateGrant.id).join(
+        ArkUser, ArkUser.id == InvoiceDelegateGrant.sales_user_id,
+    ).where(
+        InvoiceDelegateGrant.delegate_user_id == delegate_user_id,
+        InvoiceDelegateGrant.sales_user_id == sales_user_id,
+        InvoiceDelegateGrant.can_register_receipts.is_(True),
+        ArkUser.deleted_at.is_(None),
+        ArkUser.is_active.is_(True),
+    ).exists()
 
 
 def can_act_for(db: Session, delegate_user_id: int, sales_user_id: int) -> bool:
@@ -147,6 +167,7 @@ def replace_grants(
     sales_user_ids: list[int],
     *,
     operator_id: int | None,
+    receipt_grants: list[int] | None = None,
 ) -> None:
     authority_changed(db)
     unique_ids = set(sales_user_ids)
@@ -154,6 +175,12 @@ def replace_grants(
         raise ValueError("不能授权自己；用户默认可以为自己创建订单")
     if len(unique_ids) != len(sales_user_ids):
         raise ValueError("授权业务员不能重复")
+    if receipt_grants is None:
+        receipt_ids = receipt_sales_user_ids(db, delegate_user_id) & unique_ids
+    else:
+        receipt_ids = set(receipt_grants)
+        if len(receipt_ids) != len(receipt_grants) or not receipt_ids <= unique_ids:
+            raise ValueError("可代回款的业务员必须已选为可代创建订单，且不能重复")
     if unique_ids:
         valid_ids = {
             user_id for (user_id,) in _active_user_query(db)
@@ -169,6 +196,7 @@ def replace_grants(
         InvoiceDelegateGrant(
             delegate_user_id=delegate_user_id,
             sales_user_id=sales_user_id,
+            can_register_receipts=sales_user_id in receipt_ids,
             created_by=operator_id,
         )
         for sales_user_id in sorted(unique_ids)

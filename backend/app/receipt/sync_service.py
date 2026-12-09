@@ -91,7 +91,7 @@ def _current_sender(db, invoice, row):
     """Only a new POST needs the resolved sender's current grants and scope."""
     from app.receipt import sender
     actor_id = sender.current(db, row)
-    sender.principal(db, invoice, actor_id)
+    sender.principal(db, invoice, actor_id, row)
     return actor_id
 
 

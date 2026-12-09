@@ -1,5 +1,8 @@
 <template>
-  <section v-if="canRead" class="invoice-funds" v-loading="loading">
+  <section v-if="canRead && scopeBlocked" class="invoice-funds">
+    <p class="funds-warning" role="status">请由订单归属业务员或有本单回款权限的同事补登记到账款、查看或处理已有回款。</p>
+  </section>
+  <section v-else-if="canRead" class="invoice-funds" v-loading="loading">
     <div class="funds-title">实际回款与待收 <StatusBadge v-if="receipt" size="small" effect="plain">{{ action.label }}</StatusBadge></div>
     <p class="funds-note">预付款与尾款是订单结算信息；实际回款按回款单核验。修改明细不会改写原收款。</p>
     <div v-if="syncGuidance" class="receipt-sync-guidance" role="status">
@@ -68,6 +71,7 @@ const auth = useAuthStore()
 const canSyncOrder = computed(() => auth.hasPermission('invoice:write') && auth.hasPermission('invoice:sync'))
 const syncGuidance = computed(() => invoiceReceiptSyncGuidance(props.form))
 const canRead = computed(() => auth.hasAnyPermission(['receipt:read', 'receipt:write', 'receipt:admin']))
+const scopeBlocked = computed(() => props.form.receipt_scope_blocked === true)
 const loading = ref(false), busy = ref(false), dialogBusy = ref(false), remoteBusy = ref(false)
 const remoteOpen = ref(false)
 const deletionBusy = ref(false), deletionOpen = ref(false)
@@ -97,7 +101,7 @@ function applyReceipt(row) {
 }
 
 async function load() {
-  if (!props.form.id || !canRead.value || busy.value || remoteBusy.value || mode.value || props.form.receipt_uploading || props.form.receipt_proof_dirty || props.form.receipt_remark_editing || props.form.receipt_remark_saving) return
+  if (!props.form.id || !canRead.value || scopeBlocked.value || busy.value || remoteBusy.value || mode.value || props.form.receipt_uploading || props.form.receipt_proof_dirty || props.form.receipt_remark_editing || props.form.receipt_remark_saving) return
   const current = ++sequence, id = props.form.id
   loading.value = true; summary.value = null; error.value = ''
   try {
@@ -126,8 +130,8 @@ async function retry() {
   finally { busy.value = false }
   if (!disposed && props.form.id === id && !error.value) await load()
 }
-watch(() => [props.form.id, props.form.sync_status, props.form.linked_sync_id, canRead.value], () => {
-  sequence += 1; summary.value = null; mode.value = null; load()
+watch(() => [props.form.id, props.form.sync_status, props.form.linked_sync_id, canRead.value, scopeBlocked.value, props.form.receipt_registration_only], () => {
+  sequence += 1; summary.value = null; mode.value = null; loading.value = false; load()
 }, { immediate: true })
 watch(() => Boolean(mode.value || remoteOpen.value || deletionOpen.value), value => { props.form.receipt_action_open = value })
 watch(() => busy.value || dialogBusy.value || remoteBusy.value || deletionBusy.value, value => { props.form.receipt_action_busy = value })

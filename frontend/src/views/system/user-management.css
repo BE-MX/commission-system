@@ -44,3 +44,4 @@
 .user-panel :deep(.el-table__body tr:hover > td.el-table-fixed-column--right) {
   background-color: rgba(245, 236, 220, 0.98);
 }
+.receipt-delegate-select { width: 100%; }

@@ -108,6 +108,49 @@ def test_created_by_persisted_from_sub(db):
 # ── 数据范围判定 ─────────────────────────────────────────
 
 
+def test_delegated_create_and_reopen_allow_order_edit_but_report_receipt_limit(db):
+    from app.invoice.models import InvoiceDelegateGrant
+    from tests.authority_helpers import seed_authority
+
+    permissions = ["invoice:read", "invoice:write", "receipt:write"]
+    db.add(InvoiceDelegateGrant(delegate_user_id=5, sales_user_id=7, created_by=6))
+    seed_authority(db, 5, *permissions)
+    body = _create_payload().model_dump(mode="json", exclude_none=True)
+    body["sales_user_id"] = 7
+    with _client(db, sub="5", permissions=permissions) as client:
+        created = client.post("/api/invoice/invoices", json=body)
+        assert created.status_code == 201, created.text
+        order = created.json()["data"]
+        assert order["receipt_scope_blocked"] is True
+
+        reopened = client.get(f'/api/invoice/invoices/{order["id"]}')
+        assert reopened.status_code == 200, reopened.text
+        assert reopened.json()["data"]["receipt_scope_blocked"] is True
+        assert not reopened.json()["data"].get("delegate_read_only")
+
+
+def test_configuring_receipt_delegation_is_explicit_and_scoped_to_selected_salespeople(db):
+    from tests.authority_helpers import seed_authority
+
+    permissions = ["user:read", "user:write"]
+    seed_authority(db, 6, *permissions)
+    url = "/api/invoice/delegations/users/5"
+    with _client(db, sub="6", permissions=permissions) as client:
+        def save(body):
+            return client.put(url, json=body)
+
+        assert save({"sales_user_ids": [6, 7]}).status_code == 200
+        assert client.get(url).json()["data"]["receipt_sales_user_ids"] == []
+        assert save({"sales_user_ids": [7], "receipt_sales_user_ids": [6]}).status_code == 400
+        assert save({"sales_user_ids": [6, 7], "receipt_sales_user_ids": [7]}).status_code == 200
+        assert client.get(url).json()["data"]["receipt_sales_user_ids"] == [7]
+        # An older client can save its order delegation without revoking finance permission.
+        assert save({"sales_user_ids": [7]}).status_code == 200
+        assert client.get(url).json()["data"]["receipt_sales_user_ids"] == [7]
+        assert save({"sales_user_ids": [7], "receipt_sales_user_ids": []}).status_code == 200
+        assert client.get(url).json()["data"]["receipt_sales_user_ids"] == []
+
+
 def test_can_read_all_by_permission_or_super_admin():
     assert _can_read_all({"permissions": ["invoice:read_all"], "roles": []}) is True
     assert _can_read_all({"permissions": [], "roles": ["super_admin"]}) is True

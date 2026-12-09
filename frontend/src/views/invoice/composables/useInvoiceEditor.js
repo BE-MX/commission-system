@@ -192,7 +192,10 @@ export function useInvoiceEditor({ onSaved } = {}) {
   })
   const linked = useLinkedInvoiceSync(async id => {
     const current = await getInvoice(id)
-    if (form.id === id && !hasUnsavedChanges.value) resetForm(current)
+    if (form.id === id) {
+      if (!hasUnsavedChanges.value) resetForm(current)
+      else updateReceiptScope(current)
+    }
     if (form.id === id && pendingLinkedCompletion?.id === id && linked.operation.value?.status === 'done') {
       showSyncCompletion(pendingLinkedCompletion.invoiceNo)
       pendingLinkedCompletion = null
@@ -365,6 +368,11 @@ export function useInvoiceEditor({ onSaved } = {}) {
     onScopeDispose(() => window.removeEventListener('beforeunload', handleBeforeUnload))
   }
 
+  function updateReceiptScope(data) {
+    form.receipt_scope_blocked = data.receipt_scope_blocked === true
+    form.receipt_registration_only = data.receipt_registration_only === true
+  }
+
   function resetForm(data = emptyInvoiceForm()) {
     quantityErrorRow.value = null
     expressChannelNotice.value = ''
@@ -398,6 +406,8 @@ export function useInvoiceEditor({ onSaved } = {}) {
       transaction_route: data.transaction_route || data.transaction_mode || 'legacy',
       local_customer_id: data.local_customer_id || (String(data.customer_id || '').startsWith('ark:') ? Number(String(data.customer_id).slice(4)) : null),
       receipt_draft: data.receipt_draft ? { ...data.receipt_draft, amount: data.receipt_draft.amount == null ? 0 : Number(data.receipt_draft.amount) } : null,
+      receipt_scope_blocked: data.receipt_scope_blocked === true,
+      receipt_registration_only: data.receipt_registration_only === true,
       receipt_sync_refresh_required: false,
       shipping_fee: Number(data.shipping_fee || 0),
       surcharge_amount: Number(data.surcharge_amount || 0),
@@ -979,6 +989,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
         ))
       }
       form.id = saved.id
+      updateReceiptScope(saved)
       form.presale_pending_items = saved.presale_pending_items ?? null
       form.presale_history = (saved.presale_history || []).map(row => ({ ...row }))
       form.item_groups_version = saved.item_groups_version || null
@@ -1020,7 +1031,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
       const needsSave = !form.id || hasUnsavedChanges.value
       if (!needsSave && !validateRequiredFields('alibaba_order_no', 'paypal_invoice_no')) return
       if (!needsSave && form.sync_status === 'synced') {
-        msgSuccessText(form.delegate_portal_followup ? '订单已同步且没有未保存修改' : '订单已同步且没有未保存修改，可直接补登记回款')
+        msgSuccessText(form.delegate_portal_followup || form.receipt_scope_blocked ? '订单已同步且没有未保存修改' : '订单已同步且没有未保存修改，可直接补登记回款')
         return
       }
       if (!form.delegate_portal_followup && !needsSave && ['stock', 'presale'].includes(form.order_type) && form.receipt_draft?.eligible !== false && !Number(form.receipt_draft?.amount || 0)) {
@@ -1065,6 +1076,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
         if (form.id !== saved.id) return
         if (!hasUnsavedChanges.value) resetForm(current)
         else {
+          updateReceiptScope(current)
           for (const key of ['status', 'sync_status', 'sync_task', 'xiaoman_order_id', 'xiaoman_order_no', 'linked_sync_id', 'synced_at']) form[key] = current[key]
         }
         form.receipt_sync_refresh_required = false
@@ -1105,7 +1117,10 @@ export function useInvoiceEditor({ onSaved } = {}) {
       const current = await getInvoice(id)
       if (form.id !== id) return
       if (!hasUnsavedChanges.value) resetForm(current)
-      else for (const key of ['status', 'sync_status', 'sync_task', 'xiaoman_order_id', 'xiaoman_order_no', 'synced_at']) form[key] = current[key]
+      else {
+        updateReceiptScope(current)
+        for (const key of ['status', 'sync_status', 'sync_task', 'xiaoman_order_id', 'xiaoman_order_no', 'synced_at']) form[key] = current[key]
+      }
       onSaved?.()
     } catch {
       if (form.id === id) msgWarning('同步结果已保留，订单刷新失败，请重新打开订单查看')

@@ -564,7 +564,9 @@ poster-config增加 `send_weekdays/push_start_date/poster_kinds`，奖项周一�
 2026-10-06自有分支1.33局部接入（尚未发布）：GET列表/详情/order-options及POST单笔void以JWT仅取得身份，再从当前DB重建账号/角色/动作及原财务scope；读OR保持receipt:read/write/admin，本地void保持receipt:write。void须fresh Session，并force authority→永久谱系→Invoice→Receipt，持至原commit/rollback；原财务状态和PI版本/发布不变。授权/锁查询SQL异常固定503/no-store且诊断Exception不覆盖响应。当前门户schema完整安装后OFF也保留本地保护；1.34已接入共同helper的上游OFF屏障并有选定实际并发对照，未注册writer仍开放。其他回款写/远端/文件/批次入口未因本批自动迁移，I81仍开放。详细目标见客户门户03/04/06；运行状态唯一来源docs/handoff.md，不改变上文历史已发布标记。
 
 
-前缀 `/api/receipts`，登录认证、标准 `ok()` 信封。普通用户仅可访问 `Invoice.sales_user_id` 等于当前用户的订单回款；创建人/代录授权不扩大回款范围。`receipt:read_all` 可看全部（数据范围权限，仍需 `receipt:read/write/admin` 页面或操作权限）；`invoice:read_all` 不扩大回款范围。列表、详情、订单选择、余额、已绑定回款凭证和写操作统一校验；纯未绑定凭证仅原上传人可读；仅绑定Intent的凭证可由当前receipt动作及原财务scope访问，或由当前invoice:read/write/sync动作及原发票委派scope访问；已绑定Receipt凭证必须仍在当前关联attachment_ids中，并具有receipt动作及原财务scope；批次凭证需要receipt动作且所有子单可见。详见[实现说明](requirements/2026-09-17-receipt-management-implementation.md)。
+前缀 `/api/receipts`，登录认证、标准 `ok()` 信封。常规回款范围由 `Invoice.sales_user_id` 和 `receipt:read_all` 决定，仍需相应回款动作权限。代创建订单授权默认仅适用于订单。仅绑定 Intent 的凭证沿用原回款和发票范围校验，已绑定回款的凭证必须仍在当前回款的附件列表中，批次凭证校验所有子单。详见[实现说明](requirements/2026-09-17-receipt-management-implementation.md)。
+
+用户管理通过 `GET/PUT /api/invoice/delegations/users/{delegate_user_id}` 读取或设置代创建和代回款范围。设置时 `receipt_sales_user_ids` 必须是 `sales_user_ids` 的子集。空数组清除代回款，旧调用省略该字段时保留仍处于代创建范围内的设置。代办人还需具备当前 `receipt:write`，才能打开本人替已授权业务员创建的普通库存单或生产单的资金汇总，并补登记单笔到账款。可查看、下载凭证和重试本人代登记的单笔回款。补登记前的余额核验仍计算整单已收及待处理金额。原回款明细、批次、预售、改款、删除、财务核对继续使用原财务范围。取消代创建或代回款授权后，代办人无法继续登记或重试，也无法发起新的小满同步请求；已经发送的结果按原流程核验。
 
 | 方法与路径 | 参数 / 行为 | 权限 |
 | --- | --- | --- |

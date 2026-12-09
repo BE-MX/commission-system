@@ -1,6 +1,7 @@
 import { toMoneyCents } from './invoiceSettlement.js'
 
 export function invoiceReceiptSyncGuidance(form) {
+  if (form.receipt_scope_blocked) return null
   if (['pending', 'running'].includes(form.sync_task?.status)) return { message: '订单已受理，系统将自动继续同步，可关闭页面。同步完成后再登记回款。', canSync: false }
   if (form.sync_task?.status === 'uncertain') return { message: '原同步结果待核对，请先核对订单结果后再登记回款，请勿重复提交。', canSync: false }
   if (!form.id || form.transaction_mode === 'local') return null

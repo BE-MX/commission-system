@@ -119,8 +119,11 @@
             multiple
             filterable
             collapse-tags
+            :loading="delegateGrantStatus === 'loading'"
+            :disabled="delegateGrantStatus !== 'ready' || saving"
             placeholder="选择该用户可代办的业务员"
             style="width: 100%"
+            @change="clearRemovedReceiptDelegations"
           >
             <el-option
               v-for="user in delegateCandidates"
@@ -129,7 +132,30 @@
               :value="user.id"
             />
           </el-select>
-          <div class="form-tip">仅授权代录入；客户私海、订单归属和 OKKI 业绩仍属于所选业务员</div>
+          <div class="form-tip">客户私海、订单归属和 OKKI 业绩仍属于所选业务员</div>
+          <div v-if="delegateGrantStatus === 'error'" class="form-tip" role="alert">
+            代办授权加载失败，请重试后保存
+            <el-button link type="primary" @click="loadInvoiceDelegateGrants(editUserId)">重试</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item v-if="isEdit" label="可代回款" label-width="120px">
+          <el-select
+            v-model="form.invoice_delegate_receipt_sales_user_ids"
+            multiple
+            filterable
+            collapse-tags
+            :disabled="delegateGrantStatus !== 'ready' || saving || !receiptDelegateCandidates.length"
+            placeholder="从可代创建订单的业务员中选择"
+            class="receipt-delegate-select"
+          >
+            <el-option
+              v-for="user in receiptDelegateCandidates"
+              :key="user.id"
+              :label="`${user.real_name}（${user.username}）`"
+              :value="user.id"
+            />
+          </el-select>
+          <div class="form-tip">可补登记自己为所选业务员代开的普通订单回款</div>
         </el-form-item>
 
         <!-- 微信ID（仅编辑模式） -->
@@ -158,7 +184,7 @@
       </el-form>
       <template #footer>
         <GlassButton variant="ghost" @click="dialogVisible = false">取消</GlassButton>
-        <GlassButton variant="primary" :loading="saving" @click="submitForm">确定</GlassButton>
+        <GlassButton variant="primary" :loading="saving" :disabled="isEdit && delegateGrantStatus !== 'ready'" @click="submitForm">确定</GlassButton>
       </template>
     </el-dialog>
 
@@ -261,15 +287,23 @@ async function fetchDeptOptions() {
 const dialogVisible = ref(false)
 const isEdit = ref(false)
 const editUserId = ref(null)
-const form = ref({ username: '', password: '', real_name: '', email: '', phone: '', okki_department_id: null, role_ids: [], invoice_delegate_sales_user_ids: [] })
+const form = ref({ username: '', password: '', real_name: '', email: '', phone: '', okki_department_id: null, role_ids: [], invoice_delegate_sales_user_ids: [], invoice_delegate_receipt_sales_user_ids: [] })
 const delegateCandidates = ref([])
+const delegateGrantStatus = ref('idle')
+const receiptDelegateCandidates = computed(() => delegateCandidates.value.filter(user => form.value.invoice_delegate_sales_user_ids.includes(user.id)))
 let delegateLoadSeq = 0
+
+function clearRemovedReceiptDelegations() {
+  form.value.invoice_delegate_receipt_sales_user_ids = form.value.invoice_delegate_receipt_sales_user_ids.filter(id => form.value.invoice_delegate_sales_user_ids.includes(id))
+}
 
 function openCreateDialog() {
   delegateLoadSeq += 1
+  delegateCandidates.value = []
+  delegateGrantStatus.value = 'idle'
   isEdit.value = false
   editUserId.value = null
-  form.value = { username: '', password: '', real_name: '', email: '', phone: '', okki_department_id: null, role_ids: [], invoice_delegate_sales_user_ids: [] }
+  form.value = { username: '', password: '', real_name: '', email: '', phone: '', okki_department_id: null, role_ids: [], invoice_delegate_sales_user_ids: [], invoice_delegate_receipt_sales_user_ids: [] }
   fetchRoles()
   fetchDeptOptions()
   dialogVisible.value = true
@@ -289,6 +323,7 @@ function openEditDialog(row) {
     okki_department_name: row.okki_department_name || '',
     role_ids: row.role_ids || [],
     invoice_delegate_sales_user_ids: [],
+    invoice_delegate_receipt_sales_user_ids: [],
   }
   fetchRoles()
   fetchDeptOptions()
@@ -300,19 +335,30 @@ function openEditDialog(row) {
 
 async function loadInvoiceDelegateGrants(userId) {
   const loadSeq = ++delegateLoadSeq
+  delegateGrantStatus.value = 'loading'
+  delegateCandidates.value = []
+  form.value.invoice_delegate_sales_user_ids = []
+  form.value.invoice_delegate_receipt_sales_user_ids = []
   try {
     const data = await getInvoiceDelegateGrants(userId)
-    if (loadSeq !== delegateLoadSeq || editUserId.value !== userId) return
+    if (loadSeq !== delegateLoadSeq || editUserId.value !== userId || !dialogVisible.value) return
     form.value.invoice_delegate_sales_user_ids = data.sales_user_ids || []
+    form.value.invoice_delegate_receipt_sales_user_ids = data.receipt_sales_user_ids || []
+    clearRemovedReceiptDelegations()
     delegateCandidates.value = data.candidates || []
+    delegateGrantStatus.value = 'ready'
   } catch {
-    if (loadSeq !== delegateLoadSeq || editUserId.value !== userId) return
-    form.value.invoice_delegate_sales_user_ids = []
-    delegateCandidates.value = []
+    if (loadSeq !== delegateLoadSeq || editUserId.value !== userId || !dialogVisible.value) return
+    delegateGrantStatus.value = 'error'
   }
 }
 
 async function submitForm() {
+  if (saving.value) return
+  if (isEdit.value && delegateGrantStatus.value !== 'ready') {
+    msgWarning(delegateGrantStatus.value === 'loading' ? '请等待代办授权加载完成' : '请先重试加载代办授权')
+    return
+  }
   if (!form.value.real_name) {
     msgWarning('请填写姓名')
     return
@@ -328,6 +374,11 @@ async function submitForm() {
     }
   }
   saving.value = true
+  const editing = isEdit.value
+  const userId = editUserId.value
+  const saveSeq = delegateLoadSeq
+  const salesUserIds = [...form.value.invoice_delegate_sales_user_ids]
+  const receiptSalesUserIds = form.value.invoice_delegate_receipt_sales_user_ids.filter(id => salesUserIds.includes(id))
   try {
     // ?? 而非 ||：department_id=0（我的企业）是合法部门，falsy 判断会把它清成 null
     const deptId = form.value.okki_department_id ?? null
@@ -335,8 +386,8 @@ async function submitForm() {
     const deptName = deptId != null
       ? (deptOptions.value.find(d => d.department_id === deptId)?.name || form.value.okki_department_name || null)
       : null
-    if (isEdit.value) {
-      await updateUser(editUserId.value, {
+    if (editing) {
+      await updateUser(userId, {
         real_name: form.value.real_name,
         email: form.value.email || null,
         phone: form.value.phone || null,
@@ -344,7 +395,7 @@ async function submitForm() {
         okki_department_name: deptName,
         role_ids: form.value.role_ids,
       })
-      await updateInvoiceDelegateGrants(editUserId.value, form.value.invoice_delegate_sales_user_ids)
+      await updateInvoiceDelegateGrants(userId, salesUserIds, receiptSalesUserIds)
       msgSuccessText('更新成功')
     } else {
       await createUser({
@@ -359,8 +410,8 @@ async function submitForm() {
       })
       msgSuccessText('创建成功')
     }
-    dialogVisible.value = false
-    await (isEdit.value ? refreshUpdate() : refreshCreate())
+    if (saveSeq === delegateLoadSeq) dialogVisible.value = false
+    await (editing ? refreshUpdate() : refreshCreate())
   } catch {
     // handled by interceptor
   } finally {

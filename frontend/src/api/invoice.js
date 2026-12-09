@@ -26,10 +26,11 @@ export function getInvoiceDelegateGrants(userId) {
   return unwrap(request.get(`/delegations/users/${userId}`, { showLoading: false }))
 }
 
-export function updateInvoiceDelegateGrants(userId, salesUserIds) {
+export function updateInvoiceDelegateGrants(userId, salesUserIds, receiptSalesUserIds) {
   return unwrap(request.put(`/delegations/users/${userId}`, {
     sales_user_ids: salesUserIds,
-  }, { loadingText: '正在保存代创建授权...' }))
+    ...(receiptSalesUserIds === undefined ? {} : { receipt_sales_user_ids: receiptSalesUserIds }),
+  }, { loadingText: '正在保存代办授权...' }))
 }
 
 export function searchInvoiceCustomers(params, config = {}) {

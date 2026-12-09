@@ -2,9 +2,9 @@
 
 The sender is the original registrant unless a takeover was recorded. A sender
 must be active, hold receipt:write (or super_admin) and still reach the order
-through the same scope used when registering it: receipt scope (salesperson /
-receipt:read_all) or the invoice editor scope that creates auto receipts
-(delegated order creators, invoice:read_all). The registration fact
+through the scope used to register it: ordinary receipt access, current
+explicit registration delegation for a self-registered manual receipt, or the
+invoice editor scope that creates automatic receipts. The registration fact
 (Receipt.created_by) is never rewritten; a takeover is an append-only log row.
 """
 import json
@@ -30,17 +30,22 @@ def current(db, receipt):
     return int(actor) if actor is not None else int(receipt.created_by)
 
 
-def principal(db, invoice, actor_id):
+def principal(db, invoice, actor_id, receipt):
     """Live grants of actor_id as a sender of this invoice's receipts."""
     from app.portal.access_policy import employee_principal
     from app.portal.errors import PortalError
     from app.receipt import access
     try:
         actor = employee_principal(db, int(actor_id), "receipt:write")
-        try:
+        if receipt.source == "auto":
+            try:
+                access.ensure_invoice(db, invoice, actor)
+            except HTTPException:
+                access.ensure_invoice(db, invoice, actor, invoice_context=True)
+        elif access.is_single_manual_receipt(receipt) and receipt.created_by == actor_id:
+            access.ensure_registration(db, invoice, actor, purpose=receipt.purpose)
+        else:
             access.ensure_invoice(db, invoice, actor)
-        except HTTPException:
-            access.ensure_invoice(db, invoice, actor, invoice_context=True)
     except (PortalError, HTTPException, TypeError, ValueError) as exc:
         raise SenderIneligible(BLOCKED_MESSAGE) from exc
     return actor
@@ -54,14 +59,14 @@ def take_over_if_needed(db, receipt, invoice, current_user):
     """
     original = current(db, receipt)
     try:
-        principal(db, invoice, original)
+        principal(db, invoice, original, receipt)
         return None
     except SenderIneligible:
         pass
     new_actor = int(current_user["id"])
     if new_actor == original:
         raise SenderIneligible(BLOCKED_MESSAGE)
-    principal(db, invoice, new_actor)  # The retrier must meet the same sender rule.
+    principal(db, invoice, new_actor, receipt)
     detail = {"from_actor": original, "to_actor": new_actor, "at": beijing_now().isoformat(),
               "reason": "原发送人已停用、撤权或不再具有订单范围，由当前有权负责人重试接手"}
     row = ReceiptLog(receipt_id=receipt.id, action=TAKEOVER, created_by=new_actor,

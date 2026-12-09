@@ -1,3 +1,10 @@
+## 2026-12-09 代下订单的代回款授权和门户产品族封面
+
+- 将已在办公室、北京上线的产品族封面提交 `9df6ff74` 带回主线。代回款以该提交为基线，迁移 `299_invoice_delegate_receipt` 接在已发布的 `298_portal_family_cover` 后，已有授权默认不开通代回款。
+- 代开人需具备登记回款操作权限，并获对应业务员的代回款授权，才能为自己代开的普通库存或生产订单补登记回款。撤权后限制即时生效。Pan 261207 的授权仅针对崔萌萌与 Shirley。
+- 隔离验证：回款及订单权限后台回归 257 项通过，7 项失败与上线基线逐项一致。前端 46 项与构建通过，增量约定检查及独立复审通过。迁移在 SQLite 验证既有关系保留、新字段默认关闭，MySQL 离线 SQL 仅增加默认关闭的授权列。
+
+
 ## 2026-12-09 「12-09 可合并清单」五个分支合并到 main 并推送（Claude，随后全局部署，部署结果见下一条发布记录）
 
 - 按亮哥 12-09 批准，先把远端已有的绩效战报合并（`61b3b956`）快进到本地，再以 `--no-ff` 依次合入，全部无冲突：`codex/qr-pay-integ-r2`（`e47b8b21`，二维码试点 + 发货付款条件，迁移 293–295）→ `2555c3f8`；`codex/customer-adjustment-vouchers-r2`（`c694b9a2`，客户余额调整凭证，迁移 296，含 `deploy/` 与凭证上传 nginx 片段）→ `1d2f48d7`；`codex/receipt-refresh-db-timeout-r2`（`921d786b`，回款快照刷新卡住）→ `5ac3c965`；`codex/portal-other-product-display`（`714eb2d9`，下单网页 Other products 封面与规格）→ `f56057e2`；`codex/cotton-accessory-standard-price`（`65a81d89`，棉线色号识别 + 配件标准价）→ `ca52055e`。北京此前专项发布的 `5965906c`（门户封面修复）内容已全部包含在合并结果中。迁移链单一最新版本 `296_domestic_adjustment_vouchers`。
