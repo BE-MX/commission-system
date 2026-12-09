@@ -14,16 +14,21 @@ from pydantic import ValidationError
 from app.core.time import beijing_now
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+from starlette.datastructures import UploadFile as ParsedUploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
 
 from app.auth.dependencies import require_any_permission, require_permission
 from app.core.database import get_db
 from app.core.response import ok, page_result
 from app.domestic import constants as C
 from app.domestic import (
+    adjustment_voucher_service,
     attribute_service,
     balance_service,
     commission_service,
@@ -43,6 +48,7 @@ from app.domestic import (
 )
 from app.domestic.models import (
     DomesticCustomer,
+    DomesticCustomerLedger,
     DomesticCustomerRequest,
     DomesticOrder,
     DomesticOrderItem,
@@ -117,10 +123,11 @@ def _can_review(current_user: dict) -> bool:
     return "domestic:review" in permissions or "domestic:admin" in permissions
 
 
-def _ensure_customer_owner(db: Session, customer_id: int, current_user: dict) -> None:
-    customer = db.query(DomesticCustomer).filter(
+def _ensure_customer_owner(db: Session, customer_id: int, current_user: dict, *, lock: bool = True) -> None:
+    query = db.query(DomesticCustomer).filter(
         DomesticCustomer.id == customer_id,
-    ).populate_existing().with_for_update().first()
+    ).populate_existing()
+    customer = (query.with_for_update() if lock else query).first()
     if customer is None or (
         not _can_operate_all_customers(current_user)
         and customer.owner_user_id != _uid(current_user)
@@ -526,7 +533,7 @@ async def resubmit_customer_request(
         )
     except ValidationError as exc:
         db.rollback()
-        raise HTTPException(422, "申请内容格式不正确") from exc
+        raise _adjustment_validation_error(exc) from exc
     except (ValueError, file_service.FileValidationError) as exc:
         db.rollback()
         raise HTTPException(400, str(exc)) from exc
@@ -605,6 +612,17 @@ def get_customer_request_voucher(
     return FileResponse(abs_path)
 
 
+@router.get("/customer-requests/{request_id}/adjustment-vouchers/{index}", summary="查看调整申请的凭证图片")
+def get_customer_request_adjustment_voucher(
+    request_id: int, index: int, db: Session = Depends(get_db),
+    current_user: dict = Depends(require_any_permission("domestic:review", "domestic:admin", "domestic:recharge")),
+):
+    request = db.query(DomesticCustomerRequest).filter_by(id=request_id, request_type=C.REQUEST_TYPE_ADJUST).first()
+    if request is None or (not _can_review(current_user) and request.created_by != _uid(current_user)):
+        raise HTTPException(404, "凭证图片不存在")
+    return file_service.adjustment_voucher_response(request.adjustment_vouchers, index)
+
+
 @router.post("/customers/{customer_id}/initialize", summary="期初初始化客户余额与会员等级")
 def initialize_customer(
     customer_id: int,
@@ -630,17 +648,74 @@ def initialize_customer(
     )
 
 
-@router.post("/customers/{customer_id}/adjust", summary="调整申请（审核通过后生效）")
-async def adjust_customer(
-    customer_id: int,
-    payload: CustomerAdjust,
-    db: Session = Depends(get_db),
-    current_user: dict = Depends(require_any_permission("domestic:recharge", "domestic:admin")),
+_SINGLE_ADJUSTMENT_VOUCHER_BODY = {"requestBody": {"required": True, "content": {
+    "multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
+        "file": {"type": "string", "format": "binary"},
+    }}},
+}}}
+
+_ADJUSTMENT_JSON_BODY = {"requestBody": {"required": True, "content": {
+    "application/json": {"schema": CustomerAdjust.model_json_schema()},
+}}}
+_ADJUSTMENT_JSON_MAX_BYTES = 16 * 1024
+_require_adjustment_operator = require_any_permission("domestic:recharge", "domestic:admin")
+
+
+def _adjustment_validation_error(exc: ValidationError) -> HTTPException:
+    detail = next((error["msg"].removeprefix("Value error, ") for error in exc.errors()
+                   if error["loc"] and error["loc"][0] in {"voucher_ids", "keep_voucher_indexes"}),
+                  "申请内容格式不正确")
+    return HTTPException(422, detail)
+
+
+@router.post("/customers/{customer_id}/adjustment-vouchers", summary="预上传一张调整凭证图片",
+             openapi_extra=_SINGLE_ADJUSTMENT_VOUCHER_BODY)
+async def upload_customer_adjustment_voucher(
+    customer_id: int, request: Request, db: Session = Depends(get_db),
+    current_user: dict = Depends(_require_adjustment_operator),
 ):
-    _ensure_customer_owner(db, customer_id, current_user)
+    await run_in_threadpool(_ensure_customer_owner, db, customer_id, current_user, lock=False)
+    await run_in_threadpool(db.rollback)
+    form_error = "每次只能上传 1 张凭证图片，请使用 file 字段"
     try:
-        data = request_service.create_adjust_request(
-            db, customer_id, payload, _uid(current_user),
+        async with request.form(max_files=1, max_fields=0) as form:
+            file = form.get("file")
+            if not isinstance(file, ParsedUploadFile) or len(form.multi_items()) != 1:
+                raise HTTPException(400, form_error)
+            content = await file.read(file_service.ADJUSTMENT_VOUCHER_MAX_BYTES + 1)
+    except (MultiPartException, StarletteHTTPException) as exc:
+        if isinstance(exc, StarletteHTTPException) and exc.status_code != 400:
+            raise
+        raise HTTPException(400, form_error) from exc
+    try:
+        voucher_id = await run_in_threadpool(adjustment_voucher_service.upload, db, customer_id, _uid(current_user), content)
+    except file_service.FileValidationError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return ok({"id": voucher_id})
+
+
+@router.post("/customers/{customer_id}/adjust", summary="调整申请（审核通过后生效）", openapi_extra=_ADJUSTMENT_JSON_BODY)
+async def adjust_customer(
+    customer_id: int, request: Request, db: Session = Depends(get_db),
+    current_user: dict = Depends(_require_adjustment_operator),
+):
+    await run_in_threadpool(_ensure_customer_owner, db, customer_id, current_user, lock=False)
+    await run_in_threadpool(db.rollback)
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type and content_type != "application/json":
+        raise HTTPException(415, "请逐张预上传凭证图片，提交调整时只传申请内容和上传编号")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > _ADJUSTMENT_JSON_MAX_BYTES:
+            raise HTTPException(413, "调整申请内容过大，请逐张预上传凭证图片")
+        body.extend(chunk)
+    try:
+        payload = CustomerAdjust.model_validate_json(body)
+    except ValidationError as exc:
+        raise _adjustment_validation_error(exc) from exc
+    try:
+        data = await run_in_threadpool(
+            request_service.create_adjust_request, db, customer_id, payload, _uid(current_user),
             can_operate_all=_can_operate_all_customers(current_user),
         )
     except ValueError as exc:
@@ -678,6 +753,18 @@ def list_customer_balance_ledger(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return ok(page_result(items, total, page, page_size))
+
+
+@router.get("/customers/{customer_id}/balance-ledger/{ledger_id}/adjustment-vouchers/{index}", summary="查看资金流水的调整凭证图片")
+def get_balance_ledger_adjustment_voucher(
+    customer_id: int, ledger_id: int, index: int, db: Session = Depends(get_db),
+    current_user: dict = Depends(require_any_permission("domestic:recharge", "domestic:admin")),
+):
+    _ensure_customer_owner(db, customer_id, current_user, lock=False)
+    ledger = db.query(DomesticCustomerLedger).filter_by(id=ledger_id, customer_id=customer_id).first()
+    if ledger is None:
+        raise HTTPException(404, "凭证图片不存在")
+    return file_service.adjustment_voucher_response(request_service.ledger_adjustment_vouchers(db, ledger), index)
 
 
 # ── 产品与工艺路线映射 ────────────────────────────────

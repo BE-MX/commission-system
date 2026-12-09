@@ -1310,6 +1310,12 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
 - 进度小程序码：`GET /items/{id}/wxacode`（2026-07-28；**明细级**，与流转卡同粒度）——生成指向小程序免登录进度页的微信小程序码（`wxacode.getUnlimited`，scene=`i:<item_id>:<hmac16>`，永久有效），返回 `{scene, image_base64, domestic_no, order_no, product_name, order_qty, env_version}`（image 的 MIME 按微信实际返回，是 jpeg；env_version 非 release 时前端警示「勿发客户」），可下载/打印 30×20mm 标签发客户。微信侧失败（正式版未发布 41030 / IP 白名单 40164）返回 502 并透传原因；`QR_SIGN_SECRET` 还是仓库默认值时 503 拒绝出码。依赖 `.env` 的 `WX_MINI_APPID/SECRET` + `WX_MINI_ENV_VERSION`（默认 release，体验期设 trial）。
 - 权限：`domestic:read` 查看 / `domestic:write` 下单编辑发货 / `domestic_report:write` 主站代报工及撤销报工 / `domestic_skip:write` 人工异常跳过、审计查询及撤销跳过 / `domestic:read_all` 查看全部内贸订单（数据范围） / `domestic:recharge` 进入客户管理并操作充值与余额流水 / `domestic_quantity_report:write` 小程序数量报工 / `domestic_unit_report:write` 小程序一码一件报工 / `domestic:admin` 管理。普通工人角色只配两种报工权限之一；仅有逐件权限时进入逐件模式，两者皆有或皆无时为兼容旧角进入数量模式。
 
+调整图片通过 `POST /customers/{id}/adjustment-vouchers` 逐张预上传，每次只提交 `multipart/form-data` 的一个 `file` 字段，返回上传编号 `id`。按文件实际内容验真，支持 JPG、PNG 和 WebP，每张最多 20 MiB、4000 万像素。编号仅可由上传人用于同一个客户，未绑定时 24 小时后失效。`POST /customers/{id}/adjust` 使用 JSON，`voucher_ids` 为最多 9 个有序上传编号，可省略。同一请求号重试时，申请人、调整内容及图片须一致。
+
+重提已撤回的调整申请时，`/customer-requests/{id}/resubmit` 接收表单 `data` 中的 `voucher_ids`（新增的上传编号）和 `keep_voucher_indexes`（要保留的原凭证索引，从 0 开始）。省略保留项时沿用全部原凭证，传空数组可全部移除。新旧合计最多 9 张，原先撤回的申请及其凭证继续保留。
+
+申请和余额流水通过 `adjustment_voucher_count` 返回图片数量。凭证索引从 0 开始，`GET /customer-requests/{id}/adjustment-vouchers/{index}` 沿用申请访问权限，`GET /customers/{id}/balance-ledger/{ledger_id}/adjustment-vouchers/{index}` 沿用该客户资金流水访问权限。内贸经营决策台的 `GET /api/domestic-decision/evidence/{kind}/{id}` 返回数量，`GET /api/domestic-decision/evidence/{kind}/{id}/adjustment-vouchers/{index}` 沿用经营分析资金权限和当前客户范围，`kind` 为 `ledger`、`request` 或 `requests`。
+
 ### 内贸报工（小程序，`/api/mini/domestic/*`）
 
 沿用 mini 的 `get_current_mini_user` 鉴权、裸 dict 响应和 `HTTPException(detail={code,message})`错误形状；报工模式额外读取用户 RBAC 权限。

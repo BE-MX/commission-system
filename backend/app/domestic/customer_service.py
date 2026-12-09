@@ -507,7 +507,7 @@ def initialize_customer(
 
 def adjust_customer(
     db: Session, customer_id: int, payload, user_id: int,
-    *, can_operate_all: bool = False, commit: bool = True,
+    *, can_operate_all: bool = False, commit: bool = True, adjustment_request_id: int | None = None,
 ) -> dict:
     """临时调整：余额可有符号增减，会员等级可显式覆盖或取消。
 
@@ -532,7 +532,7 @@ def adjust_customer(
         return _customer_snapshot(customer, replayed=True)
 
     if amount != 0:
-        balance_service.apply_balance_change(
+        ledger = balance_service.apply_balance_change(
             db,
             customer_id=customer.id,
             amount=amount,
@@ -541,12 +541,14 @@ def adjust_customer(
             remark=payload.remark,
             business_key=business_key,
         )
+        ledger.adjustment_request_id = adjustment_request_id
         db.refresh(customer)
     if change_level and customer.membership_level != payload.membership_level:
         # 等级变化落一条零金额审计行，和资金流水在同一条时间线上可查。
         # 只调等级时它同时充当幂等行（占住 business_key）。
         db.add(DomesticCustomerLedger(
             customer_id=customer.id,
+            adjustment_request_id=adjustment_request_id,
             transaction_type="level_adjust",
             amount=0,
             balance_before=customer.balance,

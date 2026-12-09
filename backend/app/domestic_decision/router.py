@@ -7,6 +7,7 @@ from app.auth.dependencies import get_current_user
 from app.core.database import get_db
 from app.core.response import ok
 from app.core.time import beijing_today, beijing_now
+from app.domestic import file_service, request_service
 from app.domestic.models import DomesticOrder, DomesticOrderItem, DomesticCustomerLedger, DomesticCustomerRequest, DomesticReportLog
 from app.domestic_decision import analytics, profiles, scope, run_service, state_service, job_service
 from app.domestic_decision.models import DecisionMapping, DecisionConfig, DecisionJob
@@ -27,6 +28,14 @@ def decision_db(db: Session = Depends(get_db)):
 
 def _actor(db, jwt, *permissions):
     return scope.live_actor(db, jwt, "domestic_decision:read", *permissions)
+
+
+def _evidence_adjustment_vouchers(db, row):
+    if isinstance(row, DomesticCustomerLedger):
+        return request_service.ledger_adjustment_vouchers(db, row)
+    if row.request_type != "adjust":
+        return []
+    return row.adjustment_vouchers or []
 
 
 @router.get("/filters")
@@ -103,6 +112,8 @@ def evidence(kind: str, entity_id: int, db: Session = Depends(decision_db), user
     if kind == "item" and not run_service.has(actor, "domestic_decision_finance:read"):
         keys = tuple(key for key in keys if key != "membership_level_snapshot")
     data = {key: getattr(row, key) for key in keys}
+    if kind in {"ledger", "request"}:
+        data["adjustment_voucher_count"] = len(_evidence_adjustment_vouchers(db, row))
     if kind == "reports":
         from app.production.models import Process
         from app.domestic_decision.operations import report_evidence
@@ -115,6 +126,18 @@ def evidence(kind: str, entity_id: int, db: Session = Depends(decision_db), user
         from app.domestic_decision.event_hooks import safe_snapshot
         data["attrs_snapshot"] = safe_snapshot(data["attrs_snapshot"])
     return ok(data)
+
+
+@router.get("/evidence/{kind}/{entity_id}/adjustment-vouchers/{index}", summary="查看资金证据的调整凭证图片")
+def evidence_adjustment_voucher(kind: str, entity_id: int, index: int, db: Session = Depends(decision_db), user=Depends(get_current_user)):
+    actor = _actor(db, user, "domestic_decision_finance:read")
+    model = {"ledger": DomesticCustomerLedger, "request": DomesticCustomerRequest,
+             "requests": DomesticCustomerRequest}.get(kind)
+    row = db.get(model, entity_id) if model else None
+    if row is None:
+        raise HTTPException(404, "凭证图片不存在")
+    scope.require_customer(db, actor, row.customer_id)
+    return file_service.adjustment_voucher_response(_evidence_adjustment_vouchers(db, row), index)
 
 
 @router.post("/data-quality")

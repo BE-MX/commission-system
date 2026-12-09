@@ -112,6 +112,15 @@ export function adjustCustomer(id, data) {
   return requestReviewsChanged(domesticClient.post(`/customers/${id}/adjust`, data))
 }
 
+export function uploadAdjustmentVoucher(id, file, onProgress, signal) {
+  const form = new FormData()
+  form.append('file', file)
+  return domesticClient.post(`/customers/${id}/adjustment-vouchers`, form, {
+    timeout: 300000, showLoading: false, signal,
+    onUploadProgress: event => { if (event.total) onProgress(Math.round(event.loaded * 100 / event.total)) },
+  })
+}
+
 // ── 充值/调整申请审核 ──
 export function listCustomerRequests(params, config = {}) {
   return domesticClient.get('/customer-requests', { ...config, params })
@@ -145,6 +154,16 @@ export async function fetchVoucherBlob(requestId) {
   const res = await domesticClient.get(`/customer-requests/${requestId}/voucher`, { responseType: 'blob' })
   return { url: URL.createObjectURL(res.data), isImage: (res.data.type || '').startsWith('image/') }
 }
+
+const adjustmentVoucherBlob = (url, signal) => domesticClient.get(url, {
+  responseType: 'blob', showLoading: false, suppressToast: true, signal,
+}).then(res => res.data)
+
+export const fetchRequestAdjustmentVoucher = (requestId, index, signal) =>
+  adjustmentVoucherBlob(`/customer-requests/${requestId}/adjustment-vouchers/${index}`, signal)
+
+export const fetchLedgerAdjustmentVoucher = (customerId, ledgerId, index, signal) =>
+  adjustmentVoucherBlob(`/customers/${customerId}/balance-ledger/${ledgerId}/adjustment-vouchers/${index}`, signal)
 
 export function listCustomerBalanceLedger(id, params, config = {}) {
   return domesticClient.get(`/customers/${id}/balance-ledger`, { ...config, params, showLoading: false })

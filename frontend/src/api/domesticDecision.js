@@ -8,6 +8,10 @@ export const domesticDecisionApi = {
   analyze: query => post('/analysis-runs', query),
   rows: (id, params) => get(`/analysis-runs/${encodeURIComponent(id)}/rows`, params),
   evidence: (kind, id) => get(`/evidence/${encodeURIComponent(kind)}/${id}`),
+  adjustmentVoucher: (kind, id, index, signal) => client.get(
+    `/evidence/${encodeURIComponent(kind)}/${id}/adjustment-vouchers/${index}`,
+    { ...quiet, responseType: 'blob', signal },
+  ).then(res => res.data),
   customer: (id, params) => get(`/customers/${id}/profile`, params),
   salesperson: (id, params) => get(`/salespeople/${id}/profile`, params),
   views: () => get('/views'),

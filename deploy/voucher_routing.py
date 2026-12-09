@@ -1,4 +1,4 @@
-"""Publish only the two voucher routes through deploy.bat."""
+"""Publish the managed voucher routes through deploy.bat."""
 
 import json
 from pathlib import Path

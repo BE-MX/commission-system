@@ -4,7 +4,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+
+from app.domestic.constants import ADJUSTMENT_VOUCHER_LIMIT
 
 
 # ── 客户 ──────────────────────────────────────────────
@@ -151,6 +153,26 @@ class CustomerRechargeCreate(BaseModel):
         return v.strip() if isinstance(v, str) else v
 
 
+def _check_voucher_count(value):
+    if isinstance(value, list) and len(value) > ADJUSTMENT_VOUCHER_LIMIT:
+        raise ValueError(f"最多上传 {ADJUSTMENT_VOUCHER_LIMIT} 张凭证图片")
+    return value
+
+
+def _check_unique_vouchers(value):
+    if len(value) != len(set(value)):
+        raise ValueError("凭证图片不能重复")
+    return value
+
+
+VoucherIds = Annotated[list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]],
+                       Field(max_length=ADJUSTMENT_VOUCHER_LIMIT),
+                       BeforeValidator(_check_voucher_count), AfterValidator(_check_unique_vouchers)]
+VoucherIndexes = Annotated[list[Annotated[int, Field(ge=0, lt=ADJUSTMENT_VOUCHER_LIMIT)]],
+                           Field(max_length=ADJUSTMENT_VOUCHER_LIMIT),
+                           BeforeValidator(_check_voucher_count), AfterValidator(_check_unique_vouchers)]
+
+
 class FundRequestResubmit(BaseModel):
     model_config = {"extra": "forbid"}
     amount: Decimal = Field(..., ge=Decimal("-999999999999.99"), le=Decimal("999999999999.99"),
@@ -159,6 +181,8 @@ class FundRequestResubmit(BaseModel):
     remark: str | None = Field(None, max_length=500)
     change_membership: bool = False
     membership_level: Literal["silver", "black", "supreme"] | None = None
+    voucher_ids: VoucherIds = Field(default_factory=list)
+    keep_voucher_indexes: VoucherIndexes | None = None
 
     @model_validator(mode="after")
     def validate_membership(self):
@@ -207,6 +231,7 @@ class CustomerAdjust(BaseModel):
     )
     remark: str = Field(..., min_length=2, max_length=500)
     request_id: str = Field(..., min_length=8, max_length=64, description="客户端幂等键")
+    voucher_ids: VoucherIds = Field(default_factory=list, description="按显示顺序排列的已上传凭证编号")
 
     @field_validator("remark", "request_id", mode="before")
     @classmethod
