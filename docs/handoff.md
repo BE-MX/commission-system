@@ -1,3 +1,10 @@
+## 2026-12-08 「12-08 可合并清单」五个分支合并到 main 并推送（Claude，未部署）
+
+- 按亮哥批准，以 `--no-ff` 依次合入 `main`（基点 `86e8c691`），全部无冲突：`codex/fix-stale-migration-tests`（`1a543396`）→ `3a20947a`；`codex/okki-customer-reconcile`（`aab3b729`，订单列表「更多 → 从小满同步客户」）→ `1ee092a9`；`codex/reduce-backend-duplicate`（`fb012a60`）→ `e463fed8`；`codex/frontend-reduce-refresh`（`e4b13d83`）→ `2f55073a`；`codex/perf-baseline-production-timing`（`8eb84907`）→ `c6b38687`。无数据库迁移（head 仍为 `292_portal_price_workbench`）。小满推单计时、止血包、回款快照、二维码、客户余额凭证等分支本次未合。
+- 验证：`check_conventions.py --base 86e8c691` 代码增量无违规（设计检查 1 条已登记基线）。后端全量在无 `.env` 的临时工作树跑（数据库指向 `127.0.0.1:1`，未连共享库）：72 失败、13110 通过、91 跳过，72 项与预验报告「两树共同失败」名单逐项一致，无新增失败；门户 MySQL 默认选项 34 通过、2949 跳过。前端全部 `tests/*.test.mjs` 2422 通过、59 失败，与预验组合树一致；主站构建通过（构建改写的两份导航 JSON 仅行尾变化，已还原）。本机开发 venv 补装了 `pytest-xdist` 以并行跑全量。
+- 已清理本批 4 个 Orca 工作区（murex、hearturchin、elephantfish、merman）及 5 个本地分支；`WINDBREAKASH/okki-customer-reconcile` 工作区有 21 个未提交改动，保留。远端分支未动。
+- 已推送 `main` 到 origin。**本批未部署**，生产仍为 `6f57c74e`：12-08 曾把候选 bundle 导入办公室（引用 `claude/release-20261208-office-beijing`、受管候选 `.deploy_state/sources/c6b38687…`），并经计划任务 `ArkOfficeBeijingc6b38687-prepare` 启动仅准备阶段，随后本机到办公室的远程映射端口全部断开，准备结果未读取、未激活、未切换。亮哥 12-09 定先不部署。下次发布前先读办公室 `.deploy_state/main-c6b38687-20261208/prepare-result.json` 与 `publish-current.json` 核对现场，移除该计划任务，再按当时的 main 重新准备。
+
 ## 2026-12-08 从小满同步客户本地复审完成（待发布）
 
 - 本地分支 `codex/okki-customer-reconcile`。普通库存单在小满改好原订单、回款和出库客户后，可从订单列表「更多 → 从小满同步客户」核对差异并确认。方舟只读小满，单据不一致要求重新预览。验货条件有完整证据且一致时保留原照片，条件变化或证据不足时继续复验。
