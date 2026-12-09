@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Preserve the existing Python event -> inspection lock order across both databases.
 export async function lockInspection(conn, invoiceId, schema) {
   if (!/^[A-Za-z0-9_]+$/.test(schema)) throw new Error('Invalid inspection schema');
@@ -9,7 +11,7 @@ export async function lockInspection(conn, invoiceId, schema) {
   if (event && ['sync_pending', 'sync_sending', 'sync_uncertain', 'recheck_required'].includes(event.action)) {
     throw new Error('Outbound inspection reconciliation is active; defer mirror sync');
   }
-  const [inspections] = await conn.query(`SELECT id,status,edit_version FROM \`${schema}\`.ark_shipping_inspections WHERE outbound_record_id=? FOR UPDATE`, [recordId]);
+  const [inspections] = await conn.query(`SELECT id,status,edit_version,submitted_by,DATE_FORMAT(submitted_at,'%Y-%m-%d %H:%i:%s.%f') AS submitted_at,photo_count,remark FROM \`${schema}\`.ark_shipping_inspections WHERE outbound_record_id=? FOR UPDATE`, [recordId]);
   if (!inspections.length) return null;
   if (!event) throw new Error('Inspection synchronization audit is missing; reconcile before mirror sync');
   const result = typeof event.result === 'string' ? JSON.parse(event.result) : (event.result || {});
@@ -19,6 +21,7 @@ export async function lockInspection(conn, invoiceId, schema) {
 function snapshotMatches(result, inv, records) {
   const verified = result.verified;
   if (!verified || verified.update_time !== inv.update_time || verified.serial_id !== inv.serial_id || (verified.remark || '') !== (inv.remark || '')) return false;
+  if (String(verified.warehouse_id || '') !== String(inv.invoice_warehouse_info?.id || '')) return false;
   const signature = (rows, remote) => rows.map(row => JSON.stringify([
     remote ? 'okki:' + String(row.outbound_record_id) : row.item_id,
     String(row.product_id || ''), row.product_name || '', row.sku ?? row.sku_code ?? '',
@@ -36,6 +39,41 @@ function verifiedMaterialEqual(before, after) {
   return Object.entries(fields).every(([key, remote]) => !(key in before)
     || String(before[key] || '') === String(after[remote] || ''))
     && Number(before.qty) === Number(after.outbound_count);
+}
+
+const hashText = value => createHash('sha256').update(String(value || '').trim()).digest('hex');
+const BASELINE_FIELDS = ['outbound_record_id', 'order_id', 'order_record_id', 'product_id', 'sku_id',
+  'sku_code', 'product_name', 'product_cn_name', 'product_model', 'product_unit', 'outbound_count'];
+
+async function customerBaseline(conn, state, changes, photos) {
+  const old = changes.existing;
+  const prior = state.result;
+  if (state.inspection.status !== 'submitted' || prior.verified || prior.stale_media_ids?.length
+      || prior.required_recheck_ids?.length || !changes.previous || !old?.length) return null;
+  if (!changes.previous.update_time || !state.inspection.submitted_at
+      || String(changes.previous.update_time).slice(0, 19) >= String(state.inspection.submitted_at).slice(0, 19)) return null;
+  const orderIds = [...new Set(old.map(row => String(row.order_id || '')))];
+  if (orderIds.length !== 1 || !/^[1-9][0-9]*$/.test(orderIds[0])) return null;
+  // No invoice lock: mirror uses event -> inspection -> mirror, while employee
+  // edits use authority -> invoice -> event. The final command compares this
+  // local condition snapshot again under all employee locks.
+  const [invoices] = await conn.query(`SELECT id,inspection_requirement,packaging_quantity,remark FROM \`${state.schema}\`.ark_invoices WHERE xiaoman_order_id=? AND transaction_mode='legacy' AND order_type='stock'`, [orderIds[0]]);
+  if (invoices.length !== 1) return null;
+  const invoice = invoices[0];
+  const { remark, ...inspection } = state.inspection;
+  return { version: 2,
+    header: { outbound_invoice_id: String(changes.previous.outbound_invoice_id),
+      serial_id: changes.previous.serial_id, warehouse_id: String(changes.previous.warehouse_id || ''),
+      update_time: changes.previous.update_time, remark_hash: hashText(changes.previous.remark) },
+    record_list: old.map(row => Object.fromEntries(BASELINE_FIELDS.filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]]))),
+    item_links: old.map(row => ({ local_item_id: String(row.id), remote_item_id: String(row.outbound_record_id) })),
+    inspection: { ...inspection, remark_hash: hashText(remark) },
+    media: photos.map(row => ({ id: String(row.id), item_id: row.item_id == null ? null : String(row.item_id),
+      media_type: row.media_type, sort: row.sort, created_by: row.created_by, created_at: row.created_at,
+      file_hash: createHash('sha256').update(String(row.file_path || '')).digest('hex') })),
+    conditions: { invoice_id: String(invoice.id), inspection_requirement: invoice.inspection_requirement,
+      packaging_quantity: invoice.packaging_quantity, remark_hash: hashText(invoice.remark) },
+    previous_result: { stale_media_ids: [], required_recheck_ids: [] } };
 }
 
 export async function invalidateInspection(conn, state, inv, records, materialChanged, wholeChanged, localIds, changes) {
@@ -86,10 +124,13 @@ export async function invalidateInspection(conn, state, inv, records, materialCh
     }
     for (const [key] of current) if (!baseline.has(key)) changes.changedRemoteIds.add(key);
     materialChanged = changes.changedRemoteIds.size > 0 || [...baseline.keys()].some(key => !current.has(key));
-    wholeChanged = (state.result.verified.remark || '') !== (inv.remark || '') || state.result.verified.serial_id !== inv.serial_id;
+    wholeChanged = (state.result.verified.remark || '') !== (inv.remark || '')
+      || state.result.verified.serial_id !== inv.serial_id
+      || String(state.result.verified.warehouse_id || '') !== String(inv.invoice_warehouse_info?.id || '');
   }
   if (!materialChanged && !wholeChanged && !state.result.verified) return;
-  const [photos] = await conn.query(`SELECT id,item_id FROM \`${schema}\`.ark_shipping_inspection_photos WHERE inspection_id=? FOR UPDATE`, [inspection.id]);
+  const [photos] = await conn.query(`SELECT id,item_id,file_path,media_type,sort,created_by,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s.%f') AS created_at FROM \`${schema}\`.ark_shipping_inspection_photos WHERE inspection_id=? ORDER BY id FOR UPDATE`, [inspection.id]);
+  const baseline = materialChanged || wholeChanged ? await customerBaseline(conn, state, changes, photos) : null;
   const stale = new Set(state.result.stale_media_ids || []);
   const required = new Set(state.result.required_recheck_ids || []);
   for (const key of changes.removedItemIds) required.delete(key);
@@ -129,5 +170,5 @@ export async function invalidateInspection(conn, state, inv, records, materialCh
   // IDs 0 explicitly identify maintenance, never an authenticated human operator.
   if (materialChanged || wholeChanged) await conn.query(`UPDATE \`${schema}\`.ark_shipping_inspections SET recalled_at=CASE WHEN status='submitted' THEN NOW() ELSE recalled_at END,recalled_by=CASE WHEN status='submitted' THEN 0 ELSE recalled_by END,status='draft',edit_version=edit_version+1,outbound_no=?,updated_at=NOW(),updated_by=0 WHERE id=?`, [inv.serial_id || null, inspection.id]);
   await conn.query(`UPDATE \`${schema}\`.ark_shipping_operation_events SET action='sync_done',result=? WHERE id=?`, [JSON.stringify(result), event.id]);
-  await conn.query(`INSERT INTO \`${schema}\`.ark_shipping_operation_events (scope,source,action,login_user_id,operator_user_id,operator_name,login_name,outbound_record_id,inspection_id,edit_version,payload,result,created_at) VALUES ('mirror-sync','mirror_sync','${materialChanged || wholeChanged ? 'mirror_recheck' : 'mirror_link'}',0,0,'OKKI mirror synchronization','No interactive login',?,?,?,?,?,NOW())`, [state.recordId, inspection.id, inspection.edit_version + Number(materialChanged || wholeChanged), JSON.stringify({ outbound_invoice_id: String(inv.outbound_invoice_id), update_time: inv.update_time, material_changed: materialChanged, whole_changed: wholeChanged, mappings, previous_verified: state.result.verified }), JSON.stringify({ stale_media_ids: [...stale], required_recheck_ids: [...required] })]);
+  await conn.query(`INSERT INTO \`${schema}\`.ark_shipping_operation_events (scope,source,action,login_user_id,operator_user_id,operator_name,login_name,outbound_record_id,inspection_id,edit_version,payload,result,created_at) VALUES ('mirror-sync','mirror_sync','${materialChanged || wholeChanged ? 'mirror_recheck' : 'mirror_link'}',0,0,'OKKI mirror synchronization','No interactive login',?,?,?,?,?,NOW())`, [state.recordId, inspection.id, inspection.edit_version + Number(materialChanged || wholeChanged), JSON.stringify({ outbound_invoice_id: String(inv.outbound_invoice_id), update_time: inv.update_time, material_changed: materialChanged, whole_changed: wholeChanged, mappings, previous_verified: state.result.verified, customer_reconcile_baseline: baseline }), JSON.stringify({ stale_media_ids: [...stale], required_recheck_ids: [...required] })]);
 }

@@ -7,10 +7,9 @@ from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
+from app.ai.feature_catalog import DEFAULT_IMAGE_PRESET as DEFAULT_IMAGE_MODEL_ID
 from app.ai.models import AiPreset, AiProvider
-from app.ai.preset_config import is_studio_preset, validate_image_parameters, image_api_style, studio_generation_options
-
-DEFAULT_IMAGE_MODEL_ID = "design_image_generation"
+from app.ai.preset_config import image_api_style, is_studio_preset, studio_generation_options, validate_image_parameters
 
 
 @dataclass(frozen=True, slots=True)

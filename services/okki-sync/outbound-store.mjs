@@ -97,7 +97,7 @@ export async function saveOutboundSnapshot(pool, inv, detail, { parseTs, num, in
     await conn.query("SET time_zone = '+08:00'");
     await conn.beginTransaction();
     const inspection = await lockInspection(conn, inv.outbound_invoice_id, inspectionSchema);
-    const [heads] = await conn.query("SELECT id,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s') AS update_time,serial_id,remark FROM okki_outbound_records WHERE outbound_invoice_id=? FOR UPDATE", [inv.outbound_invoice_id]);
+    const [heads] = await conn.query("SELECT id,outbound_invoice_id,warehouse_id,DATE_FORMAT(update_time,'%Y-%m-%d %H:%i:%s') AS update_time,serial_id,remark FROM okki_outbound_records WHERE outbound_invoice_id=? FOR UPDATE", [inv.outbound_invoice_id]);
     const previous = heads[0];
     if (previous?.update_time && (!inv.update_time || inv.update_time < previous.update_time)) throw new Error('Older outbound snapshot cannot overwrite the mirror');
     const warehouseInfo = inv.invoice_warehouse_info || {};
@@ -198,9 +198,11 @@ export async function saveOutboundSnapshot(pool, inv, detail, { parseTs, num, in
       }
       await conn.query('DELETE FROM okki_outbound_record_items WHERE outbound_invoice_id=? AND id IN (?)', [inv.outbound_invoice_id, removed]);
     }
-    const wholeChanged = previous && ((previous.remark || '') !== (inv.remark || '') || previous.serial_id !== inv.serial_id);
+    const wholeChanged = previous && ((previous.remark || '') !== (inv.remark || '')
+      || previous.serial_id !== inv.serial_id
+      || String(previous.warehouse_id || '') !== String(warehouseInfo.id || ''));
     await invalidateInspection(conn, inspection, inv, detail.record_list, materialChanged, Boolean(wholeChanged), localIds,
-      { changedRemoteIds, invalidItemIds, removedItemIds });
+      { changedRemoteIds, invalidItemIds, removedItemIds, previous, existing });
     if (proof) await storeAssociationProof(conn, inspectionSchema, inv, detail, proof);
     await conn.commit();
   } catch (error) {

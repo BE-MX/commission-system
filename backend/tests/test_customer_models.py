@@ -106,6 +106,44 @@ SCHEMA_126_PATH = (
     / "alembic/versions/126_unified_customer_domain_schema.json"
 )
 
+# The approved dictionary describes revision 126. Extend it for the current ORM
+# with the explicit field changes from revisions 236, 242, 244, 264 and 295.
+LATER_CORE_FIELDS = {
+    "ark_customer_accounts": {
+        "ship_policy": ("VARCHAR(16)", False, "", "发货策略：pay_first 先款后货，ship_first 先货后款"),
+        "credit_days": ("INT", False, "", "先货后款账期天数"),
+        "version": ("INT", False, "", "发货策略的修改版本"),
+    },
+    "ark_customer_orders": {
+        "local_invoice_id": (
+            "BIGINT", True, "UNIQUE", "本地订单唯一关联；迁入历史订单复用既有投影身份",
+        ),
+    },
+    "ark_customer_order_items": {
+        "local_invoice_item_id": (
+            "BIGINT", True, "UNIQUE", "核验后的本地销售行唯一关联；承接保留原明细身份与信源",
+        ),
+        "projection_role": (
+            "VARCHAR(24)", False, "", "活动真实明细或保留原身份的历史聚合别名",
+        ),
+        "historical_alias_id": ("BIGINT", True, "", "真实明细所对应的已核验原聚合行"),
+    },
+    "ark_customer_research_tasks": {
+        "priority": ("INT", False, "INDEX", "调度优先级，私海按需背调优先"),
+    },
+}
+LATER_CORE_FIELD_UPDATES = {
+    "ark_customer_order_items": {
+        "product_name": {"type": "VARCHAR(512)", "comment": "订单产品名称原值"},
+        "model": {"type": "VARCHAR(200)"},
+        "length": {"type": "VARCHAR(128)"},
+        "product_family": {"type": "VARCHAR(256)"},
+    },
+    "ark_customer_list_projections": {
+        "primary_product_family": {"type": "VARCHAR(256)"},
+    },
+}
+
 
 def _design_tables():
     text = DESIGN_PATH.read_text(encoding="utf-8")
@@ -286,17 +324,23 @@ def test_every_core_table_matches_the_approved_field_dictionary_and_comments():
     for model in _module_models():
         table = model.__table__
         expected = design_tables[table.name]
+        fields = expected["fields"]
+        for name, (field_type, nullable, constraint, comment) in LATER_CORE_FIELDS.get(table.name, {}).items():
+            assert name not in fields
+            fields[name] = {"type": field_type, "nullable": nullable, "constraint": constraint, "comment": comment}
+        for name, changes in LATER_CORE_FIELD_UPDATES.get(table.name, {}).items():
+            fields[name].update(changes)
+
         assert table.comment == expected["comment"]
-        later_columns = {"ship_policy", "credit_days", "version"} if table.name == "ark_customer_accounts" else set()
-        assert set(table.columns.keys()) == set(expected["fields"]) | later_columns
+        assert set(table.columns.keys()) == set(fields), table.name
         unique_sets = _unique_column_sets(table)
         indexed_columns = {
             column.name
             for index in table.indexes
             for column in index.columns
         }
-        for name, field in expected["fields"].items():
-            column = table.c[name]
+        for column in table.columns:
+            field = fields[column.name]
             assert column.comment == field["comment"]
             assert column.nullable is field["nullable"]
             _assert_design_type(column, field["type"])

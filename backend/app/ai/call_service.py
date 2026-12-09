@@ -11,13 +11,12 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
-from urllib.parse import urlsplit
 
 logger = logging.getLogger("commission.ai")
 
 from sqlalchemy.orm import Session
 
-from app.ai.preset_config import text_request_parameters
+from app.ai.preset_config import structured_output_parameters, text_request_parameters
 from app.ai.models import AiPreset, AiCallLog
 from app.ai.keyring import decrypt_key
 from app.ai.http_client import (
@@ -148,11 +147,9 @@ def chat(
             params = {"model": preset.model, "messages": full_messages, "stream": False}
             if preset.parameters:
                 params.update(text_request_parameters(preset.parameters))
-            if (prefer_json_output and preset.model == "deepseek-flash"
-                    and urlsplit(provider.api_base).hostname == "api.deepseek.com"):
-                # DeepSeek's default thinking shares the output budget with the JSON.
-                params.setdefault("thinking", {"type": "disabled"})
-                params.setdefault("response_format", {"type": "json_object"})
+            if prefer_json_output:
+                for key, value in structured_output_parameters(provider, preset.model).items():
+                    params.setdefault(key, value)
 
         apply_token_parameter(params, provider)
         url = build_chat_url(provider.api_base, api_type, provider=provider)

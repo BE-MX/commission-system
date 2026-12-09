@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 from sqlalchemy import select
 
+from app.commerce_transition import service as transition
 from app.invoice.models import Invoice, InvoiceItem
 from app.inventory.models import StockBalance, StockDocument, StockReservation
 from app.inventory.reservation_service import reserve_line, release_line, consume_line
@@ -72,14 +73,36 @@ def test_release_allowed_after_deactivation_but_new_reserve_is_not(db, order_lin
 
 
 def test_bad_quantity_and_legacy_order_cannot_reserve(db, order_line):
-    invoice, line, _, wh, _ = order_line
+    _, line, sku, wh, _ = order_line
     for qty in (0, -1, True, 1.5):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="^数量必须为正整数$"):
             reserve_line(db, line.id, wh.id, qty, "invalid", None)
-    invoice.transaction_mode = "legacy"
+
+    # Both routes are available, so the restriction must come from order authority.
+    transition.set_policy(db, phase="transition", expected_version=transition.policy(db).version)
+    legacy_invoice = Invoice(
+        invoice_no="LEGACY-1", customer_id="legacy-1", customer_name="Buyer",
+        invoice_date=date(2026, 10, 3), transaction_mode="legacy", status="synced",
+        commerce_status="confirmed",
+    )
+    db.add(legacy_invoice)
     db.flush()
-    with pytest.raises(ValueError, match="本地"):
-        reserve_line(db, line.id, wh.id, 1, "legacy", None)
+    transition.ensure_authority(
+        db, legacy_invoice, route="legacy", confirmed=True,
+        source_evidence={"explicit_transaction_mode": "legacy"},
+    )
+    legacy_line = InvoiceItem(
+        invoice_id=legacy_invoice.id, local_sku_id=sku.id, product_name="Hair",
+        product_display="Hair", color="Black", quantity=10,
+    )
+    db.add(legacy_line)
+    db.flush()
+
+    with pytest.raises(transition.TransitionError, match="^当前入口无此订单办理权，或订单已冻结$"):
+        reserve_line(db, legacy_line.id, wh.id, 1, "legacy", None)
+    assert db.scalar(select(StockDocument).where(StockDocument.idempotency_key == "legacy")) is None
+    assert db.scalar(select(StockReservation).where(StockReservation.invoice_item_id == legacy_line.id)) is None
+    assert balance(db, wh, sku).reserved == 0
 
 
 def test_consume_cannot_take_another_lines_reservation(db, order_line):

@@ -16,10 +16,11 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onErrorCaptured, onScopeDispose, reactive, ref, watch } from 'vue'
 import { Bell } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { announcementInboxApi } from '@/api/announcement'
+import { pollingIdentity, useForegroundPolling } from '@/composables/useForegroundPolling'
 import { ANNOUNCEMENT_PERMISSIONS, createInboxController, initialInboxState } from './inboxState'
 
 // Only download the rich-text renderer when the reader opens the inbox.
@@ -27,13 +28,18 @@ const AnnouncementDialog = defineAsyncComponent(() => import('./AnnouncementDial
 const auth = useAuthStore()
 const state = reactive(initialInboxState())
 const trigger = ref(null)
-let pendingRender = null, timer
+let pendingRender = null
 const enabled = computed(() => !!auth.user && auth.hasAnyPermission(ANNOUNCEMENT_PERMISSIONS))
 const label = computed(() => state.unreadCount ? `公告，${state.unreadCount} 条未读` : '公告，无未读公告')
-const controller = createInboxController({ state, api: announcementInboxApi, afterRender: detail => {
+const controller = createInboxController({ state, api: announcementInboxApi, onReset: resetRender, afterRender: detail => {
   pendingRender?.resolve()
   return new Promise((resolve, reject) => { pendingRender = { id: detail.id, revision: detail.revision_id, resolve, reject } })
 } })
+
+function resetRender() {
+  pendingRender?.resolve()
+  pendingRender = null
+}
 
 function contentReady(detail) {
   if (pendingRender?.id !== detail.id || pendingRender.revision !== detail.revision_id) return
@@ -42,31 +48,20 @@ function contentReady(detail) {
 
 async function close() {
   controller.close()
-  pendingRender?.resolve(); pendingRender = null
+  resetRender()
   await nextTick()
   trigger.value?.focus()
 }
 
 function changePage(page) { state.page = page; controller.loadList() }
-function refresh() {
-  if (enabled.value && document.visibilityState === 'visible') controller.refreshSummary()
-}
-
-watch(() => [auth.user?.id, enabled.value], () => {
-  controller.reset(); pendingRender?.resolve(); pendingRender = null
+const poll = useForegroundPolling(() => {
   if (enabled.value) controller.refreshSummary()
-}, { immediate: true })
-
-onMounted(() => {
-  timer = setInterval(refresh, 60000)
-  window.addEventListener('focus', refresh)
-  document.addEventListener('visibilitychange', refresh)
-})
-onBeforeUnmount(() => {
-  clearInterval(timer); controller.reset(); pendingRender?.resolve()
-  window.removeEventListener('focus', refresh)
-  document.removeEventListener('visibilitychange', refresh)
-})
+}, 60000)
+watch(() => pollingIdentity(auth), () => {
+  controller.reset()
+  poll()
+}, { immediate: true, flush: 'sync' })
+onScopeDispose(controller.reset)
 onErrorCaptured(() => {
   if (!pendingRender) return
   console.warn('Announcement content could not be rendered')

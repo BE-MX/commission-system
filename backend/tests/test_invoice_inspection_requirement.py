@@ -144,29 +144,36 @@ def test_legacy_null_new_deal_print_uses_successful_payload_evidence(db):
 
 
 def test_pre_migration_command_replays_only_identical_original_request(db):
-    import hashlib
     from app.invoice import linked_sync_service as linked
     from app.invoice.models import InvoiceLinkedSync
     from app.invoice.router import LinkedSavePayload
-    invoice = service.create_invoice(db, InvoiceCreate(**payload()))
-    body = LinkedSavePayload(invoice=InvoiceUpdate(**payload()), request_key="legacy-request-key",
+    item = dict(product_display="Raw Hair", color="Natural", quantity=1, price_per_piece="10.00")
+    original = payload(items=[item])
+    invoice = service.create_invoice(db, InvoiceCreate(**original))
+    body = LinkedSavePayload(invoice=InvoiceUpdate(**original), request_key="legacy-request-key",
                              expected_version="a" * 64)
-    old_json = body.model_dump_json(exclude={"invoice": {"inspection_requirement", "alibaba_order_no", "paypal_invoice_no"}})
+    # Serialized by LinkedSavePayload at e6b919c4, before migration 208.
+    old_hash = "977c3959e003b589b8bccf039ec9e32f050deba98cfab005fd66527b4837734d"
     old_saved = {k: v for k, v in linked.snapshot(invoice).items() if k != "inspection_requirement"}
     row = InvoiceLinkedSync(id="old-task", invoice_id=invoice.id, created_by=7,
-        request_key=body.request_key, request_hash=hashlib.sha256(old_json.encode()).hexdigest(),
+        request_key=body.request_key, request_hash=old_hash,
         status="manual", before=old_saved, after=old_saved, steps={})
     db.add(row)
     db.flush()
     assert linked.replay(db, invoice, body, 7)[0] is row
     with pytest.raises(ValueError):
         linked.replay(db, invoice, body, 8)
-    changed = body.model_copy(update={"invoice": InvoiceUpdate(**payload(remark="different"))})
-    with pytest.raises(ValueError):
-        linked.replay(db, invoice, changed, 7)
-    explicit = body.model_copy(update={"invoice": InvoiceUpdate(**payload(inspection_requirement="single"))})
-    with pytest.raises(ValueError):
-        linked.replay(db, invoice, explicit, 7)
+    for changes in (
+        {"remark": "different"},
+        {"inspection_requirement": "single"},
+        {"expected_presale_shipped": {1: 1}},
+        {"is_private_order": False},
+        {"items": [{**item, "color": "Black"}]},
+        {"items": [{**item, "commercial_kind": "bulk"}]},
+    ):
+        changed = body.model_copy(update={"invoice": InvoiceUpdate(**(original | changes))})
+        with pytest.raises(ValueError, match="该提交标识已用于其他修改"):
+            linked.replay(db, invoice, changed, 7)
     # A new task must never accept the legacy digest.
     row.after = linked.snapshot(invoice)
     with pytest.raises(ValueError):

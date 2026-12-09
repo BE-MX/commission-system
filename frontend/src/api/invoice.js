@@ -51,6 +51,13 @@ export function syncInvoiceCustomerFromOkki(data) {
   return unwrap(request.post('/customers/sync-from-okki', data, { loadingText: '正在从 OKKI 同步客户...' }))
 }
 
+export const previewInvoiceCustomerReconcile = id => unwrap(request.post(
+  `/invoices/${id}/customer-reconcile/preview`, {}, { showLoading: false, suppressToast: true, timeout: 300000 },
+))
+export const confirmInvoiceCustomerReconcile = (id, confirmation) => unwrap(request.post(
+  `/invoices/${id}/customer-reconcile/confirm`, { confirmation }, { showLoading: false, suppressToast: true, timeout: 300000 },
+))
+
 // 联系人维度搜客户（与公司筛选联动）；private_only=仅私海
 export function searchInvoiceCustomerContacts(params) {
   return unwrap(request.get('/customers/contacts', { params, showLoading: false }))
