@@ -1,14 +1,25 @@
-import { METRICS, metricMeta } from './helpers.js'
+import { metricMeta } from './helpers.js'
 import { formatMoney } from '../../utils/money.js'
 
-export { METRICS }
+// Monthly reports track three figures, in the order managers read them.
+export const METRICS = [
+  { key: 'new_sign', name: '新签客户', money: false },
+  { key: 'repeat_customers', name: '复购客户', money: false },
+  { key: 'gmv', name: '业绩', money: true },
+]
+export const boardMetricName = key => METRICS.find(metric => metric.key === key)?.name || metricMeta(key).name
 export const hasBoardNumber = value => typeof value === 'number' && Number.isFinite(value)
 
 export function boardMetricValue(key, value, { compact = false } = {}) {
   if (!hasBoardNumber(value)) return '—'
   if (!metricMeta(key).money) return `${formatMoney(value, 0)} 个`
-  if (compact && Math.abs(value) >= 10000) return `${formatMoney(value / 10000, 2)} 万美元`
-  return `${formatMoney(value, 2)} USD`
+  if (compact && Math.abs(value) >= 10000) {
+    const wan = value / 10000
+    // Phones need short figures: whole 万 from 1,000万 up, otherwise one decimal without a trailing zero.
+    const text = Math.abs(wan) >= 1000 ? formatMoney(wan, 0) : formatMoney(wan, 1).replace(/\.0$/, '')
+    return `${text} 万美元`
+  }
+  return `${formatMoney(value, 2)} 美元`
 }
 
 export function boardRate(value) {
@@ -48,10 +59,88 @@ export function boardPace(node, rate) {
   const time = node?.time_progress
   if (!hasBoardNumber(time) || time >= 1 || node.as_of === node.end) return null
   if (!hasBoardNumber(rate)) return { time, text: '' }
-  if (rate >= 1) return { time, ahead: true, text: '已提前达成目标' }
-  const points = Math.abs(rate - time) * 100
-  if (points < .05) return { time, ahead: true, text: '与时间进度持平' }
-  return { time, ahead: rate > time, text: `比时间进度${rate > time ? '快' : '慢'} ${points.toFixed(1)} 个百分点` }
+  if (rate >= 1) return { time, ahead: true, text: '已提前完成本月目标' }
+  const done = Math.round(rate * 100), elapsed = Math.round(time * 100)
+  if (Math.abs(rate - time) < .005) return { time, ahead: true, text: `本月已过 ${elapsed}%，完成 ${done}%，进度正常` }
+  return { time, ahead: rate > time, text: `本月已过 ${elapsed}%，完成 ${done}%，${rate > time ? '跑在前面' : '进度偏慢'}` }
+}
+
+export const LEVEL_TEXT = { red: '需关注', amber: '待提速', green: '正常', none: '未设目标' }
+const LEVEL_RANK = { none: 0, green: 0, amber: 1, red: 2 }
+
+// Same rule as the backend: a closed month compares with the target, an open one with elapsed time.
+export function boardLevel(node, cell) {
+  const rate = cell?.rate
+  if (!hasBoardNumber(rate) || !hasBoardNumber(cell?.target) || cell.target <= 0) return 'none'
+  if (rate >= 1) return 'green'
+  const time = node?.time_progress
+  const open = hasBoardNumber(time) && time < 1 && node.as_of !== node.end
+  const pace = open ? (time > 0 ? rate / time : null) : rate
+  if (pace == null) return 'none'
+  return pace < .8 ? 'red' : pace < 1 ? 'amber' : 'green'
+}
+
+export function boardWorstLevel(levels) {
+  return levels.reduce((worst, level) => LEVEL_RANK[level] > LEVEL_RANK[worst] ? level : worst, 'green')
+}
+
+export function boardAlerts(node) {
+  const alerts = node?.progress?.alerts
+  if (Array.isArray(alerts)) return alerts
+  // Older frozen reports have no year history: fall back to this month's levels only.
+  return METRICS.filter(metric => boardLevel(node, node?.metrics?.[metric.key]) === 'red')
+    .map(metric => ({ metric: metric.key, level: 'red', text: `${metric.name}本月完成 ${boardRate(node.metrics[metric.key].rate)}，低于 80%` }))
+}
+
+export function boardOverall(node) {
+  const alerts = boardAlerts(node)
+  if (alerts.length) return boardWorstLevel(alerts.map(alert => alert.level))
+  const levels = METRICS.map(metric => boardLevel(node, node?.metrics?.[metric.key]))
+  return levels.every(level => level === 'none') ? 'none' : boardWorstLevel(levels)
+}
+
+export function boardYearRows(node) {
+  const metrics = node?.progress?.metrics
+  if (!metrics) return []
+  return METRICS.filter(metric => metrics[metric.key]?.year_target != null).map(metric => {
+    const cell = metrics[metric.key]
+    const value = number => boardMetricValue(metric.key, number, { compact: true })
+    let plan = ''
+    if (hasBoardNumber(cell.behind) && hasBoardNumber(cell.planned)) {
+      plan = cell.behind > 0 ? `按计划此时应完成 ${value(cell.planned)}，还少 ${value(cell.behind)}`
+        : cell.behind < 0 ? `比计划多完成 ${value(-cell.behind)}` : '和计划持平'
+    }
+    return { ...metric, cell, level: cell.year_level || 'none', achieved: value(cell.achieved), target: value(cell.year_target),
+      rate: boardRate(cell.rate), progress: boardProgress(cell.rate), plan: hasBoardNumber(cell.plan_rate) ? boardProgress(cell.plan_rate) : null,
+      planText: plan, remaining: value(cell.remaining), monthlyNeed: hasBoardNumber(cell.monthly_need) ? value(cell.monthly_need) : '' }
+  })
+}
+
+export function boardTrend(node, key) {
+  const months = node?.progress?.months || []
+  const values = months.flatMap(row => [row.metrics?.[key]?.achieved, row.metrics?.[key]?.target]).filter(hasBoardNumber)
+  const max = Math.max(1, ...values)
+  return months.slice(-6).map(row => {
+    const cell = row.metrics?.[key] || {}
+    return { month: row.month, complete: row.complete, level: cell.level || 'none',
+      actual: hasBoardNumber(cell.achieved) ? Math.max(0, cell.achieved) / max * 100 : 0,
+      target: hasBoardNumber(cell.target) ? cell.target / max * 100 : null,
+      label: hasBoardNumber(cell.achieved) ? boardMetricValue(key, cell.achieved, { compact: true }).replace(/ (个|万美元|美元)$/, '') : '—',
+      rate: boardRate(cell.rate) }
+  })
+}
+
+export function boardMembers(node) {
+  return (node?.people || []).map(person => {
+    const levels = METRICS.map(metric => boardLevel(node, person.metrics?.[metric.key]))
+    const streak = METRICS.some(metric => (person.progress?.metrics?.[metric.key]?.miss_streak || 0) >= 2)
+    const level = streak ? 'red' : levels.every(level => level === 'none') ? 'none' : boardWorstLevel(levels)
+    return { id: person.user_id, name: person.name, captain: person.is_captain, level,
+      cells: METRICS.map((metric, index) => ({ ...metric, level: levels[index],
+        achieved: boardMetricValue(metric.key, person.metrics?.[metric.key]?.achieved, { compact: true }),
+        target: person.metrics?.[metric.key]?.target == null ? '未设目标' : boardMetricValue(metric.key, person.metrics[metric.key].target, { compact: true }),
+        rate: boardRate(person.metrics?.[metric.key]?.rate) })) }
+  }).sort((a, b) => LEVEL_RANK[b.level] - LEVEL_RANK[a.level])
 }
 
 function descendingValue(a, b) {

@@ -26,14 +26,22 @@
             </p>
           </header>
           <p v-if="report.notice" class="report-board-notice">{{ report.notice }}</p>
+          <section class="report-board-alert" :class="'is-' + overall" role="status" aria-label="本期提醒">
+            <strong>{{ alerts.length ? `${alerts.length} 项需要关注` : OVERALL_TEXT[overall] }}</strong>
+            <ul v-if="alerts.length" role="list">
+              <li v-for="(alert, index) in visibleAlerts" :key="index" :class="'is-' + alert.level">{{ alert.text }}</li>
+            </ul>
+            <button v-if="alerts.length > 3" type="button" class="report-board-text-button" @click="showAllAlerts = !showAllAlerts">
+              {{ showAllAlerts ? '收起' : `再看 ${alerts.length - 3} 项` }}</button>
+          </section>
           <section aria-labelledby="report-board-metrics-title">
             <div class="report-board-section-head">
-              <h2 id="report-board-metrics-title">业绩概览</h2>
-              <span>点指标看业务员排名</span>
+              <h2 id="report-board-metrics-title">本月完成</h2>
+              <span>{{ node.scope === 'person' ? '点指标看明细' : '点指标看业务员排名' }}</span>
             </div>
             <div class="report-board-metrics">
               <button v-for="metric in cards" :key="metric.key" type="button" class="report-board-metric"
-                :class="{ 'is-complete': metric.cell?.rate >= 1, 'is-lead': metric.lead }" aria-haspopup="dialog"
+                :class="['is-' + metric.level, { 'is-complete': metric.cell?.rate >= 1 }]" aria-haspopup="dialog"
                 :aria-expanded="selectedMetric === metric.key" aria-controls="report-board-sales-sheet"
                 @click="openMetric(metric.key)">
                 <ReportRing :rate="metric.cell?.rate" :pace="metric.pace?.time"
@@ -50,7 +58,7 @@
                   <span class="report-board-metric-sub">
                     {{ boardTargetText(metric.key, metric.cell) }}<template v-if="metric.gap"><span v-if="!metric.lead"> · </span><b>{{ metric.gap }}</b></template>
                   </span>
-                  <span v-if="metric.lead && metric.pace?.text" class="report-board-pace" :class="{ 'is-behind': !metric.pace.ahead }">
+                  <span v-if="metric.pace?.text" class="report-board-pace" :class="{ 'is-behind': !metric.pace.ahead }">
                     {{ metric.pace.text }}
                   </span>
                   <span v-if="metric.attainment" class="report-board-attainment">
@@ -69,7 +77,11 @@
               </button>
             </div>
             <p v-if="timeNote" class="report-board-time-note"><i aria-hidden="true"></i>{{ timeNote }}</p>
+            <p v-if="selfLine" class="report-board-self"><b>我的本月</b>{{ selfLine }}</p>
           </section>
+
+          <ReportYearProgress :node="node" />
+          <ReportMonthTrend :key="boardNodeKey(node)" :node="node" />
 
           <ReportAchievement v-if="node.highlight" :key="boardNodeKey(node)"
             :highlight="node.highlight" :period-label="node.period_label" :as-of="node.as_of"
@@ -78,7 +90,7 @@
           <section v-if="teamRank.rows.length" class="report-board-teams" aria-labelledby="report-board-teams-title">
             <div class="report-board-section-head">
               <h2 id="report-board-teams-title">战队表现</h2>
-              <span>{{ metricMeta(rankMetric).name }} · 按完成值排序</span>
+              <span>{{ boardMetricName(rankMetric) }} · 按完成值排序</span>
             </div>
             <div class="report-board-rank-group">
               <button v-for="(row, index) in teamRank.rows" :key="boardNodeKey(row.node)" type="button"
@@ -97,10 +109,22 @@
                 </span>
                 <span class="report-board-rank-figure">
                   <strong>{{ boardMetricValue(rankMetric, row.value, { compact: true }) }}</strong>
-                  <small v-if="row.node.metrics?.[rankMetric]?.rate != null">完成 {{ boardRate(row.node.metrics[rankMetric].rate) }}</small>
+                  <small v-if="row.node.metrics?.[rankMetric]?.rate != null" :class="'is-' + boardLevel(row.node, row.node.metrics[rankMetric])">完成 {{ boardRate(row.node.metrics[rankMetric].rate) }}</small>
                 </span>
                 <i class="report-board-chevron" aria-hidden="true"></i>
               </button>
+            </div>
+          </section>
+
+          <ReportMembers :node="node" />
+
+          <section v-if="showAdvice" class="report-board-block" aria-labelledby="report-board-advice-title">
+            <div class="report-board-section-head"><h2 id="report-board-advice-title">评估与建议</h2><span>由 AI 根据本期数据生成</span></div>
+            <div class="report-board-card report-board-advice">
+              <p v-if="report.advice.summary">{{ report.advice.summary }}</p>
+              <ol v-if="report.advice.suggestions?.length">
+                <li v-for="(item, index) in report.advice.suggestions" :key="index">{{ item }}</li>
+              </ol>
             </div>
           </section>
         </template>
@@ -159,10 +183,12 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { perfGoalApi } from '@/api/perfGoal'
 import logo from '@/assets/leshine-logo-gold.png'
-import { metricMeta } from './helpers.js'
-import { METRICS, boardMetricValue, boardRate, boardProgress, boardNodeAt, boardNodeKey, boardTargetText, boardGapText, boardPace, boardTeamRanking, boardSalesRows, hasBoardNumber } from './reportBoardState.js'
+import { METRICS, boardMetricName, boardMetricValue, boardRate, boardProgress, boardNodeAt, boardNodeKey, boardTargetText, boardGapText, boardPace, boardTeamRanking, boardSalesRows, hasBoardNumber, boardLevel, boardAlerts, boardOverall } from './reportBoardState.js'
 import ReportAchievement from './components/ReportAchievement.vue'
 import ReportRing from './components/ReportRing.vue'
+import ReportYearProgress from './components/ReportYearProgress.vue'
+import ReportMonthTrend from './components/ReportMonthTrend.vue'
+import ReportMembers from './components/ReportMembers.vue'
 
 const route = useRoute()
 const report = ref(null)
@@ -178,10 +204,26 @@ let requestId = 0
 const node = computed(() => boardNodeAt(report.value?.root, path.value))
 const salesRows = computed(() => boardSalesRows(node.value, rankMetric.value))
 const teamRank = computed(() => boardTeamRanking(node.value, rankMetric.value))
-const cards = computed(() => METRICS.map((metric, index) => {
+const OVERALL_TEXT = { green: '本期各项进度正常', amber: '有指标还没完成，继续加油', red: '有指标需要关注', none: '本期未设目标' }
+const showAllAlerts = ref(false)
+const alerts = computed(() => boardAlerts(node.value))
+const visibleAlerts = computed(() => showAllAlerts.value ? alerts.value : alerts.value.slice(0, 3))
+const overall = computed(() => boardOverall(node.value))
+const showAdvice = computed(() => !path.value.length && (report.value?.advice?.summary || report.value?.advice?.suggestions?.length))
+const selfLine = computed(() => {
+  const own = node.value?.self_metrics
+  if (!own || path.value.length) return ''
+  return METRICS.map(metric => {
+    const cell = own[metric.key]
+    if (!cell) return ''
+    const target = cell.target == null ? '' : ` / ${boardMetricValue(metric.key, cell.target, { compact: true })}`
+    return `${metric.name} ${boardMetricValue(metric.key, cell.achieved, { compact: true })}${target}`
+  }).filter(Boolean).join('　')
+})
+const cards = computed(() => METRICS.map(metric => {
   const cell = node.value?.metrics?.[metric.key]
   const [value, unit] = boardMetricValue(metric.key, cell?.achieved, { compact: true }).split(' ')
-  return { ...metric, cell, value, unit, lead: index === 0, rateKnown: hasBoardNumber(cell?.rate),
+  return { ...metric, cell, value, unit, lead: false, level: boardLevel(node.value, cell), rateKnown: hasBoardNumber(cell?.rate),
     gap: boardGapText(metric.key, cell), pace: boardPace(node.value, cell?.rate), attainment: node.value?.attainment?.[metric.key] }
 }))
 const timeNote = computed(() => {
@@ -209,6 +251,7 @@ async function loadReport() {
   report.value = null
   path.value = []
   selectedMetric.value = null
+  showAllAlerts.value = false
   rankMetric.value = 'gmv'
   try {
     const data = await perfGoalApi.reportBoard(route.params.id, { suppressToast: true })

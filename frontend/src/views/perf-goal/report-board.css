@@ -14,6 +14,11 @@ html:has(.report-board) {
   --rb-night: #201b16;
   --rb-champagne: #f3d69b;
   --rb-on-night: #faf4e9;
+  /* 红黄绿三级提醒，与钉钉缩略图同色 */
+  --rb-red: #c23a2b; --rb-red-wash: #fdecea;
+  --rb-amber: #a86500; --rb-amber-wash: #fdf1dc;
+  --rb-green: #2b7a4b; --rb-green-wash: #e6f3ea;
+  --ring-done: var(--rb-green);
   /* 主卡：香槟浅金渐变 + 金色进度环 */
   --rb-hero-bg: linear-gradient(140deg, color-mix(in srgb, var(--rb-champagne) 75%, white) 0%, var(--rb-wash) 55%, white 100%);
   --rb-hero-ink: var(--rb-ink);
@@ -145,7 +150,7 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
 .report-board-grabber { display: block; width: 36px; height: 5px; margin: 2px auto 0; border-radius: 3px; background: var(--rb-line); }
 .report-board-sheet-head .report-board-section-head, .report-board-dialog .report-board-section-head { align-items: center; margin: 0; }
 .report-board .report-board-close { min-height: 44px; min-width: 44px; border: 0; border-radius: 50%; background: transparent; color: var(--rb-muted); font-size: 25px; line-height: 1; }
-.report-board-metric-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px; border-radius: 12px; background: var(--rb-track); }
+.report-board-metric-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px; border-radius: 12px; background: var(--rb-track); }
 .report-board-metric-tabs button { min-height: 40px; padding: 4px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--rb-muted); font-size: 12px; transition: transform 150ms var(--rb-ease), background-color 150ms, color 150ms; }
 .report-board-metric-tabs button[aria-pressed="true"] { color: var(--rb-ink); background: var(--rb-paper); font-weight: 700; box-shadow: 0 1px 3px rgb(32 27 22 / .12); }
 .report-board-rank-caption { margin-top: 2px !important; }
@@ -175,6 +180,79 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
   .report-board-metric.is-lead .report-ring { width: 88px !important; height: 88px !important; }
   .report-board-ring-rate b { font-size: 17px; }
 }
+/* ---- 红黄绿提醒 ---- */
+.report-board .is-red { --level: var(--rb-red); --level-wash: var(--rb-red-wash); }
+.report-board .is-amber { --level: var(--rb-amber); --level-wash: var(--rb-amber-wash); }
+.report-board .is-green { --level: var(--rb-green); --level-wash: var(--rb-green-wash); }
+.report-board .is-none { --level: var(--rb-muted); --level-wash: var(--rb-track); }
+.report-board-metric.is-red, .report-board-metric.is-amber, .report-board-metric.is-green { --ring-fill: var(--level); }
+.report-board .report-board-metric .report-board-metric-rate b { color: var(--level, var(--rb-ink)); }
+.report-board-rank-figure small[class] { color: var(--level); font-weight: 650; }
+.report-board-alert { margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; background: var(--level-wash); color: var(--rb-ink); }
+.report-board-alert > strong { display: flex; align-items: center; gap: 7px; color: var(--level); font-size: 14px; }
+.report-board-alert > strong::before { content: ""; flex: 0 0 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.report-board-alert ul { margin: 6px 0 0; padding: 0 0 0 15px; display: grid; gap: 3px; font-size: 13px; line-height: 1.5; }
+.report-board-alert li::marker { color: var(--level); }
+.report-board .report-board-text-button { min-height: 36px; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--rb-gold-ink); font-size: 12px; font-weight: 650; }
+.report-board-self { margin-top: 9px !important; padding: 9px 12px; border-radius: 12px; background: var(--rb-wash); font-size: 12px; line-height: 1.6; }
+.report-board-self b { margin-right: 8px; color: var(--rb-gold-ink); }
+.report-board-block { margin-top: 26px; }
+.report-board-subhead { margin-top: 16px; }
+.report-board-card { margin: 0; border: 1px solid var(--rb-line); border-radius: 18px; background: var(--rb-paper); list-style: none; }
+.report-board-year { padding: 4px 14px; }
+.report-board-year li { padding: 12px 0; }
+.report-board-year li + li { border-top: 1px solid var(--rb-line); }
+.report-board-year-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; font-size: 13px; }
+.report-board-year-head span { color: var(--rb-muted); font-size: 12px; text-align: right; }
+.report-board-level-text { color: var(--level); font-size: 15px; }
+.report-board-year-bar { position: relative; display: block; height: 8px; margin-top: 8px; border-radius: 4px; background: var(--rb-track); }
+.report-board-year-bar i { position: absolute; inset-block: 0; left: 0; border-radius: inherit; background: var(--level); }
+.report-board-year-bar em { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: var(--rb-ink); }
+.report-board-year-plan { margin-top: 6px !important; color: var(--rb-muted); font-size: 12px; }
+.is-red > .report-board-year-plan, .is-amber > .report-board-year-plan { color: var(--level); }
+.report-board-remaining { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.report-board-remaining li { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 10px; }
+.report-board-remaining span { color: var(--rb-muted); font-size: 12px; }
+.report-board-remaining strong { font-size: 17px; line-height: 1.3; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.report-board-remaining strong::before { content: "还差"; display: block; font-size: 11px; font-weight: 500; color: var(--rb-muted); letter-spacing: normal; }
+.report-board-remaining small { color: var(--rb-muted); font-size: 11px; line-height: 1.45; }
+.report-board-remaining small b { display: block; }
+.report-board-remaining small b { color: var(--rb-ink); }
+.report-board-trend { padding: 12px 14px 10px; }
+.report-board-trend-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+.report-board-trend-bars li { display: grid; justify-items: center; gap: 4px; min-width: 0; }
+.report-board-trend-value { font-size: 11px; font-weight: 650; color: var(--level); white-space: nowrap; }
+.report-board-trend-plot { position: relative; width: 100%; max-width: 34px; height: 96px; }
+.report-board-trend-plot i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 6px 6px 2px 2px; }
+.report-board-trend-target { background: var(--rb-track); }
+.report-board-trend-actual { left: 22% !important; right: 22% !important; background: var(--level); min-height: 2px; }
+.is-open .report-board-trend-actual { opacity: .55; }
+.report-board-trend-month { font-size: 11px; color: var(--rb-muted); }
+.report-board-trend-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--level); }
+.is-open .report-board-trend-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--level); }
+.report-board-legend { display: flex; gap: 12px; justify-content: center; margin-top: 10px !important; color: var(--rb-muted); font-size: 11px; }
+.report-board-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.report-board-legend span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--level); }
+.report-board-follow { padding: 4px 14px; border-color: color-mix(in srgb, var(--rb-red) 30%, var(--rb-line)); }
+.report-board-follow li { display: grid; gap: 2px; padding: 10px 0; font-size: 13px; }
+.report-board-follow li + li { border-top: 1px solid var(--rb-line); }
+.report-board-follow strong small { margin-left: 6px; color: var(--rb-muted); font-weight: 400; font-size: 11px; }
+.report-board-follow span { color: var(--rb-red); font-size: 12px; }
+.report-board-members { padding: 4px 14px; }
+.report-board-members > li { padding: 12px 0; }
+.report-board-members > li + li { border-top: 1px solid var(--rb-line); }
+.report-board-member-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+.report-board-member-head small { margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: var(--rb-wash); color: var(--rb-gold-ink); font-size: 10px; font-weight: 600; }
+.report-board-level-chip { flex: 0 0 auto; padding: 2px 8px; border-radius: 9px; font-size: 11px; font-weight: 700; color: var(--level); background: var(--level-wash); }
+.report-board-members dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.report-board-members dl > div { display: grid; gap: 1px; min-width: 0; padding: 7px 8px; border-radius: 10px; background: color-mix(in srgb, var(--level-wash) 60%, white); }
+.report-board-members dt { color: var(--rb-muted); font-size: 11px; }
+.report-board-members dd { display: grid; font-size: 11px; color: var(--rb-muted); overflow-wrap: anywhere; }
+.report-board-members dd b { color: var(--rb-ink); font-size: 13px; }
+.report-board-members dd em { font-style: normal; font-weight: 700; color: var(--level); }
+.report-board-advice { padding: 14px; font-size: 13px; line-height: 1.65; }
+.report-board-advice ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.report-board-advice p + ol { padding-top: 8px; border-top: 1px dashed var(--rb-line); }
 @keyframes report-board-enter { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @media (hover: hover) and (pointer: fine) {
   .report-board .report-board-metric:not(.is-lead):hover, .report-board-close:hover, .report-board-rank-row:hover { background: var(--rb-page); }
@@ -182,9 +260,8 @@ html:has(.report-board-dialog[open], .report-board-sheet[open]) { overflow: hidd
 @media (min-width: 680px) {
   html:has(.report-board) { scrollbar-gutter: stable; }
   .report-board-shell { padding-inline: 32px; }
-  .report-board-metrics { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-auto-rows: minmax(84px, auto); }
-  .report-board .report-board-metric.is-lead { grid-row: span 3; border-radius: 19px 0 0 19px; padding: 26px 24px; }
-  .report-board .report-board-metric + .report-board-metric:nth-child(2) { box-shadow: none; }
+  .report-board-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .report-board .report-board-metric + .report-board-metric:not(.is-lead) { box-shadow: inset 1px 0 var(--rb-line); }
   .report-board-sheet { margin: auto; border-radius: 23px; border-bottom: 1px solid var(--rb-line); }
   .report-board-grabber { display: none; }
 }

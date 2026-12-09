@@ -241,6 +241,17 @@ def test_run_push_monthly_tiered_content_and_idempotency(pushed):
     assert "复购客户" in md_p and "复购金额" in md_p
     assert "#### 二、AI 评估与建议" in md_p
     assert "1,100" not in md_p  # 3月订单 300 不计入 1 月
+    # 看板冻结了年度上下文：1 月新签 1/2 为红色强提醒，业绩 80% 为黄色
+    progress = person.content_json["board"]["root"]["progress"]
+    january = progress["months"][-1]
+    assert [row["month"] for row in progress["months"]] == [1] and january["complete"] is True
+    assert january["metrics"]["new_sign"] == {"target": 2, "achieved": 1, "rate": 0.5, "level": "red"}
+    assert january["metrics"]["gmv"]["level"] == "amber"
+    assert set(progress["metrics"]) == {"new_sign", "repeat_customers", "gmv"}
+    assert "新签客户本月只完成 50%，低于 80%" in [row["text"] for row in progress["alerts"]]
+    leader = next(r for r in reports if r.scope == "leader")
+    team_people = leader.content_json["board"]["root"]["people"]
+    assert team_people and all("progress" in row for row in team_people if row["metrics"]["gmv"]["target"] is not None)
     for bad in FORBIDDEN_JARGON:
         assert bad not in md_p
 

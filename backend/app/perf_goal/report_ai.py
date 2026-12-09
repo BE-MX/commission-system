@@ -294,7 +294,31 @@ def _numbers(payload: dict) -> dict:
             }
             for t in (payload.get("teams") or [])
         ]
+    progress_digest = _progress_digest(payload.get("progress"))
+    if progress_digest:
+        data["年度进度与预警"] = progress_digest
     return data
+
+
+def _progress_digest(progress: dict | None) -> dict:
+    """Plain-language year context so advice can cite remaining targets and alerts."""
+    if not progress:
+        return {}
+    from app.perf_goal.report_progress import NAMES, TRACKED
+    rows = {}
+    for metric in TRACKED:
+        cell = (progress.get("metrics") or {}).get(metric) or {}
+        if cell.get("year_target") is None:
+            continue
+        rows[NAMES[metric]] = {
+            "全年目标": _fmt_metric_value(metric, cell["year_target"]),
+            "全年已完成": _fmt_metric_value(metric, cell["achieved"]),
+            "按计划此时应完成": _fmt_metric_value(metric, cell["planned"]) if cell.get("planned") is not None else "未设置",
+            "全年还差": _fmt_metric_value(metric, cell["remaining"]),
+            "剩余每月需完成": _fmt_metric_value(metric, cell["monthly_need"]) if cell.get("monthly_need") is not None else "—",
+            "连续未达标月数": cell.get("miss_streak", 0),
+        }
+    return {"各指标": rows, "提醒": [row["text"] for row in progress.get("alerts") or []]}
 
 
 def _prompt(numbers: dict) -> list[dict]:

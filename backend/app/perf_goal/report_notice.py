@@ -3,7 +3,8 @@ import asyncio
 from dataclasses import dataclass
 
 from app.dingtalk.client import get_dingtalk_client
-from app.perf_goal.report_ai import METRIC_NAMES, _fmt_metric_value
+from app.perf_goal.report_ai import _fmt_metric_value
+from app.perf_goal.report_progress import NAMES
 
 # The protected main-site entry, not a public image or bearer-token link.
 REPORT_BOARD_ORIGIN = "https://leshine.cloud"
@@ -28,11 +29,14 @@ def notice_summary(board: dict) -> str:
     if not metrics:
         return board.get("notice") or "历史报告，点击查看原始分析"
     parts = [str(root.get("period_label") or ""), str(root.get("scope_name") or "")]
-    for metric in ("gmv", "new_sign"):
+    for metric in ("new_sign", "gmv"):
         cell = metrics.get(metric)
         if cell:
             value = _fmt_metric_value(metric, cell["achieved"]) if cell.get("achieved") is not None else "—"
-            parts.append(f"{METRIC_NAMES[metric]} {value}")
+            parts.append(f"{NAMES[metric]} {value}")
+    alerts = (root.get("progress") or {}).get("alerts") or []
+    if alerts:
+        parts.append(f"{len(alerts)} 项需关注")
     return " · ".join(p for p in parts if p)
 
 

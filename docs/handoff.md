@@ -1,3 +1,12 @@
+## 2026-12-09 绩效月度战报：三级预警、年度进度与手机看板（Claude，分支 `claude/perf-report-alerts`，未合并、未部署）
+
+- 以已上线的「钉钉缩略图 + 手机看板」为底座（亮哥 12-09 定），看板与预警按参考图只看新签客户、复购客户、业绩三项；文字战报正文仍是原四项，历史报告解析不受影响。
+- 月度快照新增 `progress`（`perf_goal/report_progress.py`）：1 月起每月目标/完成/完成率、年度累计与「按计划此时应完成」、全年还差与剩余每月需完成、连续未达标月数，并给每位设标成员同样一份。红黄绿规则：全月按完成率（<80% 红，<100% 黄），月中按「完成率 ÷ 时间进度」；连续 2 个整月未达标强提醒；年度累计不足同期计划 95% 黄、80% 红。提醒文字同时喂给 AI 建议。只有新生成的报告有这些数据，老报告看板自动回退为本月三项。
+- 钉钉缩略图改为 360×180 版式、3 倍输出（仍是 1080×540），最小字号 10px，含一句最重要的提醒与三项红黄绿色条，不再出现 GMV 等英文。手机看板依次为提醒条、本月完成、全年进度（带计划刻度）、剩余目标、每月完成柱图、战队排名、专项跟进、成员本月情况（主管版）、AI 评估与建议；金额统一写「美元」，短格式去掉多余小数。
+- 验证：`pytest tests/perf_goal` 125 通过（缩略图用例需本机浏览器，`BATTLE_REPORT_BROWSER_PATH=` 置空自动发现）；前端 `reportBoard` 13 项与 `perfGoal*` 全部通过，`reportBoard.browser.py` 在 Chrome 通过（脚本固定 msedge，本机无 Edge 时临时改 channel）；主站构建通过；约定检查无违规。`requestAuthRace`、`salesReturnReceipt` 在未改动的 main 上同样失败，与本次无关。
+- Gemini 12-09 未提交的长图海报草稿未采用（公开链接、手机不可读），保存在 `git stash`「Gemini perf monthly card v2 draft」和 `tmp/gemini-perf-card-draft-20261209/`，确认不要后可删。
+- 合并、推送、部署均待亮哥授权；上线后首个 1/10/20 号推送才会带年度数据。
+
 ## 2026-12-08 「12-08 可合并清单」五个分支合并到 main 并推送（Claude，未部署）
 
 - 按亮哥批准，以 `--no-ff` 依次合入 `main`（基点 `86e8c691`），全部无冲突：`codex/fix-stale-migration-tests`（`1a543396`）→ `3a20947a`；`codex/okki-customer-reconcile`（`aab3b729`，订单列表「更多 → 从小满同步客户」）→ `1ee092a9`；`codex/reduce-backend-duplicate`（`fb012a60`）→ `e463fed8`；`codex/frontend-reduce-refresh`（`e4b13d83`）→ `2f55073a`；`codex/perf-baseline-production-timing`（`8eb84907`）→ `c6b38687`。无数据库迁移（head 仍为 `292_portal_price_workbench`）。小满推单计时、止血包、回款快照、二维码、客户余额凭证等分支本次未合。
