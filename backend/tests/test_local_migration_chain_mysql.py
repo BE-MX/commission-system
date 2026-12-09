@@ -240,18 +240,21 @@ def test_empty_chain_guarded_cutover_and_legacy_invoice_preservation(chain_datab
             physical_schema_contract=arguments["physical_schema_contract"],
             target_profile_policy_backfill=arguments["target_profile_policy_backfill"])
     run([sys.executable, "-m", "alembic", "upgrade", "173_task_center"])
-    from app.customer.models import CustomerAccount
     from app.core.time import beijing_now
-    with Session(engine) as db:
-        customer = CustomerAccount(customer_code="CHAIN-OLD-CUSTOMER", display_name="Synthetic existing customer",
+    with engine.begin() as conn:
+        old_customer = Table("ark_customer_accounts", MetaData(), autoload_with=conn)
+        now = beijing_now()
+        inserted = conn.execute(old_customer.insert(), dict(
+            customer_code="CHAIN-OLD-CUSTOMER", display_name="Synthetic existing customer",
             entity_type="registered_company", identity_status="verified", relationship_stage="active_customer",
-            relationship_stage_changed_at=beijing_now(), relationship_stage_reason="synthetic-existing",
-            record_status="active", identity_confidence=1, profile_completeness=100, profile_input_seq=1)
-        db.add(customer)
-        db.commit()
-        existing_customer_id = customer.id
-        existing_customer = dict(db.execute(text("SELECT * FROM ark_customer_accounts WHERE id=:id"),
-            {"id": customer.id}).mappings().one())
+            relationship_stage_changed_at=now, relationship_stage_reason="synthetic-existing",
+            record_status="active", identity_confidence=1, profile_completeness=100, profile_input_seq=1,
+            created_at=now, updated_at=now))
+        existing_customer_id = inserted.inserted_primary_key[0]
+        customer = conn.execute(text("SELECT * FROM ark_customer_accounts WHERE id=:id"),
+            {"id": existing_customer_id}).one()
+        existing_customer = dict(customer._mapping)
+    with Session(engine) as db:
         from tests.test_customer_workflow import _source_record
         preserved_source = _source_record(db, customer, record_id=91001)
         db.commit()
@@ -306,7 +309,10 @@ def test_empty_chain_guarded_cutover_and_legacy_invoice_preservation(chain_datab
         assert conn.scalar(text("SELECT local_invoice_item_id FROM ark_aftersales_cases WHERE id=9001")) is None
         migrated_customer = dict(conn.execute(text("SELECT * FROM ark_customer_accounts WHERE id=:id"),
             {"id": existing_customer_id}).mappings().one())
-        assert migrated_customer == existing_customer
+        assert {key: migrated_customer[key] for key in existing_customer} == existing_customer
+        assert {key: value for key, value in migrated_customer.items() if key not in existing_customer} == {
+            "ship_policy": "pay_first", "credit_days": 30, "version": 1,
+        }
         after_payment = dict(conn.execute(text('SELECT * FROM synced_payment WHERE id=9001')).mappings().one())
         assert {key: after_payment[key] for key in before_payment} == before_payment
         assert set(after_payment) - set(before_payment) == {"source"}

@@ -7,6 +7,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class ShipPolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ship_policy: Literal["pay_first", "ship_first"]
+    credit_days: int = Field(ge=1, le=365, strict=True)
+    expected_version: int = Field(ge=1, strict=True)
+
+
 class OpportunityUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["pending", "contacted", "replied", "quoted", "won", "lost", "dismissed"]

@@ -11,8 +11,8 @@ from app.customer import enrichment_router, evidence_service, proposal_router, p
 from app.customer.access_service import CustomerAccessDenied, require_customer_access
 from app.customer.logical_customer_service import logical_owner_expression
 from app.customer.models import CustomerAction, CustomerOpportunity, CustomerResearchTask
-from app.customer.schemas import ActionUpdate, OpportunityUpdate, QualificationDecision
-from app.customer import workbench_v2_router
+from app.customer.schemas import ActionUpdate, OpportunityUpdate, QualificationDecision, ShipPolicyUpdate
+from app.customer import ship_policy_service, workbench_v2_router
 from app.customer.qualification_transaction import qualification_db
 from app.customer.workflow_service import CustomerWorkflowConflict, CustomerWorkflowError, CustomerWorkflowNotFound
 from app.sales_automation import router as acquisition_views
@@ -86,6 +86,30 @@ def _service_call(fn, *args, **kwargs):
     except Exception:
         args[0].rollback()
         raise
+
+
+@router.get("/accounts/{account_id}/ship-policy")
+def get_ship_policy(
+    account_id: int, db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*CUSTOMER_READ, "shipment:admin")),
+):
+    if not {"customer:read_all", "shipment:admin"}.intersection(user.get("permissions", [])):
+        _access(db, account_id, user, action_permissions=CUSTOMER_READ, allow_public_pool=False)
+    return ok(_service_call(ship_policy_service.get_policy, db, account_id))
+
+
+@router.put("/accounts/{account_id}/ship-policy")
+def update_ship_policy(
+    account_id: int, payload: ShipPolicyUpdate, db: Session = Depends(get_db),
+    user=Depends(require_permission("shipment:admin")),
+):
+    from app.customer.work_item_service import live_user
+
+    actor_id = _user_id(user)
+    current = live_user(db, user)
+    if "shipment:admin" not in current["permissions"] and "super_admin" not in current["roles"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "当前账号无权修改发货策略")
+    return ok(_service_call(ship_policy_service.update_policy, db, account_id, payload, actor_id))
 
 
 def _logical_record(db, model, object_type, object_id, user, permissions):

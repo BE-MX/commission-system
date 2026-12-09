@@ -107,8 +107,13 @@ SCHEMA_126_PATH = (
 )
 
 # The approved dictionary describes revision 126. Extend it for the current ORM
-# with the explicit field changes from revisions 236, 242, 244 and 264.
+# with the explicit field changes from revisions 236, 242, 244, 264 and 295.
 LATER_CORE_FIELDS = {
+    "ark_customer_accounts": {
+        "ship_policy": ("VARCHAR(16)", False, "", "发货策略：pay_first 先款后货，ship_first 先货后款"),
+        "credit_days": ("INT", False, "", "先货后款账期天数"),
+        "version": ("INT", False, "", "发货策略的修改版本"),
+    },
     "ark_customer_orders": {
         "local_invoice_id": (
             "BIGINT", True, "UNIQUE", "本地订单唯一关联；迁入历史订单复用既有投影身份",

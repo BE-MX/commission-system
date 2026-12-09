@@ -100,6 +100,7 @@ class EventRegistration:
     default_classification: DataClassification
     allowed_reference_kinds: frozenset[str | None]
     human_actor_required: bool = False
+    human_actor_permission: str = "customer:write"
     bumps_profile_input_seq: bool = True
 
 
@@ -115,6 +116,7 @@ def _event_registration(
     reference: str | None = None,
     references: Sequence[str | None] | None = None,
     human: bool = False,
+    human_permission: str = "customer:write",
     bump_profile_input_seq: bool = True,
 ) -> EventRegistration:
     return EventRegistration(
@@ -127,6 +129,7 @@ def _event_registration(
             references if references is not None else (reference,)
         ),
         human_actor_required=human,
+        human_actor_permission=human_permission,
         bumps_profile_input_seq=bump_profile_input_seq,
     )
 
@@ -207,6 +210,11 @@ EVENT_REGISTRY: Mapping[str, EventRegistration] = MappingProxyType({
     "assignment.changed": _event_registration(
         ("manual", "assignment", "okki"), {"assignment_status": str},
         required=("assignment_status",), reference="assignment", human=True,
+    ),
+    "ship_policy.changed": _event_registration(
+        ("manual",), {"before": dict, "after": dict},
+        required=("before", "after"), reference="customer",
+        human=True, human_permission="shipment:admin", bump_profile_input_seq=False,
     ),
     "qualification.reviewed": _event_registration(
         ("manual", "qualification"), {"decision": str},
@@ -415,7 +423,9 @@ def _bump_account(db: Session, customer_id: int) -> CustomerAccount:
     return account
 
 
-def _require_active_human(db: Session, user_id: int, error_code: str) -> ArkUser:
+def _require_active_human(
+    db: Session, user_id: int, error_code: str, *, permission_code: str = "customer:write",
+) -> ArkUser:
     user = db.query(ArkUser).filter(
         ArkUser.id == user_id,
         ArkUser.is_active.is_(True),
@@ -425,7 +435,7 @@ def _require_active_human(db: Session, user_id: int, error_code: str) -> ArkUser
         raise CustomerDomainError(error_code)
     authorized = any(
         role.name == "super_admin"
-        or any(permission.code == "customer:write" for permission in role.permissions)
+        or any(permission.code == permission_code for permission in role.permissions)
         for role in user.roles
     )
     if not authorized:
@@ -2546,7 +2556,9 @@ def append_customer_event(
     ):
         raise CustomerDomainError("EVENT_ACTOR_REQUIRED")
     if human_actor_required:
-        _require_active_human(db, actor_user_id, "EVENT_ACTOR_UNAUTHORIZED")
+        _require_active_human(
+            db, actor_user_id, "EVENT_ACTOR_UNAUTHORIZED", permission_code=registration.human_actor_permission,
+        )
     if not event_title:
         raise CustomerDomainError("EVENT_INPUT_INVALID")
     if importance not in {"critical", "high", "normal", "low"}:

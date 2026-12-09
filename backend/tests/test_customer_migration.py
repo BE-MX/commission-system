@@ -436,6 +436,7 @@ def test_frozen_core_metadata_matches_orm_except_explicit_later_revisions():
         orm_table = ORM_CORE_TABLES[table_name]
         frozen_table = migration.TARGET_METADATA.tables[table_name]
         added = {
+            "ark_customer_accounts": {"ship_policy", "credit_days", "version"},
             "ark_customer_orders": {"local_invoice_id"},
             "ark_customer_order_items": {"local_invoice_item_id", "projection_role", "historical_alias_id"},
             "ark_customer_research_tasks": {"priority"},  # 264_private_research_tools
