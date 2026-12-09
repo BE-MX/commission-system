@@ -67,8 +67,9 @@ def test_highlight_requires_a_positive_met_target_and_follows_priority():
         "repeat_customers": {"achieved": 15, "target": 12},
     }}
     report_board.add_board_summaries(root)
-    assert root["highlight"]["metric"] == "repeat_amount"
-    assert root["highlight"]["gap"] == 3.21
+    # Repeat amount is not one of the board's three metrics, so it never becomes the highlight.
+    assert root["highlight"]["metric"] == "repeat_customers"
+    assert root["highlight"]["gap"] == 3
     root["metrics"]["gmv"]["target"] = 100
     report_board.add_board_summaries(root)
     assert root["highlight"] == {"metric": "gmv", "achieved": 100, "target": 100, "rate": 1.0, "gap": 0.0}

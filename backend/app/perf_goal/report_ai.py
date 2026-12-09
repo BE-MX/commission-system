@@ -19,6 +19,8 @@ METRIC_NAMES = {
     "repeat_customers": "复购客户",
     "repeat_amount": "复购金额",
 }
+# AI input and advice use plain Chinese; the data section keeps METRIC_NAMES for historical parsing.
+ADVICE_NAMES = {**METRIC_NAMES, "gmv": "业绩"}
 METRIC_UNITS_ZH = {
     "new_sign": "个",
     "gmv": "美元",
@@ -238,7 +240,7 @@ def _metric_digest(metrics_map: dict | None) -> dict:
     result = {}
     for metric in REPORT_METRICS:
         row = metrics_map.get(metric) or {}
-        result[METRIC_NAMES[metric]] = {
+        result[ADVICE_NAMES[metric]] = {
             "已完成": _fmt_metric_value(metric, row.get("achieved", 0)),
             "目标": _fmt_metric_value(metric, row["target"]) if _has_target(row) else "未设置",
             "完成率": _fmt_pct(row.get("rate")) if _has_target(row) else "未设置",
@@ -275,10 +277,10 @@ def _numbers(payload: dict) -> dict:
                 "新签完成": _fmt_metric_value("new_sign", (p.get("metrics") or {}).get("new_sign", {}).get("achieved", 0)),
                 "新签目标": (_fmt_metric_value("new_sign", p["metrics"]["new_sign"]["target"])
                          if _has_target((p.get("metrics") or {}).get("new_sign")) else "未设置"),
-                "GMV完成": _fmt_metric_value("gmv", (p.get("metrics") or {}).get("gmv", {}).get("achieved", 0)),
-                "GMV目标": (_fmt_metric_value("gmv", p["metrics"]["gmv"]["target"])
+                "业绩完成": _fmt_metric_value("gmv", (p.get("metrics") or {}).get("gmv", {}).get("achieved", 0)),
+                "业绩目标": (_fmt_metric_value("gmv", p["metrics"]["gmv"]["target"])
                           if _has_target((p.get("metrics") or {}).get("gmv")) else "未设置"),
-                "GMV完成率": _fmt_pct((p.get("metrics") or {}).get("gmv", {}).get("rate")),
+                "业绩完成率": _fmt_pct((p.get("metrics") or {}).get("gmv", {}).get("rate")),
                 "复购客户": _fmt_metric_value("repeat_customers", (p.get("metrics") or {}).get("repeat_customers", {}).get("achieved", 0)),
                 "复购金额": _fmt_metric_value("repeat_amount", (p.get("metrics") or {}).get("repeat_amount", {}).get("achieved", 0)),
             }
@@ -294,7 +296,31 @@ def _numbers(payload: dict) -> dict:
             }
             for t in (payload.get("teams") or [])
         ]
+    progress_digest = _progress_digest(payload.get("progress"))
+    if progress_digest:
+        data["年度进度与预警"] = progress_digest
     return data
+
+
+def _progress_digest(progress: dict | None) -> dict:
+    """Plain-language year context so advice can cite remaining targets and alerts."""
+    if not progress:
+        return {}
+    from app.perf_goal.report_progress import NAMES, TRACKED
+    rows = {}
+    for metric in TRACKED:
+        cell = (progress.get("metrics") or {}).get(metric) or {}
+        if cell.get("year_target") is None:
+            continue
+        rows[NAMES[metric]] = {
+            "全年目标": _fmt_metric_value(metric, cell["year_target"]),
+            "全年已完成": _fmt_metric_value(metric, cell["achieved"]),
+            "按计划此时应完成": _fmt_metric_value(metric, cell["planned"]) if cell.get("planned") is not None else "未设置",
+            "全年还差": _fmt_metric_value(metric, cell["remaining"]),
+            "剩余每月需完成": _fmt_metric_value(metric, cell["monthly_need"]) if cell.get("monthly_need") is not None else "—",
+            "连续未达标月数": cell.get("miss_streak", 0),
+        }
+    return {"各指标": rows, "提醒": [row["text"] for row in progress.get("alerts") or []]}
 
 
 def _prompt(numbers: dict) -> list[dict]:
@@ -302,7 +328,7 @@ def _prompt(numbers: dict) -> list[dict]:
     is_full = numbers.get("是否全月汇总")
     period_tip = "这是一份上月全月复盘报告，请总结上月得失并给出下月行动建议。" if is_full else "这是一份当月月中进度报告，请结合当前时间进度判断快慢，并给出月底前可落地的冲刺建议。"
     role_tip = {
-        "业务员": "面向业务员本人，语气鼓励、务实，重点点评新签、GMV和老客户复购表现。",
+        "业务员": "面向业务员本人，语气鼓励、务实，重点点评新签、业绩和老客户复购表现。",
         "组长": "面向战队组长，兼顾其个人表现和本战队整体与成员差异，给出具体带队和辅导建议。",
         "管理层": "面向公司管理层，简明点评公司整体、各战队冷热分化及重点关注人员，给出管理抓手。",
     }.get(role, "")
@@ -362,7 +388,7 @@ def _evaluate_metrics_plain(metrics_map: dict, time_progress: float, is_full_mon
         cell = (metrics_map or {}).get(metric) or {}
         if not _has_target(cell):
             continue
-        label = f"{prefix}{METRIC_NAMES[metric]}"
+        label = f"{prefix}{ADVICE_NAMES[metric]}"
         rate = cell.get("rate")
         if rate is None:
             continue
@@ -411,11 +437,11 @@ def _fallback(payload: dict, reason: str) -> dict:
         ranked = [p for p in (payload.get("people") or []) if _has_target((p.get("metrics") or {}).get("gmv"))]
         if ranked:
             best = ranked[0]
-            highlights.append(f"{best['name']} GMV完成率 {_fmt_pct(best['metrics']['gmv']['rate'])}，队内表现靠前")
+            highlights.append(f"{best['name']} 业绩完成率 {_fmt_pct(best['metrics']['gmv']['rate'])}，队内表现靠前")
             slow = [p for p in ranked if (p["metrics"]["gmv"].get("rate") or 0) < (1.0 if is_full else max(time_progress - 0.15, 0))]
             if slow:
                 tail = slow[-1]
-                risks.append(f"{tail['name']} GMV目前完成 {_fmt_pct(tail['metrics']['gmv']['rate'])}，建议组长重点帮扶")
+                risks.append(f"{tail['name']} 业绩目前完成 {_fmt_pct(tail['metrics']['gmv']['rate'])}，建议组长重点帮扶")
                 suggestions.append(f"与{tail['name']}一起梳理在手客户和报价单，加快成交转化")
     elif scope == "company":
         c_h, c_r, c_s = _evaluate_metrics_plain(metrics, time_progress, is_full, "公司整体")
@@ -424,9 +450,9 @@ def _fallback(payload: dict, reason: str) -> dict:
         suggestions.extend(c_s)
         teams = [t for t in (payload.get("teams") or []) if _has_target((t.get("metrics") or {}).get("gmv"))]
         if teams:
-            highlights.append(f"{teams[0]['team_name']} GMV完成率 {_fmt_pct(teams[0]['metrics']['gmv']['rate'])}，在各战队中领先")
+            highlights.append(f"{teams[0]['team_name']} 业绩完成率 {_fmt_pct(teams[0]['metrics']['gmv']['rate'])}，在各战队中领先")
             if len(teams) > 1 and (teams[-1]["metrics"]["gmv"].get("rate") or 0) < (1.0 if is_full else max(time_progress - 0.15, 0)):
-                risks.append(f"{teams[-1]['team_name']} GMV完成率 {_fmt_pct(teams[-1]['metrics']['gmv']['rate'])}，整体进度偏慢")
+                risks.append(f"{teams[-1]['team_name']} 业绩完成率 {_fmt_pct(teams[-1]['metrics']['gmv']['rate'])}，整体进度偏慢")
                 suggestions.append(f"重点关注{teams[-1]['team_name']}的成单瓶颈，及时协调支持")
     else:
         p_h, p_r, p_s = _evaluate_metrics_plain(metrics, time_progress, is_full)
@@ -439,9 +465,9 @@ def _fallback(payload: dict, reason: str) -> dict:
     for metric in ("new_sign", "gmv"):
         cell = metrics.get(metric) or {}
         if _has_target(cell):
-            summary_bits.append(f"{METRIC_NAMES[metric]}完成 {_fmt_pct(cell.get('rate'))}")
+            summary_bits.append(f"{ADVICE_NAMES[metric]}完成 {_fmt_pct(cell.get('rate'))}")
         else:
-            summary_bits.append(f"{METRIC_NAMES[metric]}已完成 {_fmt_metric_value(metric, cell.get('achieved', 0))}")
+            summary_bits.append(f"{ADVICE_NAMES[metric]}已完成 {_fmt_metric_value(metric, cell.get('achieved', 0))}")
     if is_full:
         summary = f"{summary_subject} {period_label}全月汇总：{'，'.join(summary_bits)}。"
     else:

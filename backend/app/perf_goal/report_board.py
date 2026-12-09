@@ -6,6 +6,7 @@ import re
 
 from app.perf_goal.models import METRICS, PerfSnapshot
 from app.perf_goal import report_ai
+from app.perf_goal.report_progress import NAMES, TRACKED
 
 
 def daily_metric_details(facts: list[dict]) -> dict:
@@ -33,7 +34,8 @@ def _node(payload: dict) -> dict:
     fields = ("goal_period_id", "period_type", "year", "quarter", "month", "start", "end",
               "as_of", "is_full_month", "period_label", "scope", "scope_id", "scope_name",
               "time_progress", "elapsed_workdays", "remaining_workdays", "metrics", "teams",
-              "people", "historical_return_note", "frozen_at", "metric_details", "self_metrics")
+              "people", "historical_return_note", "frozen_at", "metric_details", "self_metrics",
+              "progress")
     node = {key: deepcopy(payload[key]) for key in fields if key in payload}
     for metric, cell in node.get("metrics", {}).items():
         cell.setdefault("unit", "个" if metric in report_ai.COUNT_METRICS else "USD")
@@ -45,8 +47,10 @@ def _node(payload: dict) -> dict:
 def _person_node(parent: dict, person: dict) -> dict:
     node = _node({**parent, "scope": "person", "scope_id": str(person["user_id"]),
                   "scope_name": person["name"], "metrics": person["metrics"],
-                  "teams": [], "people": [],
+                  "teams": [], "people": [], "progress": person.get("progress"),
                   "metric_details": parent.get("person_metric_details", {}).get(str(person["user_id"]), {})})
+    if node.get("progress") is None:
+        node.pop("progress", None)
     node.pop("self_metrics", None)
     return node
 
@@ -178,7 +182,7 @@ def _finite_number(value) -> bool:
 
 
 def _highlight(metrics: dict) -> dict | None:
-    for metric in ("gmv", "new_sign", "repeat_amount", "repeat_customers"):
+    for metric in ("gmv", "new_sign", "repeat_customers"):  # repeat amount is no longer on the board
         cell = metrics.get(metric) or {}
         achieved, target = cell.get("achieved"), cell.get("target")
         if not (_finite_number(achieved) and _finite_number(target) and achieved >= target > 0):
@@ -186,6 +190,28 @@ def _highlight(metrics: dict) -> dict | None:
         return {"metric": metric, "achieved": achieved, "target": target,
                 "rate": achieved / target, "gap": float(Decimal(str(achieved)) - Decimal(str(target)))}
     return None
+
+
+def _streaks(progress: dict | None) -> list[dict]:
+    metrics = (progress or {}).get("metrics") or {}
+    return [{"metric": metric, "streak": metrics[metric]["miss_streak"],
+             "text": f"{NAMES[metric]}连续 {metrics[metric]['miss_streak']} 个月没完成目标"}
+            for metric in TRACKED if (metrics.get(metric) or {}).get("miss_streak", 0) >= 2]
+
+
+def _follow_ups(node: dict) -> list[dict]:
+    """Teams and people in this report's own scope that have missed a target two months running."""
+    rows = []
+    if node.get("scope") == "company":
+        for child in node.get("children") or []:
+            if child.get("scope") == "team" and (items := _streaks(child.get("progress"))):
+                rows.append({"kind": "team", "name": child.get("scope_name"), "team": "", "items": items})
+    for person in node.get("people") or []:
+        if items := _streaks(person.get("progress")):
+            rows.append({"kind": "person", "name": person.get("name"),
+                         "team": person.get("team_name") or "", "items": items})
+    rows.sort(key=lambda row: (row["kind"] != "team", -max(item["streak"] for item in row["items"])))
+    return rows
 
 
 def add_board_summaries(node: dict) -> None:
@@ -207,6 +233,8 @@ def add_board_summaries(node: dict) -> None:
         attainment[metric] = {"achieved": achieved, "total": total, "percentage": percentage}
     node["attainment"] = attainment
     node["highlight"] = _highlight(node.get("metrics") or {})
+    if node.get("scope") in ("team", "company"):
+        node["follow_ups"] = _follow_ups(node)
     for child in node.get("children") or []:
         add_board_summaries(child)
 
@@ -227,5 +255,8 @@ def board_for_report(db, report) -> dict:
         notice = "数据取自原战报正文，缺少人员明细时仅显示汇总。" if root else "该历史战报未保存可核对的明细，请查看原战报正文。"
     if root is not None:
         add_board_summaries(root)
+    content = report.content_json or {}
+    advice = {key: content[key] for key in ("summary", "risks", "suggestions")
+              if isinstance(content.get(key), (str, list)) and content[key]}
     return {"report_id": report.id, "slot": report.slot.isoformat(), "source": source,
-            "notice": notice, "root": root, "schema_version": 1}
+            "notice": notice, "root": root, "advice": advice, "schema_version": 1}
