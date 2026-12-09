@@ -54,8 +54,35 @@ def test_family_list_groups_only_visible_grades(family_catalog):
     assert result["items"][0]["variant_count"] == 1 and result["ungrouped_count"] == 1
     family.status = "disabled"
     ctx.db.commit()
-    assert service.list_families(ctx.db, principal) == {"items": [], "ungrouped_count": 2,
+    assert service.list_families(ctx.db, principal) == {"items": [], "ungrouped_count": 2, "ungrouped_image_url": None,
         "catalog_version": ctx.access.catalog_version}
+
+
+def test_other_products_use_the_same_customer_scope_for_cover_and_results(family_catalog, monkeypatch):
+    ctx, items, principal, family, _ = family_catalog
+    observe(monkeypatch, {})
+    grouped, other = items
+    grouped.image_asset_id = "7:" + "a" * 43
+    other.image_asset_id = "7:" + "b" * 43
+    family.allowed_grades = ["super"]
+    ctx.db.commit()
+
+    cover = f"/api/portal/v1/catalog/{other.public_id}/image?version={other.row_version}"
+    result = service.list_families(ctx.db, principal)
+    assert result["ungrouped_count"] == 1
+    assert result["ungrouped_image_url"] == cover
+    assert result["items"][0]["image_url"] != cover
+    full_catalog = catalog_service.list_catalog(ctx.db, principal)
+    assert {item["item_id"] for item in full_catalog["items"]} == {grouped.public_id, other.public_id}
+    other_catalog = catalog_service.list_catalog(ctx.db, principal, ungrouped_only=True, page_size=1)
+    assert other_catalog["total"] == 1 and other_catalog["items"][0]["image_url"] == cover
+
+    other_grant = ctx.db.scalar(select(CatalogGrant).where(CatalogGrant.catalog_item_id == other.id))
+    other_grant.status = "disabled"
+    ctx.db.commit()
+    result = service.list_families(ctx.db, principal)
+    assert result["ungrouped_count"] == 0 and result["ungrouped_image_url"] is None
+    assert catalog_service.list_catalog(ctx.db, principal, ungrouped_only=True)["items"] == []
 
 
 def test_family_detail_projects_variants_with_alias_price_and_swatch(family_catalog, monkeypatch):
@@ -156,6 +183,8 @@ def test_family_http_routes_are_customer_scoped(family_catalog, monkeypatch):
             base_url="https://orders.example.com", headers={"X-Real-IP": "203.0.113.1"}) as client:
             base = "/api/portal/v1/catalog/families"
             assert (await client.get(base)).status_code == 401
+            other_path = "/api/portal/v1/catalog?ungrouped_only=true"
+            assert (await client.get(other_path)).status_code == 401
             client.cookies.set("__Host-portal_session", token)
             listed = await client.get(base)
             assert listed.status_code == 200 and listed.json()["data"]["items"][0]["code"] == "genius_weft_20g"
@@ -164,6 +193,8 @@ def test_family_http_routes_are_customer_scoped(family_catalog, monkeypatch):
             assert (await client.get(base + "/genius_weft_20g/availability")).status_code == 200
             assert (await client.get(base + "/Bad-Code")).status_code == 422
             assert (await client.get(base + "/k_tip")).status_code == 404
+            other = await client.get(other_path)
+            assert other.status_code == 200 and other.json()["data"]["items"] == []
             # Flat item route still resolves UUIDs only.
             assert (await client.get("/api/portal/v1/catalog/" + items[0].public_id)).status_code == 200
     asyncio.run(scenario())

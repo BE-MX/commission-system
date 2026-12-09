@@ -1,7 +1,7 @@
 <script setup>
 import ProductImage from './ProductImage.vue'
-const props = defineProps({ families: { type: Array, required: true }, ungrouped: { type: Number, default: 0 } })
-const emit = defineEmits(['open', 'all'])
+const props = defineProps({ families: { type: Array, required: true }, ungrouped: { type: Number, default: 0 }, ungroupedImageUrl: String })
+const emit = defineEmits(['open', 'other'])
 const lengths = family => family.lengths.length ? (family.lengths.length > 1 ? `${family.lengths[0]}"–${family.lengths.at(-1)}"` : `${family.lengths[0]}"`) : ''
 const ordering = family => `Min. ${family.min_order_qty} ${family.sale_unit}` + (Number(family.step_qty) > 1 ? `, steps of ${family.step_qty}` : '')
 </script>
@@ -15,9 +15,9 @@ const ordering = family => `Min. ${family.min_order_qty} ${family.sale_unit}` + 
       </a>
     </article>
     <article v-if="ungrouped" class="product-card">
-      <button type="button" class="product-open" @click="emit('all')">
-        <div class="product-art"><div class="product-monogram" aria-hidden="true">L<span>S</span></div></div>
-        <div class="product-caption"><div class="product-line"><h2>Other products</h2><span aria-hidden="true">↗</span></div><p class="muted">Accessories and other items · {{ ungrouped }} items</p></div>
+      <button type="button" class="product-open" @click="emit('other')">
+        <div class="product-art"><ProductImage :url="ungroupedImageUrl" size="full" /></div>
+        <div class="product-caption"><div class="product-line"><h2>Other products</h2><span aria-hidden="true">↗</span></div><p class="muted">{{ ungrouped }} {{ ungrouped === 1 ? 'item' : 'items' }}</p></div>
       </button>
     </article>
   </div>

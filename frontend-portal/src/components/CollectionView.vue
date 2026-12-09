@@ -6,7 +6,7 @@ import { unitPrice as price, beijingTime } from '../presentation.mjs'
 import { additionalQuantity, additionalStockLabel, minimumQuantity, stockLimitFrom } from '../state/checkout.mjs'
 const props = defineProps({ api: { type: Object, required: true }, session: { type: Object, required: true }, checkout: { type: Object, required: true }, state: { type: Object, required: true } })
 const emit = defineEmits(['checkout', 'family'])
-const families = ref(null), view = ref('families'), familyController = new AbortController()
+const families = ref(null), view = ref('families'), catalogScope = ref('all'), familyController = new AbortController()
 // Families are an enhancement: any failure falls back to the complete flat collection.
 async function loadFamilies() {
   try { const data = await props.api.families(familyController.signal); families.value = data }
@@ -16,6 +16,7 @@ async function loadFamilies() {
 const quantity = ref(1), quantityInput = ref(null), addErrorSummary = ref(null), addError = ref(null), added = ref(false)
 const quantityInvalid = computed(() => ['INVALID_QUANTITY', 'STOCK_CHANGED'].includes(addError.value?.code))
 const keyword = ref(''), category = ref(''), inStock = ref(false), sort = ref('curated'), page = ref(1)
+const otherHeading = ref(null)
 const result = ref(null), busy = ref(true), error = ref(null), selected = ref(null), dialog = ref(null)
 const additional = computed(() => selected.value ? additionalQuantity(selected.value, props.state.lines) : null)
 let controller, sequence = 0, debounce, opener
@@ -28,12 +29,24 @@ async function load() {
   busy.value = true; error.value = null; result.value = null
   try {
     const data = await props.api.catalog({ keyword: keyword.value, category: category.value,
-      in_stock_only: inStock.value, sort: sort.value, page: page.value, page_size: 24 }, controller.signal)
+      in_stock_only: inStock.value, sort: sort.value, page: page.value, page_size: 24,
+      ungrouped_only: catalogScope.value === 'other' || undefined }, controller.signal)
     if (current === sequence) result.value = data
   } catch (problem) { if (current === sequence && !['STALE_SCOPE', 'REQUEST_ABORTED'].includes(problem.code)) error.value = problem }
   finally { if (current === sequence) busy.value = false }
 }
 function changed() { page.value = 1; clearTimeout(debounce); load() }
+async function showCatalog(scope) {
+  view.value = scope
+  if (catalogScope.value !== scope) {
+    catalogScope.value = scope
+    changed()
+  }
+  if (scope === 'other') {
+    await nextTick()
+    otherHeading.value?.focus()
+  }
+}
 watch(keyword, () => {
   controller?.abort(); sequence++; busy.value = true; result.value = null
   clearTimeout(debounce); debounce = setTimeout(changed, 250)
@@ -70,10 +83,11 @@ onBeforeUnmount(() => { sequence++; controller?.abort(); familyController.abort(
   <section class="collection-page">
     <header class="collection-heading"><div><p class="eyebrow gold">CURATED FOR {{ session.me.company_display_name }}</p><h1>Your next signature.</h1><p class="muted">Explore your collection, in the names and shades you know.</p></div></header>
     <div class="collection-message"><span class="status-dot" aria-hidden="true"></span><span v-if="session.capabilities.place_order">Requests are reviewed by your representative. Availability is confirmed before your PI is issued.</span><span v-else>Your access is for browsing. Contact your representative to request ordering access.</span></div>
-    <div v-if="families?.items?.length" class="view-switch" role="group" aria-label="Collection view"><button type="button" :aria-pressed="view === 'families'" @click="view = 'families'">Products</button><button type="button" :aria-pressed="view === 'all'" @click="view = 'all'">All items &amp; search</button></div>
+    <div v-if="families?.items?.length" class="view-switch" role="group" aria-label="Collection view"><button type="button" :aria-pressed="view !== 'all'" @click="view = 'families'">Products</button><button type="button" :aria-pressed="view === 'all'" @click="showCatalog('all')">All items &amp; search</button></div>
     <div v-if="families === null" class="product-grid" aria-hidden="true"><div v-for="n in 3" :key="n" class="product-skeleton"><div></div><span></span><span></span></div></div>
-    <FamilyGrid v-else-if="view === 'families' && families.items.length" :families="families.items" :ungrouped="families.ungrouped_count" @open="code => emit('family', code)" @all="view = 'all'" />
+    <FamilyGrid v-else-if="view === 'families' && families.items.length" :families="families.items" :ungrouped="families.ungrouped_count" :ungrouped-image-url="families.ungrouped_image_url" @open="code => emit('family', code)" @other="showCatalog('other')" />
     <template v-else>
+    <h2 v-if="view === 'other'" ref="otherHeading" tabindex="-1">Other products</h2>
     <form class="collection-toolbar" role="search" @submit.prevent="changed">
       <label class="search-field"><span class="sr-only">Search your collection</span><span aria-hidden="true">⌕</span><input v-model="keyword" type="search" placeholder="Search model, shade or your SKU" maxlength="100" /></label>
       <label><span class="sr-only">Product category</span><select v-model="category" @change="changed"><option value="">All products</option><option value="hair">Hair collection</option><option value="accessory">Accessories</option></select></label>
@@ -88,7 +102,17 @@ onBeforeUnmount(() => { sequence++; controller?.abort(); familyController.abort(
       <article v-for="item in result.items" :key="item.item_id" class="product-card">
         <button class="product-open" @click="show(item, $event)" :aria-label="`View ${item.model_name}, ${item.color_name}`">
           <div class="product-art"><span class="product-kind">{{ item.category === 'hair' ? 'HAIR COLLECTION' : 'ACCESSORIES' }}</span><ProductImage :url="item.image_url" :alt="`${item.model_name}, ${item.color_name}`" /><span class="product-art-label">{{ item.color_name }}</span></div>
-          <div class="product-caption"><div class="product-line"><span class="small muted">{{ item.customer_sku || 'YOUR COLLECTION' }}</span><span aria-hidden="true">↗</span></div><h2>{{ item.model_name }}</h2><p class="muted">{{ item.color_name }}<span v-if="item.length_display"> · {{ item.length_display }}</span><span v-if="item.weight_display"> · {{ item.weight_display }}</span></p><div class="product-bottom"><strong v-if="session.capabilities.view_price">{{ price(item.unit_price) }}<small v-if="item.unit_price != null"> / {{ item.sale_unit }}</small></strong><span :class="['stock-state', item.availability]"><span aria-hidden="true">●</span> {{ availability(item.availability) }}</span></div><p v-if="item.inventory_observed_at" class="small muted">Stock checked {{ beijingTime(item.inventory_observed_at) }}</p></div>
+          <div class="product-caption">
+            <div v-if="item.customer_sku" class="product-line"><span class="small muted">{{ item.customer_sku }}</span><span aria-hidden="true">↗</span></div>
+            <h2>{{ item.model_name }}</h2>
+            <p>
+              <strong v-if="item.color_name">Shade {{ item.color_name }}</strong>
+              <span v-if="item.length_display"> · {{ item.category === 'hair' ? 'Length ' : '' }}{{ item.length_display }}</span>
+              <span v-if="item.weight_display"> · {{ item.category === 'hair' ? 'Weight ' : '' }}{{ item.weight_display }}</span>
+            </p>
+            <div class="product-bottom"><strong v-if="session.capabilities.view_price">{{ price(item.unit_price) }}<small v-if="item.unit_price != null"> / {{ item.sale_unit }}</small></strong><span :class="['stock-state', item.availability]"><span aria-hidden="true">●</span> {{ availability(item.availability) }}</span></div>
+            <p v-if="item.inventory_observed_at" class="small muted">Stock checked {{ beijingTime(item.inventory_observed_at) }}</p>
+          </div>
         </button>
       </article>
     </div>

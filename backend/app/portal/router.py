@@ -183,12 +183,13 @@ def access_request(body: AccessRequestInput, request: Request,
 def catalog(request: Request, keyword: str = Query("", max_length=100),
             category: Literal["hair", "accessory"] | None = None, in_stock_only: bool = False,
             page: int = Query(1, ge=1), page_size: int = Query(24, ge=1, le=100),
-            sort: Literal["curated", "name"] = "curated",
+            sort: Literal["curated", "name"] = "curated", ungrouped_only: bool = False,
             client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):
     from app.portal import catalog_service
     principal, _ = service.authenticate(db, request.cookies.get(cookie_name("session")))
     result = catalog_service.list_catalog(db, principal, keyword=keyword, category=category,
-        in_stock_only=in_stock_only, page=page, page_size=page_size, sort=sort)
+        in_stock_only=in_stock_only, page=page, page_size=page_size, sort=sort,
+        ungrouped_only=ungrouped_only)
     db.commit()
     return ok(result)
 

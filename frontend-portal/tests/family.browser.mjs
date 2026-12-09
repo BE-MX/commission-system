@@ -14,6 +14,14 @@ const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
 const variant = (n, grade, length, color, type, availability = 'available', stock = '100+') => ({ item_id: id(n), category: 'hair', model_name: 'Genius Weft', color_name: color, customer_sku: null, length_display: length, weight_display: '20', sale_unit: 'piece', image_url: null, availability, inventory_observed_at: availability === 'unknown' ? null : '2026-10-19T10:00:00', stock_display: availability === 'available' ? stock : null, min_order_qty: 1, step_qty: 1, currency: 'USD', unit_price: '27.3500', price_status: 'available', grade, grade_label: grade === 'super' ? 'Super Double Drawn' : 'Standard Double Drawn', length, color_key: color.toLowerCase().replace('#', '').replace('/', '-'), color_code: color, color_label: color === '#9ATP9A/613' ? 'Rose Golden' : color, color_type: type, swatch_url: `/api/portal/v1/catalog/swatches/${id(n)}/image?version=1&size=thumb`, unit_weight_grams: '20' })
 const lowStock = { ...variant(2, 'super', '18', '#2', 'solid', 'available', '35'), min_order_qty: 10, step_qty: 5, max_order_qty: 35 }
 const variants = [variant(1, 'standard', '18', '#2', 'solid'), lowStock, variant(3, 'super', '18', '#P2/8', 'piano', 'unavailable'), variant(4, 'super', '18', '#9ATP9A/613', 'balayage'), variant(5, 'super', '20', '#2', 'solid')]
+const mainProductPhoto = `/api/portal/v1/catalog/${id(1)}/image?version=1`
+variants[0].image_url = mainProductPhoto
+variants[2].image_url = `/api/portal/v1/catalog/${id(3)}/image?version=1`
+const otherCover = `/api/portal/v1/catalog/${id(21)}/image?version=1`
+const otherItems = ['#5ATP5/1006', '#4TPB/22', '#2B'].map((shade, index) => ({
+  ...variant(21 + index, 'standard', '18', shade, 'solid', index === 0 ? 'unavailable' : 'available'),
+  image_url: index === 0 ? otherCover : null, unit_price: '20.6300',
+}))
 // A long color list ensures desktop scrolling is exercised too.
 variants.push(...Array.from({ length: 80 }, (_, n) => variant(100 + n, 'standard', '18', `#${600 + n}`, 'solid')))
 let polls = 0
@@ -26,6 +34,7 @@ async function run(viewport, name) {
     const url = new URL(route.request().url())
     const send = (data, status = 200, message = 'OK') => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message, data }) })
     if (url.pathname.endsWith('/image')) {
+      if (url.pathname.endsWith(`/catalog/${id(3)}/image`)) return send(null, 404)
       const dimension = url.searchParams.get('size') === 'full' ? 1200 : 96
       return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${dimension}" height="${dimension}"><rect width="100%" height="100%" fill="sienna"/></svg>` })
     }
@@ -43,10 +52,13 @@ async function run(viewport, name) {
     if (url.pathname.endsWith('/sales-contact')) return send({ assigned: false })
     if (url.pathname.endsWith('/delivery-profile')) return send({ delivery: null, row_version: 1 })
     if (url.pathname.endsWith('/ordering-terms')) return send({ payment_terms: [], default_payment_term_code: null, auto_fees: { enabled: false, shipping_tiers: [] } })
-    if (url.pathname.endsWith('/catalog/families')) return send({ items: [{ code: 'genius_weft_20g', display_name: 'Genius Weft 20g/piece', sale_unit: 'piece', unit_weight_grams: '20', min_order_qty: 1, step_qty: 1, image_url: `/api/portal/v1/catalog/swatches/${id(1)}/image?version=1&size=thumb`, variant_count: variants.length, grades: ['standard', 'super'], lengths: ['18', '20'] }], ungrouped_count: 2, catalog_version: 1 })
+    if (url.pathname.endsWith('/catalog/families')) return send({ items: [{ code: 'genius_weft_20g', display_name: 'Genius Weft 20g/piece', sale_unit: 'piece', unit_weight_grams: '20', min_order_qty: 1, step_qty: 1, image_url: `/api/portal/v1/catalog/swatches/${id(1)}/image?version=1&size=thumb`, variant_count: variants.length, grades: ['standard', 'super'], lengths: ['18', '20'] }], ungrouped_count: otherItems.length, ungrouped_image_url: otherCover, catalog_version: 1 })
     if (url.pathname.endsWith('/catalog/families/genius_weft_20g/availability')) { polls++; return send({ items: [], catalog_version: 1 }) }
     if (url.pathname.endsWith('/catalog/families/genius_weft_20g')) return send({ code: 'genius_weft_20g', display_name: 'Genius Weft 20g/piece', sale_unit: 'piece', unit_weight_grams: '20', min_order_qty: 1, step_qty: 1, grades: ['standard', 'super'], variants, catalog_version: 1, mapping_version: 1 })
-    if (url.pathname.endsWith('/catalog')) return send({ items: [lowStock], total: 1, page: 1, page_size: 24, facets: { categories: [], colors: [] }, catalog_version: 1, mapping_version: 1 })
+    if (url.pathname.endsWith('/catalog')) {
+      const items = url.searchParams.get('ungrouped_only') === 'true' ? otherItems : [lowStock, ...otherItems]
+      return send({ items, total: items.length, page: 1, page_size: 24, facets: { categories: [], colors: [] }, catalog_version: 1, mapping_version: 1 })
+    }
     throw new Error(`Unexpected request: ${url.pathname}`)
   })
   const page = await context.newPage()
@@ -58,16 +70,39 @@ async function run(viewport, name) {
     assert.ok(await page.getByRole('heading', { name: 'Other products' }).isVisible())
     await page.locator('.family-grid .product-art').first().scrollIntoViewIfNeeded()
     await page.waitForFunction(() => document.querySelector('.family-grid img')?.naturalWidth === 1200)
+    const otherTile = page.getByRole('button', { name: /Other products/ })
+    const cover = otherTile.locator('img')
+    await otherTile.scrollIntoViewIfNeeded()
+    await cover.waitFor()
+    assert.equal(await cover.getAttribute('data-source'), otherCover + '&size=full')
+    await page.waitForFunction(source => [...document.images].some(img => img.dataset.source === source && img.naturalWidth === 1200), otherCover + '&size=full')
     await noOverflow()
     await page.screenshot({ path: `${output}/families-${name}.png`, fullPage: true })
+    await otherTile.click()
+    assert.equal(await page.getByRole('heading', { name: 'Other products' }).evaluate(el => el === document.activeElement), true)
+    for (const item of otherItems) {
+      const card = page.getByRole('button', { name: `View Genius Weft, ${item.color_name}`, exact: true })
+      await card.waitFor()
+      assert.equal(await card.getByText(`Shade ${item.color_name}`, { exact: true }).isVisible(), true)
+      assert.equal(await card.getByText('· Length 18', { exact: true }).isVisible(), true)
+      assert.equal(await card.getByText('· Weight 20', { exact: true }).isVisible(), true)
+      assert.equal(await card.getByText(/20\.63/).isVisible(), true)
+      assert.equal(await card.getByText(item.availability === 'unavailable' ? 'Currently unavailable' : 'Available to request').isVisible(), true)
+    }
+    assert.equal(await page.getByRole('button', { name: 'View Genius Weft, #2', exact: true }).count(), 0)
+    await noOverflow()
+    await page.screenshot({ path: `${output}/other-products-${name}.png`, fullPage: true })
+    await page.getByRole('button', { name: 'All items & search' }).click()
+    await page.getByRole('button', { name: 'View Genius Weft, #2', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Products', exact: true }).click()
     await page.getByRole('link', { name: /Genius Weft 20g\/piece/ }).click()
     await page.getByRole('heading', { level: 1, name: 'Genius Weft 20g/piece' }).waitFor()
     assert.equal(new URL(page.url()).pathname, '/collection/genius_weft_20g')
     await page.waitForFunction(() => document.querySelector('.family-image img')?.naturalWidth === 1200)
-    assert.match(await page.locator('.family-image img').getAttribute('data-source'), /size=full$/)
+    assert.equal(await page.locator('.family-image img').getAttribute('data-source'), mainProductPhoto + '&size=full')
     assert.equal(await page.locator('.family-image img').getAttribute('loading'), 'eager')
     await page.locator('.swatch-thumb').first().scrollIntoViewIfNeeded()
-    assert.match(await page.locator('.swatch-thumb').first().locator('img').getAttribute('data-source'), /size=thumb$/)
+    assert.equal(await page.locator('.swatch-thumb').first().locator('img').getAttribute('data-source'), variants[0].swatch_url)
     const dock = page.getByRole('complementary', { name: 'Product purchase' })
     await dock.waitFor()
     await page.waitForFunction(() => parseFloat(document.querySelector('.portal-shell').style.getPropertyValue('--purchase-dock-height')) > 0)
@@ -86,6 +121,7 @@ async function run(viewport, name) {
     // First available grade/length/color is preselected.
     assert.equal(await page.getByRole('button', { name: 'Standard Double Drawn' }).getAttribute('aria-pressed'), 'true')
     await page.getByRole('button', { name: 'Super Double Drawn' }).click()
+    await page.locator(`.family-image img[data-source="${lowStock.swatch_url.replace('size=thumb', 'size=full')}"]`).waitFor()
     assert.ok(await page.getByText('35 in stock').isVisible())
     const quantity = dock.getByRole('spinbutton', { name: 'Quantity' })
     const increase = dock.getByRole('button', { name: 'Increase quantity' })
@@ -103,9 +139,16 @@ async function run(viewport, name) {
     assert.ok(await page.getByText('Rose Golden').isVisible())
     assert.ok(await page.getByText('Balayage').isVisible())
     await page.getByRole('button', { name: /#P2\/8/ }).click()
+    await page.locator(`.family-image img[data-source="${variants[2].swatch_url.replace('size=thumb', 'size=full')}"]`).waitFor()
     assert.ok(await page.getByText('Out of stock').first().isVisible())
     await dock.getByRole('button', { name: 'Check stock and add' }).click()
     await dock.getByRole('alert').getByText(/up to 0/i).waitFor()
+    await page.getByRole('button', { name: 'Standard Double Drawn' }).click()
+    await page.waitForFunction(source => {
+      const img = document.querySelector('.family-image img')
+      return img?.dataset.source === source && img.naturalWidth > 0
+    }, mainProductPhoto + '&size=full')
+    await page.getByRole('button', { name: 'Super Double Drawn' }).click()
     await page.getByRole('button', { name: /#9ATP9A\/613/ }).click()
     await page.getByRole('button', { name: 'Increase quantity' }).click()
     await page.getByRole('button', { name: 'Increase quantity' }).click()
@@ -149,7 +192,7 @@ async function run(viewport, name) {
     assert.equal(await cartQuantity.inputValue(), '160')
     await page.getByRole('button', { name: /Continue browsing/ }).click()
     await page.getByRole('button', { name: 'All items & search' }).click()
-    await page.getByRole('button', { name: 'View Genius Weft, #2' }).click()
+    await page.getByRole('button', { name: 'View Genius Weft, #2', exact: true }).click()
     const dialog = page.getByRole('dialog')
     assert.equal(await dialog.getByLabel('Quantity').getAttribute('max'), '10000')
     await dialog.getByLabel('Quantity').fill('125')
@@ -160,7 +203,7 @@ async function run(viewport, name) {
     await dialog.getByRole('button', { name: 'Add to selection' }).click()
     await dialog.getByRole('button', { name: 'Review selection' }).waitFor()
     await dialog.getByRole('button', { name: 'Close product' }).click()
-    await page.getByRole('button', { name: 'View Genius Weft, #2' }).click()
+    await page.getByRole('button', { name: 'View Genius Weft, #2', exact: true }).click()
     await dialog.getByText('Last check: below the minimum to add').waitFor()
     assert.equal(await dialog.getByText(/Up to 5 more/i).count(), 0)
     lowStockLimit = 173
