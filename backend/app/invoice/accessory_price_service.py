@@ -62,7 +62,9 @@ def search_candidates(db: Session, keyword: str | None, limit: int = 50) -> list
             "sku_id": int(row["sku_id"]),
             "accessory_name": str(row["accessory_name"] or ""),
             "accessory_model": str(row["accessory_model"] or ""),
-            "accessory_color": str(row["accessory_color"] or ""),
+            "accessory_color": str(product_service.okki_accessory_source_color(
+                row["accessory_name"], row["accessory_color"],
+            ) or ""),
         }
         for row in rows
     ]
@@ -213,12 +215,17 @@ def _load_active_snapshot(db: Session, product_id: int, sku_id: int) -> dict:
     return _validated_snapshot(product)
 
 
-def _validated_snapshot(product):
-    snapshot = {
+def _source_snapshot(product):
+    color = product_service.okki_accessory_source_color(product["accessory_name"], product["accessory_color"])
+    return {
         "accessory_name": str(product["accessory_name"] or "").strip(),
         "accessory_model": str(product["accessory_model"] or "").strip(),
-        "accessory_color": str(product["accessory_color"] or "").strip(),
+        "accessory_color": str(color or "").strip(),
     }
+
+
+def _validated_snapshot(product):
+    snapshot = _source_snapshot(product)
     missing = [key.removeprefix("accessory_").title() for key, value in snapshot.items() if not value]
     if missing:
         raise ValueError(f"OKKI 产品缺少 {'/'.join(missing)}，请修正产品资料后重新选择")
@@ -259,8 +266,7 @@ def load_configured_prices(db: Session, identities, *, currency, rule):
             rows = _execute_catalog(db, statement, {"pairs": keys[offset:offset + 500]},
                                     operation="批量价格快照").mappings()
             for row in rows:
-                if any(not str(row[key] or "").strip() for key in
-                       ("accessory_name", "accessory_model", "accessory_color")):
+                if not all(_source_snapshot(row).values()):
                     continue
                 pair = (int(row["product_id"]), int(row["sku_id"]))
                 price, code = configured[pair]

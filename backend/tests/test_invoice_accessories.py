@@ -780,6 +780,41 @@ def test_accessory_upsert_refreshes_okki_snapshot_and_preserves_four_decimals(db
     assert row.updated_by == 9
 
 
+@pytest.mark.parametrize("source_color, expected_color", [(None, "#13"), ("  ", "#13"), ("#7", "#7")])
+def test_cotton_thread_standard_price_uses_portal_color_rule(db, source_color, expected_color):
+    _seed_accessory_candidates(db)
+    name = "Thread/#13/Cotton"
+    db.execute(text("UPDATE lsordertest.okki_products SET name=:name, model='Thread', color=:color WHERE product_id=:pid"),
+               {"name": name, "color": source_color, "pid": REAL_PRODUCT_ID})
+    pricing = _accessory_price_service()
+    candidate, = (row for row in pricing.search_candidates(db, keyword=name) if row["sku_id"] == REAL_SKU_ID)
+    assert candidate["accessory_color"] == expected_color
+
+    row = pricing.upsert_price(db, _payload(price=Decimal("2.66")), user_id=9)
+    db.flush()
+    assert row.accessory_color == expected_color
+
+    configured = pricing.resolve_configured_price(db, customer_id=None,
+        product_id=REAL_PRODUCT_ID, sku_id=REAL_SKU_ID, currency="USD")
+    assert (configured["standard_price"], configured["accessory_color"]) == (Decimal("2.66"), expected_color)
+    bulk = pricing.load_configured_prices(db, [(REAL_PRODUCT_ID, REAL_SKU_ID)], currency="USD", rule=None)
+    assert bulk[REAL_PRODUCT_ID, REAL_SKU_ID]["standard_price"] == Decimal("2.66")
+
+
+@pytest.mark.parametrize("name, model, missing", [
+    ("Thread/#13/Nylon", "Thread", "Color"),
+    ("Thread/#013/Cotton", "Thread", "Color"),
+    ("Thread/#13/Cotton", "", "Model"),
+])
+def test_accessory_price_color_rule_keeps_other_catalog_requirements(db, name, model, missing):
+    _seed_accessory_candidates(db)
+    db.execute(text("UPDATE lsordertest.okki_products SET name=:name, model=:model, color=NULL WHERE product_id=:pid"),
+               {"name": name, "model": model, "pid": REAL_PRODUCT_ID})
+    pricing = _accessory_price_service()
+    with pytest.raises(ValueError, match=f"缺少 {missing}"):
+        pricing.upsert_price(db, _payload(), user_id=9)
+
+
 def test_accessory_upsert_rejects_duplicate_product_sku(db):
     _seed_accessory_candidates(db)
     pricing = _accessory_price_service()

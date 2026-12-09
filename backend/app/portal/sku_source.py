@@ -82,11 +82,8 @@ def load_snapshot(db, *, namespace, product_id, sku_id, product_kind):
     row = rows[0]
     name = _attribute(row["product_name"])
     color = row["color"]
-    if product_kind == "accessory" and not str(color or "").strip():
-        # The OKKI mirror omits Color for cotton thread; the standard name includes it.
-        cotton_thread = re.fullmatch(r"Thread/(#[1-9][0-9]*)/Cotton", name)
-        if cotton_thread:
-            color = cotton_thread[1]
+    if product_kind == "accessory":
+        color = product_service.okki_accessory_source_color(name, color)
     model, color = _attribute(row["model"]), _attribute(color)
     length = _attribute(row["size"], required=product_kind == "hair")
     unit = _attribute(row["unit"], required=product_kind == "hair")
