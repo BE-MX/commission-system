@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.response import ok
 from app.invoice.native_authority import require_write
 from app.invoice.read_authority import current_user as read_current_user
-from app.qr_inventory import count_service, service
+from app.qr_inventory import count_service, print_agent_service, service
 from app.qr_inventory.schemas import (
     CountDecisionRequest,
     CountSubmitRequest,
@@ -257,6 +257,46 @@ def list_print_jobs(
 ):
     read_current_user(db, user, *SCANNER_READ_PERMS)
     return ok(service.list_print_jobs(db, warehouse_id=warehouse_id, limit=limit))
+
+
+@router.get("/print-jobs/{job_id}")
+def get_print_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*SCANNER_READ_PERMS)),
+):
+    read_current_user(db, user, *SCANNER_READ_PERMS)
+    try:
+        return ok(print_agent_service.get_job_status(db, job_id))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/print-jobs/{job_id}/retry")
+def retry_print_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_permission("inventory:print")),
+):
+    user = require_write(db, user, "inventory:print")
+
+    def operation():
+        try:
+            return print_agent_service.requeue_job(db, job_id)
+        except LookupError as exc:
+            raise ValueError(str(exc)) from exc
+
+    return _write(db, operation)
+
+
+@router.get("/printer-status")
+def get_printer_status(
+    warehouse_id: int = Query(..., gt=0),
+    db: Session = Depends(get_db),
+    user=Depends(require_any_permission(*SCANNER_READ_PERMS)),
+):
+    read_current_user(db, user, *SCANNER_READ_PERMS)
+    return ok(print_agent_service.printer_status(db, warehouse_id))
 
 
 @router.get("/invariants")

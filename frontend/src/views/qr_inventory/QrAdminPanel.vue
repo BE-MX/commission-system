@@ -85,13 +85,27 @@
         <el-tab-pane label="打印记录" name="prints">
           <el-table :data="printJobs" class="list-table" border v-sticky-scrollbar>
             <el-table-column prop="id" label="批次" min-width="90" max-width="120" />
-            <el-table-column prop="reason" label="原因" min-width="110" max-width="150" />
+            <el-table-column label="用途" min-width="110" max-width="150">
+              <template #default="{ row }">{{ PRINT_REASON_TEXT[row.reason] || row.reason }}</template>
+            </el-table-column>
             <el-table-column prop="label_count" label="张数" min-width="90" max-width="120" />
-            <el-table-column prop="protocol" label="协议" min-width="90" max-width="120" />
-            <el-table-column prop="status" label="状态" min-width="110" max-width="150" />
+            <el-table-column label="打印结果" min-width="140" max-width="260" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-tag :type="jobStatusTone(row.status)" effect="plain">{{ jobStatusText(row.status) }}</el-tag>
+                <span v-if="row.last_error" class="print-error">{{ row.last_error }}</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="remark" label="说明" min-width="200" max-width="340" show-overflow-tooltip />
             <el-table-column label="时间" min-width="170" max-width="220">
               <template #default="{ row }">{{ formatBeijingDateTime(row.created_at) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" class-name="table-action-column" min-width="100" max-width="140">
+              <template #default="{ row }">
+                <div v-if="RETRYABLE.has(row.status)" v-permission="'inventory:print'" class="table-actions">
+                  <el-button link type="primary" :disabled="retryingId === row.id" @click="onRetryPrint(row)">重打</el-button>
+                </div>
+                <span v-else>—</span>
+              </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
@@ -112,11 +126,14 @@ import {
   getPlaces,
   getPrintJobs,
   getQrStatus,
+  getPrinterStatus,
   getSkuCards,
+  retryPrintJob,
 } from '@/api/qrInventory'
+import { jobStatusText, jobStatusTone, queuedCopy } from './composables/printJobCopy.js'
 import { getProducts } from '@/api/catalog'
 import { formatBeijingDateTime } from '@/utils/datetime'
-import { msgError, msgSuccess } from '@/utils/feedback'
+import { confirmAction, msgError, msgSuccess } from '@/utils/feedback'
 
 const router = useRouter()
 const subTab = ref('places')
@@ -131,6 +148,36 @@ const skuOptions = ref([])
 const selectedSkuId = ref(null)
 const counts = ref([])
 const printJobs = ref([])
+const printerState = ref('unknown')
+const retryingId = ref(null)
+const RETRYABLE = new Set(['printed', 'failed', 'expired', 'uncertain'])
+const PRINT_REASON_TEXT = { inbound: '入库打标', reprint: '补打换码', opening: '期初标签', place: '库位码', sku_card: '产品卡' }
+
+function printedMessage(what) {
+  return queuedCopy(what, printerState.value).title
+}
+
+async function onRetryPrint(row) {
+  if (row.status === 'printed') {
+    try {
+      await confirmAction(`这批 ${row.label_count} 张标签已经出过纸，重打会多出同样的标签。确定没拿到再重打。`, '重打这批标签？', {
+        confirmButtonText: '重打', cancelButtonText: '取消', type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
+  retryingId.value = row.id
+  try {
+    await retryPrintJob(row.id)
+    msgSuccess(printedMessage(`${row.label_count} 张标签`))
+    await loadAll()
+  } catch (err) {
+    msgError(err?.response?.data?.detail || '重打失败')
+  } finally {
+    retryingId.value = null
+  }
+}
 const placeForm = reactive({ name: '', zone: '' })
 
 function countStatusText(st) {
@@ -143,12 +190,14 @@ function countTagType(st) {
 async function loadAll() {
   if (!warehouseId.value) return
   try {
-    const [pRes, cRes, cntRes, pjRes] = await Promise.all([
+    const [pRes, cRes, cntRes, pjRes, psRes] = await Promise.all([
       getPlaces({ warehouse_id: warehouseId.value }),
       getSkuCards({ warehouse_id: warehouseId.value }),
       getCounts({ warehouse_id: warehouseId.value }),
       getPrintJobs({ warehouse_id: warehouseId.value }),
+      getPrinterStatus(warehouseId.value).catch(() => null),
     ])
+    printerState.value = psRes?.data?.state || 'unknown'
     places.value = pRes.data || []
     skuCards.value = cRes.data || []
     counts.value = cntRes.data || []
@@ -183,7 +232,7 @@ async function onCreatePlace() {
   saving.value = true
   try {
     const res = await createPlace({ warehouse_id: warehouseId.value, name: placeForm.name.trim(), zone: placeForm.zone.trim() || null })
-    msgSuccess(`已创建库位，库位码：${res.data.code}`)
+    msgSuccess(`已创建库位 ${res.data.code}，${printedMessage('库位码')}`)
     placeForm.name = ''
     placeForm.zone = ''
     await loadAll()
@@ -199,7 +248,7 @@ async function onCreateSkuCard() {
   saving.value = true
   try {
     const res = await createSkuCard({ warehouse_id: warehouseId.value, sku_id: selectedSkuId.value })
-    msgSuccess(`产品卡码：${res.data.code}`)
+    msgSuccess(`产品卡 ${res.data.code}：${printedMessage('产品卡')}`)
     await loadAll()
   } catch (err) {
     msgError(err?.response?.data?.detail || '生成产品卡失败')
@@ -255,5 +304,10 @@ onMounted(init)
 }
 .qr-admin-select-lg {
   min-width: 280px;
+}
+.print-error {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 </style>

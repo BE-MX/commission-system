@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -25,9 +26,10 @@ ONE_OUTBOUND_SOURCE = "(outbound_id IS NULL) <> (document_id IS NULL)"
 
 class StockLabelPrintJob(Base):
     __tablename__ = "ark_stock_label_print_jobs"
-    __table_args__ = {
-        "comment": "二维码标签打印批次表，记录入库打标、补打换码、期初与库位打印审计及 TSPL/ZPL 负载",
-    }
+    __table_args__ = (
+        Index("ix_ark_stock_label_print_jobs_wh_status", "warehouse_id", "status", "id"),
+        {"comment": "二维码标签打印批次表，记录入库打标、补打换码、期初与库位打印审计及 TSPL/ZPL 负载"},
+    )
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="打印批次ID")
     warehouse_id = Column(
@@ -40,10 +42,36 @@ class StockLabelPrintJob(Base):
     payload_text = Column(
         Text().with_variant(mysql.MEDIUMTEXT(), "mysql"), nullable=True, comment="生成的热转印打印指令文本",
     )
-    status = Column(String(24), nullable=False, default="generated", comment="状态：generated/dispatched/failed")
+    status = Column(
+        String(24), nullable=False, default="generated",
+        comment="状态：generated 待打印/printing 打印中/printed 已出纸/failed 失败；dispatched 为历史值",
+    )
     remark = Column(String(500), nullable=True, comment="备注或补打原因说明")
     created_by = Column(USER_ID, ForeignKey("ark_users.id", ondelete="RESTRICT"), nullable=True, comment="操作人方舟用户ID")
     created_at = Column(DateTime, nullable=False, default=beijing_now, comment="创建时间（北京时间）")
+    queued_at = Column(DateTime, nullable=True, comment="最近一次排队时间（北京时间），空值按创建时间")
+    attempt_count = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="打印小程序领取次数")
+    claimed_by = Column(String(64), nullable=True, comment="领取任务的打印小程序编号")
+    claimed_at = Column(DateTime, nullable=True, comment="最近一次领取时间（北京时间）")
+    finished_at = Column(DateTime, nullable=True, comment="最近一次打印结束时间（北京时间）")
+    last_error = Column(String(500), nullable=True, comment="最近一次打印失败原因")
+
+
+class StockLabelPrintAgent(Base):
+    __tablename__ = "ark_stock_label_print_agents"
+    __table_args__ = {"comment": "二维码标签打印小程序登记表，记录所服务仓库、打印机状态与最近心跳"}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="打印小程序主键ID")
+    agent_key = Column(String(64), nullable=False, unique=True, comment="打印小程序编号，由仓库电脑配置")
+    warehouse_id = Column(
+        BigInteger, ForeignKey("ark_warehouses.id", ondelete="RESTRICT"), nullable=False, index=True, comment="服务的仓库ID",
+    )
+    printer_name = Column(String(128), nullable=True, comment="Windows 打印机名称")
+    printer_ready = Column(Boolean, nullable=False, default=False, server_default=text("0"), comment="打印机是否可打印")
+    printer_status = Column(String(64), nullable=True, comment="打印机状态描述")
+    agent_version = Column(String(32), nullable=True, comment="打印小程序版本")
+    last_seen_at = Column(DateTime, nullable=False, default=beijing_now, comment="最近心跳时间（北京时间）")
+    created_at = Column(DateTime, nullable=False, default=beijing_now, comment="首次登记时间（北京时间）")
 
 
 class StockLabel(Base):

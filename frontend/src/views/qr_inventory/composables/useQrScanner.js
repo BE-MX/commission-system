@@ -13,6 +13,8 @@ import {
   transferCommit,
 } from '@/api/qrInventory'
 import { playScanTone } from './useQrAudio'
+import { usePrintJobs } from './usePrintJobs'
+import { printProblemCopy, queuedCopy } from './printJobCopy.js'
 
 const THEME_KEY = 'ark_qr_scanner_theme'
 const SOUND_KEY = 'ark_qr_scanner_sound'
@@ -156,6 +158,29 @@ export function useQrScanner() {
     hero.seq += 1
     const tone = toneOverride !== undefined ? toneOverride : ({ ok: 'ok', warn: 'dup', bad: 'err', idle: null }[type])
     if (tone) playScanTone(tone, soundOn.value)
+  }
+
+  // Label printing goes straight to the warehouse printer; only touch the hero banner if the
+  // person has not done anything since, otherwise the problem bar below the top bar carries it.
+  const prints = usePrintJobs({ warehouseId, onSettled: onPrintSettled })
+
+  function onPrintSettled(entry) {
+    const job = entry.job
+    const untouched = entry.heroSeq != null && entry.heroSeq === hero.seq
+    if (job.status === 'printed') {
+      if (untouched) setHero('ok', `已打印 ${job.label_count} 张标签`, entry.followup || hero.sub, null)
+      return
+    }
+    const copy = printProblemCopy([job])
+    if (untouched) setHero('bad', copy.text, copy.hint)
+    else playScanTone('err', soundOn.value)
+  }
+
+  function announcePrint(job, what, followup) {
+    const copy = queuedCopy(what, prints.printer.value.state)
+    const sub = [copy.hint, followup].filter(Boolean).join(' · ')
+    setHero(copy.type, copy.title, sub)
+    prints.track(job, { heroSeq: hero.seq, followup })
   }
 
   function triggerDupHighlight(code) {
@@ -564,7 +589,7 @@ export function useQrScanner() {
             qty: v,
             isLot,
           })
-          setHero('ok', `已生成 ${labels.length} 张标签`, stickyPlace.value ? `贴好后点「上架到 ${stickyPlace.value.name}」或扫新库位码` : '贴好后扫库位码确认上架')
+          announcePrint(res.data.print_job, `${labels.length} 张标签`, stickyPlace.value ? `贴好后点「上架到 ${stickyPlace.value.name}」或扫新库位码` : '贴好后扫库位码确认上架')
         } catch (err) {
           setHero('bad', '打标失败', err?.response?.data?.detail || err?.message || '')
         } finally {
@@ -640,7 +665,8 @@ export function useQrScanner() {
         idempotency_key: draftKeys.tr,
       })
       const name = trTarget.value.name
-      const splitTip = res.data.split_codes?.length ? ` · 已拆出新批次码 ${res.data.split_codes.join(', ')}` : ''
+      const splitTip = res.data.split_codes?.length ? ` · 已拆出新批次码 ${res.data.split_codes.join(', ')}，标签正在打印` : ''
+      if (res.data.print_job) prints.track(res.data.print_job)
       trList.value = []
       trTarget.value = null
       draftKeys.tr = makeKey('qr-tr')
@@ -735,7 +761,7 @@ export function useQrScanner() {
     try {
       const res = await reprintReplace({ old_code: oldCode, reason })
       auxModal.type = null
-      setHero('ok', `新标签 ${res.data.new_label.code} 已打印`, `旧码 ${res.data.old_code}（${reason}）已作废，请撕下交还库管`, 'done')
+      announcePrint(res.data.print_job, `新标签 ${res.data.new_label.code}`, `旧码 ${res.data.old_code}（${reason}）已作废，请撕下交还库管`)
     } catch (err) {
       setHero('bad', '补打换码失败', err?.response?.data?.detail || err?.message || '')
     } finally {
@@ -828,6 +854,6 @@ export function useQrScanner() {
     handleScan, removeItem, runUndo, closeQty, openOutLotModal,
     requestOutboundCommit, doOutboundCommit, openInboundPrintModal, doInboundConfirm,
     cancelTransferTarget, doTransferCommit, doSubmitCount,
-    openQuery, openReprint, doReprint, openGate,
+    openQuery, openReprint, doReprint, openGate, prints, setHero,
   }
 }

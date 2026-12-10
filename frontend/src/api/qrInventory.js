@@ -22,3 +22,7 @@ export const openingCommit = (body, config = {}) => api.post('/opening', body, c
 export const getPrintJobs = (params = {}, config = {}) => api.get('/print-jobs', { ...config, params })
 export const checkInvariants = (warehouseId, config = {}) =>
   api.get('/invariants', { ...config, params: { warehouse_id: warehouseId } })
+export const getPrintJob = (jobId, config = {}) => api.get(`/print-jobs/${jobId}`, { ...quiet, ...config })
+export const retryPrintJob = (jobId, config = {}) => api.post(`/print-jobs/${jobId}/retry`, null, { ...quiet, ...config })
+export const getPrinterStatus = (warehouseId, config = {}) =>
+  api.get('/printer-status', { ...quiet, ...config, params: { warehouse_id: warehouseId } })

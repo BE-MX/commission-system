@@ -1,5 +1,16 @@
 # 莱莎方舟 数据库表参考
 
+## 二维码标签打印小程序（300_qr_print_agents，分支待合并）
+
+接 `299_invoice_delegate_receipt`。
+
+| 表 | 变更 |
+|---|---|
+| `ark_stock_label_print_jobs`（加列） | 可空 `queued_at`（最近排队时间，空值按 `created_at`）、`attempt_count INT` 默认 0、可空 `claimed_by VARCHAR(64)`、`claimed_at`、`finished_at`、`last_error VARCHAR(500)`；新增索引 `ix_ark_stock_label_print_jobs_wh_status(warehouse_id, status, id)`。`status` 存储值为 `generated`（待打印）/ `printing` / `printed` / `failed`，历史 `dispatched` 按已打印显示 |
+| `ark_stock_label_print_agents`（新表） | 打印小程序登记：唯一 `agent_key`、服务仓库 `warehouse_id`（FK RESTRICT）、打印机名称、`printer_ready`、`printer_status`、版本、`last_seen_at`、`created_at` |
+
+不回填、不改历史数据。排队超过 30 分钟的历史 `generated` 任务按「已过期」显示，不会被自动打印。时间均为北京时间。降级删除新表与新列。
+
 ## 二维码库存配码与待处理事项（294_qr_label_allocations_issues）
 
 | 表 / 改造 | 数据与约束 |

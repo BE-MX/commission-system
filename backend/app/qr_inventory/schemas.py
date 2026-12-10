@@ -158,3 +158,28 @@ class GateVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     code: str = Field(min_length=1, max_length=32)
+
+
+AGENT_KEY = r"^[A-Za-z0-9_.-]{1,64}$"
+
+
+class PrintAgentClaim(BaseModel):
+    """Heartbeat plus job request sent by the warehouse print agent every poll."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    agent_key: str = Field(min_length=1, max_length=64, pattern=AGENT_KEY)
+    warehouse_id: int = Field(gt=0)
+    printer_name: str | None = Field(None, max_length=128)
+    printer_ready: bool
+    printer_status: str | None = Field(None, max_length=200)
+    agent_version: str | None = Field(None, max_length=32)
+
+
+class PrintAgentResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    agent_key: str = Field(min_length=1, max_length=64, pattern=AGENT_KEY)
+    attempt: int = Field(ge=1)
+    ok: bool
+    error: str | None = Field(None, max_length=2000)

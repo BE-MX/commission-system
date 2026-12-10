@@ -1,5 +1,20 @@
 # 莱莎方舟 API 参考
 
+## 二维码标签打印小程序（`/api/qr-inventory`，2026-12-10，分支 `claude/qr-print-agent`，待合并）
+
+打印命令（入库打标、补打换码、库位码、产品卡、期初、调库拆批）只把任务存为待打印，不弹浏览器打印预览。仓库 Windows 电脑上的打印小程序（`services/label-print-agent/`）领取任务、以 RAW 方式发给打印机并回报结果。
+
+| 端点 | 鉴权 | 说明 |
+|---|---|---|
+| `GET /print-agent/warehouses` | 请求头 `X-Print-Agent-Token`，后端按 `QR_PRINT_AGENT_TOKEN_HASHES` 的 SHA-256 列表校验（机器对机器，无用户） | 启用仓库列表，供安装程序按名称选仓库 |
+| `POST /print-agent/claim` | 同上 | 体 `{agent_key, warehouse_id, printer_name, printer_ready, printer_status, agent_version}`。记录心跳（状态变化或距上次满 10 秒才写库）；打印机就绪时以条件更新领取该仓库最早一条 30 分钟内的待打印任务，返回 `{job: {id, attempt, protocol, label_count, payload_text}}` 或 `{job: null}` |
+| `POST /print-agent/jobs/{id}/result` | 同上 | 体 `{agent_key, attempt, ok, error}`。只接受领取该任务的小程序和同一次领取的回报，否则 409 |
+| `GET /print-jobs/{id}` | `inventory:read/write/admin` 任一 | 显示状态：`queued` / `printing` / `printed` / `failed` / `expired`（排队超 30 分钟）/ `uncertain`（领取后 90 秒无回报），另含 `retryable`、`last_error` |
+| `POST /print-jobs/{id}/retry` | `inventory:print` | 重新排队 `printed/failed/expired/uncertain` 的任务；排队中或打印中返回 409 |
+| `GET /printer-status?warehouse_id=` | `inventory:read/write/admin` 任一 | `state`：`ready` / `printer_offline` / `agent_offline`（20 秒无心跳）/ `not_installed`，另含各小程序的打印机状态 |
+
+`GET /print-jobs` 列表及各打印命令返回的 `print_job.status` 同样使用上述显示状态，并新增 `last_error`。
+
 ## 方舟开发动态
 
 主站入口为 `/system/devlog`，下表路径均以 `/api/devlog` 为前缀。成功响应沿用方舟的 `data` 信封。

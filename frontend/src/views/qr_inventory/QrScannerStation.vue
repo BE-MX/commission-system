@@ -22,6 +22,17 @@
         >
           <option v-for="w in s.warehouses.value" :key="w.id" :value="w.id">{{ w.name }}</option>
         </select>
+        <button
+          v-permission="'inventory:print'"
+          type="button"
+          class="qr-printer-pill"
+          :class="s.prints.printerInfo.value.tone"
+          :title="s.prints.printerInfo.value.detail"
+          @click="explainPrinter"
+        >
+          <span class="qr-printer-dot" aria-hidden="true" />
+          <span class="t">{{ s.prints.printerInfo.value.short }}</span>
+        </button>
       </div>
 
       <nav ref="segRef" class="qr-segmented" role="tablist" aria-label="工作模式">
@@ -80,6 +91,24 @@
       <div class="qr-collapse-inner">
         <div class="qr-banner" :class="{ 'is-ok': !s.offline.value }">
           {{ s.offline.value ? '网络已断开：已扫清单安全保存在本机，恢复连接后即可提交' : '网络已恢复，可继续提交' }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Labels that did not print: one tap re-queues them, nothing is lost -->
+    <div class="qr-collapse" :class="{ open: Boolean(printNotice) }">
+      <div class="qr-collapse-inner">
+        <div class="qr-banner is-warn qr-print-banner" role="alert">
+          <div class="qr-print-text">
+            <b>{{ (printNotice || lastPrintNotice)?.text }}</b>
+            <span>{{ (printNotice || lastPrintNotice)?.hint }}</span>
+          </div>
+          <div class="qr-print-actions">
+            <button type="button" class="qr-banner-btn" :disabled="printRetrying" @click="dismissPrintProblems">不用了</button>
+            <button type="button" class="qr-banner-btn solid" :disabled="printRetrying" @click="retryPrintProblems">
+              {{ printRetrying ? '正在重打…' : (printNotice || lastPrintNotice)?.action }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -425,6 +454,28 @@ function submitManual() {
   const val = s.manualCode.value
   s.manualCode.value = ''
   s.handleScan(val)
+}
+
+// Keep the last notice text while the bar collapses so it does not go blank mid-animation.
+const lastPrintNotice = ref(null)
+const printNotice = computed(() => s.prints.problemNotice.value)
+watch(printNotice, notice => { if (notice) lastPrintNotice.value = notice })
+const printRetrying = computed(() => s.prints.retrying.value.size > 0)
+
+function explainPrinter() {
+  const info = s.prints.printerInfo.value
+  s.prints.refreshPrinter()
+  s.setHero(info.tone === 'ok' ? 'ok' : 'warn', info.short, info.detail, null)
+}
+
+async function retryPrintProblems() {
+  const result = await s.prints.retryAll()
+  if (result.ok) s.setHero('ok', '已重新发送到打印机', '标签出纸后照常贴好即可', null)
+  else s.setHero('bad', '重打没有成功', result.message)
+}
+
+function dismissPrintProblems() {
+  s.prints.dismissAll()
 }
 
 const transferFromText = computed(() => {

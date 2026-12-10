@@ -507,6 +507,8 @@ class Settings(BaseSettings):
     # JSON: {"worker-instance-id": ["<sha256-of-bearer-token>"]}
     AGENT_RUNTIME_WORKER_TOKEN_HASHES_JSON: str = ""
     DEVLOG_INGEST_TOKEN_HASHES: str = Field(default="", repr=False)
+    # 二维码标签打印小程序的机器凭证：逗号分隔的 token SHA-256，轮换时新旧并存
+    QR_PRINT_AGENT_TOKEN_HASHES: str = Field(default="", repr=False)
     DEVLOG_BACKFILL_ENABLED: bool = False
     AGENT_RUNTIME_WORKER_RUNTIMES_JSON: str = ""
     # Run 委托 JWT 独立密钥；开发留空时回退 JWT_SECRET_KEY，生产必须显式配置。

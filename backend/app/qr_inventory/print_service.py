@@ -1,13 +1,13 @@
-"""Thermal transfer (TSPL/ZPL) label payload generation and audited print job recording.
+"""Thermal label (TSPL/ZPL) payload generation and audited print job recording.
 
-Print jobs are persisted cleanly inside the DB transaction as `generated` (never performing
-blocking network I/O or dialing user-supplied hosts while holding DB row locks). Actual
-network printer delivery is dispatched out-of-band by a configured allowlisted print agent.
+Print jobs are persisted inside the business transaction as `generated` (queued) without any
+printer I/O. The warehouse print agent claims and prints them; see print_agent_service.
 """
 
 from sqlalchemy.orm import Session
 
 from app.qr_inventory.models import StockLabelPrintJob
+from app.qr_inventory.print_agent_service import display_status
 
 
 def _escape_tspl(text: str) -> str:
@@ -92,7 +92,8 @@ def print_job_dict(job: StockLabelPrintJob, *, include_payload: bool = False) ->
         "label_count": job.label_count,
         "printer_name": job.printer_name,
         "protocol": job.protocol,
-        "status": job.status,
+        "status": display_status(job),
+        "last_error": job.last_error,
         "remark": job.remark,
         "created_by": job.created_by,
         "created_at": job.created_at,

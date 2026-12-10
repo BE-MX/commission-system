@@ -1,3 +1,10 @@
+## 2026-12-10 二维码标签直接出纸：Windows 打印小程序（Claude，分支 `claude/qr-print-agent`，未合并、未部署）
+
+- 亮哥确认方案 2：扫码、打印都在仓库 Windows 电脑，得力 888B USB 直连。打印命令只存待打印任务；`services/label-print-agent/` 的 PowerShell 小程序（Windows 自带 5.1，无需装 Python）每秒领任务、RAW 发打印机、等打印队列确认后回报。扫码页顶部显示打印机状态，失败、过期、结果未知的批次出现提示条并可一键重打；管理页打印记录显示结果与重打。
+- 后端：迁移 `300_qr_print_agents`（打印任务加领取/结果列，新表 `ark_stock_label_print_agents`）；机器端点 `/api/qr-inventory/print-agent/*` 用 `QR_PRINT_AGENT_TOKEN_HASHES` 校验。保护规则：排队超 30 分钟不自动打；领取后 90 秒无回报显示「结果未知」且不自动重打；只接受同一小程序同一次领取的回报。
+- 验证：新增后端 13 项（含纽约时区服务器与北京时间零点跨日）及原有扫码库存/库存回归共 86 项通过；前端文案单测 4 项、构建、约定检查通过。macOS 上用 PowerShell 7.7.1 解析全部脚本，并以真实脚本对接本地模拟方舟跑通领取→打印→回报（打印机部分为模拟，含中文转 GBK、缺纸失败回报、凭证保存读取）。
+- 未做：真实 Windows + 888B 联调（RAW 出纸、打印机状态识别、Win32 打印队列行为）；888B 是否支持 TSPL 待自检页确认，不支持则需改生成 ZPL。上线前需在后端配置 `QR_PRINT_AGENT_TOKEN_HASHES` 并按 README 安装。
+
 ## 2026-12-09 代下订单的代回款授权和门户产品族封面
 
 - 将已在办公室、北京上线的产品族封面提交 `9df6ff74` 带回主线。代回款以该提交为基线，迁移 `299_invoice_delegate_receipt` 接在已发布的 `298_portal_family_cover` 后，已有授权默认不开通代回款。
