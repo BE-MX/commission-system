@@ -1,5 +1,6 @@
 """内贸条件路线的逐件通行事实与自动跳过。"""
 
+from collections import defaultdict
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
@@ -31,56 +32,71 @@ class PassageState:
 
 def runtime_rule_map(db: Session, route_id: int | None) -> dict[int, dict]:
     """读取在制明细锁定路线的规则，不因路线后来停用而阻断存量生产。"""
-    if not route_id:
+    return runtime_rule_maps(db, {route_id}).get(route_id, {}) if route_id else {}
+
+
+def runtime_rule_maps(db: Session, route_ids: set[int]) -> dict[int, dict[int, dict]]:
+    if not route_ids:
         return {}
-    rows = db.query(DomesticRouteRule).filter(
-        DomesticRouteRule.route_id == route_id,
-    ).all()
-    return {
-        row.process_id: {
+    by_route = defaultdict(dict)
+    for row in db.query(DomesticRouteRule).filter(DomesticRouteRule.route_id.in_(route_ids)):
+        by_route[row.route_id][row.process_id] = {
             "process_id": row.process_id,
             "rule_type": row.rule_type,
             "config": row.config_json,
         }
-        for row in rows
-    }
+    return by_route
 
 
 def load_passage_state(db: Session, item: DomesticOrderItem, *, lock: bool = False) -> PassageState:
     """用两次批量查询加载一个明细的全部实际报工与有效跳过身份。"""
+    return passage_states_by_item(db, [item.id], lock=lock)[item.id]
+
+
+def passage_states_by_item(db: Session, item_ids: list[int], *, lock: bool = False) -> dict[int, PassageState]:
+    if not item_ids:
+        return {}
     reported_query = (
-        db.query(DomesticReportUnit.progress_id, DomesticReportUnit.unit_id)
+        db.query(DomesticReportLog.item_id, DomesticReportUnit.progress_id, DomesticReportUnit.unit_id)
         .join(DomesticReportLog, DomesticReportLog.id == DomesticReportUnit.log_id)
-        .filter(DomesticReportLog.item_id == item.id, DomesticReportLog.revoked == 0)
+        .filter(DomesticReportLog.item_id.in_(item_ids), DomesticReportLog.revoked == 0)
     )
     skipped_query = (
-        db.query(DomesticSkipUnit.progress_id, DomesticSkipUnit.unit_id)
+        db.query(DomesticSkipLog.item_id, DomesticSkipUnit.progress_id, DomesticSkipUnit.unit_id)
         .join(DomesticSkipLog, DomesticSkipLog.id == DomesticSkipUnit.skip_log_id)
-        .filter(DomesticSkipLog.item_id == item.id, DomesticSkipLog.revoked == 0)
+        .filter(DomesticSkipLog.item_id.in_(item_ids), DomesticSkipLog.revoked == 0)
     )
     if lock:
         reported_query = reported_query.with_for_update()
         skipped_query = skipped_query.with_for_update()
-    reported_rows = reported_query.all()
-    skipped_rows = skipped_query.all()
-    reported: dict[int, set[int]] = {}
-    skipped: dict[int, set[int]] = {}
-    for progress_id, unit_id in reported_rows:
-        reported.setdefault(progress_id, set()).add(unit_id)
-    for progress_id, unit_id in skipped_rows:
-        skipped.setdefault(progress_id, set()).add(unit_id)
-    return PassageState(reported_by_progress=reported, skipped_by_progress=skipped)
+    states = {item_id: PassageState({}, {}) for item_id in item_ids}
+    for item_id, progress_id, unit_id in reported_query:
+        states[item_id].reported_by_progress.setdefault(progress_id, set()).add(unit_id)
+    for item_id, progress_id, unit_id in skipped_query:
+        states[item_id].skipped_by_progress.setdefault(progress_id, set()).add(unit_id)
+    return states
 
 
 def active_units(db: Session, item: DomesticOrderItem, *, lock: bool = False) -> list[DomesticItemUnit]:
-    query = (
-        db.query(DomesticItemUnit)
-        .filter(DomesticItemUnit.item_id == item.id, DomesticItemUnit.status == 1)
-        .order_by(DomesticItemUnit.unit_no.asc())
-    )
+    query = _active_units_query(db, [item.id])
     if lock:
         query = query.populate_existing().with_for_update()
     return query.all()
+
+
+def _active_units_query(db: Session, item_ids: list[int]):
+    return db.query(DomesticItemUnit).filter(
+        DomesticItemUnit.item_id.in_(item_ids), DomesticItemUnit.status == 1,
+    ).order_by(DomesticItemUnit.item_id, DomesticItemUnit.unit_no)
+
+
+def active_units_by_item(db: Session, item_ids: list[int]) -> dict[int, list[DomesticItemUnit]]:
+    if not item_ids:
+        return {}
+    grouped = defaultdict(list)
+    for unit in _active_units_query(db, item_ids):
+        grouped[unit.item_id].append(unit)
+    return grouped
 
 
 def _row_index(rows: list[DomesticItemProgress]) -> dict[int, int]:

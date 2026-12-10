@@ -218,7 +218,7 @@ const {
   })
   const adjustDialog = reactive({
     visible: false, customer: null, amount: 0, membership_level: '__keep__',
-    remark: '', requestId: '', saving: false,
+    remark: '', requestId: '', saving: false, vouchers: [], uploading: false,
   })
 
   function openInit(customer) {
@@ -250,11 +250,12 @@ const {
   function openAdjust(customer) {
     Object.assign(adjustDialog, {
       visible: true, customer, amount: 0, membership_level: '__keep__',
-      remark: '', requestId: newRequestId(), saving: false,
+      remark: '', requestId: newRequestId(), saving: false, vouchers: [], uploading: false,
     })
   }
 
   async function confirmAdjust() {
+    if (adjustDialog.saving || adjustDialog.uploading) return
     const changeLevel = adjustDialog.membership_level !== '__keep__'
     if (!adjustDialog.amount && !changeLevel) return msgWarning('请填余额调整额或选择会员等级')
     if (!adjustDialog.remark.trim() || adjustDialog.remark.trim().length < 2) {
@@ -267,6 +268,7 @@ const {
         remark: adjustDialog.remark.trim(),
         // 弹窗打开时生成一次：响应丢失后用户重点仍是同一笔调整
         request_id: adjustDialog.requestId,
+        voucher_ids: adjustDialog.vouchers.map(file => file.id),
       }
       if (changeLevel) payload.membership_level = adjustDialog.membership_level
       const res = await adjustCustomer(adjustDialog.customer.id, payload)

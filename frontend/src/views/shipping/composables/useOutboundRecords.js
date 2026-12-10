@@ -10,6 +10,11 @@ import { buildOutboundDoc, printDocHtml } from '../print/printDocs'
 import { downloadOutboundWord } from '@/api/shipping'
 import { downloadBlob } from '@/utils/download'
 
+function showOutboundActionError(error, detail, fallback) {
+  const message = typeof detail === 'string' && detail ? detail : fallback
+  msgError(error.response?.status === 409 ? { message, duration: 8000, showClose: true } : message)
+}
+
 export function useOutboundRecords() {
 
   const listApi = useListPage(
@@ -111,14 +116,19 @@ export function useOutboundRecords() {
     const ticket = beginMediaRead()
     downloadingId.value = row.outbound_record_id
     try {
-      const blob = await downloadOutboundWord(row.outbound_record_id, { signal: ticket.signal })
+      const blob = await downloadOutboundWord(row.outbound_record_id, { signal: ticket.signal, suppressToast: true })
       if (!mediaCurrent(ticket)) return
       downloadBlob(
         blob,
         `出库单-${row.outbound_no || row.outbound_record_id}.docx`,
       )
     } catch (error) {
-      if (mediaCurrent(ticket)) throw error
+      if (!mediaCurrent(ticket)) return
+      let body = error.response?.data
+      if (body instanceof Blob) {
+        try { body = JSON.parse(await body.text()) } catch { body = null }
+      }
+      if (mediaCurrent(ticket)) showOutboundActionError(error, body?.detail, '出库单下载失败，请稍后重试')
     } finally {
       if (mediaCurrent(ticket)) downloadingId.value = null
     }
@@ -130,7 +140,7 @@ export function useOutboundRecords() {
     const ticket = beginMediaRead()
     printingId.value = row.outbound_record_id
     try {
-      const res = await getOutboundPrintData(row.outbound_record_id, { signal: ticket.signal })
+      const res = await getOutboundPrintData(row.outbound_record_id, { signal: ticket.signal, suppressToast: true })
       if (!mediaCurrent(ticket)) return
       const data = res.data || {}
       printDocHtml(buildOutboundDoc({
@@ -138,9 +148,9 @@ export function useOutboundRecords() {
         items: data.items || [],
         qr_code_base64: data.qr_code_base64 || '',
       }))
-    } catch {
+    } catch (error) {
       if (!mediaCurrent(ticket)) return
-      msgError('出库单打印数据加载失败，请稍后重试')
+      showOutboundActionError(error, error.response?.data?.detail, '出库单打印数据加载失败，请稍后重试')
     } finally {
       if (mediaCurrent(ticket)) printingId.value = null
     }

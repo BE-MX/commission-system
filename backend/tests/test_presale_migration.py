@@ -54,7 +54,8 @@ def test_presale_funding_adds_only_columns_and_keeps_original_cash():
     assert not any(word in sql for word in ("UPDATE ", "DELETE ", "DROP ", "ALTER COLUMN"))
     config = Config(); config.set_main_option("script_location", str(path.parents[1]))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["180_settlement_funding_amendment"]
+    assert len(script.get_heads()) == 1
+    assert "180_settlement_funding_amendment" in {revision.revision for revision in script.walk_revisions()}
     assert script.get_revision("180_settlement_funding_amendment").down_revision == module.revision
     import pytest
     with pytest.raises(RuntimeError, match="preserved"):

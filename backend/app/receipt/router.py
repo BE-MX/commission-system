@@ -84,8 +84,12 @@ def order_balance(invoice_id: int, db: Session = Depends(get_db), user=Depends(g
 def invoice_summary(invoice_id: int, db: Session = Depends(get_db),
                     user=Depends(require_any_permission("receipt:read", "receipt:write", "receipt:admin"))):
     invoice = db.get(Invoice, invoice_id)
-    access.ensure_invoice(db, invoice, user)
-    return execute(db, lambda: service.invoice_summary(db, invoice))
+    full_scope = invoice is not None and access.in_scope(invoice, user)
+    if not full_scope:
+        access.ensure_registration(db, invoice, user, purpose="ordinary")
+        live_user = authority.current_user(db, user, *authority.READ_PERMISSIONS, any_permission=True)
+        access.ensure_registration(db, invoice, live_user, purpose="ordinary")
+    return execute(db, lambda: service.invoice_summary(db, invoice, include_initial_receipt=full_scope))
 
 
 @router.post("/attachments", summary="Upload private payment screenshot")
@@ -145,7 +149,7 @@ def proof(identity: str, request: Request, db: Session = Depends(get_db), user=D
                 raise HTTPException(404, "凭证不存在")
             if not has_receipt_access:
                 raise HTTPException(404, "凭证不存在")
-            access.ensure_invoice(db, invoice, user)
+            access.ensure_receipt(db, invoice, receipt, user)
         elif not intent or identity not in intent.attachment_ids:
             raise HTTPException(404, "凭证不存在")
         elif has_receipt_access:
@@ -190,8 +194,9 @@ def create(body: ReceiptCreate, db: Session = Depends(get_db), user=Depends(get_
 @router.get("/{identity}", summary="Read receipt and audit trail")
 def detail(identity: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
     user = authority.read_user(db, user)
-    row, invoice = service.get(db, identity, user)
-    return ok(service.describe(db, row, invoice, detail=True))
+    row, invoice = service.get(db, identity, user, allow_registration_read=True)
+    return ok({**service.describe(db, row, invoice, detail=True),
+               "registration_only": not access.in_scope(invoice, user)})
 
 
 @router.patch("/{identity}", summary="Correct a receipt before remote acceptance")
@@ -281,7 +286,9 @@ def update_proofs(identity: int, body: ReceiptProofUpdate, db: Session = Depends
 def retry(identity: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
     def apply():
         row, invoice = retry_service.retry(db, identity, user)
-        return service.describe(db, row, invoice, detail=True)
+        current = authority.current_user(db, user, "receipt:write")
+        return {**service.describe(db, row, invoice, detail=True),
+                "registration_only": not access.in_scope(invoice, current)}
     try:
         return execute(db, apply)
     except SQLAlchemyError as error:

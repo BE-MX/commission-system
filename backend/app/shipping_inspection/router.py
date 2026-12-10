@@ -246,22 +246,18 @@ def outbound_print_data(
     db: Session = Depends(get_db),
     user: dict = Depends(require_any_permission(*_READ)),
 ):
+    from app.shipping_inspection.print_service import load_printable_outbound
+
     scope_okki_user = _outbound_scope(db, user, local=is_native(db, record_id))
     try:
         # 归属过滤并入查询：不可见与不存在统一 404，不泄露单号是否存在
-        record = outbound_service.get_outbound_record(db, record_id, okki_user_id=scope_okki_user)
+        record, items = load_printable_outbound(db, record_id, scope_okki_user)
         if record is None:
             raise HTTPException(status_code=404, detail="出库单不存在")
-        from app.shipping_inspection.outbound_sync_state import ensure_printable, apply_header
-        sync_event = ensure_printable(db, record_id, record)
-        record = apply_header(db, record, event=sync_event)
-        items = outbound_service.list_outbound_items(db, record_id, sync_event=sync_event)
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc), headers={'Cache-Control': 'private, no-store'}) from exc
     except outbound_service.OutboundTableError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
-    from app.shipping_inspection.print_service import annotate_print_items, sort_outbound_print_items
-    items = sort_outbound_print_items(annotate_print_items(db, items))
     qr_data = qr_service.generate_qr_data(record_id)
     return ok({
         "record": with_customer_order_info(db, with_owner_chinese_name(db, record)),
@@ -280,24 +276,20 @@ def outbound_word(
     db: Session = Depends(get_db),
     user: dict = Depends(require_any_permission(*_READ)),
 ):
-    from app.shipping_inspection.print_service import annotate_print_items
+    from app.shipping_inspection.print_service import load_printable_outbound
     from app.shipping_inspection.word_service import build_outbound_word
     scope = _outbound_scope(db, user, local=is_native(db, record_id))
     try:
-        record = outbound_service.get_outbound_record(db, record_id, okki_user_id=scope)
+        record, items = load_printable_outbound(db, record_id, scope)
         if record is None:
             raise HTTPException(status_code=404, detail="出库单不存在")
-        from app.shipping_inspection.outbound_sync_state import ensure_printable, apply_header
-        sync_event = ensure_printable(db, record_id, record)
-        record = apply_header(db, record, event=sync_event)
-        items = outbound_service.list_outbound_items(db, record_id, sync_event=sync_event)
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc), headers={'Cache-Control': 'private, no-store'}) from exc
     except outbound_service.OutboundTableError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     content = build_outbound_word(
         with_customer_order_info(db, with_owner_chinese_name(db, record)),
-        annotate_print_items(db, items),
+        items,
         qr_service.generate_qr_data(record_id),
     )
     filename = quote(f"出库单-{record['outbound_no']}.docx", safe="")

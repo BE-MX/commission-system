@@ -36,7 +36,7 @@ def _authorize(db, body, user):
             Receipt.request_key == body.request_key)).first()
         invoice_id = locator.invoice_id if locator else body.invoice_id
         invoice = lock_document(db, invoice_id, force=True)
-        access.ensure_invoice(db, invoice, current)
+        access.ensure_registration(db, invoice, current, purpose=body.purpose)
         existing = db.scalar(select(Receipt).where(Receipt.request_key == body.request_key)
             .with_for_update().execution_options(populate_existing=True))
         if locator and (existing is None or existing.id != locator.id):

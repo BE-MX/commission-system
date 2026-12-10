@@ -1,5 +1,16 @@
 # 莱莎方舟 数据库表参考
 
+## 二维码库存配码与待处理事项（294_qr_label_allocations_issues）
+
+| 表 / 改造 | 数据与约束 |
+|---|---|
+| `ark_stock_labels`（加列） | 新增 `tag_status VARCHAR(16)`（默认 `stuck`）、可空 `inbound_at DATETIME`、`inbound_seq BIGINT`、`source_document_id BIGINT`（关联生成标签的 `ark_stock_documents.id`），以及 `print_fail_count INT`（默认 0）。 |
+| `ark_stock_label_boxes`（改列、加列） | `document_id` 改为可空，新增可空 `outbound_id BIGINT`，关联 `ark_shipment_outbounds.id`。订单箱码填 `outbound_id`，其他库存出库箱码填 `document_id`，数据库约束要求恰好一列有值。存在订单箱码时迁移拒绝降级。 |
+| `ark_stock_label_allocations`（新表） | 保存仓库、SKU、出库来源、建议码、实际码、占用码、配码数量和已核销数量（件或克）、配码状态、不可读原因、占用到期时间、操作人、创建和更新时间，`version` 默认 1。`outbound_id` 与 `document_id` 恰好一列有值，可空 `hold_label_id` 唯一。索引 `idx_stock_label_allocations_outbound_sku_status(outbound_id, sku_id, status)`、`idx_stock_label_allocations_status_hold_expires(status, hold_expires_at)`。 |
+| `ark_stock_label_issues`（新表） | 保存仓库、SKU、事项类型、有符号数量差异、标签和逐码数量（JSON）、业务来源、负责人、截止时间、处理状态（`open` / `closed` / `escalated`）、处理结果及创建和关闭时间。`unique_key` 按 `type:source_type:source_id:sku_id` 去重。索引 `idx_stock_label_issues_warehouse_status(warehouse_id, status)`、`idx_stock_label_issues_status_due(status, due_at)`。 |
+
+`ark_stock_labels.status` 表示标签在库存业务中的状态，`outbound_pending` 表示出库待核，仅用于单件码。`tag_status` 表示打印和实物贴码进度，包括待打印 `pending_print`、待贴 `pending_stick`、已贴 `stuck` 和作废 `void`。迁移将已打印且待贴的 `printed` 回填为 `pending_stick`，将 `voided` 回填为 `void`，其余历史记录回填为 `stuck`。入库时间和序号取按流水 ID 排序的第一条 `inbound` 或 `opening` 流水，无匹配时分别取标签的 `created_at` 和 `id`。业务时间使用北京时间。
+
 ## 订单发票 PayPal 账单号（288_invoice_paypal_bill_no）
 
 迁移在 `ark_invoices` 增加可空的 `paypal_invoice_no VARCHAR(64)`。PayPal 与 DHL9610 同时选用时保存账单号。历史订单的该字段初始为空。
@@ -493,7 +504,7 @@ ark_order_portal_accounts.password_hash为nullable VARCHAR(255)，保存员工�
   - `ark_std_prices`（049，073 扩展，074 唯一键隔离）— 标准价矩阵。`product_kind=hair` 使用 product_kind+series_grade+length+weight_unit+color_type 唯一键；`product_kind=accessory` 使用 product_kind+product_id+sku_id 唯一组合及 accessory_name/model/color 快照。配件不从 OKKI `group_name` 推断，一个 SKU 一条标准价。
   - `ark_customer_price_rules`（049）— 客户调价规则（customer_id UNIQUE, adjust_type fixed/percent, adjust_value 有符号, enabled, preferred_template）
   - `ark_invoice_sync_logs`（049）— OKKI 推送日志（invoice_id FK CASCADE, action, success, request_digest/response_body/error_message, operator_id）
-  - `ark_invoice_delegate_grants`（107）— 订单代创建授权（delegate_user_id 代办人、sales_user_id 归属业务员、created_by 授权操作人；代办人+归属业务员唯一，三列均关联 ark_users，用户删除时授权级联清理/操作人置空）
+  - `ark_invoice_delegate_grants`（107、297）— 订单代创建授权（delegate_user_id 代办人、sales_user_id 归属业务员、created_by 授权操作人；代办人和归属业务员组合唯一，三列均关联 ark_users）。`can_register_receipts` 默认关闭，开启后允许代办人在现有回款操作权限下补登记本人代开的普通订单回款。
   - `ark_invoice_time_backup_108` / `ark_invoice_item_time_backup_108` / `ark_invoice_sync_log_time_backup_108` — 108 历史 UTC→北京时间迁移前逐行时间备份，仅用于核对与可逆回滚，不参与业务查询
   - `ark_xiaoman_settings`（049）— OKKI 推送配置单行表（generic_product_no/id/sku_id 通用产品, default_order_status, default_currency, access_token）
   - `ark_invoice_customer_overlays`（135）— 发票客户手动同步 overlay（company_id PK, company_name, country_name, origin_name, archive_type, trail_status_name, owner_user_ids JSON, source_update_time=OKKI 侧 update_time, synced_by）。补客户展示资料延迟；`search_customers` 合并两源，镜像 update_time 追上后自动让位。手动同步同时修复 `lsordertest.customer_info.owner_user_ids`；已有行只改归属，缺行插入最小客户记录（ID/名称/国家/负责人），不代替外部全量资料管道。
@@ -582,7 +593,13 @@ ark_order_portal_accounts.password_hash为nullable VARCHAR(255)，保存员工�
 
 - `ark_domestic_customers`：内贸客户，`shop_name` UNIQUE，`custom_code` 可选且 UNIQUE，另存派生会员等级、`last_recharge_amount/last_recharged_at` 和 `balance`。会员只看最近一次成功充值金额，与余额和历史合计无关；充值事务在客户行锁下同时更新余额、会员快照和流水。有订单的客户禁删只停用。133 迁移补客户档案列：`customer_source`（来源）、`store_type`（门店类型）、`customer_level`（S/A/B/C）、`lifecycle_status`（活跃/潜在/沉默/流失，四个值域均为 sys_dict，与 `status` 停用开关不同）、`owner_user_id`（归属销售 FK ark_users）、`first_contact_date/first_order_date/last_order_date`、`total_order_count/total_sales_amount`（历史档案口径，不随系统订单联动）。 263 迁移加 `owner_claimed_at`（DATETIME 北京时间，可空）：最近一次从公海认领的时间，公海跟进钟从此重新计时，订单钟不受影响；只在认领入口写，客户编辑改派不写。同一迁移把跟进设置里恰好为旧默认 60 的 C 级频率改为 30（另写标记行 `_c_level_aligned_by_263`，降级只还原它改过的值）。
 - `ark_domestic_customer_ledger`：客户充值/订单扣款/差额补扣/退款流水。`amount` 是有符号变动额，`balance_after` 是变动后快照，`business_key` 唯一；充值时将客户端 `request_id` 编码为业务键实现幂等。所有余额变动在客户行锁下完成，不允许透支。
-- `ark_domestic_customer_requests`（148 迁移，2026-09-14）：客户充值/调整的先申请后审核单。`request_type`（recharge/adjust）、`amount`、`change_membership`+`membership_level`（调整等级目标，NULL=取消会员）、`voucher_path`（充值必传的银行流水/转账截图相对路径）、`status`（pending/approved/rejected）、`request_id` UNIQUE（提交幂等）、`business_key` UNIQUE（审核通过执行时写入账本的 `recharge:/adjust:` 幂等键，申请行与账行一一对应）、申请/审核双方经办人与审核意见。审核通过前余额与会员等级不变；驳回不落账本。
+- `ark_domestic_customer_requests`（148 迁移，2026-09-14）：客户资金申请审核单。`request_type` 为 recharge/adjust/receipt，`amount`、`change_membership` 和 `membership_level` 描述金额与等级变化。`voucher_path` 保存充值或收款凭证相对路径。`request_id` 和 `business_key` 分别是提交与入账的唯一幂等键。另存状态、申请/审核经办人与审核意见。审核通过前余额与会员等级不变，驳回不落账本。296 迁移新增可空 `adjustment_vouchers`，保存调整图片的私有相对路径和内容指纹。调整入账的余额与等级流水均通过 `ark_domestic_customer_ledger.adjustment_request_id` 关联同一申请，历史行保持原样。
+
+调整图片沿用内贸私有存储，在 `domestic` 存储域的 `adjustment-vouchers/` 下保存。未启用该域的对象存储时，使用 `DOMESTIC_STORAGE_ROOT` 的同名子目录。
+
+- `ark_domestic_adjustment_vouchers`（296 迁移）记录预上传编号、客户、上传人、图片类型、内容指纹、存储路径和首次绑定的调整申请。提交申请时在同一事务绑定。未绑定图片 24 小时后失效，由每小时清理任务删除，失败时保留记录等下一次重试。原申请在凭证快照中保留图片类型、路径和上传编号，撤回重提不会改写原证据。
+
+296 接在 295 后，是当前唯一的最新迁移。回退前先暂停写入，只有预上传表无记录、申请无凭证快照、资金流水无调整申请关联时才允许回退。任一项已有数据，迁移会在修改表结构前拒绝回退，以保留审计证据。资金流水外键变更可能短时阻塞写入，安排在低峰执行。
 - `ark_domestic_products`：下单选属性后 find-or-create 沉淀，`attrs_key` 使用稳定 JSON 数组编码 `product_type/craft/net_color/size/length/density/hair_style_series`，UNIQUE 即产品身份，避免属性值含分隔符时碰撞；`route_id` 按工艺映射自动绑定，可人工改绑。129 新增可空 `hair_style_series`，并将 `size/density` 放宽为可空：头套使用工艺、发长、可选网帽颜色、必填尺码和发型系列，只有 `15厘米` 头套有必填发量；发片将工艺和尺寸合并存入 `craft`，只再保存发长，其余头套专属字段均为 `NULL`。标准属性值存 `domestic_cap_*` 与 `domestic_piece_*` 字典，特单自定义值存对应 `_special` 字典。
 - `ark_domestic_base_prices`：共享原价表，唯一键为 `(product_type, craft, length)`；发片的尺寸已合并进 `craft`，因此不另设 size 列。`original_price > 0`，`version >= 1`，每次维护递增版本并记录操作人。130 内置截图确认的 131 条种子；标准和特单 SKU 都可由管理员补充精确价格，缺价时可以进入产品清单和创建生产订单，但不能报价或创建业务订单。
 - `ark_domestic_craft_routes`：`(product_type, craft)` UNIQUE → `route_id`。此表维护产品档案默认路线；140 起新订单明细由订单大类/类别/产品类型独立选路线，不能用共享 SKU 的路线覆盖明细快照。

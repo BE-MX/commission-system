@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.auth.dependencies import require_any_permission, require_permission
 from app.core.database import get_db
 from app.core.response import ok
-from app.shipping_inspection import outbound_inventory_service as inventory, outbound_service
+from app.shipping_inspection import outbound_inventory_service as inventory, outbound_print_guard, outbound_service
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -48,6 +48,8 @@ def outbound_inventory(record_id: str, response: Response, db: Session = Depends
     response.headers['Cache-Control'] = 'private, no-store'
     try:
         return ok(inventory.inventory_details(db, record_id, okki_user_id=_outbound_scope(db, user)))
+    except outbound_print_guard.OutboundOrderChanged as exc:
+        raise HTTPException(409, str(exc), headers={'Cache-Control': 'private, no-store'}) from exc
     except (outbound_service.OutboundTableError, SQLAlchemyError) as exc:
         logger.warning('Outbound inventory mirror schema unavailable: %s', type(exc).__name__)
         print('[outbound-inventory] mirror schema unavailable', flush=True)

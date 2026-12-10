@@ -1,0 +1,64 @@
+.festival-cover { position: absolute; inset: 0; z-index: 15; overflow: hidden; border-radius: inherit; cursor: pointer; }
+.festival-cover > * { position: absolute; }
+.festival-cover .cover-text {
+  inset-inline: 0;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .3em;
+  color: var(--festival-cream);
+}
+@keyframes seal-in { from { opacity: 0; transform: scale(.9); } }
+@keyframes cover-out { to { opacity: 0; } }
+
+.festival-cover .gift-paper { background:
+  radial-gradient(circle at 12px 12px, rgba(255,255,255,.24) 1.4px, transparent 2px) 0 0 / 26px 26px,
+  radial-gradient(circle at 25px 4px, rgba(245,203,92,.55) 1.2px, transparent 1.8px) 0 0 / 26px 26px,
+  repeating-linear-gradient(135deg, rgba(255,255,255,.045) 0 12px, transparent 12px 24px),
+  linear-gradient(165deg, var(--festival-paper-light), var(--festival-paper-dark)); }
+.festival-cover .gift-lid { left: -2%; right: -2%; top: 0; height: 46%; z-index: 2; transform-origin: 0 100%; box-shadow: 0 10px 18px rgba(0,0,0,.38), inset 0 -2px 0 rgba(245,203,92,.35); }
+.festival-cover .gift-box { left: 0; right: 0; top: 46%; bottom: 0; z-index: 1; filter: brightness(.86); }
+.festival-cover .gift-rib-v { position: absolute; left: 50%; top: 0; bottom: 0; width: 30px; margin-left: -15px; background: linear-gradient(90deg, var(--festival-ribbon-dark), var(--festival-ribbon-red) 30%, var(--festival-ribbon-light) 48%, var(--festival-ribbon-red) 66%, var(--festival-ribbon-dark)); box-shadow: inset 2px 0 0 rgba(245,203,92,.55), inset -2px 0 0 rgba(245,203,92,.55); }
+.festival-cover .gift-rib-h { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: linear-gradient(180deg, var(--festival-ribbon-dark), var(--festival-ribbon-red) 30%, var(--festival-ribbon-light) 48%, var(--festival-ribbon-red) 66%, var(--festival-ribbon-dark)); box-shadow: inset 0 2px 0 rgba(245,203,92,.55), inset 0 -2px 0 rgba(245,203,92,.55); }
+.festival-cover .gift-bow { position: absolute; left: 50%; bottom: -34px; width: 124px; margin-left: -62px; filter: drop-shadow(0 5px 6px rgba(0,0,0,.4)); }
+.festival-cover .gift-glints { left: 0; right: 0; top: 46%; height: 0; z-index: 3; }
+.festival-cover .gift-glints svg { position: absolute; top: -9px; width: 18px; height: 18px; color: var(--festival-glint); opacity: 0; }
+.festival-cover .xmas-text { top: 70%; z-index: 3; }
+.festival-cover .xmas-text small { display: block; margin-top: 6px; font-size: 12px; letter-spacing: .4em; opacity: .8; }
+.festival-cover .gift-bow { animation: bow-pop 340ms var(--ease-out-strong) both; }
+.festival-cover .gift-lid { animation: lid-lift 520ms var(--ease-in-out-strong) 560ms both; }
+.festival-cover .gift-box { animation: box-drop 420ms var(--ease-out-strong) 660ms both; }
+.festival-cover .gift-glints svg { animation: glint-up 560ms var(--ease-out-strong) calc(600ms + var(--i) * 45ms) both; }
+.festival-cover .xmas-text { animation: seal-in 300ms var(--ease-out-strong) 120ms both, cover-out 180ms ease 540ms both; }
+@keyframes bow-pop { 0% { opacity: 0; transform: scale(.9) translateY(4px); } 60% { opacity: 1; transform: scale(1.05); } 100% { transform: scale(1); } }
+@keyframes lid-lift { to { transform: translate(-6%, -128%) rotate(-9deg); } }
+@keyframes box-drop { to { opacity: 0; transform: translateY(16%); } }
+@keyframes glint-up { 0% { opacity: 0; transform: translateY(0) scale(.5) rotate(0); } 40% { opacity: 1; transform: translateY(-12px) scale(1.1) rotate(40deg); } 100% { opacity: 0; transform: translateY(-34px) scale(.6) rotate(90deg); } }
+
+/* 元旦：卡片里一朵小烟花升空绽开，年份数字逐个升起，一道光扫过数字，然后夜幕散去 */
+.festival-cover .sky { inset: 0; background: radial-gradient(circle at 30% 18%, rgba(255,243,214,.8) 1px, transparent 1.5px) 0 0 / 34px 30px, radial-gradient(circle at 70% 60%, rgba(255,243,214,.45) .8px, transparent 1.3px) 0 0 / 22px 26px, radial-gradient(ellipse at 50% 30%, var(--festival-sky), var(--festival-sky-deep) 72%); }
+.festival-cover .ny-glow { left: 50%; top: 44%; width: 300px; height: 180px; margin: -90px 0 0 -150px; border-radius: 50%; background: radial-gradient(ellipse, rgba(245,203,92,.32), transparent 68%); }
+.festival-cover .ny-year { left: 0; right: 0; top: 37%; text-align: center; font-size: 56px; font-weight: 800; line-height: 1; letter-spacing: .06em; filter: drop-shadow(0 3px 12px rgba(245,203,92,.35)); }
+.festival-cover .ny-digits { position: relative; display: inline-block; }
+.festival-cover .ny-digits .d { display: inline-block; background: linear-gradient(180deg, var(--festival-cream) 0%, var(--festival-gold) 45%, var(--festival-digit-gold) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.festival-cover .ny-sheen { position: absolute; left: 0; top: 0; bottom: 0; width: 34%; overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent, var(--festival-black) 45%, var(--festival-black) 55%, transparent); mask: linear-gradient(90deg, transparent, var(--festival-black) 45%, var(--festival-black) 55%, transparent); }
+.festival-cover .ny-sheen-in { position: absolute; left: 0; top: 0; width: 294.2%; white-space: nowrap; background: linear-gradient(180deg, var(--festival-white), var(--festival-cream)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.festival-cover .ny-rule { left: 50%; top: calc(37% + 70px); width: 120px; height: 2px; margin-left: -60px; background: linear-gradient(90deg, transparent, var(--festival-gold), transparent); }
+.festival-cover .ny-burst-box { inset: 0; overflow: hidden; }
+.festival-cover .ny-glow { animation: glow-rise 520ms var(--ease-out-strong) 200ms both, cover-out var(--motion-base) ease 960ms both; }
+.festival-cover .ny-digits .d { animation: digit-in 460ms var(--ease-out-strong) calc(180ms + var(--i) * 70ms) both; }
+.festival-cover .ny-sheen { animation: sheen-move 620ms var(--ease-in-out-strong) 640ms both; }
+.festival-cover .ny-sheen-in { animation: sheen-counter 620ms var(--ease-in-out-strong) 640ms both; }
+.festival-cover .ny-year { animation: cover-out var(--motion-base) ease 1000ms both; }
+.festival-cover .ny-rule { animation: rule-in 420ms var(--ease-out-strong) 520ms both, cover-out 200ms ease 1000ms both; }
+.festival-cover.is-newyear .cover-text { animation: seal-in var(--motion-sheet) var(--ease-out-strong) 560ms both, cover-out 200ms ease 1000ms both; top: calc(37% + 88px); }
+.festival-cover .sky { animation: sky-out 360ms var(--ease-out-strong) 1040ms both; }
+@keyframes glow-rise { from { opacity: 0; transform: scale(.8); } }
+@keyframes digit-in { from { opacity: 0; transform: translateY(20px) scale(.96); } }
+@keyframes sheen-move { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@keyframes sheen-counter { from { transform: translateX(34%); } to { transform: translateX(-102%); } }
+@keyframes rule-in { from { opacity: 0; transform: scaleX(.2); } }
+@keyframes sky-out { to { opacity: 0; transform: scale(1.04); } }
+
+.festival-cover.is-lite :is(.gift-bow, .ny-year) { filter: none; }
+.festival-cover.is-lite :is(.gift-lid, .gift-rib-v, .gift-rib-h) { box-shadow: none; }

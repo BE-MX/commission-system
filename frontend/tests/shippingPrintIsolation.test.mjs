@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as Vue from 'vue'
-const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
+const deferred = () => { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail }); return { promise, resolve, reject } }
 const flush = async () => { for(let n=0;n<6;n++) { await Vue.nextTick(); await Promise.resolve() } }
 function harness(t) {
  const props = Vue.reactive({visible:true,recordId:17,mode:'outbound'}), auth = Vue.reactive({user:{id:1,permissions:['shipping_inspection:read']}}), calls=[], emits=[]
@@ -33,4 +33,28 @@ test('closing or live permission revocation invalidates a pending print and clea
  assert.equal(prints,0)
  assert.equal(h.api.payload.value,null)
  assert.deepEqual(h.emits.at(-1),['update:visible',false])
+})
+
+const detail = '订单同步结果待核对，请有订单同步权限的业务员核对原任务。'
+const printConflict = () => ({ response: { status: 409, data: { detail } } })
+
+test('opening a blocked outbound preview keeps the server reason visible', async t => {
+  const h = harness(t)
+  h.calls[0].reject(printConflict())
+  await flush()
+  assert.equal(h.api.loadError.value, detail)
+  assert.equal(h.api.payload.value, null)
+  assert.equal(h.calls[0].config.suppressToast, true)
+})
+
+test('a 409 on the final preview re-read blocks printing and keeps the actionable reason', async t => {
+  const h = harness(t)
+  h.api.frameRef.value = { contentWindow: { print: () => assert.fail('outdated outbound printed') } }
+  h.calls[0].resolve(snapshot('verified earlier'))
+  await flush()
+  const printing = h.api.doPrint()
+  h.calls[1].reject(printConflict())
+  await printing
+  assert.equal(h.api.loadError.value, detail)
+  assert.equal(h.calls[1].config.suppressToast, true)
 })

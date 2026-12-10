@@ -33,6 +33,8 @@ def test_upgrade_audit_migration_preserves_history_and_unique_command():
     assert module.down_revision == "179_presale_funding"
     config = Config()
     config.set_main_option("script_location", str(path.parents[1]))
-    assert ScriptDirectory.from_config(config).get_heads() == [module.revision]
+    scripts = ScriptDirectory.from_config(config)
+    assert len(scripts.get_heads()) == 1
+    assert module.revision in {revision.revision for revision in scripts.walk_revisions()}
     with pytest.raises(RuntimeError, match="preserved"):
         module.downgrade()

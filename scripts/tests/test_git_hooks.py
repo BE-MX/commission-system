@@ -363,6 +363,80 @@ class PinnedCase(RepoCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+class AiPresetHookTests(PinnedCase):
+    test_dir = "backend/tests/contracts"
+    application_file = "backend/app/example.py"
+    case_file = f"{test_dir}/test_ai_preset_contract.py"
+
+    def install_contract(self):
+        self.stage(self.case_file, '''
+from pathlib import Path
+import os
+import unittest
+
+class Contract(unittest.TestCase):
+    def test_staged_application(self):
+        self.assertEqual(Path("app/example.py").read_text().splitlines()[0], "good")
+        self.assertFalse(Path(".env").exists())
+        self.assertNotIn("ARK_FIXTURE_PRODUCTION_SECRET", os.environ)
+''')
+        for name in ("ai_preset_samples.py", "ai_preset_references.py"):
+            self.stage(f"{self.test_dir}/{name}", "# fixture\n")
+        self.stage(self.application_file, "good\n")
+        self.commit_as_claude(self.repo, "Add contract fixture")
+
+    def test_commit_uses_the_index_and_blocks_contract_failure(self):
+        self.install_contract()
+        self.install()
+        self.write("backend/.env", "# ignored by the staged checkout\n")
+        env = self.git_env(ARK_FIXTURE_PRODUCTION_SECRET="fixture")
+        self.stage(self.application_file, "bad\n")
+        self.write(self.application_file, "good\n")
+        blocked = run(self.repo, "commit", "-m", "bad index", env=env)
+        self.assertEqual(blocked.returncode, 1, blocked.stderr)
+        self.assertIn("暂存版本的 AI 预设契约失败", blocked.stderr)
+        self.stage(self.application_file, "good\n# valid staged change\n")
+        self.write(self.application_file, "bad\n")
+        passed = run(self.repo, "commit", "-m", "good index", env=env)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn("AI 预设契约通过", passed.stdout + passed.stderr)
+
+    def test_contract_cannot_be_removed_from_an_adopted_branch(self):
+        self.install_contract()
+        run(self.repo, "rm", "-r", self.test_dir).check_returncode()
+        errors = HOOKS.check_ai_preset_contract(self.repo)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("缺少暂存文件", errors[0])
+        self.assertIn("ai_preset_references.py", errors[0])
+
+    def test_unrelated_commit_skips_the_contract(self):
+        self.install_contract()
+        self.stage("README.md", "documentation\n")
+        with mock.patch.object(HOOKS.subprocess, "run", wraps=subprocess.run) as calls:
+            self.assertEqual(HOOKS.check_ai_preset_contract(self.repo), [])
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(calls.call_args.args[0][0], "git")
+
+    def test_older_branch_without_a_contract_can_commit(self):
+        self.install()
+        self.stage(self.application_file, "legacy\n")
+        result = run(self.repo, "commit", "-m", "legacy backend", env=self.git_env())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("AI 预设契约", result.stdout + result.stderr)
+
+    def test_merge_commit_cannot_introduce_a_contract_failure(self):
+        self.install_contract()
+        run(self.repo, "checkout", "-b", "claude/topic").check_returncode()
+        self.stage(self.application_file, "bad\n")
+        self.commit_as_claude(self.repo, "Create a pre-install topic")
+        run(self.repo, "checkout", "main").check_returncode()
+        self.install()
+        result = run(self.repo, "merge", "--no-ff", "-m", "merge bad topic", "claude/topic", env=self.git_env())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("pre-merge-commit", result.stderr)
+        self.assertIn("暂存版本的 AI 预设契约失败", result.stderr)
+
+
 class ShimTests(PinnedCase):
     def test_real_git_commit_runs_hook(self):
         self.install()

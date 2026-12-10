@@ -62,6 +62,14 @@
       </el-form>
     </el-card>
 
+    <el-card shadow="never" class="profile-card lg-card is-static">
+      <template #header>
+        <div class="card-header">显示设置</div>
+      </template>
+      <el-switch :model-value="!festivalDisabled" active-text="节日装饰"
+        aria-label="节日装饰" @update:model-value="value => setFestivalDisabled(!value)" />
+    </el-card>
+
     <!-- 修改密码 -->
     <el-card shadow="never" class="profile-card lg-card is-static">
       <template #header>
@@ -91,10 +99,12 @@
 import { ref, onMounted } from 'vue'
 
 import { useAuthStore } from '@/stores/auth'
+import { useFestival } from '@/components/festival/useFestival'
 import { updateProfile, changePassword, uploadAvatar } from '@/api/userManagement'
 import { Plus } from '@element-plus/icons-vue'
 
 const authStore = useAuthStore()
+const { disabled: festivalDisabled, setDisabled: setFestivalDisabled } = useFestival()
 
 // ── 头像 ────────────────────────────────────────────
 const avatarLoading = ref(false)

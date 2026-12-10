@@ -106,7 +106,7 @@ def local_receipt(db, identity, user, *permissions):
         unavailable(error)
 
 
-def local_group(db, identity, user, *permissions, any_permission=False, recovery=False):
+def local_group(db, identity, user, *permissions, any_permission=False, recovery=False, allow_registration_retry=False):
     """Authorize a receipt group: all lineage, sorted invoices, batch, receipts.
 
     recovery=True additionally takes the commerce policy and invoice
@@ -154,7 +154,10 @@ def local_group(db, identity, user, *permissions, any_permission=False, recovery
         if row is None or row.invoice_id != invoice_id or row.batch_id != batch_id:
             raise HTTPException(409, "回款关联已变化，请重新读取")
         for child in children:
-            access.ensure_invoice(db, invoices[child.invoice_id], current)
+            if allow_registration_retry and batch is None:
+                access.ensure_receipt(db, invoices[child.invoice_id], child, current)
+            else:
+                access.ensure_invoice(db, invoices[child.invoice_id], current)
         from app.receipt.deletion_service import pending
         if permissions != ("receipt:delete",) and any(pending(db, child) for child in children):
             raise HTTPException(409, "原回款删除正在核验，请从删除入口继续核验，不能修改或恢复原款")

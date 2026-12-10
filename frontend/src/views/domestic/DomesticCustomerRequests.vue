@@ -48,9 +48,11 @@
         </el-table-column>
         <el-table-column label="收款核销批次" min-width="240" :sortable="false" show-overflow-tooltip><template #default="{ row }">{{ row.allocations?.map(a => a.shipment_no + '：' + amountText({ amount: a.amount, request_type: 'receipt' })).join('；') || '—' }}</template></el-table-column>
         <el-table-column v-if="visibleKeys.includes('remark')" prop="remark" label="申请说明" min-width="160" show-overflow-tooltip sortable="custom" />
-        <el-table-column v-if="visibleKeys.includes('voucher')" :sortable="false" label="凭证" min-width="90">
+        <el-table-column v-if="visibleKeys.includes('voucher')" :sortable="false" label="凭证" min-width="122">
           <template #default="{ row }">
-            <el-link v-if="row.has_voucher" type="primary" :disabled="voucherLoadingId === row.id" @click="openVoucher(row)">
+            <AdjustmentVoucherPreview v-if="row.adjustment_voucher_count" :count="row.adjustment_voucher_count"
+              :load="(index, signal) => fetchRequestAdjustmentVoucher(row.id, index, signal)" />
+            <el-link v-else-if="row.has_voucher" type="primary" :disabled="voucherLoadingId === row.id" @click="openVoucher(row)">
               {{ voucherLoadingId === row.id ? '加载中' : '查看凭证' }}
             </el-link>
             <span v-else>—</span>
@@ -91,9 +93,9 @@
     <el-dialog v-model="voucherDialog.visible" title="转账凭证" width="640px" @close="closeVoucher">
       <img v-if="voucherDialog.image" :src="voucherDialog.image" class="voucher-image" alt="转账凭证" />
     </el-dialog>
-    <el-dialog v-model="editDialog.visible" title="修改已撤回申请" width="480px" :close-on-click-modal="false" :close-on-press-escape="!editDialog.saving" :show-close="!editDialog.saving">
+    <el-dialog v-model="editDialog.visible" title="修改已撤回申请" width="480px" align-center :close-on-click-modal="false" :close-on-press-escape="!editDialog.saving" :show-close="!editDialog.saving">
       <p>原申请保留，重新提交生成新申请；审核通过前不入账。</p>
-      <el-form label-position="top" :disabled="editDialog.saving">
+      <el-form label-position="top" :disabled="editDialog.saving" @paste="editVoucherUpload?.paste($event)">
         <el-form-item label="客户">{{ editDialog.row?.customer_name }}</el-form-item>
         <el-form-item label="金额"><el-input-number v-model="editDialog.amount" :precision="2" :min="editDialog.row?.request_type === 'recharge' ? 0.01 : -999999999999.99" :max="999999999999.99" /></el-form-item>
         <el-form-item v-if="editDialog.row?.request_type === 'adjust'" label="会员等级">
@@ -104,18 +106,34 @@
           <AppUpload v-if="!editDialog.saving" v-model="editDialog.files" :upload-fn="selectVoucher" :limit="1" :max-size-mb="20" accept="image/jpeg,image/png,image/webp,application/pdf" button-text="选择替换凭证" transfer />
         </el-form-item>
         <el-form-item label="说明 / 调整原因"><el-input v-model="editDialog.remark" type="textarea" :rows="3" maxlength="500" /></el-form-item>
+        <el-form-item v-if="editDialog.row?.request_type === 'adjust'" label="凭证图片（选填）">
+          <div v-if="editDialog.keepVoucherIndexes.length" class="retained-vouchers">
+            <div v-for="(index, position) in editDialog.keepVoucherIndexes" :key="index" class="retained-voucher">
+              <AdjustmentVoucherPreview :count="1" :button-text="`查看原图 ${index + 1}`"
+                :load="(_, signal) => fetchRequestAdjustmentVoucher(editDialog.row.id, index, signal)" />
+              <GlassButton variant="link" :disabled="editDialog.saving" :aria-label="`移除原图 ${index + 1}`"
+                @click="editDialog.keepVoucherIndexes.splice(position, 1)">移除</GlassButton>
+            </div>
+          </div>
+          <AdjustmentVoucherUpload v-if="editDialog.visible" ref="editVoucherUpload" v-model="editDialog.vouchers"
+            v-model:uploading="editDialog.uploading" :customer-id="editDialog.row.customer_id" :disabled="editDialog.saving"
+            :retained-count="editDialog.keepVoucherIndexes.length" />
+        </el-form-item>
       </el-form>
-      <template #footer><GlassButton :disabled="editDialog.saving" @click="editDialog.visible = false">取消</GlassButton><GlassButton variant="primary" :loading="editDialog.saving" @click="confirmResubmit">重新提交审核</GlassButton></template>
+      <template #footer><GlassButton :disabled="editDialog.saving" @click="editDialog.visible = false">取消</GlassButton><GlassButton variant="primary" :disabled="editDialog.uploading" :loading="editDialog.saving" @click="confirmResubmit">重新提交审核</GlassButton></template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
 /** 内贸充值/调整申请审核列表。逻辑在 composables/useDomesticCustomerRequests.js。 */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import GlassButton from '@/components/GlassButton.vue'
 import AppUpload from '@/components/AppUpload.vue'
 import TableTools from '@/components/TableTools.vue'
+import { fetchRequestAdjustmentVoucher } from '@/api/domestic'
+import AdjustmentVoucherPreview from './components/AdjustmentVoucherPreview.vue'
+import AdjustmentVoucherUpload from './components/AdjustmentVoucherUpload.vue'
 import { useTableView } from '@/composables/useTableView'
 import { useDomesticCustomerRequests } from './composables/useDomesticCustomerRequests'
 import { customerRequestsColumnDefs as columnDefs } from './domesticTableColumns'
@@ -124,6 +142,7 @@ const { density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullsc
   useTableView('domestic-customer-requests', columnDefs)
 
 const listPageState = useDomesticCustomerRequests()
+const editVoucherUpload = ref(null)
 const {
   loading, list, total, page, pageSize, searchForm,
   fetchList, handleSearch, handleReset, handlePageChange, handleSizeChange,
@@ -158,5 +177,7 @@ function sortTable({ prop, order }) { return listPageState.handleSortChange({ so
   --el-table-row-hover-bg-color: rgba(255, 255, 255, 0.7);
 }
 .action-gap { margin-left: 12px; }
+.retained-vouchers { display: flex; flex-wrap: wrap; gap: 4px 12px; width: 100%; margin-bottom: 8px; }
+.retained-voucher { display: flex; align-items: center; gap: 6px; }
 .voucher-image { width: 100%; display: block; }
 </style>

@@ -39,8 +39,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { downloadBlob } from '@/utils/download.js'
-import { metricMeta } from '../helpers.js'
-import { boardMetricValue, boardRate, boardTargetText } from '../reportBoardState.js'
+import { boardMetricName, boardMetricValue, boardRate, boardTargetText } from '../reportBoardState.js'
 
 const props = defineProps({
   highlight: { type: Object, required: true },
@@ -59,7 +58,7 @@ const saving = ref(false)
 const feedback = ref('')
 let observer
 
-const title = computed(() => metricMeta(props.highlight.metric).name + (props.highlight.gap > 0 ? '超额达标' : '已达标'))
+const title = computed(() => boardMetricName(props.highlight.metric) + (props.highlight.gap > 0 ? '超额达标' : '已达标'))
 const rate = computed(() => boardRate(props.highlight.rate))
 const actual = computed(() => boardMetricValue(props.highlight.metric, props.highlight.achieved, { compact: true }))
 const target = computed(() => boardTargetText(props.highlight.metric, props.highlight))

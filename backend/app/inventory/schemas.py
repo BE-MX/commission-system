@@ -60,3 +60,12 @@ class ReversalCreate(BaseModel):
 class WarehouseCreate(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=128)
+
+
+class WarehouseQrSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    qr_tracked: bool = Field(strict=True)
+    keeper_user_id: int | None = Field(strict=True, gt=0, le=4294967295)
+    supervisor_user_id: int | None = Field(strict=True, gt=0, le=4294967295)
+    expected_version: int = Field(strict=True, ge=1)

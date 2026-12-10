@@ -35,6 +35,14 @@ test('new, local, closed and synchronized orders do not show a misleading resync
   }
 })
 
+test('an order outside the receipt scope does not offer sync as a path to register a receipt', () => {
+  for (const patch of [{}, { linked_sync_id: 'pending-task' }, { sync_status: 'sync_uncertain' }]) {
+    const order = { ...saved, ...patch }
+    assert.notEqual(invoiceReceiptSyncGuidance(order), null)
+    assert.equal(invoiceReceiptSyncGuidance({ ...order, receipt_scope_blocked: true }), null)
+  }
+})
+
 test('both editor variants forward the receipt action to the existing save-and-sync flow', () => {
   const read = path => readFileSync(new URL('../src/views/invoice/' + path, import.meta.url), 'utf8')
   for (const file of ['components/InvoiceReceiptFields.vue', 'components/legacy/InvoiceLegacyReceiptFields.vue']) {
@@ -42,4 +50,5 @@ test('both editor variants forward the receipt action to the existing save-and-s
   }
   assert.match(read('InvoiceManage.vue'), /<InvoiceReceiptFields[^>]*@sync="saveAndSync"/)
   assert.match(read('components/legacy/InvoiceLegacyDrawer.vue'), /<InvoiceLegacyReceiptFields[^>]*@sync="saveAndSync"/)
+  assert.match(read('components/legacy/InvoiceLegacyReceiptFields.vue'), /<section v-if="form.order_type === 'stock' \|\| form.id"/)
 })

@@ -1065,14 +1065,17 @@ def get_order_detail(
         .all()
     )
 
-    maximum_unit_nos = dict(db.query(DomesticItemUnit.item_id, func.max(DomesticItemUnit.unit_no)).filter(
-        DomesticItemUnit.item_id.in_([item.id for item in items]), DomesticItemUnit.status == 1,
-    ).group_by(DomesticItemUnit.item_id).all())
+    for item in items:
+        unit_service.ensure_item_line_no(db, item)
+    item_ids = [item.id for item in items]
+    units_by_item = routing_service.active_units_by_item(db, item_ids)
+    progress_by_item = progress_service.progress_rows_by_item(db, item_ids)
+    steps_by_item = progress_service.build_progress_views(db, items, progress_by_item, units_by_item)
+    readiness = shipment_service.ready_units_by_item(db, items, progress_by_item, units_by_item)
 
     item_views = []
     for item in items:
-        unit_service.ensure_item_line_no(db, item)
-        full_steps = progress_service.build_progress_view(db, item)
+        full_steps = steps_by_item.get(item.id, [])
         visible_steps = [step for step in full_steps if step["show_in_domestic_track"]]
         progress_steps = visible_steps if public_progress_only else full_steps
         done = sum(step["passed_qty"] for step in progress_steps)
@@ -1105,7 +1108,8 @@ def get_order_detail(
             )
         else:
             pricing_label = "历史手工价"
-        ready_to_ship, _completed_qty, shipped_qty = shipment_service.ready_units(db, item)
+        ready_to_ship, _completed_qty, shipped_qty = readiness[item.id]
+        units = units_by_item.get(item.id, [])
         item_views.append({
             "id": item.id,
             "line_no": item.line_no,
@@ -1117,7 +1121,7 @@ def get_order_detail(
             "attrs": item.attrs_snapshot or {},
             "route_id": item.route_id,
             "order_qty": item.order_qty,
-            "max_unit_no": maximum_unit_nos.get(item.id) or item.order_qty,
+            "max_unit_no": (units[-1].unit_no if units else None) or item.order_qty,
             "termination_records": (item.termination_records or []) if include_finance else [],
             "unit_price": float(item.unit_price or 0),
             "original_price": (

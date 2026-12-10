@@ -3,7 +3,7 @@ import json
 from datetime import date
 from typing import Any, Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from app.catalog.schemas import ProductCreate, SkuCreate
+from app.catalog.schemas import ProductCreate, SkuSpec
 
 
 class CatalogImport(BaseModel):
@@ -11,7 +11,8 @@ class CatalogImport(BaseModel):
     external_product_id: str = Field(min_length=1, max_length=64)
     external_sku_id: str = Field(default='', max_length=64)
     product: ProductCreate
-    sku: SkuCreate
+    # Historical imports always use pieces. Keep the unit out of the hashed source snapshot.
+    sku: SkuSpec
     product_active: bool = True
     sku_active: bool = True
 

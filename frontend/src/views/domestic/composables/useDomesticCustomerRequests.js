@@ -70,7 +70,8 @@ const {
 
   // ── 审核操作（行级 loading 防连点）──
   const reviewingIds = reactive(new Set())
-  const editDialog = reactive({ visible: false, row: null, amount: 0, remark: '', membership: '__keep__', files: [], file: null, requestId: '', saving: false })
+  const editDialog = reactive({ visible: false, row: null, amount: 0, remark: '', membership: '__keep__', files: [], file: null,
+    requestId: '', saving: false, vouchers: [], keepVoucherIndexes: [], uploading: false })
   function canWithdrawRow(row) {
     return row.status === 'pending' && row.created_by === auth.user?.id
   }
@@ -80,7 +81,8 @@ const {
   function openEdit(row) {
     Object.assign(editDialog, { visible: true, row, amount: Number(row.amount), remark: row.remark || '',
       membership: row.change_membership ? (row.membership_level || '__none__') : '__keep__',
-      files: [], file: null, requestId: newRequestId(), saving: false })
+      files: [], file: null, requestId: newRequestId(), saving: false, vouchers: [], uploading: false,
+      keepVoucherIndexes: Array.from({ length: row.adjustment_voucher_count || 0 }, (_, index) => index) })
   }
   async function selectVoucher(file) {
     editDialog.file = file
@@ -88,7 +90,7 @@ const {
   }
   async function handleWithdraw(row) {
     if (reviewingIds.has(row.id)) return
-    try { await confirmAction('撤回后可修改金额、说明及凭证，再重新提交审核。', '撤回申请', { confirmButtonText: '撤回申请' }) }
+    try { await confirmAction(row.request_type === 'receipt' ? '撤回后可从交付对账重新登记收款。' : '撤回后可修改金额、说明及凭证，再重新提交审核。', '撤回申请', { confirmButtonText: '撤回申请' }) }
     catch { return }
     reviewingIds.add(row.id)
     try {
@@ -102,7 +104,7 @@ const {
     finally { reviewingIds.delete(row.id) }
   }
   async function confirmResubmit() {
-    if (editDialog.saving) return
+    if (editDialog.saving || editDialog.uploading) return
     if (!Number.isFinite(editDialog.amount) || (editDialog.row.request_type === 'recharge' && editDialog.amount <= 0)) return msgWarning('请填写有效金额')
     const change = editDialog.row.request_type === 'adjust' && editDialog.membership !== '__keep__'
     if (editDialog.row.request_type === 'adjust' && (!editDialog.remark.trim() || editDialog.remark.trim().length < 2)) return msgWarning('调整原因至少 2 个字')
@@ -111,6 +113,9 @@ const {
       await resubmitCustomerRequest(editDialog.row.id, {
         amount: editDialog.amount, remark: editDialog.remark.trim() || null, request_id: editDialog.requestId,
         change_membership: change, membership_level: change && editDialog.membership !== '__none__' ? editDialog.membership : null,
+        ...(editDialog.row.request_type === 'adjust' ? {
+          voucher_ids: editDialog.vouchers.map(file => file.id), keep_voucher_indexes: editDialog.keepVoucherIndexes,
+        } : {}),
       }, editDialog.files.length ? editDialog.file : null)
       editDialog.visible = false
       msgSuccessText('申请已重新提交，审核通过后生效')

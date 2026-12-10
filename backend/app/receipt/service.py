@@ -23,12 +23,15 @@ def log(db, receipt, action, message, actor=None):
     db.add(ReceiptLog(receipt_id=receipt.id, action=action, message=message, created_by=actor))
 
 
-def get(db, identity, user, *, lock=False):
+def get(db, identity, user, *, lock=False, allow_registration_read=False):
     row = db.query(Receipt).filter(Receipt.id == identity).first()
     if row is None:
         raise HTTPException(404, "回款单不存在")
     invoice = get_invoice(db, row.invoice_id, for_update=lock)
-    access.ensure_invoice(db, invoice, user)
+    if allow_registration_read:
+        access.ensure_receipt(db, invoice, row, user)
+    else:
+        access.ensure_invoice(db, invoice, user)
     if row.batch_id:
         from app.receipt.batch_service import ensure_batch_access
         from app.invoice.settlement_models import ReceiptBatch
@@ -125,7 +128,7 @@ def _log_message(row):
 
 def list_receipts(db, user, page=1, page_size=20, keyword="", sync_status="", source="", status="",
                   date_from=None, date_to=None, order_id=None, sort_field="", sort_order=""):
-    query = access.scope(db.query(Receipt, Invoice).join(Invoice, Invoice.id == Receipt.invoice_id), db, user)
+    query = access.receipt_list_scope(db.query(Receipt, Invoice).join(Invoice, Invoice.id == Receipt.invoice_id), user)
     if keyword:
         term = f"%{keyword}%"
         query = query.filter(or_(Receipt.receipt_no.like(term), Invoice.invoice_no.like(term),
@@ -214,11 +217,11 @@ def ensure_pool_registration(db, invoice, *, current=False):
         raise ValueError("当前有未完成发货结算，请通过原批次补款，或取消无远端效果的批次后登记预付款")
 
 
-def invoice_summary(db, invoice):
+def invoice_summary(db, invoice, *, include_initial_receipt=True):
     """Read saved-order funds even before resync; writes still require a ready order."""
     intent = db.query(ReceiptIntent).filter(ReceiptIntent.invoice_id == invoice.id).first()
     initial = None
-    if intent and intent.status == "converted":
+    if include_initial_receipt and intent and intent.status == "converted":
         from app.receipt.invoice_link import submitted_record
         initial = describe(db, submitted_record(db, intent), invoice, detail=True)
     binding = remote.invoice_binding(invoice)

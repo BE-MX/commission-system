@@ -219,16 +219,18 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 ## 客户下单门户产品族与色块库（2026-10-19）
 
 前缀 `/api/portal/admin/v1`，全部要求 `portal_site:admin`，统一信封与 `Cache-Control: private, no-store`。
-- `GET /catalog-families`：产品族列表及各工艺档商品数（total/published）。`POST /catalog-families/defaults`（body `reason`）：只创建缺失的 7 个默认产品族，不覆盖已有配置。
+- `GET /catalog-families`：产品族列表及各工艺档商品数（total/published），含独立封面 `cover_image_asset_id`（素材 ID，未配置为 null）。`GET /catalog-families/{code}` 返回相同产品族对象，供保存结果不确定时精确重读。`POST /catalog-families/defaults`（body `reason`）：只创建缺失的 7 个默认产品族，不覆盖已有配置。
+- `PATCH /catalog-families/{code}/image`：If-Match 产品族版本；body asset_id/asset_reference/reason，asset_id=null 移除独立封面。需 portal_site:admin 和 asset:admin；绑定必须匹配素材预览返回的已批准版本引用。只递增产品族版本并记审计，不改成员商品、客户目录版本或报价。
 - `PATCH /catalog-families/{code}`：If-Match 版本；body display_name/unit_weight_grams/min_qty/step_qty/out_of_stock_below/allowed_grades/sort_order/status/reason。成员商品同步继承规则并使授权客户的目录版本+1、有效报价失效。
 - `POST /catalog-families/assign`：body item_ids(1–200)/family_code/grade/reason；family_code 与 grade 同为 null 表示移出。整批原子，销售单位与产品族不一致整批 422。
 - `GET /catalog?family=<code|unassigned>`：商品列表新增产品族筛选，行内返回 family_code/grade。
 - `GET /color-swatches?keyword=&missing_image=`：色块列表（含色型及来源 exact/inferred/missing、使用商品数）与 unregistered_colors。`POST /color-swatches/sync`：为目录颜色登记缺失色块。`PATCH /color-swatches/{id}`：If-Match；换图或移除图另需 `asset:admin`，keep_image=true 仅改标签；色号只能改写法不能改成其他色号。
 
 客户端（前缀 `/api/portal/v1`，客户会话，`no-store`，与平铺目录同一授权/别名/定价/库存校验）：
-- `GET /catalog/families`：已启用且客户有已发布授权商品的产品族（展示工艺档过滤后），含 variant_count、grades、lengths、封面图；`ungrouped_count` 为未归族商品数。
+- `GET /catalog/families`：已启用且客户有已发布授权商品的产品族（展示工艺档过滤后），含 variant_count、grades、lengths、封面图。`ungrouped_count` 为未展示在这些产品族内的已发布授权商品数，`ungrouped_image_url` 指向其中首个已配图商品的受保护图片，无图时为空。
 - `GET /catalog/families/{code}`：variants 为工艺档×长度×颜色组合，含客户价、availability、`stock_display`、color_code/color_label/color_type、swatch_url、unit_weight_grams。不存在/停用/无授权 404，编码不合法 422。
 - `GET /catalog/families/{code}/availability`：仅库存字段，供前端每 30 秒轮询，不做价格计算。
+- `GET /catalog/families/{code}/image?version={row_version}`：独立封面，需有效客户会话、同站点启用产品族及已发布授权且工艺档可见的成员商品。渲染前后复核权限、族版本、素材当前批准状态，响应 no-store。列表配置独立封面时 image_url 指向此路由，并返回 fallback_image_url（旧商品图/色卡候补，可为 null）；未配置时保持原 image_url 契约且不新增 fallback_image_url。详情的规格图片与色卡不受影响。
 - `GET /catalog/swatches/{swatch_id}/image?version=`：仅当客户持有该颜色的已发布授权商品时返回图片。
 - 目录、详情和产品族库存刷新提供 `stock_display`，按销售单位分档，有货时 100 件起返回 `"100+"`，低于 100 返回精确数值的字符串。仅有下单及价格权限的客户可读 `max_order_qty`，字段定义见下文的购物车库存校验。
 
@@ -562,7 +564,9 @@ poster-config增加 `send_weekdays/push_start_date/poster_kinds`，奖项周一�
 2026-10-06自有分支1.33局部接入（尚未发布）：GET列表/详情/order-options及POST单笔void以JWT仅取得身份，再从当前DB重建账号/角色/动作及原财务scope；读OR保持receipt:read/write/admin，本地void保持receipt:write。void须fresh Session，并force authority→永久谱系→Invoice→Receipt，持至原commit/rollback；原财务状态和PI版本/发布不变。授权/锁查询SQL异常固定503/no-store且诊断Exception不覆盖响应。当前门户schema完整安装后OFF也保留本地保护；1.34已接入共同helper的上游OFF屏障并有选定实际并发对照，未注册writer仍开放。其他回款写/远端/文件/批次入口未因本批自动迁移，I81仍开放。详细目标见客户门户03/04/06；运行状态唯一来源docs/handoff.md，不改变上文历史已发布标记。
 
 
-前缀 `/api/receipts`，登录认证、标准 `ok()` 信封。普通用户仅可访问 `Invoice.sales_user_id` 等于当前用户的订单回款；创建人/代录授权不扩大回款范围。`receipt:read_all` 可看全部（数据范围权限，仍需 `receipt:read/write/admin` 页面或操作权限）；`invoice:read_all` 不扩大回款范围。列表、详情、订单选择、余额、已绑定回款凭证和写操作统一校验；纯未绑定凭证仅原上传人可读；仅绑定Intent的凭证可由当前receipt动作及原财务scope访问，或由当前invoice:read/write/sync动作及原发票委派scope访问；已绑定Receipt凭证必须仍在当前关联attachment_ids中，并具有receipt动作及原财务scope；批次凭证需要receipt动作且所有子单可见。详见[实现说明](requirements/2026-09-17-receipt-management-implementation.md)。
+前缀 `/api/receipts`，登录认证、标准 `ok()` 信封。常规回款范围由 `Invoice.sales_user_id` 和 `receipt:read_all` 决定，仍需相应回款动作权限。代创建订单授权默认仅适用于订单。仅绑定 Intent 的凭证沿用原回款和发票范围校验，已绑定回款的凭证必须仍在当前回款的附件列表中，批次凭证校验所有子单。详见[实现说明](requirements/2026-09-17-receipt-management-implementation.md)。
+
+用户管理通过 `GET/PUT /api/invoice/delegations/users/{delegate_user_id}` 读取或设置代创建和代回款范围。设置时 `receipt_sales_user_ids` 必须是 `sales_user_ids` 的子集。空数组清除代回款，旧调用省略该字段时保留仍处于代创建范围内的设置。代办人还需具备当前 `receipt:write`，才能打开本人替已授权业务员创建的普通库存单或生产单的资金汇总，并补登记单笔到账款。可查看、下载凭证和重试本人代登记的单笔回款。补登记前的余额核验仍计算整单已收及待处理金额。原回款明细、批次、预售、改款、删除、财务核对继续使用原财务范围。取消代创建或代回款授权后，代办人无法继续登记或重试，也无法发起新的小满同步请求；已经发送的结果按原流程核验。
 
 | 方法与路径 | 参数 / 行为 | 权限 |
 | --- | --- | --- |
@@ -1309,6 +1313,12 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
 - 参考图：`POST /images`（只收 jpg/png/webp ≤20MB，落 `DOMESTIC_STORAGE_ROOT` 私有目录）、`GET /images/{path}`（鉴权 FileResponse，前端 axios blob 取图）。
 - 进度小程序码：`GET /items/{id}/wxacode`（2026-07-28；**明细级**，与流转卡同粒度）——生成指向小程序免登录进度页的微信小程序码（`wxacode.getUnlimited`，scene=`i:<item_id>:<hmac16>`，永久有效），返回 `{scene, image_base64, domestic_no, order_no, product_name, order_qty, env_version}`（image 的 MIME 按微信实际返回，是 jpeg；env_version 非 release 时前端警示「勿发客户」），可下载/打印 30×20mm 标签发客户。微信侧失败（正式版未发布 41030 / IP 白名单 40164）返回 502 并透传原因；`QR_SIGN_SECRET` 还是仓库默认值时 503 拒绝出码。依赖 `.env` 的 `WX_MINI_APPID/SECRET` + `WX_MINI_ENV_VERSION`（默认 release，体验期设 trial）。
 - 权限：`domestic:read` 查看 / `domestic:write` 下单编辑发货 / `domestic_report:write` 主站代报工及撤销报工 / `domestic_skip:write` 人工异常跳过、审计查询及撤销跳过 / `domestic:read_all` 查看全部内贸订单（数据范围） / `domestic:recharge` 进入客户管理并操作充值与余额流水 / `domestic_quantity_report:write` 小程序数量报工 / `domestic_unit_report:write` 小程序一码一件报工 / `domestic:admin` 管理。普通工人角色只配两种报工权限之一；仅有逐件权限时进入逐件模式，两者皆有或皆无时为兼容旧角进入数量模式。
+
+调整图片通过 `POST /customers/{id}/adjustment-vouchers` 逐张预上传，每次只提交 `multipart/form-data` 的一个 `file` 字段，返回上传编号 `id`。按文件实际内容验真，支持 JPG、PNG 和 WebP，每张最多 20 MiB、4000 万像素。编号仅可由上传人用于同一个客户，未绑定时 24 小时后失效。`POST /customers/{id}/adjust` 使用 JSON，`voucher_ids` 为最多 9 个有序上传编号，可省略。同一请求号重试时，申请人、调整内容及图片须一致。
+
+重提已撤回的调整申请时，`/customer-requests/{id}/resubmit` 接收表单 `data` 中的 `voucher_ids`（新增的上传编号）和 `keep_voucher_indexes`（要保留的原凭证索引，从 0 开始）。省略保留项时沿用全部原凭证，传空数组可全部移除。新旧合计最多 9 张，原先撤回的申请及其凭证继续保留。
+
+申请和余额流水通过 `adjustment_voucher_count` 返回图片数量。凭证索引从 0 开始，`GET /customer-requests/{id}/adjustment-vouchers/{index}` 沿用申请访问权限，`GET /customers/{id}/balance-ledger/{ledger_id}/adjustment-vouchers/{index}` 沿用该客户资金流水访问权限。内贸经营决策台的 `GET /api/domestic-decision/evidence/{kind}/{id}` 返回数量，`GET /api/domestic-decision/evidence/{kind}/{id}/adjustment-vouchers/{index}` 沿用经营分析资金权限和当前客户范围，`kind` 为 `ledger`、`request` 或 `requests`。
 
 ### 内贸报工（小程序，`/api/mini/domestic/*`）
 
@@ -2204,6 +2214,12 @@ Agent research context now includes `fact_contract.version=registered_research_f
 
 ## 单据生命周期与异常恢复（2026-09-21）
 
+- `POST /api/invoice/invoices/{id}/customer-reconcile/preview`：从小满实时只读核对原订单、全部原回款和唯一原出库，预览客户快照差异、明确清空项及照片处理。只支持人工或导入来源（`manual/okki_screenshot/external_api`）、旧路线已绑定小满的普通库存单；门户订单在列表隐藏入口，直接请求返回中文拒绝说明；不支持批次回款、预售、本地客户绑定及活动/待核对任务。需同时具备 `invoice:write`、`receipt:admin`、`shipping_inspection:admin`，再分别复核订单、回款、出库和验货照片范围；不新增或自动授予权限。目标客户只取经授权原小满单据，客户资料沿用组织级可见性；等级取该目标客户的本地可信档案，缺等级才清空。
+- `POST /api/invoice/invoices/{id}/customer-reconcile/confirm`：请求体 `{"confirmation":"预览返回的32位凭据"}`，凭据绑定操作人、订单及本地/上游快照，有效期5分钟。执行前重读上游并重新加锁核对权限和版本；同一成功凭据重复确认返回 `replayed=true`，不再次修改。409 为证据、状态或版本不允许，503 为上游/数据库暂不可用；先重新预览。响应禁止缓存。两步均不写小满、不写业务镜像、不入同步队列；只改订单客户快照、原回款和已转换意图的客户引用、验货显示名称及有证据支持的照片绑定，原金额、币种、凭证、单据编号、支付结清事实和业务员保留。
+- 两步在远端读取后的最终 MySQL 本地事务使用一次性 `REPEATABLE READ`，目标等级按客户主键锁定；缺行时也阻止并发首次插入，保证等级与改户按提交顺序生效。远端等待期间不持锁，不创建空等级档案，不改变全局或连接默认隔离级别；提交或回滚后恢复调用方原隔离口径，锁等待沿用现有授权事务的有限等待预算。
+- 确认会复核目标等级快照，客户端不得传入目标客户或其他额外字段。远程完整扫描后再次读取回款集合/详情、出库关联/详情、客户及订单的业务字段与状态，变化即要求重新预览；所有远程读取均不持本地单据锁。小满读取与方舟提交不是原子操作：某单据最后一次 GET 之后、其他末尾读取期间或本地提交前仍可能变化，不能宣称分布式原子一致。
+- 照片策略：原订单行 ID、商品/SKU、规格、数量、包装验货要求、仓库和备注完整一致时保留原提交；镜像仓库变化先保留旧依据并撤回验货，已有 verified 快照也核对仓库。镜像撤回前保存了完整受控基线且没有旧未处理复验、新上传或人工操作时可恢复原提交及明细照对应关系，原提交人/时间与文件不变。Python/Node 新基线为版本 2，保留缺字段与真实空值的区别；版本 1 曾补空值，不能证明完整性，继续复验。镜像版本与提交同秒或更晚、却没有旧基线时也不能证明原验货条件。客户校准可独立完成，照片证据不足或实物条件变化则继续复验。新镜像代码只为后续撤回记录基线；旧版本已撤回且无完整基线的记录不能自动恢复。部署验收须同时覆盖后端、前端和 `services/okki-sync`，无数据库迁移。
+
 - `GET /api/invoice/invoices/{id}/lifecycle`：invoice:admin + 发票范围；返回版本、取消状态与出库任务摘要。
 - `POST /api/invoice/invoices/{id}/lifecycle`：同权限；action 为 begin/refresh/remove/retain/abort/outbound_retry/ack_outbound；reason 至少10字，涉及版本检查时提供 expected_version；所有操作须 confirmed=true。409 表示当前版本、执行权或关联证据不允许操作。不能用重试 POST 推断未知结果。
 - 原订单同步不确定恢复接口增加 resolution=confirm_existing，用于已绑定原订单的受理核对，不创建/替换订单 ID。
@@ -2398,7 +2414,7 @@ Agent候选入库入口专用鉴权依赖在token首次查询前获取屏障；r
 
 ### 客户目录读取（实现增量）
 
-GET /api/portal/v1/catalog 支持keyword（最长100）、category=hair/accessory、in_stock_only、page、page_size（1–100，默认24）、sort=curated/name。返回当前授权且已发布的商品、过滤后total/facets、catalog_version/mapping_version。GET /api/portal/v1/catalog/{item_id} 使用UUID和同一授权范围，目录外或不存在统一404。两者使用客户会话和受信代理，no-store，员工JWT不能替代客户Cookie。
+GET /api/portal/v1/catalog 支持keyword（最长100）、category=hair/accessory、in_stock_only、page、page_size（1–100，默认24）、sort=curated/name。传入 `ungrouped_only=true` 时，仅返回未展示在已启用产品族内的商品，与产品族列表的 `ungrouped_count` 使用同一范围。返回当前授权且已发布的商品、过滤后total/facets、catalog_version/mapping_version。GET /api/portal/v1/catalog/{item_id} 使用UUID和同一授权范围，目录外或不存在统一404。两者使用客户会话和受信代理，no-store，员工JWT不能替代客户Cookie。
 
 公开商品字段为item_id/category/model_name/color_name/customer_sku/length_display/weight_display/sale_unit/image_url/availability/inventory_observed_at/min_order_qty/step_qty/currency。允许查价时另含unit_price（四位小数字符串或null）及price_status；无查价权限不调用价格服务且不含这两个字段。不返回源SKU ID、库存数量、标准价或价格规则。
 
@@ -3257,7 +3273,7 @@ MCP `find_product` 通过同一本地目录匹配，并移除 `available_stock/s
 - `GET /api/commerce-migration/records/page`：管理员工作台分页；source/tenant/object_type/role联合精确筛选，page从1开始，page_size默认20最大100。返回items/total；列表仅含来源摘要和当前订单/生产状态，不下发原始snapshot。
 - `GET /api/commerce-migration/records/{record_id}`：单条不可变来源快照、强类型关联和原批次结果/核验依据；不存在404。
 
-catalog条目显式提供外部产品/SKU身份、本地ProductCreate/SkuCreate及启用状态。同一来源产品的所有SKU必须属于同一本地产品；本地ASCII业务编码按数据库大小写等价判冲突。来源身份使用二进制排序规则，大小写不同的来源ID或租户分别保存。archive只接受order/payment/outbound/inspection/production/material/commission，单条JSON256KiB、整份清单4MiB；保留快照原始字段名与值。归档不会创建订单、核销、提成或出入库，未结业务责任与期初仍需后续专门承接协议。
+catalog条目显式提供外部产品/SKU身份、本地产品与SKU规格及启用状态。历史SKU统一按件导入，`sku`字段只接收`code`、`color`、`size`、`curl`、`weight_grams`。同一来源产品的所有SKU必须属于同一本地产品；本地ASCII业务编码按数据库大小写等价判冲突。来源身份使用二进制排序规则，大小写不同的来源ID或租户分别保存。archive只接受order/payment/outbound/inspection/production/material/commission，单条JSON256KiB、整份清单4MiB；保留快照原始字段名与值。归档不会创建订单、核销、提成或出入库，未结业务责任与期初仍需后续专门承接协议。
 
 ### 核验库存与半成品期初
 

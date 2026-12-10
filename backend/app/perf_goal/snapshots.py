@@ -6,7 +6,7 @@ from app.perf_goal.report_board import daily_metric_details
 from sqlalchemy.orm import Session
 
 from app.core.time import beijing_now, beijing_today
-from app.perf_goal import statistics as stats, trend
+from app.perf_goal import report_progress, statistics as stats, trend
 from app.perf_goal.models import METRICS, PerfGoalPeriod, PerfSnapshot
 from app.perf_goal.teams import all_people, analysis_roster, roster
 
@@ -147,6 +147,66 @@ def _company_teams(db: Session, roster_data: dict, team_targets: dict[tuple, obj
     return rows
 
 
+def _month_progress(db: Session, period, goals: dict, team_targets: dict, roster_data: dict,
+                    scope: str, scope_key: int | None, people: list[dict], listed: set[int],
+                    people_rows: list[dict], year: int, month: int, as_of: date,
+                    time_progress: float, is_full_month: bool) -> dict:
+    """Year-to-date history for the monthly report; attaches each listed member's own context."""
+    year_start = date(year, 1, 1)
+    department_id = scope_key if scope == "team" else None
+    year_people = (trend._historical_people(db, people, roster_data, scope, year_start, as_of, department_id)
+                   if scope == "team" else people)
+    facts, _ = trend._facts(db, year_people, year_start, as_of, department_id=department_id)
+    common = {"year": year, "month": month, "as_of": as_of,
+              "time_progress": time_progress, "is_full_month": is_full_month}
+
+    def scope_target(metric, granularity, quarter, slot_month):
+        return trend._target_for(db, period, goals, team_targets, scope, scope_key, metric,
+                                 granularity, quarter, slot_month, people, listed)
+
+    scope_id = "company" if scope == "company" else str(scope_key)
+    progress = report_progress.build_progress(
+        facts, [p["okki_user_id"] for p in year_people], scope_target,
+        prior_misses=_prior_misses(db, year, scope, scope_id), **common)
+    okki_by_user = {p["user_id"]: p["okki_user_id"] for p in people}
+    facts_by_owner: dict[str, list[dict]] = {}
+    for fact in facts:
+        facts_by_owner.setdefault(str(fact["owner"]), []).append(fact)
+    for row in people_rows:
+        user_id = row.get("user_id")
+        if user_id not in listed or user_id not in okki_by_user:
+            continue
+
+        def person_target(metric, granularity, quarter, slot_month, uid=user_id):
+            return goals.get((uid, metric, granularity, quarter, slot_month))
+
+        okki = okki_by_user[user_id]
+        row["progress"] = report_progress.build_progress(
+            facts_by_owner.get(str(okki), []), [okki], person_target,
+            prior_misses=_prior_misses(db, year, "person", str(user_id)), **common)
+    return progress
+
+
+def _prior_misses(db: Session, year: int, scope: str, scope_id: str) -> dict[str, int]:
+    """Consecutive missed months at the end of last year, read from its frozen full-month snapshots."""
+    misses = {metric: 0 for metric in report_progress.TRACKED}
+    open_metrics = set(misses)
+    for month in range(12, 0, -1):
+        if not open_metrics:
+            break
+        snap = get_month_snapshot(db, year - 1, month, scope, scope_id)
+        payload = (snap.payload or {}) if snap is not None else {}
+        if not payload.get("is_full_month"):
+            break
+        for metric in list(open_metrics):
+            rate = ((payload.get("metrics") or {}).get(metric) or {}).get("rate")
+            if rate is None or rate >= 1:
+                open_metrics.discard(metric)
+            else:
+                misses[metric] += 1
+    return misses
+
+
 def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,
                   period_type: str = "year", year: int | None = None,
                   quarter: int | None = None, month: int | None = None,
@@ -217,9 +277,14 @@ def build_payload(db: Session, period, scope: str, scope_id: str, as_of: date,
         warnings = trend._warnings(people, goals, granularity, slot_quarter, slot_month,
                                    totals, start, end, capped)
 
+    progress = (_month_progress(db, effective_period, goals, team_targets, roster_data, scope, scope_key,
+                                people, listed, people_rows, target_year, target_month, capped,
+                                time_progress, is_full_month)
+                if period_type == "month" else None)
     elapsed = stats.workdays_between(start, capped)
     remaining = stats.workdays_between(start, end) - elapsed
     return {
+        **({"progress": progress} if progress is not None else {}),
         **({"goal_period_id": period_id, "metric_details": daily_metric_details(facts),
             "person_metric_details": {str(person["user_id"]): daily_metric_details(
                 [fact for fact in facts if fact["owner"] == str(person["okki_user_id"])])

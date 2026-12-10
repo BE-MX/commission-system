@@ -1,5 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import ImageBindingDialog from './ImageBindingDialog.vue'
+import { useAuthStore } from '@/stores/auth'
 import { Edit, MagicStick, Refresh } from '@element-plus/icons-vue'
 import { portalAdminApi } from '@/api/portal'
 import { isFeedbackCancelled, msgSuccessText, promptAction } from '@/utils/feedback'
@@ -7,6 +9,8 @@ import { statusDictionary } from '@/utils/status'
 import { familyBody, gradeLabels, packHint } from './familyConfiguration.mjs'
 const ENABLED_STATE = statusDictionary([['enabled', '启用', 'success'], ['disabled', '停用', 'info']])
 const emit = defineEmits(['changed'])
+const auth = useAuthStore(), imageFamily = ref(null)
+async function imageChanged(message) { msgSuccessText(message); await load() }
 const families = ref([]), loading = ref(false), error = ref(''), editing = ref(null), form = ref(null), saving = ref(false)
 let controller
 const message = e => e?.response?.data?.message || e?.message || '产品族操作失败，请刷新后重试。'
@@ -62,8 +66,9 @@ defineExpose({ load })
       <el-table-column label="展示工艺档" min-width="180" max-width="280" :sort-by="row => row.allowed_grades.length" show-overflow-tooltip><template #default="{ row }">{{ row.allowed_grades.map(g => gradeLabels[g]).join('、') }}</template></el-table-column>
       <el-table-column label="商品（已发布/全部）" min-width="150" max-width="200" :sort-by="row => total(row, 'published')"><template #default="{ row }">{{ total(row, 'published') }} / {{ total(row, 'total') }}</template></el-table-column>
       <el-table-column prop="status" label="状态" min-width="100" max-width="140"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="ENABLED_STATE" effect="plain" /></template></el-table-column>
-      <el-table-column label="操作" min-width="100" max-width="140" fixed="right" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_site:admin'" variant="link" :left-icon="Edit" @click="edit(row)">编辑</GlassButton></template></el-table-column>
+      <el-table-column label="操作" min-width="180" max-width="240" fixed="right" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_site:admin'" variant="link" :left-icon="Edit" @click="edit(row)">编辑</GlassButton><GlassButton v-if="auth.hasPermission('portal_site:admin')" v-permission="'asset:admin'" variant="link" @click="imageFamily = row.code">展示封面</GlassButton></template></el-table-column>
     </el-table>
+    <ImageBindingDialog v-if="imageFamily" :key="imageFamily" :family-code="imageFamily" @close="imageFamily = null" @changed="imageChanged" />
     <el-dialog v-if="editing" :model-value="true" :title="`编辑产品族 · ${editing.display_name}`" width="640px" class="portal-family-dialog" :close-on-click-modal="false" @update:model-value="v => { if (!v && !saving) editing = null }">
       <el-alert title="保存后，该产品族下所有商品的起订量、步长和无货阈值会同步更新，相关客户的未提交报价将失效。" type="info" :closable="false" />
       <el-form label-position="top" :disabled="saving" class="dialog-form">

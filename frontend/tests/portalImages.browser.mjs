@@ -8,7 +8,10 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1000
 const page = await context.newPage(), errors = [], writes = []
 page.on('pageerror', e => errors.push(e.message))
 const id = '22222222-2222-4222-8222-222222222222', reference = '7:' + 'a'.repeat(43)
+const familyCode = 'genius_weft_20g'
 let version = 1, imageId = null, loseWrite = false, slow = false, releasePreview, denied = false
+let familyVersion = 3, familyImageId = null
+const familyWrites = []
 let permissions = ['portal_site:admin', 'asset:admin']
 await context.addInitScript(() => {
   localStorage.setItem('ark_access_token', 'synthetic-image-test')
@@ -22,7 +25,15 @@ await context.route('**/api/**', async route => {
   const req = route.request(), path = new URL(req.url()).pathname
   if (path === '/api/auth/me') return route.fulfill({ json: { id: 5, name: 'Image QA', roles: [], permissions } })
   if (path === '/api/auth/refresh') return route.fulfill({ json: { access_token: 'synthetic-image-test' } })
+  if (path === '/api/commerce-transition/status') return route.fulfill({ json: { code: 200, data: { phase: 'legacy_only' } } })
+  if (!path.startsWith('/api/portal/admin/v1/')) return route.fulfill({ status: 404, json: { code: 404, message: 'Not available in image QA' } })
   const item = { id, display_name: 'Image QA Weft', color_name: 'Brown', row_version: version, image_asset_id: imageId, product_id: '1', sku_id: '2', sale_unit: 'pack', inventory_unit: 'pack', conversion_factor: '1', status: 'published' }
+  const family = {
+    code: familyCode, display_name: 'Genius Weft 20g', row_version: familyVersion,
+    cover_image_asset_id: familyImageId, sale_unit: 'piece', unit_weight_grams: '20',
+    min_qty: 1, step_qty: 1, out_of_stock_below: '30', allowed_grades: ['standard'],
+    sort_order: 1, status: 'enabled', item_counts: { standard: { total: 1, published: 1 } },
+  }
   let data
   if (path.endsWith('/preview')) {
     if (slow) await new Promise(resolve => { releasePreview = resolve })
@@ -30,6 +41,17 @@ await context.route('**/api/**', async route => {
     return route.fulfill({ contentType: 'image/jpeg', headers: { 'X-Portal-Image-Reference': reference }, body: readFileSync(fixture) }).catch(() => {})
   }
   if (path.endsWith('/image-assets')) data = { items: [{ id: '7', name: 'Approved Weft.jpg', format: 'jpg' }], total: 1 }
+  else if (path.endsWith('/catalog-families')) data = { items: [family] }
+  else if (path.endsWith('/catalog-families/' + familyCode)) data = family
+  else if (path.endsWith('/catalog-families/' + familyCode + '/image') && req.method() === 'PATCH') {
+    const body = req.postDataJSON()
+    familyWrites.push(body)
+    assert.equal(req.headers()['if-match'], `"${familyVersion}"`)
+    assert.equal(body.asset_reference, body.asset_id === null ? null : reference)
+    familyImageId = body.asset_id
+    familyVersion++
+    data = { ...family, cover_image_asset_id: familyImageId, row_version: familyVersion }
+  }
   else if (path.endsWith('/catalog')) data = { items: [item], total: 1 }
   else if (path.endsWith('/catalog/' + id)) data = item
   else if (path.endsWith('/image') && req.method() === 'PATCH') {
@@ -88,9 +110,33 @@ try {
   await page.waitForFunction(() => !document.querySelector('.portal-image-binding input[aria-label="图片操作原因"]')?.value)
   assert.equal(await save().isDisabled(), true)
   assert.equal(await dialog().getByRole('img', { name: '待批准的商品图片', exact: true }).count(), 0)
+
+  denied = false
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(origin + '/portal/catalog')
+  await page.getByRole('tab', { name: '产品族', exact: true }).click()
+  await page.getByRole('button', { name: '展示封面', exact: true }).click()
+  await dialog().getByRole('button', { name: '选择并预览', exact: true }).click()
+  await dialog().getByRole('img', { name: '待批准的产品族封面', exact: true }).waitFor()
+  await page.waitForFunction(() => document.querySelector('.image-preview img')?.naturalWidth > 0)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    assert.ok(await dialog().evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  }
+  const skuWritesBefore = writes.length
+  await confirm()
+  await save().click()
+  await dialog().waitFor({ state: 'hidden' })
+  assert.equal(familyImageId, '7')
+  assert.equal(familyWrites.length, 1)
+  assert.equal(writes.length, skuWritesBefore)
+
   permissions = ['portal_site:admin']; await page.goto(origin + '/portal/catalog')
   await page.getByRole('cell', { name: 'Image QA Weft', exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: '展示图片', exact: true }).count(), 0)
+  await page.getByRole('tab', { name: '产品族', exact: true }).click()
+  await page.getByRole('cell', { name: 'Genius Weft 20g', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '展示封面', exact: true }).count(), 0)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ status: 'pass', scope: 'Real built admin UI with mocked APIs', checks: ['preview bytes', '1440/390/320', 'version approval', 'object URL cleanup', 'slow preview cancellation', 'unknown save read recovery without replay', 'denied preview clears data', 'asset permission button'] }))
 } finally { releasePreview?.(); await browser.close() }

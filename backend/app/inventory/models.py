@@ -1,6 +1,6 @@
 """Inventory facts are append-only; balances are transactionally maintained projections."""
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, text
 from sqlalchemy.dialects import mysql
 
 from app.core.database import Base
@@ -17,6 +17,21 @@ class Warehouse(Base):
     name = Column(String(128), nullable=False, comment='名称')
     active = Column(Boolean, nullable=False, default=True, comment='是否启用')
     created_at = Column(DateTime, nullable=False, default=beijing_now, comment='创建时间（北京时间）')
+    qr_tracked = Column(Boolean, nullable=False, default=False, server_default=text("0"), comment="是否开启二维码试点")
+    keeper_user_id = Column(
+        USER_ID, ForeignKey("ark_users.id", name="fk_ark_warehouses_keeper_user", ondelete="RESTRICT"),
+        nullable=True, comment="仓管用户ID",
+    )
+    supervisor_user_id = Column(
+        USER_ID, ForeignKey("ark_users.id", name="fk_ark_warehouses_supervisor_user", ondelete="RESTRICT"),
+        nullable=True, comment="主管用户ID",
+    )
+    staging_place_id = Column(
+        BigInteger,
+        ForeignKey("ark_stock_labels.id", name="fk_ark_warehouses_staging_place", ondelete="RESTRICT", use_alter=True),
+        nullable=True, comment="收货暂存库位标签ID",
+    )
+    version = Column(Integer, nullable=False, default=1, server_default=text("1"), comment="仓库设置版本")
 
 
 class StockBalance(Base):

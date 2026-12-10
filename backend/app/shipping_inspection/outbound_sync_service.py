@@ -200,7 +200,8 @@ def _snapshot(plan, after):
             'size': local['size'], 'color': local['color'], 'spec': row.get('product_model'),
             'sku': row.get('sku_code'), 'qty': float(row['outbound_count']), 'unit': row['product_unit']})
     return {'update_time': after['update_time'], 'serial_id': after.get('serial_id'),
-            'remark': after.get('remark'), 'items': items}
+            'remark': after.get('remark'), 'items': items,
+            'warehouse_id': str((after.get('invoice_warehouse_info') or {}).get('id') or '')}
 
 
 def _verify_finish(db, event):

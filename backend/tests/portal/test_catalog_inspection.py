@@ -5,6 +5,7 @@ from test_catalog_admin import source, imported, body
 from test_admin_service import managed, portal_metadata
 from test_auth_service import auth_context
 from app.portal import catalog_admin_service as service
+from app.portal import sku_source
 from app.portal.models import CatalogItem, AuditEvent
 from app.portal.errors import PortalError
 
@@ -23,6 +24,45 @@ def test_source_preview_never_imports_or_invents_conversion(source):
     with pytest.raises(PortalError) as caught:
         service.inspect_source(ctx.db,1,product_id='101',sku_id='201',product_kind='accessory')
     assert caught.value.status==422
+
+
+@pytest.mark.parametrize('color', ['#1', '#3', '#5', '#6', '#8', '#11', '#13', '#14'])
+def test_cotton_thread_can_be_imported_with_color_from_standard_name(source, color):
+    ctx = source
+    name = f'Thread/{color}/Cotton'
+    ctx.db.execute(text("UPDATE okki_products SET product_name=:name, color=NULL, size=NULL, unit='Cotton'"), {'name': name})
+    ctx.db.commit()
+    preview = service.inspect_source(ctx.db, 1, product_id='101', sku_id='201', product_kind='accessory')
+    standard = preview['source']['standard_json']
+    assert (standard['product_name'], standard['color_key'], standard['color']) == (name, color, color)
+    item = service.import_item(ctx.db, 1, 0, body(
+        product_kind='accessory', display_name='Thread - Cotton', color_name=color,
+        sale_unit='piece', inventory_unit='piece', conversion_factor='1', safety_buffer='0', min_qty=1, step_qty=1,
+        standard_fingerprint=preview['source']['standard_fingerprint'],
+    ))
+    assert item['status'] == 'draft' and item['standard_json'] == standard
+    sku_source.revalidate(ctx.db, ctx.db.scalar(select(CatalogItem)))
+
+
+@pytest.mark.parametrize(('name', 'kind'), [
+    ('Thread/#1/Cotton', 'hair'), ('Micro Beads/#1/4mm/Bottle', 'accessory'),
+    ('Thread/#1/Cotton/Extra', 'accessory'), ('Thread/1/Cotton', 'accessory'),
+])
+def test_other_blank_colors_still_require_review(source, name, kind):
+    ctx = source
+    ctx.db.execute(text('UPDATE okki_products SET product_name=:name, color=NULL'), {'name': name})
+    ctx.db.commit()
+    with pytest.raises(PortalError) as caught:
+        service.inspect_source(ctx.db, 1, product_id='101', sku_id='201', product_kind=kind)
+    assert caught.value.code == 'SKU_UNAVAILABLE'
+
+
+def test_existing_source_color_takes_precedence_for_cotton_thread(source):
+    ctx = source
+    ctx.db.execute(text("UPDATE okki_products SET product_name='Thread/#1/Cotton', color='#3'"))
+    ctx.db.commit()
+    preview = service.inspect_source(ctx.db, 1, product_id='101', sku_id='201', product_kind='accessory')
+    assert preview['source']['standard_json']['color'] == '#3'
 
 
 def test_import_recovery_and_detail_work_without_source_mirror(source):

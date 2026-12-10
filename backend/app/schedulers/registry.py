@@ -577,6 +577,9 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     from app.schedulers.waybill_photos import cleanup_waybill_photos
     scheduler.add_job(cleanup_waybill_photos, trigger="interval", hours=1,
                       id="waybill_photo_cleanup", replace_existing=True, max_instances=1, coalesce=True)
+    from app.schedulers.domestic_adjustment_vouchers import cleanup_domestic_adjustment_vouchers
+    scheduler.add_job(cleanup_domestic_adjustment_vouchers, trigger="interval", hours=1,
+                      id="domestic_adjustment_voucher_cleanup", replace_existing=True, max_instances=1, coalesce=True)
     scheduler.add_job(
         redact_expired_raw_events_job,
         trigger="cron",

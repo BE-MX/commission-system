@@ -1,7 +1,27 @@
 """Configuration shared by AI management and image consumers."""
 
 import re
+from copy import deepcopy
 from math import gcd
+from urllib.parse import urlsplit
+
+from app.ai.feature_catalog import DEFAULT_IMAGE_PRESET
+
+# Only the exact provider and model pairs below support these request options.
+# A relay can expose the same model with a different request contract.
+_STRUCTURED_OUTPUT_OPTIONS = {
+    ("api.deepseek.com", "deepseek-flash"): {"thinking": {"type": "disabled"}},
+    ("api.stepfun.com", "step-5"): {"reasoning_effort": "low"},
+}
+
+
+def structured_output_parameters(provider, model: str) -> dict:
+    if (getattr(provider, "api_type", None) or "openai") != "openai":
+        return {}
+    options = _STRUCTURED_OUTPUT_OPTIONS.get((urlsplit(provider.api_base).hostname, model))
+    if options is None:
+        return {}
+    return {"response_format": {"type": "json_object"}, **deepcopy(options)}
 
 
 RESERVED_REQUEST_KEYS = {
@@ -21,7 +41,7 @@ def is_studio_preset(preset) -> bool:
     if enabled is not None:
         return enabled is True
     name = preset.preset_name or ""
-    return name == "design_image_generation" or name.startswith("design_image_generation_")
+    return name == DEFAULT_IMAGE_PRESET or name.startswith(f"{DEFAULT_IMAGE_PRESET}_")
 
 
 def is_image_preset(preset) -> bool:

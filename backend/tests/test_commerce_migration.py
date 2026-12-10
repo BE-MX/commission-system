@@ -3,13 +3,14 @@ from copy import deepcopy
 from datetime import date, datetime, timezone
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from app.auth.models import ArkUser
 from app.catalog.models import CatalogExternalIdentity, CatalogProduct, CatalogSku
 from app.commerce_migration.models import MigrationBatch, MigrationRecord
 from app.commerce_migration.schemas import ImportManifest
-from app.commerce_migration.service import apply_manifest, preview
+from app.commerce_migration.service import apply_manifest, digest, preview
 from app.finance.models import FinanceEvent
 from app.inventory.models import StockLedger
 from app.invoice.models import InvoiceCommerceEvent
@@ -42,13 +43,20 @@ def counts(db):
 def test_preview_is_read_only_and_apply_replay_has_no_economic_effect(db):
     user = actor(db)
     body = manifest()
+    historical_manifest = body.model_dump(mode='json')
+    historical_manifest['catalog'][0]['sku'].pop('unit', None)
     before = counts(db)
     report = preview(db, body)
     assert report['can_apply'] and report['catalog_count'] == report['archive_count'] == 1
     assert report['conflicts'] == [] and counts(db) == before
+    assert report['manifest_hash'] == digest(historical_manifest)
     result = apply_manifest(db, body, user)
     db.commit()
     assert result['catalog'][0]['sku_id'] == db.scalar(select(CatalogSku.id))
+    assert db.get(CatalogSku, result['catalog'][0]['sku_id']).unit == 'piece'
+    catalog_record = db.get(MigrationRecord, result['catalog'][0]['record_id'])
+    assert catalog_record.snapshot == historical_manifest['catalog'][0]
+    assert catalog_record.content_hash == digest(historical_manifest['catalog'][0])
     assert counts(db) == [1, 2, 1, 1, 0, 0, 0]
     assert apply_manifest(db, body, user) == result
     db.commit()
@@ -57,6 +65,15 @@ def test_preview_is_read_only_and_apply_replay_has_no_economic_effect(db):
     assert record.role == 'archive' and record.snapshot['paid_amount'] == '600.00'
     assert record.snapshot['shipped_quantity'] == 6
     assert db.get(MigrationBatch, body.batch_key).cutover_date == date(2026, 10, 3)
+
+
+@pytest.mark.parametrize('unit', ['piece', 'gram'])
+def test_historical_catalog_rejects_explicit_unit(unit):
+    body = manifest().model_dump(mode='json')
+    body['catalog'][0]['sku']['unit'] = unit
+
+    with pytest.raises(ValidationError, match=r'catalog\.0\.sku\.unit'):
+        ImportManifest.model_validate(body)
 
 
 def test_content_change_and_code_collision_are_explicit_conflicts(db):
@@ -100,6 +117,30 @@ def test_existing_master_conflicts_do_not_overwrite_or_partially_import(db):
         apply_manifest(db, body, user)
     assert counts(db) == [0, 0, 1, 0, 0, 0, 0]
     assert db.scalar(select(CatalogProduct.name)) == 'Current native name'
+
+
+def test_historical_catalog_conflicts_with_existing_gram_sku(db):
+    user = actor(db)
+    body = manifest()
+    row = body.catalog[0]
+    product = CatalogProduct(**row.product.model_dump(), active=row.product_active)
+    db.add(product)
+    db.flush()
+    sku_values = {**row.sku.model_dump(), 'unit': 'gram', 'active': row.sku_active}
+    sku = CatalogSku(product_id=product.id, **sku_values)
+    db.add(sku)
+    db.commit()
+
+    report = preview(db, body)
+    assert not report['can_apply']
+    assert [conflict['code'] for conflict in report['conflicts']] == ['sku_conflict']
+    with pytest.raises(ValueError, match='冲突'):
+        apply_manifest(db, body, user)
+
+    db.refresh(sku)
+    assert sku.unit == 'gram'
+    assert counts(db) == [0, 0, 1, 1, 0, 0, 0]
+    assert db.scalar(select(func.count()).select_from(CatalogExternalIdentity)) == 0
 
 
 def test_same_source_second_batch_reuses_immutable_evidence_after_live_rename(db):

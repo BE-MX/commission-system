@@ -81,7 +81,10 @@ def load_snapshot(db, *, namespace, product_id, sku_id, product_kind):
         reject("SKU_UNAVAILABLE", "The standard product is unavailable or ambiguous.", 409)
     row = rows[0]
     name = _attribute(row["product_name"])
-    model, color = _attribute(row["model"]), _attribute(row["color"])
+    color = row["color"]
+    if product_kind == "accessory":
+        color = product_service.okki_accessory_source_color(name, color)
+    model, color = _attribute(row["model"]), _attribute(color)
     length = _attribute(row["size"], required=product_kind == "hair")
     unit = _attribute(row["unit"], required=product_kind == "hair")
     attributes = {"product_name": name, "model": model, "color": color,

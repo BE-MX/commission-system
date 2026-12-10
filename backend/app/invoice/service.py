@@ -910,12 +910,18 @@ def serialize_order_detail(invoice, flags, db=None, user=None):
 
 def serialize_editor_detail(invoice, db, user):
     from app.invoice.detail_access import viewer_id
+    from app.receipt.access import can_register_as_delegate, in_scope
+
     flags = delegate_flags(invoice, viewer_id(user), user)
     if flags["delegate_read_only"]:
         return serialize_order_detail(invoice, flags)
     if flags["delegate_portal_followup"]:
         return serialize_order_detail(invoice, flags, db, user)
-    return serialize_detail(invoice, db, user)
+    full_receipt_scope = in_scope(invoice, user)
+    registration_only = not full_receipt_scope and can_register_as_delegate(db, invoice, user)
+    return {**serialize_detail(invoice, db, user),
+            "receipt_scope_blocked": not (full_receipt_scope or registration_only),
+            "receipt_registration_only": registration_only}
 
 
 def _presale_editor_fields(invoice, db, material_state):

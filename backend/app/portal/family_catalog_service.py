@@ -18,15 +18,6 @@ GRADE_LABELS = {"standard": "Standard Double Drawn", "super": "Super Double Draw
 COLOR_TYPES = ("solid", "piano", "ombre", "balayage")
 
 
-def _families(db, principal):
-    return {row.id: row for row in db.scalars(select(ProductFamily).where(
-        ProductFamily.site_id == principal.site.id, ProductFamily.status == "enabled"))}
-
-
-def _visible(families):
-    return lambda row: row.family_id in families and row.grade in families[row.family_id].allowed_grades
-
-
 def _swatches(db, principal):
     return {row.color_key: row for row in db.scalars(select(ColorSwatch).where(
         ColorSwatch.site_id == principal.site.id, ColorSwatch.status == "enabled"))}
@@ -51,31 +42,35 @@ def _family_head(family):
 
 def list_families(db, principal):
     principal.require("catalog")
-    families = _families(db, principal)
-    visible = _visible(families)
+    families = catalog_service.enabled_families(db, principal)
     rows = catalog_service.authorized_items(db, principal)
-    ungrouped = sum(1 for row in rows if not visible(row))
-    members = {}
+    members, ungrouped = {}, []
     for row in rows:
-        if visible(row):
+        if catalog_service.visible_in_family(row, families):
             members.setdefault(row.family_id, []).append(row)
+        else:
+            ungrouped.append(row)
     swatches = _swatches(db, principal)
     result = []
     for family in sorted(families.values(), key=lambda value: (value.sort_order, value.id)):
         items = members.get(family.id)
         if not items:
             continue
-        cover = next((f"/api/portal/v1/catalog/{row.public_id}/image?version={row.row_version}"
-                      for row in items if row.image_asset_id), None)
+        cover = next(filter(None, (catalog_service.item_image_url(row) for row in items)), None)
         if cover is None:
             cover = next(filter(None, (_swatch_url(swatches.get(color_key((row.standard_json or {}).get("color"))))
                                        for row in items)), None)
-        result.append({**_family_head(family), "image_url": cover, "variant_count": len(items),
+        imagery = {"image_url": cover}
+        if family.cover_image_asset_id:
+            imagery = {"image_url": f"/api/portal/v1/catalog/families/{family.code}/image?version={family.row_version}",
+                       "fallback_image_url": cover}
+        result.append({**_family_head(family), **imagery, "variant_count": len(items),
             "grades": [grade for grade in sorted(family.allowed_grades, key=GRADE_ORDER.get)
                        if any(row.grade == grade for row in items)],
             "lengths": sorted({str((row.standard_json or {}).get("length") or "") for row in items} - {""},
                               key=_length_key)})
-    return {"items": result, "ungrouped_count": ungrouped,
+    ungrouped_cover = next(filter(None, (catalog_service.item_image_url(row) for row in ungrouped)), None)
+    return {"items": result, "ungrouped_count": len(ungrouped), "ungrouped_image_url": ungrouped_cover,
             "catalog_version": principal.access.catalog_version}
 
 
@@ -90,7 +85,8 @@ def _family_or_404(db, principal, code):
 def family_detail(db, principal, code):
     family = _family_or_404(db, principal, code)
     families = {family.id: family}
-    projected = catalog_service.projected_items(db, principal, keep=_visible(families))
+    projected = catalog_service.projected_items(db, principal,
+        keep=lambda row: catalog_service.visible_in_family(row, families))
     if not projected:
         reject("RESOURCE_NOT_FOUND", "This product is not available.", 404)
     swatches, color_types, variants = _swatches(db, principal), {}, []
@@ -120,7 +116,9 @@ def family_detail(db, principal, code):
 def family_availability(db, principal, code):
     """Stock-only refresh for polling: no price resolution, same validation path."""
     family = _family_or_404(db, principal, code)
-    projected = catalog_service.projected_items(db, principal, keep=_visible({family.id: family}))
+    families = {family.id: family}
+    projected = catalog_service.projected_items(db, principal,
+        keep=lambda row: catalog_service.visible_in_family(row, families))
     fields = ("item_id", "availability", "stock_display", "inventory_observed_at", "max_order_qty")
     return {"items": [{field: item[field] for field in fields if field in item}
                       for _, item in projected],

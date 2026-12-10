@@ -29,6 +29,16 @@ export const portalAdminApi = {
     const response = await portalAdminClient.patch(`/catalog/${encodeURIComponent(id)}/image`, body, { headers: { 'If-Match': `"${version}"` }, showLoading: false, suppressToast: true })
     return response.data
   },
+  async catalogFamily(code, signal) {
+    if (!/^[a-z0-9_]{1,32}$/.test(code)) throw new Error('无效产品族，请刷新。')
+    const response = await portalAdminClient.get(`/catalog-families/${code}`, { signal, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async bindFamilyImage(code, body, version) {
+    if (!/^[a-z0-9_]{1,32}$/.test(code) || !Number.isSafeInteger(version) || version < 0) throw new Error('无效产品族或版本，请刷新。')
+    const response = await portalAdminClient.patch(`/catalog-families/${code}/image`, body, { headers: { 'If-Match': `"${version}"` }, showLoading: false, suppressToast: true })
+    return response.data
+  },
   async audit(id, params, signal) {
     const response = await portalAdminClient.get(`/orders/${encodeURIComponent(id)}/audit`, { params, signal, showLoading: false, suppressToast: true })
     return response.data

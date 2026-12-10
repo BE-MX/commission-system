@@ -52,6 +52,7 @@ def _fixed(value):
 def family_view(row, counts=None):
     counts = counts or {}
     return {"id": row.public_id, "code": row.code, "row_version": row.row_version, "sale_unit": row.sale_unit,
+            "cover_image_asset_id": row.cover_image_asset_id.split(":", 1)[0] if row.cover_image_asset_id else None,
             **{key: _fixed(getattr(row, key)) for key in FAMILY_FIELDS},
             "item_counts": {grade: counts.get((row.id, grade), {"total": 0, "published": 0}) for grade in GRADES}}
 
@@ -92,6 +93,37 @@ def list_families(db, actor_id):
         if status == "published":
             entry["published"] += total
     return {"items": [family_view(row, counts) for row in rows]}
+
+
+def get_family(db, actor_id, code):
+    # Use the same projection and counts as the list for exact save readback.
+    result = list_families(db, actor_id)
+    return next((row for row in result["items"] if row["code"] == code), None) or _missing_family()
+
+
+def _missing_family():
+    reject("RESOURCE_NOT_FOUND", "产品族不存在或不属于当前站点。", 404)
+
+
+def bind_family_image(db, actor_id, code, expected, body):
+    actor = admin.begin(db, actor_id, "portal_site:admin")
+    admin.employee_principal(db, actor_id, "asset:admin")
+    site = admin.site_for_admin(db)
+    family = _family(db, site, code, lock=True)
+    require_version(family.row_version, expected)
+    reference = None
+    if body.asset_id is not None:
+        asset = image_service.asset_row(db, body.asset_id)
+        reference = image_service.approved_reference(asset, image_service.storage_snapshot(db, asset.storage_path))
+        if reference != body.asset_reference:
+            reject("IMAGE_CHANGED", "素材版本已变化，请重新预览并确认。", 409)
+    previous = family.cover_image_asset_id
+    family.cover_image_asset_id = reference
+    family.row_version += 1
+    _audit(db, actor, "product_family", family.public_id, "family.image_bound", expected, family.row_version,
+           body.reason, {"previous_cover_image_asset_id": previous, "cover_image_asset_id": reference})
+    db.flush()
+    return get_family(db, actor_id, code)
 
 
 def seed_defaults(db, actor_id, reason):

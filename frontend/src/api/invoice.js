@@ -26,10 +26,11 @@ export function getInvoiceDelegateGrants(userId) {
   return unwrap(request.get(`/delegations/users/${userId}`, { showLoading: false }))
 }
 
-export function updateInvoiceDelegateGrants(userId, salesUserIds) {
+export function updateInvoiceDelegateGrants(userId, salesUserIds, receiptSalesUserIds) {
   return unwrap(request.put(`/delegations/users/${userId}`, {
     sales_user_ids: salesUserIds,
-  }, { loadingText: '正在保存代创建授权...' }))
+    ...(receiptSalesUserIds === undefined ? {} : { receipt_sales_user_ids: receiptSalesUserIds }),
+  }, { loadingText: '正在保存代办授权...' }))
 }
 
 export function searchInvoiceCustomers(params, config = {}) {
@@ -50,6 +51,13 @@ export function verifyInvoiceCustomer(params) {
 export function syncInvoiceCustomerFromOkki(data) {
   return unwrap(request.post('/customers/sync-from-okki', data, { loadingText: '正在从 OKKI 同步客户...' }))
 }
+
+export const previewInvoiceCustomerReconcile = id => unwrap(request.post(
+  `/invoices/${id}/customer-reconcile/preview`, {}, { showLoading: false, suppressToast: true, timeout: 300000 },
+))
+export const confirmInvoiceCustomerReconcile = (id, confirmation) => unwrap(request.post(
+  `/invoices/${id}/customer-reconcile/confirm`, { confirmation }, { showLoading: false, suppressToast: true, timeout: 300000 },
+))
 
 // 联系人维度搜客户（与公司筛选联动）；private_only=仅私海
 export function searchInvoiceCustomerContacts(params) {

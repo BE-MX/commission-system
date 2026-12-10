@@ -1,3 +1,94 @@
+## 2026-12-09 代下订单的代回款授权和门户产品族封面
+
+- 将已在办公室、北京上线的产品族封面提交 `9df6ff74` 带回主线。代回款以该提交为基线，迁移 `299_invoice_delegate_receipt` 接在已发布的 `298_portal_family_cover` 后，已有授权默认不开通代回款。
+- 代开人需具备登记回款操作权限，并获对应业务员的代回款授权，才能为自己代开的普通库存或生产订单补登记回款。撤权后限制即时生效。Pan 261207 的授权仅针对崔萌萌与 Shirley。
+- 隔离验证：回款及订单权限后台回归 257 项通过，7 项失败与上线基线逐项一致。前端 46 项与构建通过，增量约定检查及独立复审通过。迁移在 SQLite 验证既有关系保留、新字段默认关闭，MySQL 离线 SQL 仅增加默认关闭的授权列。
+
+
+## 2026-12-09 「12-09 可合并清单」五个分支合并到 main 并推送（Claude，随后全局部署，部署结果见下一条发布记录）
+
+- 按亮哥 12-09 批准，先把远端已有的绩效战报合并（`61b3b956`）快进到本地，再以 `--no-ff` 依次合入，全部无冲突：`codex/qr-pay-integ-r2`（`e47b8b21`，二维码试点 + 发货付款条件，迁移 293–295）→ `2555c3f8`；`codex/customer-adjustment-vouchers-r2`（`c694b9a2`，客户余额调整凭证，迁移 296，含 `deploy/` 与凭证上传 nginx 片段）→ `1d2f48d7`；`codex/receipt-refresh-db-timeout-r2`（`921d786b`，回款快照刷新卡住）→ `5ac3c965`；`codex/portal-other-product-display`（`714eb2d9`，下单网页 Other products 封面与规格）→ `f56057e2`；`codex/cotton-accessory-standard-price`（`65a81d89`，棉线色号识别 + 配件标准价）→ `ca52055e`。北京此前专项发布的 `5965906c`（门户封面修复）内容已全部包含在合并结果中。迁移链单一最新版本 `296_domestic_adjustment_vouchers`。
+- **补测试隔离**：全量混跑时新文件 `tests/test_receipt_refresh_database.py` 有 7 项失败（单独跑 12 项全过）。原因是 `tests/portal/conftest.py` 在导入时全局替换 `pymysql.connect` 并挂 Engine 级连接拦截，同进程里先跑过门户测试就会拦住这批只连 127.0.0.1 假对端的测试。按亮哥定的做法只改该测试文件：新增局部夹具 `loopback_pymysql`，每个用例内临时解除守卫、结束后恢复；门户守卫和所有断言未改。分支 `claude/receipt-test-isolation`（`b0370231`）→ `d551d1ff`。
+- 验证（无 `.env` 的临时检出，数据库指向 `127.0.0.1:1`，未连共享库）：后端全量 72 失败、13244 通过、91 跳过，72 项与基点 `61b3b956` 名单逐项一致；门户 MySQL 组 34 通过；前端全部 `tests/*.test.mjs` 失败文件 33 个，与基点完全相同；`check_conventions.py --base 61b3b956` 代码增量无违规（设计检查 1 条已登记基线）；主站与门户构建通过（构建改写的两份导航 JSON 仅行尾变化，已还原）。
+- 清理：本批 5 个分支和被 r2 取代的 6 个旧分支（`codex/qr-pay-integ`、`codex/qr-a0-r3`、`codex/qr-a1-r3`、`codex/pay-b1-r3`、`codex/customer-adjustment-vouchers`、`codex/receipt-refresh-db-timeout`）逐个核对内容已包含后删除本地分支及其 10 个工作区。保留：`codex/portal-thread-cotton-color` 及其工作区（内含 12-09 北京专项发布的 `.deploy_state` 回执与候选源码）；`D:/MyProgram/commission-system-codex-portal-other-product-display` 只剩 pnpm `node_modules`（含链接），未删；`codex/pay-b1`、`pay-b1-r2`、`qr-a0`、`qr-a0-r2`、`qr-a1` 五个停在旧 main `8fb585e1`、无独有提交的工作区不在本次清单，未动。远端分支未动。
+- 办公室 12-08 遗留：`.deploy_state/main-c6b38687-20261208/prepare-result.json` 为 exit 0，`publish-current.json` 为 `prepared`（从未激活、未切换），计划任务 `ArkOfficeBeijingc6b38687-prepare` 已移除。办公室另有 `ArkPortalCartContact84ddd741r2-prepare` 等旧一次性任务，未在本次范围内，未动。
+
+## 2026-12-09 绩效月度战报：三级预警、年度进度与手机看板（Claude，分支 `claude/perf-report-alerts` 已于 12-09 合并并推送 main，未部署）
+
+- 以已上线的「钉钉缩略图 + 手机看板」为底座（亮哥 12-09 定），看板与预警按参考图只看新签客户、复购客户、业绩三项；文字战报正文仍是原四项，历史报告解析不受影响。
+- 月度快照新增 `progress`（`perf_goal/report_progress.py`）：1 月起每月目标/完成/完成率、年度累计与「按计划此时应完成」、全年还差与剩余每月需完成、连续未达标月数，并给每位设标成员同样一份。红黄绿规则：全月按完成率（<80% 红，<100% 黄），月中按「完成率 ÷ 时间进度」；连续 2 个整月未达标强提醒；年度累计不足同期计划 95% 黄、80% 红。提醒文字同时喂给 AI 建议。只有新生成的报告有这些数据，老报告看板自动回退为本月三项。
+- 钉钉缩略图改为 360×180 版式、3 倍输出（仍是 1080×540），最小字号 10px，含一句最重要的提醒与三项红黄绿色条，不再出现 GMV 等英文。手机看板依次为提醒条、本月完成、全年进度（带计划刻度）、剩余目标、每月完成柱图、战队排名、专项跟进、成员本月情况（主管版）、AI 评估与建议；金额统一写「美元」，短格式去掉多余小数。
+- 验证：`pytest tests/perf_goal` 128 通过（缩略图用例需本机浏览器，`BATTLE_REPORT_BROWSER_PATH=` 置空自动发现）；前端 `reportBoard` 13 项与 `perfGoal*` 全部通过，`reportBoard.browser.py` 在 Chrome 通过（脚本固定 msedge，本机无 Edge 时临时改 channel）；主站构建通过；约定检查无违规。`requestAuthRace`、`salesReturnReceipt` 在未改动的 main 上同样失败，与本次无关。
+- Codex（gpt-6.2-sol）独立审查后已修：跨年时连续未达标从去年 12 月、11 月的全月快照接着数；12 月结算仍有缺口时显示「今年已结束，目标未完成」；缺某月目标时按全年 1/12 补，不再拉低同期计划；临界值用十进制判断（完成 60%、时间过 75% 为黄色），提醒百分比向下取整；客户数的月均需求向上取整；成果卡、AI 输入与降级建议改称「业绩」且不再以复购金额为亮点；柱图整张统一单位、负业绩标红。未改：战队/公司的客户数仍按人分别计数（与现有绩效口径和目标汇总一致）；只在往月有退货、本月无设标成员的原战队不会单独生成年度节点；年度订单仍按每个范围各查一次（个人改为复用所在范围的事实），未做批次共享缓存。
+- 12-09 亮哥确认：凡表示完成好坏的图表一律按数据用红黄绿（战队排名条、业务员明细条与完成率、月中进度提示、还差/超出文字也已改）；达标人数饼图、本期成果卡、名次数字保留品牌金色，进度环上的时间刻度为黑色参照线。黄色分两档：进度条、环、柱和圆点用明黄 `#f5b301`，文字用与明黄同色相的深黄 `#8d6700`（对白底、浅黄底对比度均≥4.6:1），钉钉缩略图同步。
+- Gemini 12-09 未提交的长图海报草稿未采用（公开链接、手机不可读），保存在 `git stash`「Gemini perf monthly card v2 draft」和 `tmp/gemini-perf-card-draft-20261209/`，确认不要后可删。
+- 部署待亮哥授权；上线后首个 1/10/20 号推送才会带年度数据。
+
+## 2026-12-08 「12-08 可合并清单」五个分支合并到 main 并推送（Claude，未部署）
+
+- 按亮哥批准，以 `--no-ff` 依次合入 `main`（基点 `86e8c691`），全部无冲突：`codex/fix-stale-migration-tests`（`1a543396`）→ `3a20947a`；`codex/okki-customer-reconcile`（`aab3b729`，订单列表「更多 → 从小满同步客户」）→ `1ee092a9`；`codex/reduce-backend-duplicate`（`fb012a60`）→ `e463fed8`；`codex/frontend-reduce-refresh`（`e4b13d83`）→ `2f55073a`；`codex/perf-baseline-production-timing`（`8eb84907`）→ `c6b38687`。无数据库迁移（head 仍为 `292_portal_price_workbench`）。小满推单计时、止血包、回款快照、二维码、客户余额凭证等分支本次未合。
+- 验证：`check_conventions.py --base 86e8c691` 代码增量无违规（设计检查 1 条已登记基线）。后端全量在无 `.env` 的临时工作树跑（数据库指向 `127.0.0.1:1`，未连共享库）：72 失败、13110 通过、91 跳过，72 项与预验报告「两树共同失败」名单逐项一致，无新增失败；门户 MySQL 默认选项 34 通过、2949 跳过。前端全部 `tests/*.test.mjs` 2422 通过、59 失败，与预验组合树一致；主站构建通过（构建改写的两份导航 JSON 仅行尾变化，已还原）。本机开发 venv 补装了 `pytest-xdist` 以并行跑全量。
+- 已清理本批 4 个 Orca 工作区（murex、hearturchin、elephantfish、merman）及 5 个本地分支；`WINDBREAKASH/okki-customer-reconcile` 工作区有 21 个未提交改动，保留。远端分支未动。
+- 已推送 `main` 到 origin。**本批未部署**，生产仍为 `6f57c74e`：12-08 曾把候选 bundle 导入办公室（引用 `claude/release-20261208-office-beijing`、受管候选 `.deploy_state/sources/c6b38687…`），并经计划任务 `ArkOfficeBeijingc6b38687-prepare` 启动仅准备阶段，随后本机到办公室的远程映射端口全部断开，准备结果未读取、未激活、未切换。亮哥 12-09 定先不部署。下次发布前先读办公室 `.deploy_state/main-c6b38687-20261208/prepare-result.json` 与 `publish-current.json` 核对现场，移除该计划任务，再按当时的 main 重新准备。
+
+## 2026-12-08 从小满同步客户本地复审完成（待发布）
+
+- 本地分支 `codex/okki-customer-reconcile`。普通库存单在小满改好原订单、回款和出库客户后，可从订单列表「更多 → 从小满同步客户」核对差异并确认。方舟只读小满，单据不一致要求重新预览。验货条件有完整证据且一致时保留原照片，条件变化或证据不足时继续复验。
+- 最终独立复审通过。隔离 MySQL 8.4.13 验证首次录入等级并发、同凭据防重、撤权、失败回滚和业务提交后回执丢失；正式小满接口与生产 MySQL 版本仍待验。合成浏览器环境复验普通成功、照片处理和两种实际 300 秒客户端超时；确认超时提示先刷新核对。浏览器证据以实屏记录及合成审计为准，报告末段有编码问题，未保存截图。
+- 本次仅本地交付。发布需要公司授权，覆盖前端、后端和小满镜像服务。无数据库迁移。新版镜像只为后续撤回记录原验货证据，已撤回且缺少可靠基线的历史单仍需复验。
+
+## 2026-12-08 从小满同步客户（Codex 实现候选，未提交、未上线）
+
+- 工作区 `orca/workspaces/commission-system/okki-customer-reconcile`，分支 `WINDBREAKASH/okki-customer-reconcile`，基点 `86e8c691`。按协调者核实的启动回执使用 `gpt-6-astra`（high）；本次被调度任务禁止继续委派、提交、生产访问与远端操作。
+- 订单列表「更多 → 从小满同步客户」新增独立预览和确认；普通保存/同步原限制未变。复用 `invoice:write + receipt:admin + shipping_inspection:admin`，四类数据范围分别核实，无新权限点。实时只读原订单、完整原回款与唯一原出库，五分钟确认绑定具体快照；远程读取不持本地单据锁，执行重新锁定和验证权限/版本。原单号、金额/手续费、币种、凭证、结清事实、业务员不变；客户、已转换回款意图、验货显示名称在同一事务校准，无小满业务写入、业务镜像写入、同步入队或通知。
+- 电话仅来自上游本单明确绑定且身份匹配的唯一联系人；多号码无法唯一判断时清空。收货地址无本单可信字段时明确预览清空，不复用旧客户资料。客户等级读取目标客户的 `CustomerProfile`，确认事务锁定并核对等级快照，无可信等级才清空。联系人身份不完整或重复则阻断。
+- 照片按原订单行 ID、产品/SKU、规格、数量、包装验货条件、仓库、备注唯一映射，空单位沿用既有 Piece/件语义。复用 carry 处理明细照，整单照及文件保留。镜像撤回审计增加受控旧明细/原提交/照片基线；只有无历史复验、新上传或人工操作且完整一致才恢复原提交人/时间。风险可独立时客户继续校准，照片保持复验，不豁免实物变化。
+- 核心文件：`backend/app/invoice/customer_reconcile_{router,service,scope,evidence,photos}.py`；`frontend/src/views/invoice/components/InvoiceCustomerReconcileDialog.vue`；`services/okki-sync/inspection-contract.mjs` 与 `outbound-store.mjs`。接口已同步 `docs/api-reference.md`，无数据库迁移。
+- 隔离验证：数据库配置指向 `127.0.0.1:1`，测试使用内存 SQLite 与合成上游数据。`cd backend; python -m pytest tests/test_invoice_customer_reconcile.py tests/test_outbound_invoice_sync.py tests/test_outbound_sync_manual_review.py -q --tb=short`：193 passed，48 条既有 jose UTC 弃用提示；其中新增42项涵盖三单一致、来源不一致、直接 API 权限/范围撤回、过期/重复确认、读取中版本变更、事务回滚、四条数量100/200/100/100与五张照片、Node 基线实际传入 Python 恢复。`node --test services/okki-sync/outbound-store.test.mjs`：33 passed。
+- `npm --prefix frontend run build` 通过（既有动态导入及大包提示），最后构建日志 `tmp/customer-reconcile-build.log`；`node --test frontend/tests/invoiceLayout.test.mjs` 10 passed（既有编辑器布局回归，非新弹窗实际交互验收）；`python scripts/check_conventions.py` 通过，保留既有禁用按钮对比度提示；`git diff --check` 通过；`python scripts/git_sweep.py --no-fetch` 完成，仅本地远端快照，有其他工作区/分支欠账，未处置。构建生成的无内容变化导航文件已还原。
+- 验收边界：未连接正式小满、生产库或主机，未写真实单。SQLite 验证了中途版本变化与重复/失败行为，不证明 MySQL 多连接锁等待。镜像新增基线仅对发布后的撤回生效；已被旧版本撤回且无完整证据，不能自动恢复历史照片。已有 verified overlay 的提交暂不作为新的恢复基线，保持复验。上线需协调后端、前端、镜像服务版本；若要保护后续客户改动的照片恢复能力，先让镜像记录基线，再在小满改客户。
+- 协调者后续：独立代码审查、隔离 MySQL 并发确认/撤权/镜像交错验证、真实浏览器桌面/窄屏及深浅色关键流程、正式只读接口字段适配核验。`.agents/skills/completion-checklist/SKILL.md` 要求「涉及……发票、回款……跨模块契约时，派独立 agent 审查风险相关差异」；本任务明确禁止继续委派，因此交回协调者执行，未以自查代替独立审查。浏览器未启动，按任务要求交由指定模型执行。
+
+### 2026-12-08 R1–R4 审查修复（同工作区，仍未提交、未上线）
+
+- R1：完整扫描后再读原回款集合/详情、原出库关联/详情、客户和订单，比较全部读取字段并再次核验业务条件与有效状态；变化返回 409。远端读取前释放本地锁，读完再核对四类单据范围。两轮 GET 并不构成原子快照：各单据最后读取之后、其他末尾读取期间和本地提交前仍有变化窗口；不写小满或靠持有本地锁冻结远端。
+- R2：仓库变化纳入镜像验货撤回条件，审计保留覆盖前仓库/明细/原验货/照片；verified 快照增加仓库，旧快照缺仓库时不能证明仍一致。镜像同秒或晚于原提交且无旧基线时，保守保持复验，避免已覆盖镜像充当旧依据。实际 `saveOutboundSnapshot` 产物交给 Python API 的配对测试覆盖仓库变化、明细编号保留/替换与仅编号变化可恢复。
+- R3：Python/Node 基线版本升为 2，保留缺字段与显式空值差别；Python 额外检查真实历史表列，移除展示查询补出的 NULL 别名。版本 1 曾填补空值，无法证明完整，继续复验；空单位仍沿用 Piece/件规则。覆盖真实 SQLite 缺列、明确 NULL 和 Node→Python 跨端恢复。
+- R4/范围：目标等级仅按已授权原小满单据的目标客户 ID 读取并锁定，等级新增/删除/修改或 GET 期间改变均要求重新预览；保留组织级客户资料可见性，无新私海权限。仅人工和导入来源 `manual/okki_screenshot/external_api` 进入；门户和未知来源在预览前中文拒绝，列表隐藏。确认体额外目标字段返回 422，客户端不能选择其他客户。
+- 本轮验证：沿用审查者禁用 `.env`/环境/secret 来源和网络的 runner，`test_invoice_customer_reconcile.py + test_invoice_customer_reconcile_review.py + test_outbound_invoice_sync.py + test_outbound_sync_manual_review.py` **234 passed**，48 条既有 jose 弃用提示；Node 原镜像+新回归 **41 passed**；原审查回归 **8 passed / 1 deselected**（旧门户诊断预期已由新中文早拒绝回归替代），原 Node 仓库复现 **1 passed**；前端入口/布局 **11 passed**，构建通过，约定检查无违规（既有禁用按钮对比度提示）。证据与相对本轮开工状态的补丁在 `tmp/customer-reconcile-r1-r4/`，最终交付见其中 `report.md`。
+- 尚未验证隔离 MySQL 多连接等待/撤权/镜像交错或真实浏览器；SQLite 不证明 MySQL 行锁。未读凭据、未连接生产或正式小满、未提交/推送/部署、未启子代理。原候选与其他修改保留，构建生成且经内容核验无变化的导航文件已恢复。
+
+### 2026-12-08 C1：READ COMMITTED 下目标等级缺行并发保护（Codex，未提交、未上线）
+
+- 原 C1 在全新独享 MySQL 8.4.13 实例复现：真实 `client_desk.router.put_grade` 先插入并提交等级，改户仍使用空等级成功，安全回归退出 1。最终本地事务改用一次性 RR，保留新事务授权守卫；客户主键缺行也加间隙锁，既有等级仍加记录锁。远端 GET 前释放锁，不改全局/连接默认隔离，不插入占位档案，不改等级写入口、前端或镜像实现。
+- 新增 `backend/tests/portal_mysql/test_mysql_invoice_customer_reconcile_grade.py`，复用独享 MySQL 启动器和原业务夹具：**18 passed**，两种会话隔离均通过真实改户 HTTP 与等级 router 入口；观察真实锁等待、提交顺序、主键单一记录/间隙范围及范围外写入；同物理连接在成功、授权拒绝、启动/审计/提交前异常和锁超时后恢复原隔离及等待预算，超时后原凭据可重试。
+- 原 MySQL 矩阵 **102/102**，RC 缺行用例已要求阻塞，不再接受旧不安全结果；独立 C1 安全回归退出 0。原后端 **234 passed**，原复审 **8 passed / 1 deselected**，Node **41 passed**，原仓库回归 **1 passed**；约定检查、差异检查、本地 Git 巡检通过（既有禁用按钮对比度提示、其他分支欠账未处置）。本轮证据、基线、补丁和冻结指纹在 `C:/Users/windb/AppData/Local/Temp/ark-c1-fix-92a0ce57/report.md`。
+- 限制：测试使用合成领域表、真实本地事务和合成上游 GET，未覆盖生产 MySQL 8.0.30 的实际运行、历史迁移/全部外键、正式小满、浏览器或 COMMIT 已成功但响应丢失。间隙锁会阻塞同索引间隙的其他首次插入，空表时覆盖整个键空间；只在最终本地事务持有，等待沿用既有有限预算。注入事务启动失败时现有通用授权异常为 HTTP 500，完整回滚和连接恢复已验证；未扩展本轮为全局异常改造。独立审查按本任务禁止继续委派的约束交回协调者；无提交、推送或部署。
+
+## 2026-12-08 回款过期快照读取与刷新失败记录（Codex 派单，本地未提交）
+
+- `receipt-snapshot-freshness` 工作区：发票列表/汇总先查水位再取完整快照；过期仍返回未知。刷新任务异常向调度器传播，避免错误记成功。不改金额、120 秒阈值、正式回款核验或小满改户入口。
+- 原候选 69 项回归继续保留；续轮新增 12 项租约前查询、作用域配置、收尾脱敏和真实定时调度器 + PyMySQL/TCP 故障测试，合计 81 项通过。无生产连接，未提交、推送、合并或部署。
+- 协调者本轮提供现场证据：同一 PID 28580 / 线程 32336 在 10:38:46、10:38:56、10:39:06 均等待租约前首次 `db.get` 的完整 SELECT 响应；09:46:15 原轮到 10:39:58 仍 running、99 次跳过，updated_at=09:46:04、租约为空、快照 4,929,770 字节。本工作区未自行访问现场；具体服务端或传输故障仍未证实。
+- 首次存在性查询改为仅取主键；仅回款快照刷新使用独立连接，连接超时 5 秒、读写各 15 秒，会话建立/回滚/关闭都在脱敏错误边界内。每次事务结束丢弃连接，不改全局 DB 或调度并发、不强停线程。socket 超时不是整个任务时限，也不会作用于已经卡住的旧进程连接。
+- 新建 MySQL 8.4.13 隔离库实测 JSON/null、REPEATABLE READ 两连接可见性、租约抢占和旧快照保护；实际刷新在租约前、正文读取、发布前数据库不响应时超时，后续释放租约并用新连接刷新成功。两个测试实例均正常退出；未证明与生产版本一致或线上耗时达标。
+- 原候选独立审查已结束且材料原样保留；此次新增差异待协调者集成审阅。生产水位稳定小于 120 秒、汇总小于 1 秒、原卡住进程恢复均未验收。本轮差异、命令、证据与剩余验收在 `tmp/receipt-db-timeouts/`，上一轮冻结材料仍在 `tmp/receipt-snapshot-freshness/`。
+- 新分支 `codex/receipt-refresh-db-timeout-r2` 以 `7a7b4b72` 为基线，保留改户的实时回款核对和原快照修复。实际冲突只在本交接文档，两侧记录均保留。刷新测试显式使用合成小满配置，隔离对照组 198 项通过，候选 226 项通过，逐项比对无新增失败。独立复审通过，仍待合并及发布。
+
+## 2026-12-08 「12-07 可合并清单」五个分支合并到 main 并推送（Claude，待部署）
+
+- 按亮哥批准，以 `--no-ff` 依次合入 `main`（基点 `8fb585e1`），全部无冲突：`codex/dispatch-review-docs`（`af7d6887`）→ `58416bd2`；`codex/fix-three-failing-tests`（`53b22890`）→ `b6163e97`；`codex/fix-order-alias-tests`（`600d3058`）→ `075ac881`；`codex/fix-pending-outbound-order-specs`（`008d58b9`）→ `a1bdd996`；`codex/ai-preset-contract`（`b6ea7b14`）→ `011e4475`。合并结果与预验的五项组合 `c8dec6e4` 内容完全一致；无迁移。`codex/shared-lock-guard` 本次未合，待修复后重验。
+- 验证：`check_conventions.py --base 8fb585e1` 代码增量无违规；`scripts/tests/test_git_hooks.py` 71 过（预验的 74 含共享锁分支的 3 项）；出库打印两份前端测试 7 过。后端全量在无 `.env` 的临时工作树跑（数据库指向不可用端口）：普通组 64 失败、门户 SQLite 组 14 失败、门户 MySQL 组 34 过 2931 跳过。与预验对照：基点已有的 75 个失败全部仍在，`test_complete_original_opening_runs_real_transfer_callback_and_preserves_quantities` 转为通过；另 3 项（`perf_goal` 画布截图 1 项、`test_cos_object_store` 2 项）因本机开发 venv 未装 `playwright`、`qcloud_cos` 报模块缺失，与本批改动无关。
+- `codex/ai-preset-contract` 改了提交门禁，已在主目录重新 `python scripts/git_hooks.py install`，固定门禁 main@011e4475。
+- 已清理五个分支的本地分支和对应 Orca 工作区（catfish、chromis、diatom、seanettle、whiting），远端分支未动。
+- 已推送 `main` 到 origin。**未部署**。
+
+## 2026-12-07 节日装饰合并到 main 并推送（Claude，待部署）
+
+- 按亮哥批准，以 `--no-ff` 合入 `main`（基点 `bf7b839e`），无冲突：`codex/festival-theme-decoration`（`3da5620c`，主站圣诞与新年装饰、节日欢迎动画，后台标签页切回可见时才开始播放）→ 合并提交 `becdc0c9`。纯前端改动，无迁移、无权限点。
+- 验证：`check_conventions.py --strict --base bf7b839e` 代码增量无违规；前端节日相关测试（`festival*.test.mjs`、`welcomeDisplay.test.mjs`）40 项全过；前端构建通过（构建改写了两份导航 JSON 的行尾，内容无差异，已还原）。
+- 已推送 `main` 到 origin。**未部署**：亮哥定 12/24 前随下一次部署一起上办公室和北京。
+
 ## 2026-12-06 22:56 main 6f57c74e 已发布到办公室和北京（新加坡未更新）
 
 - 办公室和北京均从 `bb64ba1e` 更新至 `6f57c74e1b10e65ad4f11fa39dcb1b4d8656d31d`（含商品价格批量编辑与分类查看、前端试点改色与对比度检查），两地运行版本实读一致；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中，两地 `/health` 均 ok 且数据库已连接，北京 `ark-backend` active。

@@ -95,7 +95,15 @@
     </section>
 
     <DetailDrawer :model-value="editorOpen" :title="editing ? '编辑与审核公告' : '公告详情'" width="760px" @update:model-value="closeEditor">
-      <AnnouncementEditor v-if="editorOpen" ref="editor" :key="editorKey" :document-id="selectedId" :edit="editing" :config="config" :categories="categories" @saved="handleSaved" />
+      <template v-if="editorOpen">
+        <p v-if="editorResource.loading.value" role="status">正在加载公告编辑器…</p>
+        <div v-else-if="editorResource.error.value" role="alert">
+          <p>公告编辑器加载失败。请重新加载页面后再打开公告。</p>
+          <GlassButton variant="secondary" @click="reloadPage">重新加载页面</GlassButton>
+        </div>
+        <component v-else-if="editorResource.data.value" :is="editorResource.data.value" ref="editor" :key="editorKey"
+          :document-id="selectedId" :edit="editing" :config="config" :categories="categories" @saved="handleSaved" />
+      </template>
     </DetailDrawer>
     <DetailDrawer v-model="settingsOpen" title="公告设置" width="760px" destroy-on-close><AnnouncementSettings @updated="load" /></DetailDrawer>
     <DetailDrawer v-model="weeklyOpen" title="公告周报" width="760px" destroy-on-close><AnnouncementWeekly /></DetailDrawer>
@@ -105,21 +113,22 @@
 <script setup>
 import { tableSortParams } from "@/utils/tableSort"
 import { confirmAction, promptAction, confirmDanger, msgSuccess } from '@/utils/feedback'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, markRaw, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 
 import { Document, Search } from '@element-plus/icons-vue'
 import { announcementApi as api } from '@/api/announcement'
+import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useListPage } from '@/composables/useListPage'
 import { useTableView } from '@/composables/useTableView'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import DetailDrawer from '@/components/DetailDrawer.vue'
 import TableTools from '@/components/TableTools.vue'
-import AnnouncementEditor from './AnnouncementEditor.vue'
 import AnnouncementSettings from './AnnouncementSettings.vue'
 import AnnouncementWeekly from './AnnouncementWeekly.vue'
 import { deliveryLabel } from './presentation.js'
 
+const editorResource = useAsyncResource(async () => markRaw((await import('./AnnouncementEditor.vue')).default))
 const route = useRoute(), router = useRouter()
 const config = ref({ initialized: false }), categories = ref([])
 const settingsOpen = ref(false), weeklyOpen = ref(false), editorOpen = ref(false), editing = ref(false)
@@ -147,7 +156,14 @@ async function load() {
   config.value = await api.get('/config')
   if (config.value.initialized) { categories.value = await api.get('/categories'); await fetchList() }
 }
-function openEditor(id, edit = false) { selectedId.value = id; editing.value = edit; editorKey.value++; editorOpen.value = true }
+function openEditor(id, edit = false) {
+  selectedId.value = id
+  editing.value = edit
+  editorKey.value++
+  editorOpen.value = true
+  if (!editorResource.hasLoaded.value && !editorResource.loading.value) editorResource.load()
+}
+function reloadPage() { window.location.reload() }
 async function mayLeave() {
   if (!editor.value?.hasChanges) return true
   try { await confirmAction('草稿尚未保存，离开会丢失修改。', '未保存的修改', { confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' }); return true }

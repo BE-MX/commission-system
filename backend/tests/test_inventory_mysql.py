@@ -49,12 +49,15 @@ def mysql_engine():
     try:
         with engine.begin() as conn:
             conn.exec_driver_sql("CREATE TABLE ark_users (id INT UNSIGNED PRIMARY KEY)")
-            migration_path = Path(__file__).parents[1] / "alembic/versions/227_local_commerce.py"
-            spec = spec_from_file_location("stock_migration", migration_path)
-            migration = module_from_spec(spec)
-            spec.loader.exec_module(migration)
+            versions = Path(__file__).parents[1] / "alembic/versions"
+            # Consumers use the current warehouse model. Its QR settings depend
+            # on the label table, so install both revisions after the stock DDL.
             with Operations.context(MigrationContext.configure(conn)):
-                migration.upgrade()
+                for revision in ("227_local_commerce", "287_qr_inventory_labels", "293_warehouse_qr_settings"):
+                    spec = spec_from_file_location(revision, versions / f"{revision}.py")
+                    migration = module_from_spec(spec)
+                    spec.loader.exec_module(migration)
+                    migration.upgrade()
         # Narrow primitive fixture: the inventory DDL is exercised above.
         # Current commands additionally require real persistent coordination;
         # this empty schema explicitly represents a completed local-only pilot.

@@ -9,6 +9,8 @@
 不存冗余的「待做数量」字段：推导值永远自洽，冗余字段必然漂移。
 """
 
+from collections import defaultdict
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ from app.domestic import constants as C
 from app.domestic import route_rule_service, routing_service
 from app.domestic.models import (
     DomesticItemProgress,
+    DomesticItemUnit,
     DomesticOrder,
     DomesticOrderItem,
     DomesticReportLog,
@@ -79,31 +82,59 @@ def build_progress_view(
     *,
     public_only: bool = False,
 ) -> list[dict]:
-    """逐工序视图，带每道的可报数量。工序名批量取，不在循环里单查。"""
-    rows = (
-        db.query(DomesticItemProgress)
-        .filter(DomesticItemProgress.item_id == item.id)
-        .order_by(DomesticItemProgress.step_order.asc())
-        .all()
-    )
-    if not rows:
+    """逐工序视图，带每道的可报数量。"""
+    progress = progress_rows_by_item(db, [item.id])
+    if item.id not in progress:
         return []
+    units = routing_service.active_units(db, item)
+    view = build_progress_views(db, [item], progress, {item.id: units})[item.id]
+    return [row for row in view if row["show_in_domestic_track"]] if public_only else view
 
+
+def progress_rows_by_item(db: Session, item_ids: list[int]) -> dict[int, list[DomesticItemProgress]]:
+    if not item_ids:
+        return {}
+    grouped = defaultdict(list)
+    for row in db.query(DomesticItemProgress).filter(DomesticItemProgress.item_id.in_(item_ids)).order_by(
+        DomesticItemProgress.item_id, DomesticItemProgress.step_order,
+    ):
+        grouped[row.item_id].append(row)
+    return grouped
+
+
+def build_progress_views(
+    db: Session,
+    items: list[DomesticOrderItem],
+    progress_by_item: dict[int, list[DomesticItemProgress]],
+    units_by_item: dict[int, list[DomesticItemUnit]],
+) -> dict[int, list[dict]]:
+    """批量装配订单明细的工序进度，沿用单条明细的通行口径。"""
+    if not progress_by_item:
+        return {}
+    process_ids = {row.process_id for rows in progress_by_item.values() for row in rows}
     process_meta = {
         process_id: (name, bool(show_in_track))
         for process_id, name, show_in_track in db.query(
             Process.id, Process.name, Process.show_in_domestic_track,
-        )
-        .filter(Process.id.in_({r.process_id for r in rows}))
-        .all()
+        ).filter(Process.id.in_(process_ids))
     }
-    last_by = _last_reporter_map(db, item.id)
-    units = routing_service.active_units(db, item)
-    active_unit_ids = {unit.id for unit in units}
-    state = routing_service.load_passage_state(db, item)
-    rules = routing_service.runtime_rule_map(db, item.route_id)
-    upstream_by_progress, effective_skipped, effective_passed = (
-        routing_service.effective_passage_maps(rows, state, active_unit_ids, rules)
+    routed_items = [item for item in items if item.id in progress_by_item]
+    item_ids = [item.id for item in routed_items]
+    last_by_item = _last_reporters_by_item(db, item_ids)
+    states = routing_service.passage_states_by_item(db, item_ids)
+    rules_by_route = routing_service.runtime_rule_maps(db, {item.route_id for item in routed_items if item.route_id})
+    return {
+        item.id: _render_progress(
+            item, progress_by_item[item.id], process_meta, last_by_item.get(item.id, {}),
+            {unit.id for unit in units_by_item.get(item.id, [])}, states[item.id], rules_by_route.get(item.route_id, {}),
+        )
+        for item in routed_items
+    }
+
+
+def _render_progress(item, rows, process_meta, last_by, active_unit_ids, state, rules) -> list[dict]:
+    upstream_by_progress, effective_skipped, effective_passed = routing_service.effective_passage_maps(
+        rows, state, active_unit_ids, rules,
     )
 
     view = []
@@ -145,26 +176,19 @@ def build_progress_view(
             "last_reported_by": last.get("name"),
             "last_report_qty": last.get("qty"),
         })
-    return [row for row in view if row["show_in_domestic_track"]] if public_only else view
+    return view
 
 
-def _last_reporter_map(db: Session, item_id: int) -> dict[int, dict]:
-    """每道工序最近一次未撤销报工的人与数量。一条 SQL 取全部流水后在内存归并，
-    不在工序循环里逐条查（那是 N+1）。单个明细的流水量级很小。"""
-    logs = (
-        db.query(
-            DomesticReportLog.step_order,
-            DomesticReportLog.reported_by_name,
-            DomesticReportLog.report_qty,
-            DomesticReportLog.reported_at,
-        )
-        .filter(DomesticReportLog.item_id == item_id, DomesticReportLog.revoked == 0)
-        .order_by(DomesticReportLog.reported_at.asc(), DomesticReportLog.id.asc())
-        .all()
+def _last_reporters_by_item(db: Session, item_ids: list[int]) -> dict[int, dict[int, dict]]:
+    logs = db.query(
+        DomesticReportLog.item_id, DomesticReportLog.step_order,
+        DomesticReportLog.reported_by_name, DomesticReportLog.report_qty,
+    ).filter(DomesticReportLog.item_id.in_(item_ids), DomesticReportLog.revoked == 0).order_by(
+        DomesticReportLog.item_id, DomesticReportLog.reported_at, DomesticReportLog.id,
     )
-    out: dict[int, dict] = {}
-    for step_order, name, qty, _at in logs:   # 升序遍历，后写的覆盖前面的 = 最近一次
-        out[step_order] = {"name": name, "qty": qty}
+    out = defaultdict(dict)
+    for item_id, step_order, name, qty in logs:
+        out[item_id][step_order] = {"name": name, "qty": qty}
     return out
 
 

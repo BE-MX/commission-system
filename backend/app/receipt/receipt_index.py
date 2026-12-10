@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import or_, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
@@ -161,7 +161,8 @@ def verified_rows(db):
 def refresh_background(db):
     """One writer across instances; token fences renewal and publication."""
     source, token = _source(), uuid4().hex
-    if not db.get(ReceiptIndexState, source):
+    # Existence only: do not transfer/decode the full snapshot before the lease.
+    if db.scalar(select(ReceiptIndexState.source).where(ReceiptIndexState.source == source)) is None:
         try:
             with db.begin_nested():
                 db.add(ReceiptIndexState(source=source))

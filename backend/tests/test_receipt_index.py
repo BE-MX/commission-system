@@ -198,3 +198,27 @@ def test_split_scan_rechecks_earlier_window_for_same_count_edits(db, state, monk
     payload = index._load(db, index._source())
     with pytest.raises(ValueError, match="扫描期间变化"):
         index._refresh(db, payload, windows=True)
+
+
+def test_background_provider_failure_keeps_expired_display_unknown_until_recovery(db, state, monkeypatch):
+    from app.invoice import detail_receipt_snapshot as display
+
+    monkeypatch.setattr(display, "beijing_now", lambda: state.now)
+    monkeypatch.setattr(display, "_page_cache", None)
+    assert index.refresh_background(db)
+    previous = copy.deepcopy(db.get(ReceiptIndexState, index._source()).snapshot)
+    state.now += timedelta(seconds=121)
+    read = remote.read
+    rebuild = remote._window_order_receipts
+    monkeypatch.setattr(remote, "read", lambda *a: (_ for _ in ()).throw(OkkiApiError("offline")))
+    monkeypatch.setattr(remote, "_window_order_receipts", lambda *a, **k: (_ for _ in ()).throw(OkkiApiError("offline")))
+    with pytest.raises(OkkiApiError):
+        index.refresh_background(db)
+    record = db.get(ReceiptIndexState, index._source())
+    assert record.snapshot == previous and record.lease_token is None
+    with pytest.raises(ValueError, match="超过2分钟"):
+        display.page_orders(db, {"a"})
+    monkeypatch.setattr(remote, "read", read)
+    monkeypatch.setattr(remote, "_window_order_receipts", rebuild)
+    assert index.refresh_background(db)
+    assert display.page_orders(db, {"a"})["a"][0]["amount"] == "5.00"

@@ -11,6 +11,7 @@ class ProductFamily(Record, Versioned, Base):
     """Customer-facing product grouping; quantity rules are expressed in sale units."""
     __tablename__ = PREFIX + "product_families"
     site_id = reference("sites")
+    cover_image_asset_id = Column(String(64), nullable=True, comment="产品族独立封面的已批准素材版本引用")
     code = Column(String(32), nullable=False, comment='产品族稳定编码')
     display_name = Column(String(128), nullable=False, comment='客户可见产品族名称')
     sale_unit = Column(String(32), nullable=False, comment='销售单位，须与成员商品一致')

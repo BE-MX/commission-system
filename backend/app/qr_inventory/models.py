@@ -6,10 +6,13 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
     Text,
+    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects import mysql
 
@@ -17,6 +20,7 @@ from app.core.database import Base
 from app.core.time import beijing_now
 
 USER_ID = Integer().with_variant(mysql.INTEGER(unsigned=True), "mysql")
+ONE_OUTBOUND_SOURCE = "(outbound_id IS NULL) <> (document_id IS NULL)"
 
 
 class StockLabelPrintJob(Base):
@@ -66,8 +70,16 @@ class StockLabel(Base):
     unit_qty = Column(Integer, nullable=False, default=1, comment="当前有效数量：单件码固定1，批次码为剩余克数")
     status = Column(
         String(24), nullable=False, index=True,
-        comment="标签状态：printed/in_stock/shipped/consumed/replaced/voided/active",
+        comment="标签状态：printed/in_stock/outbound_pending（仅单件码）/shipped/consumed/replaced/voided/active",
     )
+    tag_status = Column(String(16), nullable=False, server_default="stuck", comment="贴码状态：pending_print/pending_stick/stuck/void")
+    inbound_at = Column(DateTime, nullable=True, comment="正式入库时间（北京时间）")
+    inbound_seq = Column(BigInteger, nullable=True, comment="入库流水序号")
+    source_document_id = Column(
+        BigInteger, ForeignKey("ark_stock_documents.id", name="fk_stock_labels_source_document", ondelete="RESTRICT"),
+        nullable=True, comment="生成标签的库存单据ID",
+    )
+    print_fail_count = Column(Integer, nullable=False, server_default=text("0"), comment="打印失败次数")
     replaced_by_id = Column(
         BigInteger, ForeignKey("ark_stock_labels.id", ondelete="RESTRICT"), nullable=True, comment="补打换码指向的新标签ID",
     )
@@ -81,9 +93,10 @@ class StockLabel(Base):
 
 class StockLabelBox(Base):
     __tablename__ = "ark_stock_label_boxes"
-    __table_args__ = {
-        "comment": "出库单箱码表：每次扫码出库生成唯一箱码(D-)，门口核验放行时校验并留痕",
-    }
+    __table_args__ = (
+        CheckConstraint(ONE_OUTBOUND_SOURCE, name="ck_stock_label_boxes_source"),
+        {"comment": "出库单箱码表：每次扫码出库生成唯一箱码(D-)，门口核验放行时校验并留痕"},
+    )
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="箱码主键ID")
     code = Column(String(32), nullable=False, unique=True, comment="箱码全文(D-开头)，唯一")
@@ -91,7 +104,11 @@ class StockLabelBox(Base):
         BigInteger, ForeignKey("ark_warehouses.id", ondelete="RESTRICT"), nullable=False, index=True, comment="出库仓库ID",
     )
     document_id = Column(
-        BigInteger, ForeignKey("ark_stock_documents.id", ondelete="RESTRICT"), nullable=False, index=True, comment="关联库存出库单ID",
+        BigInteger, ForeignKey("ark_stock_documents.id", ondelete="RESTRICT"), nullable=True, index=True, comment="关联库存出库单ID",
+    )
+    outbound_id = Column(
+        BigInteger, ForeignKey("ark_shipment_outbounds.id", name="fk_stock_label_boxes_outbound"),
+        nullable=True, comment="关联订单出库单ID",
     )
     order_ref = Column(String(64), nullable=True, index=True, comment="关联订单号或拣货单号")
     item_count = Column(Integer, nullable=False, default=0, comment="箱内包含扫码条数")
@@ -100,6 +117,68 @@ class StockLabelBox(Base):
     verified_at = Column(DateTime, nullable=True, comment="门口放行时间（北京时间）")
     created_by = Column(USER_ID, ForeignKey("ark_users.id", ondelete="RESTRICT"), nullable=True, comment="出库操作人ID")
     created_at = Column(DateTime, nullable=False, default=beijing_now, comment="创建时间（北京时间）")
+
+
+class StockLabelAllocation(Base):
+    __tablename__ = "ark_stock_label_allocations"
+    __table_args__ = (
+        CheckConstraint(ONE_OUTBOUND_SOURCE, name="ck_stock_label_allocations_source"),
+        UniqueConstraint("hold_label_id", name="uq_stock_label_allocations_hold_label"),
+        Index("idx_stock_label_allocations_outbound_sku_status", "outbound_id", "sku_id", "status"),
+        Index("idx_stock_label_allocations_status_hold_expires", "status", "hold_expires_at"),
+        {"comment": "出库配码记录表，保存建议码、实际出库码和占用信息"},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="配码记录ID")
+    warehouse_id = Column(BigInteger, ForeignKey("ark_warehouses.id", ondelete="RESTRICT"), nullable=False, comment="出库仓库ID")
+    outbound_id = Column(BigInteger, ForeignKey("ark_shipment_outbounds.id"), nullable=True, comment="订单出库单ID")
+    document_id = Column(BigInteger, ForeignKey("ark_stock_documents.id"), nullable=True, comment="其他库存出库单据ID")
+    sku_id = Column(BigInteger, ForeignKey("ark_catalog_skus.id", ondelete="RESTRICT"), nullable=False, comment="库存规格ID")
+    suggested_label_id = Column(BigInteger, ForeignKey("ark_stock_labels.id", ondelete="RESTRICT"), nullable=False, comment="系统建议标签ID")
+    actual_label_id = Column(BigInteger, ForeignKey("ark_stock_labels.id", ondelete="RESTRICT"), nullable=True, comment="实际出库标签ID")
+    hold_label_id = Column(
+        BigInteger, ForeignKey("ark_stock_labels.id", ondelete="RESTRICT"), nullable=True,
+        comment="当前占用的标签ID，核验、释放或核销后置空",
+    )
+    quantity = Column(Integer, nullable=False, comment="分配数量（件或克）")
+    consumed_quantity = Column(Integer, nullable=False, server_default=text("0"), comment="正式发货已核销的数量（件或克）")
+    status = Column(
+        String(16), nullable=False,
+        comment="配码状态：suggested/confirmed/swapped/unreadable/pending_verify/verified/released/consumed",
+    )
+    unreadable_reason = Column(String(8), nullable=True, comment="不可读原因：印糊/破损/丢失")
+    hold_expires_at = Column(DateTime, nullable=True, comment="建议占用到期时间（北京时间），仅 suggested 状态使用")
+    actor_id = Column(USER_ID, ForeignKey("ark_users.id", ondelete="RESTRICT"), nullable=True, comment="操作人方舟用户ID")
+    created_at = Column(DateTime, nullable=False, default=beijing_now, comment="创建时间（北京时间）")
+    updated_at = Column(DateTime, nullable=False, default=beijing_now, onupdate=beijing_now, comment="更新时间（北京时间）")
+    version = Column(Integer, nullable=False, default=1, server_default="1", comment="配码记录版本")
+
+
+class StockLabelIssue(Base):
+    __tablename__ = "ark_stock_label_issues"
+    __table_args__ = (
+        UniqueConstraint("unique_key", name="uq_stock_label_issues_unique_key"),
+        Index("idx_stock_label_issues_warehouse_status", "warehouse_id", "status"),
+        Index("idx_stock_label_issues_status_due", "status", "due_at"),
+        {"comment": "二维码库存待处理事项表，记录标签异常、数量差异及处理结果"},
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="待处理事项ID")
+    warehouse_id = Column(BigInteger, ForeignKey("ark_warehouses.id", ondelete="RESTRICT"), nullable=False, comment="所属仓库ID")
+    sku_id = Column(BigInteger, ForeignKey("ark_catalog_skus.id", ondelete="RESTRICT"), nullable=False, comment="库存规格ID")
+    type = Column(String(24), nullable=False, comment="事项类型：pending_print/pending_stick/outbound_verify/mismatch/reprint/unsynced")
+    signed_delta = Column(Integer, nullable=False, server_default=text("0"), comment="有符号数量差异（件或克）")
+    label_ids = Column(JSON, nullable=False, comment="关联标签ID列表")
+    quantities = Column(JSON, nullable=False, comment="按标签记录的数量（件或克）")
+    source_type = Column(String(32), nullable=False, comment="来源业务类型")
+    source_id = Column(String(64), nullable=False, comment="来源业务记录ID")
+    owner_user_id = Column(USER_ID, ForeignKey("ark_users.id", ondelete="RESTRICT"), nullable=True, comment="负责人方舟用户ID")
+    due_at = Column(DateTime, nullable=False, comment="处理截止时间（北京时间）")
+    status = Column(String(16), nullable=False, comment="处理状态：open/closed/escalated")
+    resolution = Column(JSON(none_as_null=True), nullable=True, comment="处理结果")
+    unique_key = Column(String(160), nullable=False, comment="事项去重键，格式为 type:source_type:source_id:sku_id")
+    created_at = Column(DateTime, nullable=False, default=beijing_now, comment="创建时间（北京时间）")
+    closed_at = Column(DateTime, nullable=True, comment="关闭时间（北京时间）")
 
 
 class StockLabelMovement(Base):

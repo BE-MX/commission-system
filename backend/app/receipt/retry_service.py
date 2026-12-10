@@ -68,7 +68,7 @@ def _unavailable(error, *, message="回款手续费证据暂不可用，请稍�
 
 
 def retry(db, identity, user):
-    row, invoice, current, batch, children = authority.local_group(db, identity, user)
+    row, invoice, current, batch, children = authority.local_group(db, identity, user, allow_registration_retry=True)
     _check(row)
     settlement = _settlement(db, row)
     needs_fee = row.source == "auto" and row.purpose not in {"presale_deposit", "presale_advance"} and row.bank_charge == 0 and bool(invoice.surcharge_amount)
@@ -89,7 +89,7 @@ def retry(db, identity, user):
             else:
                 db.rollback()
             db.expire_all()
-        row, invoice, current, batch, children = authority.local_group(db, identity, user)
+        row, invoice, current, batch, children = authority.local_group(db, identity, user, allow_registration_retry=True)
         _check(row)
         settlement = _settlement(db, row)
         if _binding(row, invoice, batch, children, settlement) != expected:

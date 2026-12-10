@@ -152,6 +152,35 @@ def swatch_ticket(db, token, swatch_id, version):
     return approved_ticket(db, swatch.image_asset_id)
 
 
+def family_ticket(db, token, code, version):
+    from app.portal.models import ProductFamily
+    principal, _ = auth_service.authenticate(db, token)
+    principal.require('catalog')
+    family = db.scalar(select(ProductFamily).where(ProductFamily.code == code,
+        ProductFamily.site_id == principal.site.id, ProductFamily.status == 'enabled',
+        ProductFamily.row_version == version).execution_options(populate_existing=True))
+    if family is None or not family.cover_image_asset_id:
+        reject('IMAGE_UNAVAILABLE', 'This product image is not available.', 404)
+    member = db.scalar(select(CatalogItem.id).join(CatalogGrant,
+        CatalogGrant.catalog_item_id == CatalogItem.id).where(
+        CatalogItem.site_id == principal.site.id, CatalogItem.family_id == family.id,
+        CatalogItem.status == 'published', CatalogItem.grade.in_(family.allowed_grades),
+        CatalogGrant.access_id == principal.access.id, CatalogGrant.status == 'enabled').limit(1))
+    if member is None:
+        reject('IMAGE_UNAVAILABLE', 'This product image is not available.', 404)
+    return approved_ticket(db, family.cover_image_asset_id)
+
+
+def customer_family_image(db, token, code, version):
+    before = family_ticket(db, token, code, version)
+    db.commit()
+    content = render(before)
+    if family_ticket(db, token, code, version) != before:
+        reject('IMAGE_CHANGED', 'The product image changed. Please refresh.', 409)
+    db.commit()
+    return content
+
+
 def customer_swatch(db, token, swatch_id, version, size='thumb'):
     before = swatch_ticket(db, token, swatch_id, version)
     db.commit()
