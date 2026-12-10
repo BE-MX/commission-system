@@ -9,7 +9,7 @@
 | 端点 | 鉴权 | 说明 |
 |---|---|---|
 | `GET /print-agent/me` | 机器凭证 | 返回 `{agent_key, warehouse:{id,code,name}}`，供安装程序确认凭证归属；仓库停用 409 |
-| `POST /print-agent/claim` | 机器凭证 | 体 `{printer_name, printer_ready, printer_status, agent_version}`。记录心跳（状态变化或距上次满 10 秒才写库）；打印机就绪时领取本仓最早一条 30 分钟内的待打印任务（先锁行，再用锁后的新时钟判断状态与有效期；含已换码或作废标签的批次直接判失败），返回 `{job:{id, claim_token, protocol, label_count, payload_text}}` 或 `{job:null}` |
+| `POST /print-agent/claim` | 机器凭证 | 体 `{printer_name, printer_ready, printer_status, agent_version}`。记录心跳（状态变化或距上次满 10 秒才写库）；打印机就绪时领取本仓最早一条 30 分钟内的待打印任务（先锁行，再用锁后的新时钟判断状态与有效期；含已换码或作废标签的批次以锁定读核查后判失败且不可重打），返回 `{job:{id, claim_token, protocol, label_count, payload_text}}` 或 `{job:null}` |
 | `POST /print-agent/jobs/{id}/heartbeat` | 机器凭证 | 体 `{claim_token}`。打印期间约每 5 秒一次，保持任务为「打印中」、小程序为在线 |
 | `POST /print-agent/jobs/{id}/result` | 机器凭证 | 体 `{claim_token, delivery, error}`，`delivery`：`delivered`（Windows 已全部交给打印机）/ `not_delivered`（内容未进入打印队列）/ `unknown`（进入队列后出错、取消或无法确认）。领取凭据不符 409 |
 | `GET /print-jobs/{id}` | `inventory:read/write/admin` 任一 | 显示状态：`queued` / `printing` / `printed` / `failed` / `expired`（排队超 30 分钟）/ `uncertain`（60 秒无心跳，或回报为可能部分打印），另含 `attempt_count`、`retryable`、`last_error` |

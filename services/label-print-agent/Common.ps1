@@ -4,7 +4,6 @@
 $script:AgentVersion = '1.1.0'
 $script:AppDir = Join-Path $env:LOCALAPPDATA 'ArkLabelPrintAgent'
 $script:ConfigPath = Join-Path $script:AppDir 'config.json'
-$script:TokenPath = Join-Path $script:AppDir 'token.dat'
 $script:LogPath = Join-Path $script:AppDir 'agent.log'
 $script:MaxLogBytes = 1MB
 # TSPL Chinese fonts (TSS24.BF2) expect GB2312/GBK bytes.
@@ -25,24 +24,30 @@ function Get-AgentConfig {
     return Get-Content -Path $script:ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
+# Address, identity and the DPAPI-encrypted token live in one file written atomically (temp file +
+# rename), so an interrupted install can never pair a new token with an old address.
+# DPAPI: only this Windows account on this PC can decrypt the token.
 function Save-AgentConfig {
-    param([Parameter(Mandatory)]$Config)
+    param([Parameter(Mandatory)][string]$BaseUrl, [Parameter(Mandatory)][string]$AgentKey,
+          [Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][string]$ProtectedToken)
     if (-not (Test-Path $script:AppDir)) { New-Item -ItemType Directory -Path $script:AppDir -Force | Out-Null }
-    $Config | ConvertTo-Json -Depth 4 | Set-Content -Path $script:ConfigPath -Encoding UTF8
+    $config = [pscustomobject]@{
+        base_url = $BaseUrl; agent_key = $AgentKey; printer_name = $PrinterName; token_protected = $ProtectedToken
+    }
+    $temp = "$script:ConfigPath.tmp"
+    $config | ConvertTo-Json -Depth 4 | Set-Content -Path $temp -Encoding UTF8
+    Move-Item -Path $temp -Destination $script:ConfigPath -Force
 }
 
-# The token is encrypted with Windows DPAPI: only this Windows account on this PC can read it.
-function Save-AgentToken {
+function Protect-AgentToken {
     param([Parameter(Mandatory)][System.Security.SecureString]$Token)
-    $Token | ConvertFrom-SecureString | Set-Content -Path $script:TokenPath -Encoding ASCII
+    return ($Token | ConvertFrom-SecureString)
 }
 
 function Get-AgentToken {
-    if (-not (Test-Path $script:TokenPath)) { return $null }
-    # Trim: Set-Content appends a line break that ConvertTo-SecureString rejects.
-    # Fails when another Windows account saved the token (DPAPI is per account).
-    $encrypted = (Get-Content -Path $script:TokenPath -Raw).Trim()
-    try { $secure = $encrypted | ConvertTo-SecureString }
+    param($Config)
+    if ($null -eq $Config -or -not $Config.token_protected) { return $null }
+    try { $secure = ([string]$Config.token_protected).Trim() | ConvertTo-SecureString }
     catch { throw '凭证无法读取（可能是换了 Windows 账号），请用当前账号重新运行 install.bat' }
     return ConvertTo-PlainText $secure
 }
@@ -267,12 +272,13 @@ function Wait-SpoolDelivery {
             if ($deleting) { return (New-Delivery 'unknown' '打印任务在队列里被删除了，可能只打出一部分，请核对实物') }
             return (New-Delivery 'delivered')
         }
+        # Several flags can be set at once; problem flags win over completion flags.
         $status = [string]$queueJob.JobStatus
-        if ($status -match 'Printed|Complete') { return (New-Delivery 'delivered') }
         if ($status -match 'Deleting|Deleted') { $deleting = $true; Start-Sleep -Milliseconds 400; continue }
         if ($status -match 'PaperOut') { return (Stop-StuckJob $PrinterName $JobId '打印机缺纸') }
         if ($status -match 'Offline') { return (Stop-StuckJob $PrinterName $JobId '打印机未连接，请检查电源和 USB 线') }
-        if ($status -match 'Error|Blocked|UserIntervention') { return (Stop-StuckJob $PrinterName $JobId "打印机报错（$status）") }
+        if ($status -match 'Error|Blocked|UserIntervention|Restart') { return (Stop-StuckJob $PrinterName $JobId "打印机报错（$status）") }
+        if ($status -match 'Printed|Complete') { return (New-Delivery 'delivered') }
         Start-Sleep -Milliseconds 400
     }
     return (Stop-StuckJob $PrinterName $JobId '打印机一直没有出纸，请检查电源、USB 线和标签纸')
@@ -286,8 +292,11 @@ function Invoke-RawPrint {
         $spoolId = Send-RawLabels -PrinterName $PrinterName -Payload $Payload -DocName $DocName
     } catch {
         $printError = Get-ArkPrintException $_
-        if ($null -eq $printError -or $printError.JobId -le 0) {
-            return (New-Delivery 'not_delivered' "发送到打印机失败：$($_.Exception.Message)")
+        if ($null -eq $printError) {
+            return (New-Delivery 'unknown' "发送到打印机时出现意外错误：$($_.Exception.Message)，请看一眼打印机")
+        }
+        if ($printError.JobId -le 0) {
+            return (New-Delivery 'not_delivered' "发送到打印机失败：$($printError.Message)")
         }
         return (Stop-StuckJob $PrinterName $printError.JobId "发送到打印机中途出错：$($printError.Message)")
     }
@@ -328,24 +337,28 @@ function Stop-JobHeartbeat {
     if ($Heartbeat.State.LastError) { Write-AgentLog "心跳最近一次失败：$($Heartbeat.State.LastError)" }
 }
 
-# A previous agent process that died mid-print may have left Ark batches in the Windows queue.
-# Remove them so they cannot print by surprise later; Ark already shows those batches as uncertain.
+# Ark batches left in the Windows queue (a previous attempt that lost contact, or an agent that died
+# mid-print) must never print later by surprise. The agent prints one batch at a time, so whenever it
+# is idle every "Ark labels #*" document in the queue is stale. Returns $false if any removal failed.
 function Clear-LeftoverJobs {
-    param([string]$PrinterName)
+    param([string]$PrinterName, [string]$Only = 'Ark labels #*')
     try {
-        $leftovers = @(Get-PrintJob -PrinterName $PrinterName -ErrorAction Stop | Where-Object { [string]$_.DocumentName -like 'Ark labels #*' })
+        $leftovers = @(Get-PrintJob -PrinterName $PrinterName -ErrorAction Stop | Where-Object { [string]$_.DocumentName -like $Only })
     } catch {
         Write-AgentLog "检查打印队列残留失败：$($_.Exception.Message)"
-        return
+        return $false
     }
+    $clean = $true
     foreach ($leftover in $leftovers) {
         try {
             Remove-PrintJob -PrinterName $PrinterName -ID $leftover.Id -ErrorAction Stop
-            Write-AgentLog "已清理上次没打完的「$($leftover.DocumentName)」，方舟页面会显示结果未知"
+            Write-AgentLog "已清理残留在打印队列里的「$($leftover.DocumentName)」"
         } catch {
+            $clean = $false
             Write-AgentLog "清理残留打印任务「$($leftover.DocumentName)」失败：$($_.Exception.Message)"
         }
     }
+    return $clean
 }
 
 function Get-TestLabelPayload {

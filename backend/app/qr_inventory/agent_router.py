@@ -22,6 +22,8 @@ def _commit(db: Session, operation):
         return ok(result)
     except LookupError as exc:
         db.rollback()
+        logger.warning("Print agent request for missing job: %s", exc)
+        print(f"Print agent request for missing job: {exc}", flush=True)
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         db.rollback()
@@ -41,6 +43,8 @@ def me(principal: PrintAgentPrincipal = Depends(_require_print_agent), db: Sessi
     try:
         return ok(print_agent_service.agent_profile(db, principal))
     except ValueError as exc:
+        logger.warning("Print agent %s profile rejected: %s", principal.agent_key, exc)
+        print(f"Print agent {principal.agent_key} profile rejected: {exc}", flush=True)
         raise HTTPException(409, str(exc)) from exc
 
 

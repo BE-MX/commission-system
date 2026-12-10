@@ -4,18 +4,28 @@ Print jobs are persisted inside the business transaction as `generated` (queued)
 printer I/O. The warehouse print agent claims and prints them; see print_agent_service.
 """
 
+import re
+
 from sqlalchemy.orm import Session
 
 from app.qr_inventory.models import StockLabelPrintJob
-from app.qr_inventory.print_agent_service import display_status
+from app.qr_inventory.print_agent_service import display_status, job_status_dict
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _plain(text: str) -> str:
+    # Control characters (CR, LF, tab...) would break a RAW command line on the printer.
+    return _CONTROL.sub(" ", text or "")
 
 
 def _escape_tspl(text: str) -> str:
-    return (text or "").replace('"', "'").replace("\n", " ").strip()
+    return _plain(text).replace('"', "'").strip()
 
 
 def _escape_zpl(text: str) -> str:
-    return (text or "").replace("^", " ").replace("~", " ").replace("\n", " ").strip()
+    return _plain(text).replace("^", " ").replace("~", " ").strip()
 
 
 def build_label_payload(items: list[dict], protocol: str = "TSPL") -> str:
@@ -94,6 +104,7 @@ def print_job_dict(job: StockLabelPrintJob, *, include_payload: bool = False) ->
         "protocol": job.protocol,
         "status": display_status(job),
         "attempt_count": job.attempt_count or 0,
+        "retryable": job_status_dict(job)["retryable"],
         "last_error": job.last_error,
         "remark": job.remark,
         "created_by": job.created_by,

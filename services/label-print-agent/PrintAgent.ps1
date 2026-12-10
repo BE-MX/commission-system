@@ -39,6 +39,12 @@ function Invoke-LabelJob {
     $count = [int]$Job.label_count
     Write-AgentLog "开始打印任务 $($Job.id)，共 $count 张"
     # The heartbeat runs on its own thread from now until the result is reported.
+    # An earlier attempt of this same batch may still sit in the queue; it must go before we print again.
+    if (-not (Clear-LeftoverJobs -PrinterName $Config.printer_name -Only "Ark labels #$($Job.id)")) {
+        $outcome = New-Delivery 'unknown' '上一次打印这批的任务还留在 Windows 打印队列里、没能删除，请在打印队列里删除后再处理'
+        Send-JobResult -Config $Config -Token $Token -Job $Job -Outcome $outcome
+        return $false
+    }
     $heartbeat = Start-JobHeartbeat -Uri ($Config.base_url.TrimEnd('/') + "/api/qr-inventory/print-agent/jobs/$($Job.id)/heartbeat") -Token $Token -ClaimToken ([string]$Job.claim_token)
     try {
         $timeout = [Math]::Min(120, 20 + 2 * $count)
@@ -58,7 +64,7 @@ function Invoke-LabelJob {
 Initialize-AgentNetwork
 try {
     $config = Get-AgentConfig
-    $token = Get-AgentToken
+    $token = Get-AgentToken $config
 } catch {
     Write-AgentLog "无法启动：$($_.Exception.Message)"
     exit 1
@@ -73,7 +79,8 @@ if (-not (Test-ArkBaseUrl $config.base_url.TrimEnd('/'))) {
 }
 Write-AgentLog "打印小程序 $script:AgentVersion 启动：$($config.agent_key)，打印机 $($config.printer_name)"
 
-Clear-LeftoverJobs -PrinterName $config.printer_name
+Clear-LeftoverJobs -PrinterName $config.printer_name | Out-Null
+$nextCleanup = (Get-Date).AddSeconds(30)
 $backoff = 1
 $cooldownUntil = [datetime]::MinValue
 $lastProblem = ''
@@ -97,6 +104,10 @@ while ($true) {
             # After a stuck job, stop claiming briefly so the rest of the queue is not failed one by one.
             if (-not $printed) { $cooldownUntil = (Get-Date).AddSeconds($StuckCooldownSec) }
             continue
+        }
+        if ((Get-Date) -ge $nextCleanup) {
+            Clear-LeftoverJobs -PrinterName $config.printer_name | Out-Null
+            $nextCleanup = (Get-Date).AddSeconds(30)
         }
         Start-Sleep -Milliseconds $PollIntervalMs
     } catch {

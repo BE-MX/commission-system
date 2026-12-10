@@ -270,6 +270,8 @@ def get_print_job(
     try:
         return ok(print_agent_service.get_job_status(db, job_id))
     except LookupError as exc:
+        logger.warning("Print job %s not found", job_id)
+        print(f"Print job {job_id} not found", flush=True)
         raise HTTPException(404, str(exc)) from exc
 
 

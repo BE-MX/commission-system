@@ -2,7 +2,7 @@
   <div class="qr-admin">
     <div class="table-card">
       <div class="toolbar">
-        <el-select v-model="warehouseId" placeholder="选择仓库" @change="loadAll">
+        <el-select v-model="warehouseId" placeholder="选择仓库" @change="onWarehouseChange">
           <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
         </el-select>
         <el-tag :type="qrEnabled ? 'success' : 'warning'" effect="plain">
@@ -101,7 +101,7 @@
             </el-table-column>
             <el-table-column label="操作" class-name="table-action-column" min-width="100" max-width="140">
               <template #default="{ row }">
-                <div v-if="RETRYABLE.has(row.status)" v-permission="'inventory:print'" class="table-actions">
+                <div v-if="row.retryable" v-permission="'inventory:print'" class="table-actions">
                   <el-button link type="primary" :disabled="retryingId === row.id" @click="onRetryPrint(row)">重打</el-button>
                 </div>
                 <span v-else>—</span>
@@ -130,7 +130,7 @@ import {
   getSkuCards,
   retryPrintJob,
 } from '@/api/qrInventory'
-import { FINAL_STATUSES, RETRYABLE_STATUSES, jobStatusText, jobStatusTone, queuedCopy } from './composables/printJobCopy.js'
+import { FINAL_STATUSES, PRINT_REASON_TEXT, retryConfirmCopy, retryRequestBody, jobStatusText, jobStatusTone, queuedCopy } from './composables/printJobCopy.js'
 import { getProducts } from '@/api/catalog'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import { confirmAction, msgError, msgSuccess } from '@/utils/feedback'
@@ -150,32 +150,23 @@ const counts = ref([])
 const printJobs = ref([])
 const printerState = ref('unknown')
 const retryingId = ref(null)
-const RETRYABLE = RETRYABLE_STATUSES
-const PRINT_REASON_TEXT = { inbound: '入库打标', reprint: '补打换码', opening: '期初标签', place: '库位码', sku_card: '产品卡' }
 
 function printedMessage(what) {
   return queuedCopy(what, printerState.value).title
 }
 
 async function onRetryPrint(row) {
-  const confirmCopy = {
-    printed: [`这批 ${row.label_count} 张标签已经交给打印机，重打会多出同样的标签。确定没拿到再重打。`, '重打这批标签？'],
-    uncertain: [`这批 ${row.label_count} 张标签不确定打出了没有。请先看一眼打印机，一张都没出再重打；缺几张请用补打换码。`, '确认没有出纸？'],
-  }[row.status]
+  const confirmCopy = retryConfirmCopy(row)
   if (confirmCopy) {
     try {
-      await confirmAction(confirmCopy[0], confirmCopy[1], { confirmButtonText: '重打', cancelButtonText: '取消', type: 'warning' })
+      await confirmAction(confirmCopy.message, confirmCopy.title, { confirmButtonText: '重打', cancelButtonText: '取消', type: 'warning' })
     } catch {
       return
     }
   }
   retryingId.value = row.id
   try {
-    await retryPrintJob(row.id, {
-      expected_status: row.status,
-      expected_attempt: row.attempt_count || 0,
-      confirm_duplicate: row.status === 'printed',
-    })
+    await retryPrintJob(row.id, retryRequestBody(row))
     msgSuccess(printedMessage(`${row.label_count} 张标签`))
     await loadAll()
   } catch (err) {
@@ -217,6 +208,16 @@ function schedulePrintLog() {
 }
 watch([subTab, printJobs], schedulePrintLog)
 onBeforeUnmount(() => clearTimeout(printLogTimer))
+
+// Clear the old warehouse's rows at once so nothing from it can be acted on while the new one loads.
+function onWarehouseChange() {
+  places.value = []
+  skuCards.value = []
+  counts.value = []
+  printJobs.value = []
+  printerState.value = 'unknown'
+  loadAll()
+}
 
 async function loadAll() {
   if (!warehouseId.value) return

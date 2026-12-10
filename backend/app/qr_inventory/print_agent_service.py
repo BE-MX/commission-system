@@ -30,7 +30,7 @@ ONLINE_SECONDS = 30
 HEARTBEAT_WRITE_SECONDS = 10
 RETRYABLE = {"printed", "failed", "expired", "uncertain"}
 STATUS_TEXT = {
-    "queued": "排队中", "printing": "打印中", "printed": "已打印", "failed": "打印失败",
+    "queued": "排队中", "printing": "打印中", "printed": "已交给打印机", "failed": "打印失败",
     "expired": "排队已过期", "uncertain": "结果未知",
 }
 DELIVERY_STATUS = {"delivered": "printed", "not_delivered": "failed", "unknown": "unconfirmed"}
@@ -54,6 +54,8 @@ def display_status(job: StockLabelPrintJob, now: datetime | None = None) -> str:
         return "printing"
     if job.status == "unconfirmed":
         return "uncertain"
+    if job.status == "blocked":
+        return "failed"
     if job.status == "dispatched":
         return "printed"
     return job.status
@@ -67,7 +69,7 @@ def job_status_dict(job: StockLabelPrintJob, now: datetime | None = None) -> dic
         "reason": job.reason,
         "label_count": job.label_count,
         "status": status,
-        "retryable": status in RETRYABLE,
+        "retryable": status in RETRYABLE and job.status != "blocked",
         "attempt_count": job.attempt_count or 0,
         "claimed_by": job.claimed_by,
         "last_error": job.last_error,
@@ -148,7 +150,7 @@ def claim_next_job(db: Session, principal, body) -> dict:
         if _queued_at(job) < claimed_at - timedelta(minutes=QUEUE_EXPIRE_MINUTES):
             continue
         if _has_retired_codes(db, job.id):
-            job.status = "failed"
+            job.status = "blocked"
             job.finished_at = claimed_at
             job.last_error = "这批里有标签已经换码或作废，不能原样打印；缺的标签请用补打换码"
             db.flush()
@@ -175,10 +177,12 @@ def claim_next_job(db: Session, principal, body) -> dict:
 
 
 def _has_retired_codes(db: Session, job_id: int) -> bool:
-    return db.scalar(
-        select(func.count()).select_from(StockLabel)
-        .where(StockLabel.print_job_id == job_id, StockLabel.status.in_(("replaced", "voided")))
-    ) > 0
+    """Locking read: sees replacements committed after this transaction's snapshot (MySQL RR)
+    and blocks a concurrent replace of these labels until the claim or requeue commits."""
+    rows = db.execute(
+        select(StockLabel.status).where(StockLabel.print_job_id == job_id).with_for_update(read=True)
+    ).scalars().all()
+    return any(status in ("replaced", "voided") for status in rows)
 
 
 def _owned_printing_job(db: Session, principal, job_id: int, claim_token: str) -> StockLabelPrintJob:
@@ -285,15 +289,17 @@ def printer_status(db: Session, warehouse_id: int) -> dict:
 
 
 def pending_job_for_code(db: Session, warehouse_id: int, reason: str, code: str) -> StockLabelPrintJob | None:
-    """A queued or printing job of this reason that already carries this code (repeat submission guard)."""
+    """A queued or printing job of this reason that already carries this code (repeat submission guard).
+    Codes are opaque and unique, so a substring match works for TSPL and ZPL payloads alike."""
     rows = db.scalars(
         select(StockLabelPrintJob).where(
             StockLabelPrintJob.warehouse_id == warehouse_id,
             StockLabelPrintJob.reason == reason,
             StockLabelPrintJob.status.in_(("generated", "printing")),
-        ).order_by(StockLabelPrintJob.id.desc()).limit(20)
+            StockLabelPrintJob.payload_text.contains(code),
+        ).order_by(StockLabelPrintJob.id.desc())
     ).all()
     for job in rows:
-        if display_status(job) in ("queued", "printing") and f'"{code}"' in (job.payload_text or ""):
+        if display_status(job) in ("queued", "printing"):
             return job
     return None

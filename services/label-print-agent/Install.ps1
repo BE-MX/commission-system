@@ -36,7 +36,6 @@ Write-Host '装好后，在方舟扫码页点「打印」，这台电脑连接�
 Write-Step '第 1 步：连接方舟'
 Write-Host '方舟网址：在这台电脑上用浏览器打开方舟时，地址栏里第一个 / 之前的部分，例如 https://xxx.com'
 $arkProfile = $null
-$newToken = $null
 while ($null -eq $arkProfile) {
     $default = ''
     if ($existing) { $default = $existing.base_url }
@@ -49,15 +48,16 @@ while ($null -eq $arkProfile) {
     if (-not (Test-ArkBaseUrl $baseUrl)) { Write-Bad '为了保护凭证，方舟网址必须以 https:// 开头'; continue }
 
     # A saved token is only reused for the same Ark address it was set up with.
-    $hasSaved = (Test-Path $script:TokenPath) -and $existing -and ($existing.base_url -eq $baseUrl)
+    $hasSaved = $existing -and $existing.token_protected -and ($existing.base_url -eq $baseUrl)
     $tokenPrompt = '打印小程序凭证（向方舟管理员索取，输入时不显示）'
     if ($hasSaved) { $tokenPrompt = '打印小程序凭证（直接回车沿用已保存的凭证）' }
     $secure = Read-Host $tokenPrompt -AsSecureString
     $plain = ConvertTo-PlainText $secure
-    $newToken = $secure
-    if (-not $plain -and $hasSaved) {
-        try { $plain = Get-AgentToken } catch { Write-Bad $_.Exception.Message; continue }
-        $newToken = $null
+    $protectedToken = $null
+    if ($plain) { $protectedToken = Protect-AgentToken $secure }
+    elseif ($hasSaved) {
+        try { $plain = Get-AgentToken $existing } catch { Write-Bad $_.Exception.Message; continue }
+        $protectedToken = [string]$existing.token_protected
     }
     if (-not $plain) { Write-Bad '凭证不能为空'; continue }
 
@@ -108,43 +108,44 @@ Write-Ok '测试标签打印正常'
 
 # 4. Save, install to a fixed folder, start at logon.
 Write-Step '第 4 步：保存并设置开机自动运行'
-# Back up the current setup; if any step fails, put it back so the old agent keeps working.
-$managed = @($script:TokenPath, $script:ConfigPath) + @('Common.ps1', 'PrintAgent.ps1' | ForEach-Object { Join-Path $script:AppDir $_ })
+# Scripts are replaced first (with backups); the single config file is written atomically last,
+# so any failure leaves either the complete old setup or the complete new one.
+$scripts = @('Common.ps1', 'PrintAgent.ps1' | ForEach-Object { Join-Path $script:AppDir $_ })
 $backups = @{}
-foreach ($path in $managed) {
+foreach ($path in $scripts) {
     if (Test-Path $path) { $backups[$path] = "$path.bak"; Copy-Item -Path $path -Destination "$path.bak" -Force }
 }
+$shortcutPath = Join-Path ([Environment]::GetFolderPath('Startup')) '方舟标签打印.lnk'
+$agentScript = Join-Path $script:AppDir 'PrintAgent.ps1'
+$arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$agentScript`""
 Stop-RunningAgent
 try {
-    if ($null -ne $newToken) { Save-AgentToken $newToken }
-    Save-AgentConfig ([pscustomobject]@{
-        base_url     = $baseUrl
-        agent_key    = $arkProfile.agent_key
-        printer_name = $printerName
-    })
     foreach ($file in 'Common.ps1', 'PrintAgent.ps1') {
         Copy-Item -Path (Join-Path $PSScriptRoot $file) -Destination (Join-Path $script:AppDir $file) -Force
     }
+    Save-AgentConfig -BaseUrl $baseUrl -AgentKey $arkProfile.agent_key -PrinterName $printerName -ProtectedToken $protectedToken
 } catch {
     Write-Bad "保存失败：$($_.Exception.Message)，已恢复原来的设置"
-    foreach ($path in $backups.Keys) { Copy-Item -Path $backups[$path] -Destination $path -Force }
-    if ($existing) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $script:AppDir 'PrintAgent.ps1')`"" -WindowStyle Hidden
+    foreach ($path in $scripts) {
+        if ($backups.ContainsKey($path)) { Copy-Item -Path $backups[$path] -Destination $path -Force -ErrorAction SilentlyContinue }
+        elseif (-not $existing) { Remove-Item -Path $path -Force -ErrorAction SilentlyContinue }
     }
+    if ($existing) { Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden }
     exit 1
 } finally {
     foreach ($path in $backups.Keys) { Remove-Item -Path $backups[$path] -Force -ErrorAction SilentlyContinue }
 }
-$agentScript = Join-Path $script:AppDir 'PrintAgent.ps1'
-$arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$agentScript`""
-$startup = [Environment]::GetFolderPath('Startup')
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $startup '方舟标签打印.lnk'))
-$shortcut.TargetPath = Join-Path $PSHOME 'powershell.exe'
-$shortcut.Arguments = $arguments
-$shortcut.WorkingDirectory = $script:AppDir
-$shortcut.WindowStyle = 7
-$shortcut.Save()
+try {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    $shortcut.TargetPath = Join-Path $PSHOME 'powershell.exe'
+    $shortcut.Arguments = $arguments
+    $shortcut.WorkingDirectory = $script:AppDir
+    $shortcut.WindowStyle = 7
+    $shortcut.Save()
+} catch {
+    Write-Bad "没能设置开机自动运行：$($_.Exception.Message)。小程序这次已经运行，但电脑重启后不会自动运行，请稍后再运行一次 install.bat"
+}
 Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden
 Write-Ok '已开始在后台运行，以后开机会自动运行'
 

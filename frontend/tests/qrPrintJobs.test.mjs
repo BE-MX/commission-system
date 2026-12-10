@@ -7,6 +7,8 @@ import {
   printProblemCopy,
   printerCopy,
   queuedCopy,
+  retryConfirmCopy,
+  retryRequestBody,
   uncertainCopy,
 } from '../src/views/qr_inventory/composables/printJobCopy.js'
 
@@ -41,11 +43,13 @@ test('one-tap reprint only covers batches that never reached paper', () => {
   // Uncertain batches never join the one-tap reprint.
   assert.equal(printProblemCopy([{ status: 'uncertain', label_count: 2 }]), null)
   assert.equal(printProblemCopy([{ status: 'uncertain', label_count: 1 }, { status: 'failed', label_count: 2 }]).text, '2 张标签没打出来')
+  // A batch holding a replaced code can never be re-queued, so it is not offered.
+  assert.equal(printProblemCopy([{ status: 'failed', label_count: 2, retryable: false }]), null)
 })
 
 test('each uncertain batch explains what to check and both answers', () => {
-  const copy = uncertainCopy({ status: 'uncertain', label_count: 2, last_error: '打印机缺纸；已停止这批打印，请看一眼打印机有没有出纸' })
-  assert.equal(copy.text, '2 张标签不确定打出了没有')
+  const copy = uncertainCopy({ id: 41, reason: 'inbound', status: 'uncertain', label_count: 2, last_error: '打印机缺纸；已停止这批打印，请看一眼打印机有没有出纸' }, '14:05')
+  assert.equal(copy.text, '#41 · 14:05 · 入库标签：2 张标签不确定打出了没有')
   assert.match(copy.hint, /^打印机缺纸/)
   assert.match(copy.hint, /没出纸，重打/)
   assert.match(copy.hint, /补打换码/)
@@ -58,4 +62,17 @@ test('uncertain stays watched while failed and expired are final', () => {
   assert.ok(!FINAL_STATUSES.has('queued') && !FINAL_STATUSES.has('printing'))
   assert.equal(jobStatusText('printed'), '已交给打印机')
   assert.equal(jobStatusText('uncertain'), '结果未知')
+})
+
+test('admin reprint sends the duplicate confirmation whenever it asked for one', () => {
+  for (const status of ['printed', 'uncertain']) {
+    const row = { id: 7, status, label_count: 3, attempt_count: 2 }
+    assert.ok(retryConfirmCopy(row))
+    assert.deepEqual(retryRequestBody(row), { expected_status: status, expected_attempt: 2, confirm_duplicate: true })
+  }
+  for (const status of ['failed', 'expired']) {
+    const row = { id: 8, status, label_count: 1 }
+    assert.equal(retryConfirmCopy(row), null)
+    assert.deepEqual(retryRequestBody(row), { expected_status: status, expected_attempt: 0, confirm_duplicate: false })
+  }
 })

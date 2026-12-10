@@ -18,6 +18,8 @@ export function printerCopy(state) {
   return PRINTER_COPY[state] || PRINTER_COPY.unknown
 }
 
+export const PRINT_REASON_TEXT = { inbound: '入库标签', reprint: '补打换码', opening: '期初标签', place: '库位码', sku_card: '产品卡' }
+
 export const JOB_STATUS_TEXT = {
   queued: '排队中',
   printing: '打印中',
@@ -54,7 +56,7 @@ export function queuedCopy(what, printerState) {
  * or never claimed). Uncertain batches are handled one by one after someone looks at the printer.
  */
 export function printProblemCopy(jobs) {
-  const safe = jobs.filter(job => job.status !== 'uncertain')
+  const safe = jobs.filter(job => job.status !== 'uncertain' && job.retryable !== false)
   if (!safe.length) return null
   const labels = safe.reduce((sum, job) => sum + (job.label_count || 0), 0)
   if (safe.length === 1 && safe[0].status === 'expired') {
@@ -66,10 +68,32 @@ export function printProblemCopy(jobs) {
 }
 
 /** One row per uncertain batch: the person looks at the printer and answers for that batch only. */
-export function uncertainCopy(job) {
+export function uncertainCopy(job, time = '') {
   const why = job.last_error ? `${job.last_error}。` : '打印电脑没有回报结果。'
+  // Batch number, time and purpose let the person match this row to the paper in front of them.
+  const tag = [`#${job.id}`, time, PRINT_REASON_TEXT[job.reason]].filter(Boolean).join(' · ')
   return {
-    text: `${job.label_count || 0} 张标签不确定打出了没有`,
+    text: `${tag ? `${tag}：` : ''}${job.label_count || 0} 张标签不确定打出了没有`,
     hint: `${why}一张都没出就点「没出纸，重打」；出了或只出了几张就点「已出纸」，缺的用补打换码`,
+  }
+}
+
+/** Confirmation the admin print log asks before re-queuing; null when re-queuing cannot duplicate labels. */
+export function retryConfirmCopy(row) {
+  if (row.status === 'printed') {
+    return { title: '重打这批标签？', message: `这批 ${row.label_count} 张标签已经交给打印机，重打会多出同样的标签。确定没拿到再重打。` }
+  }
+  if (row.status === 'uncertain') {
+    return { title: '确认没有出纸？', message: `这批 ${row.label_count} 张标签不确定打出了没有。请先看一眼打印机，一张都没出再重打；缺几张请用补打换码。` }
+  }
+  return null
+}
+
+/** Request body for re-queuing: what the person saw, and their duplicate confirmation if one was asked. */
+export function retryRequestBody(row) {
+  return {
+    expected_status: row.status,
+    expected_attempt: row.attempt_count || 0,
+    confirm_duplicate: retryConfirmCopy(row) !== null,
   }
 }

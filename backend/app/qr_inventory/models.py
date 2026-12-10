@@ -46,7 +46,7 @@ class StockLabelPrintJob(Base):
         String(24), nullable=False, default="generated", server_default="generated",
         comment=(
             "状态：generated 待打印/printing 打印中/printed 已交给打印机/failed 确认未打印/"
-            "unconfirmed 可能部分打印；dispatched 为历史值"
+            "unconfirmed 可能部分打印/blocked 含已换码标签不可打印；dispatched 为历史值"
         ),
     )
     remark = Column(String(500), nullable=True, comment="备注或补打原因说明")

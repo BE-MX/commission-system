@@ -260,12 +260,15 @@ export function useQrScanner() {
   }
 
   async function refreshWorkspaceRefs() {
-    if (!warehouseId.value) return
+    const wh = warehouseId.value
+    if (!wh) return
     try {
       const [cardsRes, printedRes] = await Promise.all([
-        getSkuCards({ warehouse_id: warehouseId.value }),
-        getLabels({ warehouse_id: warehouseId.value, status: 'printed', limit: 200 }),
+        getSkuCards({ warehouse_id: wh }),
+        getLabels({ warehouse_id: wh, status: 'printed', limit: 200 }),
       ])
+      // A slower response for a previously selected warehouse must not fill this one.
+      if (wh !== warehouseId.value) return
       skuCards.value = cardsRes.data || []
       const printed = printedRes.data || []
       const grouped = new Map()
@@ -755,8 +758,14 @@ export function useQrScanner() {
     auxModal.payload = { reason: '破损', selectedCode: '' }
     if (warehouseId.value) {
       try {
-        const res = await getLabels({ warehouse_id: warehouseId.value, status: 'in_stock', limit: 60 })
-        inStockForReprint.value = (res.data || []).filter(l => l.kind === 'unit' || l.kind === 'lot')
+        // Includes freshly printed labels not yet shelved: a batch that only partly came out is fixed here.
+        const wh = warehouseId.value
+        const [printedRes, stockRes] = await Promise.all([
+          getLabels({ warehouse_id: wh, status: 'printed', limit: 60 }),
+          getLabels({ warehouse_id: wh, status: 'in_stock', limit: 60 }),
+        ])
+        if (wh !== warehouseId.value) return
+        inStockForReprint.value = [...(printedRes.data || []), ...(stockRes.data || [])].filter(l => l.kind === 'unit' || l.kind === 'lot')
         if (inStockForReprint.value.length) auxModal.payload.selectedCode = inStockForReprint.value[0].code
       } catch {
         inStockForReprint.value = []

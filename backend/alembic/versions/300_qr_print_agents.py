@@ -16,7 +16,7 @@ READY = sa.Boolean().with_variant(mysql.TINYINT(display_width=1), "mysql")
 OLD_STATUS_COMMENT = "状态：generated/dispatched/failed"
 NEW_STATUS_COMMENT = (
     "状态：generated 待打印/printing 打印中/printed 已交给打印机/failed 确认未打印/"
-    "unconfirmed 可能部分打印；dispatched 为历史值"
+    "unconfirmed 可能部分打印/blocked 含已换码标签不可打印；dispatched 为历史值"
 )
 JOB_COLUMNS = (
     "last_error", "finished_at", "heartbeat_at", "claimed_at", "claim_token", "claimed_by", "attempt_count", "queued_at",
@@ -64,7 +64,7 @@ def upgrade():
 
 def downgrade():
     bind = op.get_bind()
-    statuses = ("printing", "printed", "failed", "unconfirmed")
+    statuses = ("printing", "printed", "failed", "unconfirmed", "blocked")
     used = bind.execute(
         sa.text(
             f"SELECT COUNT(*) FROM {JOBS} WHERE status IN :statuses OR attempt_count > 0 OR queued_at IS NOT NULL"

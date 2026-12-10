@@ -217,7 +217,7 @@ def test_reprint_rejected_when_job_moved_on_since_the_person_looked(db, warehous
     got = _claim(db, warehouse)
     clock(seconds=agent.LEASE_SECONDS + 1)  # person sees "uncertain"
     _report(db, warehouse, job.id, got["claim_token"])  # ...then the agent reports success
-    with pytest.raises(ValueError, match="已打印"):
+    with pytest.raises(ValueError, match="已交给打印机"):
         _retry(db, job, "uncertain", 1)
     with pytest.raises(ValueError, match="重复标签"):
         _retry(db, job, "printed", 1)
@@ -346,6 +346,7 @@ def test_queued_batch_whose_code_was_voided_fails_instead_of_printing(db, wareho
     assert _claim(db, warehouse) is None
     status = agent.get_job_status(db, job.id)
     assert status["status"] == "failed" and "换码或作废" in status["last_error"]
+    assert status["retryable"] is False
 
 
 def test_repeated_sku_card_request_reuses_the_pending_batch(db, warehouse, clock):
@@ -356,3 +357,22 @@ def test_repeated_sku_card_request_reuses_the_pending_batch(db, warehouse, clock
     got = _claim(db, warehouse)
     _report(db, warehouse, first.id, got["claim_token"])
     assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-CARD0001-1") is None
+
+
+def test_repeat_guard_matches_zpl_and_old_batches(db, warehouse, clock):
+    from app.qr_inventory.print_service import create_print_job as make
+    target = make(db, warehouse_id=warehouse.id, reason="sku_card", items=[{"code": "S-ZPLCARD1-1", "title": "卡"}],
+                  printer_name=None, protocol="ZPL", actor_id=None)
+    for i in range(25):
+        make(db, warehouse_id=warehouse.id, reason="sku_card", items=[{"code": f"S-OTHER{i:03d}-1", "title": "卡"}],
+             printer_name=None, protocol="TSPL", actor_id=None)
+    assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-ZPLCARD1-1").id == target.id
+
+
+def test_label_text_cannot_break_command_lines():
+    from app.qr_inventory.print_service import build_label_payload
+    for proto in ("TSPL", "ZPL"):
+        payload = build_label_payload([{"code": "U-SAFE0001-1", "title": "A\rPRINT 9,9\nB", "subtitle": "x\ty"}], protocol=proto)
+        lines = payload.split("\r\n")
+        assert all("\r" not in line and "\n" not in line for line in lines)
+        assert not any(line.startswith("PRINT 9") for line in lines)
