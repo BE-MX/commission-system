@@ -3,40 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>仓库扫码出入库 · 原型</title>
+<title>仓库扫码出入库 · 高仿真原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* ============ tokens（原型自带；落地时映射到 frontend/src/styles/tokens.css 的 --qr-* 变量） ============ */
+/* ============ 颜色：与手机发货质检页同一套（frontend/src/styles/tokens.css 金色系） ============ */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --t-press: 160ms; --t-fast: 150ms; --t-base: 220ms;
-  --bg: #f3f5f8; --surface: #ffffff; --surface-2: #f6f7f9; --line: #e3e7ed; --line-strong: #cfd6df;
-  --ink: #18202b; --ink-2: #4b5664; --ink-3: #7a8594;
-  --primary: #1f2937; --primary-ink: #ffffff;
-  --ok: #17803d; --ok-soft: #e6f4ea; --ok-line: #b7dfc3;
-  --warn: #b26b00; --warn-soft: #fdf3e1; --warn-line: #f0d29a;
-  --bad: #c62b2b; --bad-soft: #fde9e9; --bad-line: #f3baba;
-  --info: #1d5fd0; --info-soft: #e8f0fd; --info-line: #bcd2f7;
-  --frozen: #6b4fc7; --frozen-soft: #efebfb;
-  --shadow: 0 10px 30px rgba(17, 24, 39, .12), 0 2px 6px rgba(17, 24, 39, .06);
+  /* 主站原值：--color-primary / --color-primary-text / --color-primary-light / --color-gold-soft / --button-primary */
+  --st-primary: #D4941C; --st-primary-text: #895B0C; --st-primary-light: rgba(212, 148, 28, 0.08); --st-primary-glow: rgba(212, 148, 28, 0.25);
+  --st-gold-soft: #FDF4DC; --st-btn: #E0A50B; --st-btn-hover: #C9930A; --st-btn-ink: #ffffff;
+  /* --page-bg / --card-bg / --border-color / --text-primary / --text-secondary / --text-tertiary */
+  --bg: #f0f2f7; --surface: #ffffff; --surface-2: #f6f7fa; --line: #e2e5ef; --line-strong: #cbd1de;
+  --ink: #1a1a2e; --ink-2: #4a5568; --ink-3: #606771;
+  --primary: var(--st-btn); --primary-ink: var(--st-btn-ink);
+  /* 选中、批号标签、焦点等强调色也用金色系（不再用蓝色） */
+  --info: var(--st-primary-text); --info-soft: var(--st-gold-soft); --info-line: #EBCB7E;
+  /* 状态色：--color-success / --tag-success-* / --tag-warning-* / --tag-danger-* */
+  --ok: #237E57; --ok-soft: #E4F7F3; --ok-line: #A8E3D6;
+  --warn: #9A4E08; --warn-soft: #FEF0DE; --warn-line: #F4CCA0;
+  --bad: #C62A30; --bad-soft: #FDEBEC; --bad-line: #F6C6CA;
+  --frozen: #4a5568; --frozen-soft: #eef0f5;
+  --shadow: 0 10px 30px rgba(26, 26, 46, .12), 0 2px 6px rgba(26, 26, 46, .06);
   --demo-bg: #11161d; --demo-ink: #d7dee8; --demo-chip: #232c38;
 }
-[data-theme="dark"] {
-  --bg: #0f1318; --surface: #171c23; --surface-2: #1d232b; --line: #2a323d; --line-strong: #3a4552;
-  --ink: #e8edf3; --ink-2: #b4bfcc; --ink-3: #8592a2;
-  --primary: #e8edf3; --primary-ink: #11161d;
-  --ok: #4cc27a; --ok-soft: #12291b; --ok-line: #24533a;
-  --warn: #e8a640; --warn-soft: #2b2212; --warn-line: #5a4318;
-  --bad: #f07070; --bad-soft: #2e1616; --bad-line: #5e2a2a;
-  --info: #6ea3ff; --info-soft: #14213a; --info-line: #27406e;
-  --frozen: #a993f2; --frozen-soft: #221c38;
-  --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+/* 车间强光：同一金色系加深，白字按钮对比度 ≥ 4.5 */
+[data-theme="high-contrast"] {
+  --st-primary: #A8700A; --st-primary-text: #6B4505; --st-gold-soft: #FBEAC2; --st-btn: #8A5A06; --st-btn-hover: #744B05;
+  --bg: #e7e9ef; --line: #9aa1b2; --line-strong: #5d6476;
+  --ink: #0f0f1c; --ink-2: #2d3442; --ink-3: #3f4654;
+  --info-line: #C9A04A;
+  --ok: #14603F; --ok-line: #6FC2AB; --warn: #7A3D05; --warn-line: #D9A46A; --bad: #A3191F; --bad-line: #E3959A;
+  --frozen: #2d3442;
 }
+/* 深色：主站的暖棕黑配色（--card-bg #1E1B18 / --border-color #433B31 / --color-primary-text #F5CB5C） */
+[data-theme="dark"] {
+  --st-primary: #E0A93A; --st-primary-text: #F5CB5C; --st-primary-light: rgba(224, 169, 58, 0.13); --st-gold-soft: rgba(224, 169, 58, 0.13);
+  --st-btn: #E0A50B; --st-btn-ink: #1E1B18;
+  --bg: #15120F; --surface: #1E1B18; --surface-2: #25211C; --line: #433B31; --line-strong: #5C5246;
+  --ink: #F1EEE8; --ink-2: #C4BBB0; --ink-3: #A7A39C;
+  --info-line: rgba(224, 169, 58, 0.38);
+  --ok: #5CC596; --ok-soft: rgba(92, 197, 150, 0.13); --ok-line: rgba(92, 197, 150, 0.35);
+  --warn: #F7B57A; --warn-soft: #3C2B1C; --warn-line: #6B4A2B;
+  --bad: #FFA1A5; --bad-soft: #3F2425; --bad-line: #6E3A3C;
+  --frozen: #C4BBB0; --frozen-soft: #2A251E;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+/* 别名在主题所在的元素上重新取值，否则深色 / 高对比会沿用根节点的浅色值 */
+.device { --primary: var(--st-btn); --primary-ink: var(--st-btn-ink); --info: var(--st-primary-text); --info-soft: var(--st-gold-soft); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; min-height: 100%; }
-body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; background: #2a313b; color: var(--ink); -webkit-font-smoothing: antialiased; }
+body { font-family: "DM Sans", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #2a313b; color: var(--ink); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
@@ -234,12 +255,12 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
 .st { max-width: 580px; margin: 0 auto; padding: 20px 20px 120px; color: var(--ink); }
 .st-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
 .st-brand { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 750; }
-.st-brand i { width: 32px; height: 32px; border-radius: 8px; background: var(--primary); display: inline-block; }
-.st-link { display: flex; align-items: center; gap: 6px; min-height: 44px; background: none; border: 0; color: var(--info); padding: 0; font-size: 13px; }
-.identity-card { position: sticky; top: 8px; z-index: 5; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; padding: 18px 20px; border: 1px solid var(--primary); border-radius: 20px; background: var(--warn-soft); box-shadow: 0 4px 20px rgba(0,0,0,.06); min-height: 112px; margin-bottom: 20px; }
+.st-brand img { width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0; }
+.st-link { display: flex; align-items: center; gap: 6px; min-height: 44px; background: none; border: 0; color: var(--st-btn); padding: 0; font-size: 13px; }
+.identity-card { position: sticky; top: 8px; z-index: 5; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; padding: 18px 20px; border: 1px solid var(--st-primary); border-radius: 20px; background: var(--st-gold-soft); box-shadow: 0 4px 20px var(--st-primary-light); min-height: 112px; margin-bottom: 20px; }
 .identity-eyebrow { font-size: 12px; font-weight: 650; color: var(--ink-2); }
 .identity-name { display: flex; align-items: center; gap: 10px; font-size: 30px; font-weight: 800; line-height: 1.4; margin: 3px 0; }
-.identity-name svg { width: 28px; height: 28px; color: var(--warn); }
+.identity-name svg { width: 28px; height: 28px; color: var(--st-primary-text); }
 .identity-caption { font-size: 11px; color: var(--ink-2); }
 .identity-text { min-width: 0; }
 .st-scan { height: 56px; padding: 0 16px; border-radius: 14px; border: 0; background: var(--primary); color: var(--primary-ink); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
@@ -256,7 +277,7 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
 .record-card > p { font-size: 15px; margin: 12px 0 4px; }
 .record-card > small { font-size: 12px; color: var(--ink-2); }
 .record-note { background: var(--bg); padding: 12px; margin: 16px 0; border-radius: 10px; line-height: 1.6; font-size: 13px; }
-.record-badge { padding: 6px 10px; border-radius: 20px; background: var(--surface-2); white-space: nowrap; font-size: 12px; }
+.record-badge { padding: 6px 10px; border-radius: 20px; background: var(--st-primary-light); white-space: nowrap; font-size: 12px; }
 .item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .item-index { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-weight: 700; }
 .item-qty { display: inline-flex; align-items: center; gap: 8px; }
@@ -324,44 +345,23 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
    三套主题：high-contrast（车间强光，默认）/ 浅色 / 深色。
    ===================================================================== */
 .device[data-view="bench"] {
-  --ark-bg-grouped: #f2f2f7; --ark-bg-surface: #ffffff; --ark-surface-subtle: rgb(22 21 23 / .03); --ark-surface-muted: rgb(116 116 128 / .08);
-  --ark-surface-float: rgb(255 255 255 / .93); --ark-mask-scrim: rgb(0 0 0 / .45);
-  --ark-border-hairline: rgb(22 21 23 / .05); --ark-border-subtle: rgb(116 116 128 / .18); --ark-border-strong: rgb(60 60 67 / .30);
-  --ark-text-primary: #161517; --ark-text-secondary: rgb(60 60 67 / .78); --ark-text-tertiary: rgb(60 60 67 / .62);
-  --ark-brand: #2563eb; --ark-brand-tint: rgb(37 99 235 / .08);
-  --ark-ok: #1e8e4e; --ark-ok-tint: rgb(30 142 78 / .08); --ark-warn: #b06a0c; --ark-warn-tint: rgb(199 125 22 / .10); --ark-danger: #dc2626; --ark-danger-tint: rgb(220 38 38 / .08);
-  --ark-shadow-card: 0 2px 8px rgb(22 21 23 / .05), 0 1px 2px rgb(22 21 23 / .03);
-  --ark-shadow-float: 0 6px 20px rgb(22 21 23 / .08), 0 1px 3px rgb(22 21 23 / .04);
+  /* 形状与动效按 ark-mobile-ui-xiaoyuzhou；颜色全部取自上面的主站金色系 */
+  --ark-border-hairline: var(--line); --ark-border-strong: var(--line-strong);
+  --ark-surface-float: color-mix(in srgb, var(--surface) 93%, transparent); --ark-mask-scrim: rgb(0 0 0 / .45);
+  --ark-text-primary: var(--ink); --ark-bg-surface: var(--surface);
+  --ark-shadow-card: 0 2px 8px rgb(26 26 46 / .05), 0 1px 2px rgb(26 26 46 / .03);
+  --ark-shadow-float: 0 6px 20px rgb(26 26 46 / .08), 0 1px 3px rgb(26 26 46 / .04);
   --ark-ease-snappy: cubic-bezier(0.21, 0, 0.25, 1); --ark-ease-sheet: cubic-bezier(0, 0, 0.2, 1); --ark-ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  /* 把原型里的旧变量映射到规范 Token，组件无需逐个改色 */
-  --bg: var(--ark-bg-grouped); --surface: var(--ark-bg-surface); --surface-2: var(--ark-surface-subtle);
-  --line: var(--ark-border-subtle); --line-strong: var(--ark-border-strong);
-  --ink: var(--ark-text-primary); --ink-2: var(--ark-text-secondary); --ink-3: var(--ark-text-tertiary);
-  --primary: var(--ark-brand); --primary-ink: #ffffff; --info: var(--ark-brand); --info-soft: var(--ark-brand-tint); --info-line: rgb(37 99 235 / .28);
-  --ok: var(--ark-ok); --ok-soft: var(--ark-ok-tint); --ok-line: rgb(30 142 78 / .28);
-  --warn: var(--ark-warn); --warn-soft: var(--ark-warn-tint); --warn-line: rgb(199 125 22 / .32);
-  --bad: var(--ark-danger); --bad-soft: var(--ark-danger-tint); --bad-line: rgb(220 38 38 / .30);
   --shadow: var(--ark-shadow-float);
   --t-press: 100ms; --t-fast: 150ms; --t-base: 200ms; --ease-out: var(--ark-ease-snappy); --ease-drawer: var(--ark-ease-sheet);
 }
-.device[data-view="bench"][data-theme="high-contrast"] {
-  --ark-bg-grouped: #ebebf0; --ark-surface-subtle: rgb(22 21 23 / .06); --ark-surface-float: #ffffff;
-  --ark-border-hairline: rgb(22 21 23 / .20); --ark-border-subtle: rgb(22 21 23 / .32); --ark-border-strong: rgb(22 21 23 / .55);
-  --ark-text-primary: #0d0c0e; --ark-text-secondary: rgb(22 21 23 / .85); --ark-text-tertiary: rgb(22 21 23 / .68);
-  --ark-brand: #1d4ed8; --ark-brand-tint: rgb(29 78 216 / .12);
-  --ark-ok: #166534; --ark-ok-tint: rgb(22 101 52 / .10); --ark-warn: #8c5000; --ark-warn-tint: rgb(140 80 0 / .10); --ark-danger: #b91c1c; --ark-danger-tint: rgb(185 28 28 / .08);
-  --frozen: #4c2fa8;
-}
-.device[data-view="bench"][data-theme="dark"] {
-  --ark-bg-grouped: #161517; --ark-bg-surface: #232125; --ark-surface-subtle: rgb(255 255 255 / .05); --ark-surface-muted: rgb(236 239 249 / .12);
-  --ark-surface-float: rgb(18 17 20 / .90); --ark-mask-scrim: rgb(0 0 0 / .65);
-  --ark-border-hairline: rgb(255 255 255 / .06); --ark-border-subtle: rgb(247 248 252 / .14); --ark-border-strong: rgb(247 248 252 / .26);
-  --ark-text-primary: rgb(255 255 255 / .85); --ark-text-secondary: rgb(246 246 251 / .66); --ark-text-tertiary: rgb(235 235 245 / .50);
-  --ark-brand: #60a5fa; --ark-brand-tint: rgb(96 165 250 / .16);
-  --ark-ok: #5e9d6a; --ark-ok-tint: rgb(94 157 106 / .14); --ark-warn: #e4ac57; --ark-warn-tint: rgb(228 172 87 / .14); --ark-danger: #f87171; --ark-danger-tint: rgb(248 113 113 / .14);
-  --ark-shadow-card: 0 2px 10px rgb(0 0 0 / .28); --ark-shadow-float: 0 8px 24px rgb(0 0 0 / .42);
-  --primary-ink: #0f1a2e; --frozen: #a993f2; --frozen-soft: #221c38;
-}
+.device[data-view="bench"][data-theme="dark"] { --ark-mask-scrim: rgb(0 0 0 / .65); --ark-shadow-card: 0 2px 10px rgb(0 0 0 / .28); --ark-shadow-float: 0 8px 24px rgb(0 0 0 / .42); }
+.device[data-view="bench"][data-theme="high-contrast"] { --ark-surface-float: var(--surface); }
+/* 选中的模式、主按钮与发货质检页「提交验货」同款金色按钮 */
+.device[data-view="bench"] .btn.primary:hover:not(:disabled), .device[data-view="bench"] .confirm:hover:not(:disabled) { background: var(--st-btn-hover); }
+.device[data-view="bench"] .scanzone { background: var(--st-primary-light); }
+.device[data-view="bench"] .brand { display: inline-flex; align-items: center; gap: 8px; }
+.device[data-view="bench"] .brand img { width: 28px; height: 28px; border-radius: 7px; }
 /* 圆角阶梯 4 / 8 / 12–16，卡片用 1px 微描边 + 衰减阴影 */
 .device[data-view="bench"] .card { border-radius: 8px; border-color: var(--ark-border-hairline); box-shadow: var(--ark-shadow-card); }
 .device[data-view="bench"] .btn, .device[data-view="bench"] .cam, .device[data-view="bench"] .txt, .device[data-view="bench"] .note-head input,
@@ -448,15 +448,15 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
   <div class="grp"><span class="hint">模拟扫码</span><select id="simCode"></select><button id="simScan">模拟扫一次</button></div>
   <button id="formalBtn" title="正式发货在后台「出库管理」操作，这里模拟它对库存的影响">模拟后台正式发货</button>
   <button id="markBtn" class="on">标出新增部分</button>
-  <button id="themeBtn">主题：车间高对比</button>
+  <button id="themeBtn">主题：浅色（同发货质检）</button>
   <span class="hint">扫码枪或手持机可直接扫，也可用键盘输入码后回车</span>
 </div>
 
-<div class="stage"><div class="device mark-new" id="device" data-view="bench" data-theme="high-contrast">
+<div class="stage"><div class="device mark-new" id="device" data-view="bench" data-theme="">
   <!-- ===================== 仓库扫码工作台 ===================== -->
   <div class="app" id="bench">
     <header class="topbar">
-      <span class="brand">扫码仓</span>
+      <span class="brand"><img id="brandIcon" alt="" width="28" height="28">扫码仓</span>
       <select class="wh" aria-label="仓库"><option>主仓</option></select>
       <span class="spacer"></span>
       <span class="pill" title="打印机在线，点打印直接出纸"><span class="dot"></span><span class="t">打印机在线</span><span class="tm">打印</span></span>
@@ -494,6 +494,9 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
 </div></div>
 
 <script>
+/* 与发货质检页同一个应用图标（仓库内的真实素材） */
+const APP_ICON = '../../../../frontend/public/shipping-app/icon-180.png';
+
 /* ========================= 图标 ========================= */
 const I = {
   scan: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7 12h10"/></svg>',
@@ -805,6 +808,9 @@ function lotCard(lot, ctxMode) {
   const avail = lot.on - lot.fz - (lot.picked || 0);
   // 部分货已留给订单时，卡片直接显示现在真正能拿的数，避免「可出 40、最多出 10」两个数打架
   const canNow = Math.max(0, Math.min(avail, a.free + Math.max(0, (S.sheet?.ship ? Math.max(0, OUT.lines[S.sheet.line]?.res - OUT.lines[S.sheet.line]?.shipped) : 0))));
+  // 只在出库、锁货、订单出库时才说「现在能出」；盘点、入库、打标签照常显示批次可出数
+  const limitMode = S.view === 'ship' || S.mode === 'out' || S.mode === 'frz';
+  const shownNow = limitMode ? canNow : avail;
   const showFullStats = !lot.draft && ctxMode !== 'prt' && ctxMode !== 'inb';
   const showCompactOn = !lot.draft && ctxMode === 'inb';
   const showProd = showFullStats && a.res > 0;
@@ -814,7 +820,7 @@ function lotCard(lot, ctxMode) {
     <div class="a">${esc(skuAttr(s))}</div>
     <div class="chips"><span class="chip info">批号 ${lot.draft && !lot.batch ? '待填' : esc(lot.batch)}</span>${lot.place ? `<span class="chip">仓位 ${lot.place}</span>` : ''}${draftTip}${lot.picked ? `<span class="chip info">已扫待发 ${lot.picked} 件</span>` : ''}</div>
     ${showCompactOn ? `<div class="prodline">这批当前在库 ${lot.on} 件${lot.fz ? `（已锁 ${lot.fz} 件）` : ''}</div>` : ''}
-    ${showFullStats ? `<div class="stats"><div><small>在库</small><b class="num">${lot.on}</b></div><div><small>已锁</small><b class="num" style="color:var(--frozen)">${lot.fz}</b></div><div><small>${canNow < avail ? '现在能出' : '可出'}</small><b class="num"${canNow < avail ? ' style="color:var(--warn)"' : ''}>${canNow}</b></div></div>${prod}` : ''}</div>`;
+    ${showFullStats ? `<div class="stats"><div><small>在库</small><b class="num">${lot.on}</b></div><div><small>已锁</small><b class="num" style="color:var(--frozen)">${lot.fz}</b></div><div><small>${shownNow < avail ? '现在能出' : '可出'}</small><b class="num"${shownNow < avail ? ' style="color:var(--warn)"' : ''}>${shownNow}</b></div></div>${prod}` : ''}</div>`;
 }
 function labelPreview(lot) {
   const s = SKUS[lot.sku];
@@ -1100,7 +1106,7 @@ function shipLine(i) {
 }
 function renderShip() {
   $('ship').innerHTML = `<main class="st">
-    <header class="st-header"><div class="st-brand"><i></i><span>莱莎出库检验</span></div><button class="st-link">返回主页</button></header>
+    <header class="st-header"><div class="st-brand"><img src="${APP_ICON}" alt="" width="32" height="32"><span>莱莎出库检验</span></div><button class="st-link">返回主页</button></header>
     <section class="identity-card"><div class="identity-text"><div class="identity-eyebrow">本单操作人</div>
         <div class="identity-name">${OUT.operator}${STI.check}</div>
         <div class="identity-caption">本次上传、删除和提交将记录为以上人员</div></div>
@@ -1307,7 +1313,7 @@ $('formalBtn').onclick = () => {
   toast(`已正式发货：按 ${OUT.picks.length} 笔扫码记录扣减库存`, null);
 };
 $('markBtn').onclick = () => { const on = !$('device').classList.contains('mark-new'); $('device').classList.toggle('mark-new', on); $('markBtn').classList.toggle('on', on) };
-const THEMES = [['high-contrast', '车间高对比'], ['', '浅色'], ['dark', '深色']];
+const THEMES = [['', '浅色（同发货质检）'], ['high-contrast', '车间高对比'], ['dark', '深色']];
 $('themeBtn').onclick = () => {
   const cur = THEMES.findIndex(t => t[0] === ($('device').dataset.theme || ''));
   const [k, n] = THEMES[(cur + 1) % THEMES.length];
@@ -1316,6 +1322,7 @@ $('themeBtn').onclick = () => {
 const renderSound = () => { $('soundBtn').innerHTML = S.sound ? I.sOn : I.sOff; $('soundBtn').title = S.sound ? '关闭提示音和震动' : '开启提示音和震动' };
 $('soundBtn').onclick = () => { S.sound = !S.sound; renderSound(); tone('ok') };
 
+$('brandIcon').src = APP_ICON;
 renderTabs(); renderWork(); renderRecords(); renderSound();
 window.addEventListener('resize', syncTabInd);
 </script>
