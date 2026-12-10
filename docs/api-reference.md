@@ -4,16 +4,19 @@
 
 打印命令（入库打标、补打换码、库位码、产品卡、期初、调库拆批）只把任务存为待打印，不弹浏览器打印预览。仓库 Windows 电脑上的打印小程序（`services/label-print-agent/`）领取任务、以 RAW 方式发给打印机并回报结果。
 
+机器端点鉴权：请求头 `X-Print-Agent-Token`，后端按 `QR_PRINT_AGENT_TOKENS`（`<编号>=<仓库ID>:<SHA-256>`）确定小程序编号和所服务仓库；请求体不能指定身份或仓库（多余字段 422）。
+
 | 端点 | 鉴权 | 说明 |
 |---|---|---|
-| `GET /print-agent/warehouses` | 请求头 `X-Print-Agent-Token`，后端按 `QR_PRINT_AGENT_TOKEN_HASHES` 的 SHA-256 列表校验（机器对机器，无用户） | 启用仓库列表，供安装程序按名称选仓库 |
-| `POST /print-agent/claim` | 同上 | 体 `{agent_key, warehouse_id, printer_name, printer_ready, printer_status, agent_version}`。记录心跳（状态变化或距上次满 10 秒才写库）；打印机就绪时以条件更新领取该仓库最早一条 30 分钟内的待打印任务，返回 `{job: {id, attempt, protocol, label_count, payload_text}}` 或 `{job: null}` |
-| `POST /print-agent/jobs/{id}/result` | 同上 | 体 `{agent_key, attempt, ok, error}`。只接受领取该任务的小程序和同一次领取的回报，否则 409 |
-| `GET /print-jobs/{id}` | `inventory:read/write/admin` 任一 | 显示状态：`queued` / `printing` / `printed` / `failed` / `expired`（排队超 30 分钟）/ `uncertain`（领取后 90 秒无回报），另含 `retryable`、`last_error` |
-| `POST /print-jobs/{id}/retry` | `inventory:print` | 重新排队 `printed/failed/expired/uncertain` 的任务；排队中或打印中返回 409 |
-| `GET /printer-status?warehouse_id=` | `inventory:read/write/admin` 任一 | `state`：`ready` / `printer_offline` / `agent_offline`（20 秒无心跳）/ `not_installed`，另含各小程序的打印机状态 |
+| `GET /print-agent/me` | 机器凭证 | 返回 `{agent_key, warehouse:{id,code,name}}`，供安装程序确认凭证归属；仓库停用 409 |
+| `POST /print-agent/claim` | 机器凭证 | 体 `{printer_name, printer_ready, printer_status, agent_version}`。记录心跳（状态变化或距上次满 10 秒才写库）；打印机就绪时领取本仓最早一条 30 分钟内的待打印任务（有效期在条件更新内用新时钟重查），返回 `{job:{id, claim_token, protocol, label_count, payload_text}}` 或 `{job:null}` |
+| `POST /print-agent/jobs/{id}/heartbeat` | 机器凭证 | 体 `{claim_token}`。打印期间约每 5 秒一次，保持任务为「打印中」、小程序为在线 |
+| `POST /print-agent/jobs/{id}/result` | 机器凭证 | 体 `{claim_token, delivery, error}`，`delivery`：`delivered`（Windows 已全部交给打印机）/ `not_delivered`（确认未打印）/ `unknown`（可能部分打印）。领取凭据不符 409 |
+| `GET /print-jobs/{id}` | `inventory:read/write/admin` 任一 | 显示状态：`queued` / `printing` / `printed` / `failed` / `expired`（排队超 30 分钟）/ `uncertain`（60 秒无心跳，或回报为可能部分打印），另含 `attempt_count`、`retryable`、`last_error` |
+| `POST /print-jobs/{id}/retry` | `inventory:print` | 体 `{expected_status, expected_attempt, confirm_duplicate}`。行锁内核对状态与领取次数，与用户所见不符 409；`printed` 须 `confirm_duplicate=true` |
+| `GET /printer-status?warehouse_id=` | `inventory:read/write/admin` 任一 | `state`：`ready` / `printer_offline` / `agent_offline`（30 秒无心跳）/ `not_installed`，另含各小程序的打印机状态 |
 
-`GET /print-jobs` 列表及各打印命令返回的 `print_job.status` 同样使用上述显示状态，并新增 `last_error`。
+`GET /print-jobs` 列表及各打印命令返回的 `print_job.status` 同样使用上述显示状态，并新增 `attempt_count`、`last_error`。打印指令行尾统一为 CRLF。
 
 ## 方舟开发动态
 

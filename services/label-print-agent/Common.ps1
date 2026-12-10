@@ -1,7 +1,7 @@
 ﻿# Shared helpers for the Ark label print agent. Windows PowerShell 5.1 compatible (no ?? / ternary).
 # This file must stay UTF-8 with BOM, otherwise Windows PowerShell 5.1 garbles the Chinese text.
 
-$script:AgentVersion = '1.0.0'
+$script:AgentVersion = '1.1.0'
 $script:AppDir = Join-Path $env:LOCALAPPDATA 'ArkLabelPrintAgent'
 $script:ConfigPath = Join-Path $script:AppDir 'config.json'
 $script:TokenPath = Join-Path $script:AppDir 'token.dat'
@@ -66,8 +66,15 @@ function Get-ApiStatusCode {
     try { return [int]$response.StatusCode } catch { return 0 }
 }
 
+# Only HTTPS may carry the agent token; plain HTTP is allowed for this machine only (local testing).
+function Test-ArkBaseUrl {
+    param([Parameter(Mandatory)][string]$BaseUrl)
+    return ($BaseUrl -match '^https://[^/\s]+$') -or ($BaseUrl -match '^http://(localhost|127\.0\.0\.1)(:\d+)?$')
+}
+
 # Returns the `data` field of the Ark envelope. Reads the body as UTF-8 explicitly because
 # Windows PowerShell 5.1 decodes JSON without a charset header as ISO-8859-1.
+# Redirects are refused so the token header is never replayed to another address.
 function Invoke-ArkApi {
     param(
         [Parameter(Mandatory)][string]$BaseUrl,
@@ -76,13 +83,15 @@ function Invoke-ArkApi {
         [Parameter(Mandatory)][string]$Path,
         $Body = $null
     )
-    $uri = $BaseUrl.TrimEnd('/') + $Path
+    $base = $BaseUrl.TrimEnd('/')
+    if (-not (Test-ArkBaseUrl $base)) { throw '方舟网址必须以 https:// 开头' }
     $request = @{
-        Method          = $Method
-        Uri             = $uri
-        Headers         = @{ 'X-Print-Agent-Token' = $Token }
-        TimeoutSec      = 15
-        UseBasicParsing = $true
+        Method             = $Method
+        Uri                = $base + $Path
+        Headers            = @{ 'X-Print-Agent-Token' = $Token }
+        TimeoutSec         = 15
+        UseBasicParsing    = $true
+        MaximumRedirection = 0
     }
     if ($null -ne $Body) {
         $json = $Body | ConvertTo-Json -Compress -Depth 5
@@ -90,6 +99,7 @@ function Invoke-ArkApi {
         $request.ContentType = 'application/json; charset=utf-8'
     }
     $response = Invoke-WebRequest @request
+    if ([int]$response.StatusCode -ge 300) { throw '方舟网址发生了跳转，请改用浏览器最终打开的 https 网址' }
     $text = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
     return ($text | ConvertFrom-Json).data
 }
@@ -127,33 +137,28 @@ public static class ArkRawPrinter
 
     // Sends bytes untouched to the printer queue and returns the Windows spool job id.
     // RAW works for classic (v3) drivers; XPS_PASS is the pass-through type for v4 drivers.
+    // Failures carry the spool job id (0 = nothing reached the queue) so the caller can clean up.
     public static int Send(string printer, string docName, byte[] data)
     {
         IntPtr handle;
         if (!OpenPrinter(printer, out handle, IntPtr.Zero))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenPrinter failed: " + printer);
+            throw new ArkPrintException("OpenPrinter failed: " + printer, Marshal.GetLastWin32Error(), 0);
+        int job = 0;
         try
         {
-            int job = StartDocPrinter(handle, 1, new DocInfo { DocName = docName, DataType = "RAW" });
+            job = StartDocPrinter(handle, 1, new DocInfo { DocName = docName, DataType = "RAW" });
             if (job <= 0)
                 job = StartDocPrinter(handle, 1, new DocInfo { DocName = docName, DataType = "XPS_PASS" });
             if (job <= 0)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "StartDocPrinter failed");
-            try
-            {
-                if (!StartPagePrinter(handle))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "StartPagePrinter failed");
-                int written;
-                bool ok = WritePrinter(handle, data, data.Length, out written);
-                int error = Marshal.GetLastWin32Error();
-                EndPagePrinter(handle);
-                if (!ok || written != data.Length)
-                    throw new Win32Exception(error, "WritePrinter failed");
-            }
-            finally
-            {
-                EndDocPrinter(handle);
-            }
+                throw new ArkPrintException("StartDocPrinter failed", Marshal.GetLastWin32Error(), 0);
+            bool pageOk = StartPagePrinter(handle);
+            int written = 0;
+            bool writeOk = pageOk && WritePrinter(handle, data, data.Length, out written);
+            int error = Marshal.GetLastWin32Error();
+            bool endPageOk = !pageOk || EndPagePrinter(handle);
+            bool endDocOk = EndDocPrinter(handle);
+            if (!pageOk || !writeOk || written != data.Length || !endPageOk || !endDocOk)
+                throw new ArkPrintException("Spooling failed (written " + written + "/" + data.Length + ")", error, job);
             return job;
         }
         finally
@@ -162,18 +167,37 @@ public static class ArkRawPrinter
         }
     }
 }
+
+public class ArkPrintException : Exception
+{
+    public int JobId { get; private set; }
+    public int ErrorCode { get; private set; }
+    public ArkPrintException(string message, int errorCode, int jobId)
+        : base(message + " (Win32 " + errorCode + ")")
+    {
+        ErrorCode = errorCode;
+        JobId = jobId;
+    }
+}
 '@
 }
 
 function Send-RawLabels {
     param([Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][string]$Payload, [string]$DocName = 'Ark labels')
     $text = $Payload
-    if (-not $text.EndsWith("`n")) { $text += "`r`n" }
+    if (-not $text.EndsWith("`r`n")) { $text = $text.TrimEnd("`r", "`n") + "`r`n" }
     $bytes = $script:PrinterEncoding.GetBytes($text)
     return [ArkRawPrinter]::Send($PrinterName, $DocName, $bytes)
 }
 
-# Win32_PrintJob/PrinterStatus are coarse; a stuck spool job is the final truth (see Wait-SpoolJob).
+function Get-ArkPrintException {
+    param($ErrorRecord)
+    $ex = $ErrorRecord.Exception
+    while ($null -ne $ex -and -not ($ex -is [ArkPrintException])) { $ex = $ex.InnerException }
+    return $ex
+}
+
+# Win32_PrintJob/PrinterStatus are coarse; a stuck spool job is the final truth (see Wait-SpoolDelivery).
 function Get-PrinterReadiness {
     param([Parameter(Mandatory)][string]$PrinterName)
     $escaped = $PrinterName.Replace('\', '\\').Replace("'", "\'")
@@ -186,29 +210,91 @@ function Get-PrinterReadiness {
     return @{ ready = $true; status = 'Normal' }
 }
 
-# Waits until Windows has handed the job to the printer. Returns $null on success or a
-# Chinese reason the warehouse can act on. A job that never leaves the queue is removed so
-# it cannot print by surprise later (the person re-queues it from the scanner page).
-function Wait-SpoolJob {
-    param([Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][int]$JobId, [int]$TimeoutSec = 30)
-    $deadline = (Get-Date).AddSeconds($TimeoutSec)
-    while ((Get-Date) -lt $deadline) {
-        $job = Get-PrintJob -PrinterName $PrinterName -ID $JobId -ErrorAction SilentlyContinue
-        if ($null -eq $job) { return $null }
-        $status = [string]$job.JobStatus
-        if ($status -match 'Printed|Complete') { return $null }
-        if ($status -match 'PaperOut') { return (Remove-StuckJob $PrinterName $JobId '打印机缺纸，请装好标签纸后重打') }
-        if ($status -match 'Offline') { return (Remove-StuckJob $PrinterName $JobId '打印机未连接，请检查电源和 USB 线后重打') }
-        if ($status -match 'Error|Blocked|UserIntervention') { return (Remove-StuckJob $PrinterName $JobId "打印机报错（$status），请检查打印机后重打") }
-        Start-Sleep -Milliseconds 400
-    }
-    return (Remove-StuckJob $PrinterName $JobId '打印机一直没有出纸，请检查电源、USB 线和标签纸后重打')
+function New-Delivery {
+    param([string]$Delivery, [string]$ErrorText = $null)
+    return @{ delivery = $Delivery; error = $ErrorText }
 }
 
-function Remove-StuckJob {
-    param([string]$PrinterName, [int]$JobId, [string]$Reason)
-    Remove-PrintJob -PrinterName $PrinterName -ID $JobId -ErrorAction SilentlyContinue
-    return $Reason
+function Get-QueueJob {
+    param([string]$PrinterName, [int]$JobId)
+    # -ErrorAction Stop: a failing queue query must not look like "the job already left the queue".
+    $jobs = @(Get-PrintJob -PrinterName $PrinterName -ErrorAction Stop)
+    return ($jobs | Where-Object { $_.Id -eq $JobId } | Select-Object -First 1)
+}
+
+# Cancels a job that cannot finish. Reports not_delivered only when the job verifiably left the
+# queue before any label started printing; anything less certain is unknown.
+function Stop-StuckJob {
+    param([string]$PrinterName, [int]$JobId, [string]$Reason, [bool]$MayHavePrinted)
+    try {
+        Remove-PrintJob -PrinterName $PrinterName -ID $JobId -ErrorAction Stop
+        $deadline = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $deadline) {
+            if ($null -eq (Get-QueueJob $PrinterName $JobId)) {
+                if ($MayHavePrinted) { return (New-Delivery 'unknown' "$Reason；可能已打出一部分，请核对实物") }
+                return (New-Delivery 'not_delivered' $Reason)
+            }
+            Start-Sleep -Milliseconds 400
+        }
+    } catch {
+        Write-AgentLog "删除打印队列任务 $JobId 失败：$($_.Exception.Message)"
+    }
+    return (New-Delivery 'unknown' "$Reason；没能从打印队列删除，打印机恢复后可能还会打出，请在 Windows 打印队列里删除后再重打")
+}
+
+# Waits until Windows has handed the whole job to the printer and returns what can be proven:
+# delivered (left the queue normally), not_delivered (cancelled before printing), or unknown.
+# Windows only proves hand-off to the printer, not that paper came out. $OnTick runs every ~5 s.
+function Wait-SpoolDelivery {
+    param([Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][int]$JobId, [int]$TimeoutSec = 30, [scriptblock]$OnTick = $null)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $nextTick = (Get-Date).AddSeconds(5)
+    $mayHavePrinted = $false
+    $deleting = $false
+    $queryFailures = 0
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $queueJob = Get-QueueJob $PrinterName $JobId
+            $queryFailures = 0
+        } catch {
+            $queryFailures++
+            if ($queryFailures -ge 3) { return (New-Delivery 'unknown' "读不到 Windows 打印队列（$($_.Exception.Message)），请看一眼打印机") }
+            Start-Sleep -Milliseconds 800
+            continue
+        }
+        if ($null -eq $queueJob) {
+            if ($deleting) { return (New-Delivery 'unknown' '打印任务在队列里被删除了，可能只打出一部分，请核对实物') }
+            return (New-Delivery 'delivered')
+        }
+        $status = [string]$queueJob.JobStatus
+        if ($status -match 'Printed|Complete') { return (New-Delivery 'delivered') }
+        if ($status -match 'Deleting|Deleted') { $deleting = $true }
+        if ($status -match 'Printing' -or [int]$queueJob.PagesPrinted -gt 0) { $mayHavePrinted = $true }
+        if ($status -match 'PaperOut') { return (Stop-StuckJob $PrinterName $JobId '打印机缺纸' $mayHavePrinted) }
+        if ($status -match 'Offline') { return (Stop-StuckJob $PrinterName $JobId '打印机未连接，请检查电源和 USB 线' $mayHavePrinted) }
+        if ($status -match 'Error|Blocked|UserIntervention') { return (Stop-StuckJob $PrinterName $JobId "打印机报错（$status）" $mayHavePrinted) }
+        if ($null -ne $OnTick -and (Get-Date) -ge $nextTick) {
+            & $OnTick
+            $nextTick = (Get-Date).AddSeconds(5)
+        }
+        Start-Sleep -Milliseconds 400
+    }
+    return (Stop-StuckJob $PrinterName $JobId '打印机一直没有出纸，请检查电源、USB 线和标签纸' $mayHavePrinted)
+}
+
+# Sends a payload and follows it until Windows proves the outcome. Used by the agent and the installer.
+function Invoke-RawPrint {
+    param([string]$PrinterName, [string]$Payload, [string]$DocName, [int]$TimeoutSec, [scriptblock]$OnTick = $null)
+    try {
+        $spoolId = Send-RawLabels -PrinterName $PrinterName -Payload $Payload -DocName $DocName
+    } catch {
+        $printError = Get-ArkPrintException $_
+        if ($null -eq $printError -or $printError.JobId -le 0) {
+            return (New-Delivery 'not_delivered' "发送到打印机失败：$($_.Exception.Message)")
+        }
+        return (Stop-StuckJob $PrinterName $printError.JobId "发送到打印机中途出错：$($printError.Message)" $true)
+    }
+    return (Wait-SpoolDelivery -PrinterName $PrinterName -JobId $spoolId -TimeoutSec $TimeoutSec -OnTick $OnTick)
 }
 
 function Get-TestLabelPayload {
@@ -224,3 +310,4 @@ function Get-TestLabelPayload {
         'PRINT 1,1'
     ) -join "`r`n"
 }
+

@@ -115,7 +115,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   checkInvariants,
@@ -130,7 +130,7 @@ import {
   getSkuCards,
   retryPrintJob,
 } from '@/api/qrInventory'
-import { jobStatusText, jobStatusTone, queuedCopy } from './composables/printJobCopy.js'
+import { FINAL_STATUSES, RETRYABLE_STATUSES, jobStatusText, jobStatusTone, queuedCopy } from './composables/printJobCopy.js'
 import { getProducts } from '@/api/catalog'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import { confirmAction, msgError, msgSuccess } from '@/utils/feedback'
@@ -150,7 +150,7 @@ const counts = ref([])
 const printJobs = ref([])
 const printerState = ref('unknown')
 const retryingId = ref(null)
-const RETRYABLE = new Set(['printed', 'failed', 'expired', 'uncertain'])
+const RETRYABLE = RETRYABLE_STATUSES
 const PRINT_REASON_TEXT = { inbound: '入库打标', reprint: '补打换码', opening: '期初标签', place: '库位码', sku_card: '产品卡' }
 
 function printedMessage(what) {
@@ -158,22 +158,29 @@ function printedMessage(what) {
 }
 
 async function onRetryPrint(row) {
-  if (row.status === 'printed') {
+  const confirmCopy = {
+    printed: [`这批 ${row.label_count} 张标签已经交给打印机，重打会多出同样的标签。确定没拿到再重打。`, '重打这批标签？'],
+    uncertain: [`这批 ${row.label_count} 张标签不确定打出了没有。请先看一眼打印机，一张都没出再重打；缺几张请用补打换码。`, '确认没有出纸？'],
+  }[row.status]
+  if (confirmCopy) {
     try {
-      await confirmAction(`这批 ${row.label_count} 张标签已经出过纸，重打会多出同样的标签。确定没拿到再重打。`, '重打这批标签？', {
-        confirmButtonText: '重打', cancelButtonText: '取消', type: 'warning',
-      })
+      await confirmAction(confirmCopy[0], confirmCopy[1], { confirmButtonText: '重打', cancelButtonText: '取消', type: 'warning' })
     } catch {
       return
     }
   }
   retryingId.value = row.id
   try {
-    await retryPrintJob(row.id)
+    await retryPrintJob(row.id, {
+      expected_status: row.status,
+      expected_attempt: row.attempt_count || 0,
+      confirm_duplicate: row.status === 'printed',
+    })
     msgSuccess(printedMessage(`${row.label_count} 张标签`))
     await loadAll()
   } catch (err) {
     msgError(err?.response?.data?.detail || '重打失败')
+    await loadPrintJobs()
   } finally {
     retryingId.value = null
   }
@@ -186,6 +193,30 @@ function countStatusText(st) {
 function countTagType(st) {
   return { completed: 'success', pending_approval: 'warning', approved: 'success', rejected: 'danger' }[st] || 'info'
 }
+
+// While the print log is open, refresh it until every batch has a final result.
+let printLogTimer = null
+async function loadPrintJobs() {
+  if (!warehouseId.value) return
+  const wh = warehouseId.value
+  try {
+    const res = await getPrintJobs({ warehouse_id: wh })
+    if (wh === warehouseId.value) printJobs.value = res.data || []
+  } catch {
+    // The next refresh retries; the table keeps the last known rows.
+  }
+}
+function schedulePrintLog() {
+  clearTimeout(printLogTimer)
+  const unsettled = printJobs.value.some(job => !FINAL_STATUSES.has(job.status))
+  if (subTab.value !== 'prints' || !unsettled) return
+  printLogTimer = setTimeout(async () => {
+    if (document.visibilityState === 'visible') await loadPrintJobs()
+    schedulePrintLog()
+  }, 5000)
+}
+watch([subTab, printJobs], schedulePrintLog)
+onBeforeUnmount(() => clearTimeout(printLogTimer))
 
 async function loadAll() {
   if (!warehouseId.value) return

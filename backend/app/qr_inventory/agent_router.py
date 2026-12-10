@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.response import ok
 from app.qr_inventory import print_agent_service
-from app.qr_inventory.agent_auth import _require_print_agent
-from app.qr_inventory.schemas import PrintAgentClaim, PrintAgentResult
+from app.qr_inventory.agent_auth import PrintAgentPrincipal, _require_print_agent
+from app.qr_inventory.schemas import PrintAgentClaim, PrintAgentJobHeartbeat, PrintAgentResult
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -35,17 +35,31 @@ def _commit(db: Session, operation):
         raise
 
 
-@router.get("/warehouses", dependencies=[Depends(_require_print_agent)])
-def warehouses(db: Session = Depends(get_db)):
-    """Used by the installer so the person picks a warehouse by name instead of typing an ID."""
-    return ok(print_agent_service.list_warehouses(db))
+@router.get("/me")
+def me(principal: PrintAgentPrincipal = Depends(_require_print_agent), db: Session = Depends(get_db)):
+    """Used by the installer to show which agent and warehouse this token is registered for."""
+    try:
+        return ok(print_agent_service.agent_profile(db, principal))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
-@router.post("/claim", dependencies=[Depends(_require_print_agent)])
-def claim(body: PrintAgentClaim, db: Session = Depends(get_db)):
-    return _commit(db, lambda: print_agent_service.claim_next_job(db, body))
+@router.post("/claim")
+def claim(body: PrintAgentClaim, principal: PrintAgentPrincipal = Depends(_require_print_agent), db: Session = Depends(get_db)):
+    return _commit(db, lambda: print_agent_service.claim_next_job(db, principal, body))
 
 
-@router.post("/jobs/{job_id}/result", dependencies=[Depends(_require_print_agent)])
-def report_result(job_id: int, body: PrintAgentResult, db: Session = Depends(get_db)):
-    return _commit(db, lambda: print_agent_service.report_job_result(db, job_id, body))
+@router.post("/jobs/{job_id}/heartbeat")
+def job_heartbeat(
+    job_id: int, body: PrintAgentJobHeartbeat,
+    principal: PrintAgentPrincipal = Depends(_require_print_agent), db: Session = Depends(get_db),
+):
+    return _commit(db, lambda: print_agent_service.heartbeat_job(db, principal, job_id, body))
+
+
+@router.post("/jobs/{job_id}/result")
+def report_result(
+    job_id: int, body: PrintAgentResult,
+    principal: PrintAgentPrincipal = Depends(_require_print_agent), db: Session = Depends(get_db),
+):
+    return _commit(db, lambda: print_agent_service.report_job_result(db, principal, job_id, body))

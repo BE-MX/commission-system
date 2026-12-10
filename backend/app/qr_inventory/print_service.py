@@ -28,7 +28,7 @@ def build_label_payload(items: list[dict], protocol: str = "TSPL") -> str:
         subtitle = item.get("subtitle", "")[:36]
         if proto == "ZPL":
             chunks.append(
-                "\n".join([
+                "\r\n".join([
                     "^XA",
                     "^PW400",
                     "^LL240",
@@ -41,7 +41,7 @@ def build_label_payload(items: list[dict], protocol: str = "TSPL") -> str:
             )
         else:
             chunks.append(
-                "\n".join([
+                "\r\n".join([
                     "SIZE 50 mm, 30 mm",
                     "GAP 2 mm, 0 mm",
                     "DIRECTION 1",
@@ -53,7 +53,7 @@ def build_label_payload(items: list[dict], protocol: str = "TSPL") -> str:
                     "PRINT 1,1",
                 ])
             )
-    return "\n".join(chunks)
+    return "\r\n".join(chunks) + "\r\n"
 
 
 def create_print_job(
@@ -93,6 +93,7 @@ def print_job_dict(job: StockLabelPrintJob, *, include_payload: bool = False) ->
         "printer_name": job.printer_name,
         "protocol": job.protocol,
         "status": display_status(job),
+        "attempt_count": job.attempt_count or 0,
         "last_error": job.last_error,
         "remark": job.remark,
         "created_by": job.created_by,

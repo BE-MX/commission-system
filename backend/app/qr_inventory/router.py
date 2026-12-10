@@ -21,6 +21,7 @@ from app.qr_inventory.schemas import (
     OpeningCommitRequest,
     OutboundCommitRequest,
     PlaceCreate,
+    PrintJobRetry,
     ReprintRequest,
     SkuCardCreate,
     TransferCommitRequest,
@@ -275,6 +276,7 @@ def get_print_job(
 @router.post("/print-jobs/{job_id}/retry")
 def retry_print_job(
     job_id: int,
+    body: PrintJobRetry,
     db: Session = Depends(get_db),
     user=Depends(require_permission("inventory:print")),
 ):
@@ -282,7 +284,7 @@ def retry_print_job(
 
     def operation():
         try:
-            return print_agent_service.requeue_job(db, job_id)
+            return print_agent_service.requeue_job(db, job_id, body)
         except LookupError as exc:
             raise ValueError(str(exc)) from exc
 

@@ -13,10 +13,11 @@ from app.core import time as business_time
 from app.core.database import get_db
 from app.inventory.models import Warehouse
 from app.qr_inventory import agent_auth, print_agent_service as agent
+from app.qr_inventory.agent_auth import PrintAgentPrincipal
 from app.qr_inventory.agent_router import router as agent_router
 from app.qr_inventory.models import StockLabelPrintAgent, StockLabelPrintJob
 from app.qr_inventory.print_service import create_print_job, print_job_dict
-from app.qr_inventory.schemas import PrintAgentClaim, PrintAgentResult
+from app.qr_inventory.schemas import PrintAgentClaim, PrintAgentJobHeartbeat, PrintAgentResult, PrintJobRetry
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 
@@ -59,11 +60,21 @@ def _job(db, warehouse, code="U-TEST0001-1"):
     )
 
 
-def _claim(warehouse, key="WH-DOOR", ready=True, status="Normal"):
-    return PrintAgentClaim(
-        agent_key=key, warehouse_id=warehouse.id, printer_name="Deli DL-888B",
-        printer_ready=ready, printer_status=status, agent_version="1.0.0",
-    )
+def _me(warehouse, key="WH-DOOR"):
+    return PrintAgentPrincipal(key, warehouse.id)
+
+
+def _claim(db, warehouse, key="WH-DOOR", ready=True, status="Normal"):
+    body = PrintAgentClaim(printer_name="Deli DL-888B", printer_ready=ready, printer_status=status, agent_version="1.1.0")
+    return agent.claim_next_job(db, _me(warehouse, key), body)["job"]
+
+
+def _report(db, warehouse, job_id, token, delivery="delivered", key="WH-DOOR", error=None):
+    return agent.report_job_result(db, _me(warehouse, key), job_id, PrintAgentResult(claim_token=token, delivery=delivery, error=error))
+
+
+def _retry(db, job, status, attempt, confirm=False):
+    return agent.requeue_job(db, job.id, PrintJobRetry(expected_status=status, expected_attempt=attempt, confirm_duplicate=confirm))
 
 
 def test_claim_hands_out_oldest_job_once_with_payload(db, warehouse, clock):
@@ -71,28 +82,36 @@ def test_claim_hands_out_oldest_job_once_with_payload(db, warehouse, clock):
     clock(seconds=5)
     _job(db, warehouse, "U-SECOND01-1")
 
-    got = agent.claim_next_job(db, _claim(warehouse))["job"]
-    assert got["id"] == first.id and got["attempt"] == 1
-    assert "U-FIRST001-1" in got["payload_text"] and got["protocol"] == "TSPL"
+    got = _claim(db, warehouse)
+    assert got["id"] == first.id and len(got["claim_token"]) >= 16
+    assert "U-FIRST001-1" in got["payload_text"] and got["payload_text"].endswith("\r\n")
+    assert "\r\nCLS\r\n" in got["payload_text"]
     db.refresh(first)
-    assert first.status == "printing" and first.claimed_by == "WH-DOOR"
+    assert first.status == "printing" and first.claimed_by == "WH-DOOR" and first.attempt_count == 1
     assert print_job_dict(first)["status"] == "printing"
 
-    second = agent.claim_next_job(db, _claim(warehouse, key="WH-BACK"))["job"]
+    second = _claim(db, warehouse, key="WH-BACK")
     assert second["id"] != first.id
-    assert agent.claim_next_job(db, _claim(warehouse))["job"] is None
+    assert _claim(db, warehouse) is None
+
+
+def test_agent_only_sees_its_registered_warehouse(db, warehouse, clock):
+    other = Warehouse(code="OTHER", name="另一个仓")
+    db.add(other)
+    db.flush()
+    _job(db, other)
+    assert _claim(db, warehouse) is None
 
 
 def test_printer_not_ready_records_heartbeat_but_prints_nothing(db, warehouse, clock):
     job = _job(db, warehouse)
-    assert agent.claim_next_job(db, _claim(warehouse, ready=False, status="Offline"))["job"] is None
+    assert _claim(db, warehouse, ready=False, status="Offline") is None
     db.refresh(job)
     assert job.status == "generated"
     status = agent.printer_status(db, warehouse.id)
-    assert status["state"] == "printer_offline" and status["ready"] is False
-    assert status["agents"][0]["printer_status"] == "Offline"
+    assert status["state"] == "printer_offline" and status["agents"][0]["printer_status"] == "Offline"
 
-    agent.claim_next_job(db, _claim(warehouse, ready=True))
+    _claim(db, warehouse, ready=True)
     assert agent.printer_status(db, warehouse.id)["state"] == "ready"
     clock(seconds=agent.ONLINE_SECONDS + 1)
     assert agent.printer_status(db, warehouse.id)["state"] == "agent_offline"
@@ -103,14 +122,14 @@ def test_status_without_any_agent_says_not_installed(db, warehouse):
 
 
 def test_heartbeat_does_not_rewrite_row_every_poll(db, warehouse, clock):
-    agent.claim_next_job(db, _claim(warehouse))
+    _claim(db, warehouse)
     row = db.query(StockLabelPrintAgent).one()
     first_seen = row.last_seen_at
     clock(seconds=3)
-    agent.claim_next_job(db, _claim(warehouse))
+    _claim(db, warehouse)
     assert row.last_seen_at == first_seen
     clock(seconds=agent.HEARTBEAT_WRITE_SECONDS)
-    agent.claim_next_job(db, _claim(warehouse))
+    _claim(db, warehouse)
     assert row.last_seen_at > first_seen
 
 
@@ -120,62 +139,111 @@ def test_stale_queue_is_never_auto_printed_across_beijing_midnight(db, warehouse
     assert agent.get_job_status(db, job.id)["status"] == "queued"
     clock(minutes=agent.QUEUE_EXPIRE_MINUTES - 19)  # 00:21, 31 minutes old
     assert agent.get_job_status(db, job.id)["status"] == "expired"
-    assert agent.claim_next_job(db, _claim(warehouse))["job"] is None
+    assert _claim(db, warehouse) is None
 
-    requeued = agent.requeue_job(db, job.id)
+    requeued = _retry(db, job, "expired", 0)
     assert requeued["status"] == "queued"
     assert requeued["queued_at"] == datetime(2026, 12, 11, 0, 21)
-    assert agent.claim_next_job(db, _claim(warehouse))["job"]["id"] == job.id
+    assert _claim(db, warehouse)["id"] == job.id
 
 
-def test_report_only_accepted_from_claiming_agent_and_attempt(db, warehouse, clock):
+def test_claim_rechecks_expiry_on_the_locked_row(db, warehouse, clock, monkeypatch):
     job = _job(db, warehouse)
-    got = agent.claim_next_job(db, _claim(warehouse))["job"]
+    clock(minutes=agent.QUEUE_EXPIRE_MINUTES - 1)
+    real_now = agent.beijing_now
+    calls = {"n": 0}
+
+    def late_clock():
+        calls["n"] += 1
+        # First call builds the candidate list; the claim itself happens 2 minutes later.
+        return real_now() + (timedelta(minutes=2) if calls["n"] > 1 else timedelta())
+
+    monkeypatch.setattr(agent, "beijing_now", late_clock)
+    assert _claim(db, warehouse) is None
+    db.refresh(job)
+    assert job.status == "generated"
+
+
+def test_report_needs_the_claim_token_of_this_attempt(db, warehouse, clock):
+    job = _job(db, warehouse)
+    got = _claim(db, warehouse)
 
     with pytest.raises(ValueError):
-        agent.report_job_result(db, job.id, PrintAgentResult(agent_key="OTHER", attempt=1, ok=True))
+        _report(db, warehouse, job.id, got["claim_token"], key="OTHER")
     with pytest.raises(ValueError):
-        agent.report_job_result(db, job.id, PrintAgentResult(agent_key="WH-DOOR", attempt=2, ok=True))
+        _report(db, warehouse, job.id, "x" * 32)
 
-    done = agent.report_job_result(db, job.id, PrintAgentResult(agent_key="WH-DOOR", attempt=got["attempt"], ok=False, error="缺纸"))
-    assert done["status"] == "failed" and done["last_error"] == "缺纸" and done["retryable"]
+    done = _report(db, warehouse, job.id, got["claim_token"], delivery="not_delivered", error="打印机缺纸")
+    assert done["status"] == "failed" and done["last_error"] == "打印机缺纸" and done["retryable"]
     with pytest.raises(ValueError):
-        agent.report_job_result(db, job.id, PrintAgentResult(agent_key="WH-DOOR", attempt=1, ok=True))
+        _report(db, warehouse, job.id, got["claim_token"])
     with pytest.raises(LookupError):
-        agent.report_job_result(db, 999999, PrintAgentResult(agent_key="WH-DOOR", attempt=1, ok=True))
+        _report(db, warehouse, 999999, got["claim_token"])
 
 
-def test_silent_claim_becomes_uncertain_and_is_not_reclaimed(db, warehouse, clock):
+def test_unknown_delivery_reads_as_uncertain_with_reason(db, warehouse, clock):
     job = _job(db, warehouse)
-    agent.claim_next_job(db, _claim(warehouse))
-    with pytest.raises(ValueError):
-        agent.requeue_job(db, job.id)  # still within lease: nothing to retry
+    got = _claim(db, warehouse)
+    res = _report(db, warehouse, job.id, got["claim_token"], delivery="unknown")
+    assert res["status"] == "uncertain" and "一部分" in res["last_error"]
 
+
+def test_heartbeats_keep_a_long_batch_from_turning_uncertain(db, warehouse, clock):
+    job = _job(db, warehouse)
+    got = _claim(db, warehouse)
+    for _ in range(4):
+        clock(seconds=agent.LEASE_SECONDS - 10)
+        agent.heartbeat_job(db, _me(warehouse), job.id, PrintAgentJobHeartbeat(claim_token=got["claim_token"]))
+        assert agent.get_job_status(db, job.id)["status"] == "printing"
+    assert agent.printer_status(db, warehouse.id)["state"] == "ready"
+    with pytest.raises(ValueError):
+        _retry(db, job, "uncertain", 1)
+    with pytest.raises(ValueError):
+        agent.heartbeat_job(db, _me(warehouse), job.id, PrintAgentJobHeartbeat(claim_token="y" * 32))
+
+
+def test_silent_claim_turns_uncertain_and_late_report_still_lands(db, warehouse, clock):
+    job = _job(db, warehouse)
+    got = _claim(db, warehouse)
     clock(seconds=agent.LEASE_SECONDS + 1)
     assert agent.get_job_status(db, job.id)["status"] == "uncertain"
-    assert agent.claim_next_job(db, _claim(warehouse))["job"] is None
+    assert _claim(db, warehouse) is None
+    late = _report(db, warehouse, job.id, got["claim_token"])
+    assert late["status"] == "printed"
 
-    agent.requeue_job(db, job.id)
-    again = agent.claim_next_job(db, _claim(warehouse))["job"]
-    assert again["id"] == job.id and again["attempt"] == 2
-    # The late report from attempt 1 must not overwrite attempt 2.
+
+def test_reprint_rejected_when_job_moved_on_since_the_person_looked(db, warehouse, clock):
+    job = _job(db, warehouse)
+    got = _claim(db, warehouse)
+    clock(seconds=agent.LEASE_SECONDS + 1)  # person sees "uncertain"
+    _report(db, warehouse, job.id, got["claim_token"])  # ...then the agent reports success
+    with pytest.raises(ValueError, match="已打印"):
+        _retry(db, job, "uncertain", 1)
+    with pytest.raises(ValueError, match="重复标签"):
+        _retry(db, job, "printed", 1)
     with pytest.raises(ValueError):
-        agent.report_job_result(db, job.id, PrintAgentResult(agent_key="WH-DOOR", attempt=1, ok=True))
-    ok = agent.report_job_result(db, job.id, PrintAgentResult(agent_key="WH-DOOR", attempt=2, ok=True))
-    assert ok["status"] == "printed" and ok["finished_at"] == datetime(2026, 12, 10, 23, 51, 31)
+        _retry(db, job, "printed", 0, confirm=True)  # stale attempt
+    again = _retry(db, job, "printed", 1, confirm=True)
+    assert again["status"] == "queued"
+    second = _claim(db, warehouse)
+    assert second["claim_token"] != got["claim_token"]
+    with pytest.raises(ValueError):
+        _report(db, warehouse, job.id, got["claim_token"])  # attempt 1 cannot finish attempt 2
+    ok = _report(db, warehouse, job.id, second["claim_token"])
+    assert ok["status"] == "printed" and ok["attempt_count"] == 2
 
 
 def test_queued_job_cannot_be_requeued(db, warehouse, clock):
     job = _job(db, warehouse)
     with pytest.raises(ValueError):
-        agent.requeue_job(db, job.id)
+        _retry(db, job, "failed", 0)
 
 
 def test_inactive_warehouse_is_rejected(db, warehouse, clock):
     warehouse.active = False
     db.flush()
     with pytest.raises(ValueError):
-        agent.claim_next_job(db, _claim(warehouse))
+        _claim(db, warehouse)
 
 
 def test_legacy_dispatched_status_reads_as_printed(db, warehouse, clock):
@@ -185,46 +253,59 @@ def test_legacy_dispatched_status_reads_as_printed(db, warehouse, clock):
 
 
 @pytest.fixture
-def agent_client(db, monkeypatch):
+def agent_client(db, warehouse, monkeypatch):
     token = "warehouse-door-token-0123456789"
     digest = hashlib.sha256(token.encode()).hexdigest()
-    monkeypatch.setattr(agent_auth, "get_settings", lambda: SimpleNamespace(QR_PRINT_AGENT_TOKEN_HASHES=f"bad,{digest}"))
+    registered = f"broken-entry,WH-DOOR={warehouse.id}:{digest}"
+    monkeypatch.setattr(agent_auth, "get_settings", lambda: SimpleNamespace(QR_PRINT_AGENT_TOKENS=registered))
     app = FastAPI()
     app.include_router(agent_router, prefix="/api/qr-inventory/print-agent")
     app.dependency_overrides[get_db] = lambda: db
     return TestClient(app), token
 
 
-def test_agent_endpoints_require_registered_token(db, warehouse, agent_client, clock):
+def test_agent_endpoints_use_identity_from_token(db, warehouse, agent_client, clock):
     client, token = agent_client
-    body = {"agent_key": "WH-DOOR", "warehouse_id": warehouse.id, "printer_ready": True}
-    assert client.post("/api/qr-inventory/print-agent/claim", json=body).status_code == 401
-    wrong = {"X-Print-Agent-Token": "x" * 30}
-    assert client.post("/api/qr-inventory/print-agent/claim", json=body, headers=wrong).status_code == 401
+    base = "/api/qr-inventory/print-agent"
+    body = {"printer_ready": True, "printer_name": "Deli DL-888B"}
+    assert client.post(f"{base}/claim", json=body).status_code == 401
+    assert client.post(f"{base}/claim", json=body, headers={"X-Print-Agent-Token": "x" * 30}).status_code == 401
+    headers = {"X-Print-Agent-Token": token}
+    # Identity cannot be supplied by the body.
+    spoof = {**body, "agent_key": "OTHER", "warehouse_id": 999}
+    assert client.post(f"{base}/claim", json=spoof, headers=headers).status_code == 422
+
+    me = client.get(f"{base}/me", headers=headers).json()["data"]
+    assert me == {"agent_key": "WH-DOOR", "warehouse": {"id": warehouse.id, "code": "PRINT", "name": "打印测试仓"}}
 
     job = _job(db, warehouse)
-    headers = {"X-Print-Agent-Token": token}
-    res = client.post("/api/qr-inventory/print-agent/claim", json=body, headers=headers)
-    assert res.status_code == 200
-    claimed = res.json()["data"]["job"]
+    claimed = client.post(f"{base}/claim", json=body, headers=headers).json()["data"]["job"]
     assert claimed["id"] == job.id
-
-    listed = client.get("/api/qr-inventory/print-agent/warehouses", headers=headers).json()["data"]
-    assert {"id": warehouse.id, "code": "PRINT", "name": "打印测试仓", "qr_tracked": False} in listed
-    assert client.get("/api/qr-inventory/print-agent/warehouses").status_code == 401
-
-    result = {"agent_key": "WH-DOOR", "attempt": claimed["attempt"], "ok": True}
-    res = client.post(f"/api/qr-inventory/print-agent/jobs/{job.id}/result", json=result, headers=headers)
+    beat = client.post(f"{base}/jobs/{job.id}/heartbeat", json={"claim_token": claimed["claim_token"]}, headers=headers)
+    assert beat.status_code == 200
+    result = {"claim_token": claimed["claim_token"], "delivery": "delivered"}
+    res = client.post(f"{base}/jobs/{job.id}/result", json=result, headers=headers)
     assert res.status_code == 200 and res.json()["data"]["status"] == "printed"
-    res = client.post(f"/api/qr-inventory/print-agent/jobs/{job.id}/result", json=result, headers=headers)
-    assert res.status_code == 409
+    assert client.post(f"{base}/jobs/{job.id}/result", json=result, headers=headers).status_code == 409
 
 
-def test_agent_auth_rejects_when_no_hash_configured(monkeypatch):
-    monkeypatch.setattr(agent_auth, "get_settings", lambda: SimpleNamespace(QR_PRINT_AGENT_TOKEN_HASHES=""))
+def test_registry_parsing_ignores_malformed_entries():
+    digest = "a" * 64
+    assert agent_auth.registered_agents(f" ,bad,WH-1=3:{digest.upper()},=1:{digest}") == [("WH-1", 3, digest)]
+
+
+def test_agent_auth_rejects_when_nothing_registered(monkeypatch):
+    monkeypatch.setattr(agent_auth, "get_settings", lambda: SimpleNamespace(QR_PRINT_AGENT_TOKENS=""))
     with pytest.raises(Exception) as exc:
         agent_auth._require_print_agent("x" * 40)
     assert getattr(exc.value, "status_code", None) == 401
+
+
+def test_migration_keeps_status_default_and_blocks_unsafe_downgrade():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "alembic/versions/300_qr_print_agents.py").read_text(encoding="utf-8")
+    assert source.count('existing_server_default="generated", server_default="generated"') == 2
+    assert "拒绝降级" in source
 
 
 def test_print_job_model_has_claim_index():

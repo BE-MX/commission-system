@@ -101,11 +101,11 @@
         <div class="qr-banner is-warn qr-print-banner" role="alert">
           <div class="qr-print-text">
             <b>{{ (printNotice || lastPrintNotice)?.text }}</b>
-            <span>{{ (printNotice || lastPrintNotice)?.hint }}</span>
+            <span>{{ s.prints.retryError.value || (printNotice || lastPrintNotice)?.hint }}</span>
           </div>
           <div class="qr-print-actions">
             <button type="button" class="qr-banner-btn" :disabled="printRetrying" @click="dismissPrintProblems">不用了</button>
-            <button type="button" class="qr-banner-btn solid" :disabled="printRetrying" @click="retryPrintProblems">
+            <button v-permission="'inventory:print'" type="button" class="qr-banner-btn solid" :disabled="printRetrying" @click="retryPrintProblems">
               {{ printRetrying ? '正在重打…' : (printNotice || lastPrintNotice)?.action }}
             </button>
           </div>
@@ -468,10 +468,10 @@ function explainPrinter() {
   s.setHero(info.tone === 'ok' ? 'ok' : 'warn', info.short, info.detail, null)
 }
 
+// Feedback stays in the print bar: re-queued batches leave it, refusals show their reason there,
+// and the scan banner the person is working with is never overwritten.
 async function retryPrintProblems() {
-  const result = await s.prints.retryAll()
-  if (result.ok) s.setHero('ok', '已重新发送到打印机', '标签出纸后照常贴好即可', null)
-  else s.setHero('bad', '重打没有成功', result.message)
+  await s.prints.retryAll()
 }
 
 function dismissPrintProblems() {

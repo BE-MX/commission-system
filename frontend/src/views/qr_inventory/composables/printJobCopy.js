@@ -1,8 +1,10 @@
 // Pure wording for label printing, shared by the scanner station and the admin print log.
 // Every message says what happened and what to do next.
 
-export const TERMINAL_STATUSES = new Set(['printed', 'failed', 'expired', 'uncertain'])
+// Final: nothing will change without a person. Uncertain is not final: a late report may still arrive.
+export const FINAL_STATUSES = new Set(['printed', 'failed', 'expired'])
 export const PROBLEM_STATUSES = new Set(['failed', 'expired', 'uncertain'])
+export const RETRYABLE_STATUSES = new Set(['printed', 'failed', 'expired', 'uncertain'])
 
 const PRINTER_COPY = {
   ready: { tone: 'ok', short: '打印机就绪', detail: '点打印后，标签会直接从仓库打印机出纸' },
@@ -19,7 +21,7 @@ export function printerCopy(state) {
 export const JOB_STATUS_TEXT = {
   queued: '排队中',
   printing: '打印中',
-  printed: '已出纸',
+  printed: '已交给打印机',
   failed: '失败',
   expired: '已过期未打印',
   uncertain: '结果未知',
@@ -54,12 +56,17 @@ export function printProblemCopy(jobs) {
   if (jobs.length === 1) {
     const job = jobs[0]
     if (job.status === 'uncertain') {
-      return { text: `${labels} 张标签不确定有没有打出来`, hint: '看一眼打印机：没出纸再点重打，出了就点不用了', action: '重打' }
+      const why = job.last_error ? `${job.last_error}。` : ''
+      return { text: `${labels} 张标签不确定打出了没有`, hint: `${why}看一眼打印机：一张都没出再点重打；缺几张就用补打换码`, action: '重打' }
     }
     if (job.status === 'expired') {
       return { text: `${labels} 张标签排队超过 30 分钟没打`, hint: '打印机接好后点重打', action: '重打' }
     }
-    return { text: `${labels} 张标签没打出来`, hint: job.last_error || '检查打印机后点重打', action: '重打' }
+    return { text: `${labels} 张标签没打出来`, hint: `${job.last_error || '打印机出了问题'}，处理好后点重打`, action: '重打' }
   }
-  return { text: `${jobs.length} 批共 ${labels} 张标签没打出来`, hint: jobs[0].last_error || '检查打印机后点全部重打', action: '全部重打' }
+  const uncertain = jobs.some(job => job.status === 'uncertain')
+  if (uncertain) {
+    return { text: `${jobs.length} 批共 ${labels} 张标签没有确认打出`, hint: '看一眼打印机：没出纸的再重打，已经出了的点不用了', action: '全部重打' }
+  }
+  return { text: `${jobs.length} 批共 ${labels} 张标签没打出来`, hint: `${jobs.find(job => job.last_error)?.last_error || '打印机出了问题'}，处理好后点全部重打`, action: '全部重打' }
 }

@@ -14,8 +14,8 @@ $mutex = New-Object System.Threading.Mutex($false, 'Local\ArkLabelPrintAgent')
 if (-not $mutex.WaitOne(0)) { exit 0 }
 
 function Send-JobResult {
-    param($Config, [string]$Token, $Job, [bool]$Ok, [string]$ErrorText)
-    $body = @{ agent_key = $Config.agent_key; attempt = [int]$Job.attempt; ok = $Ok; error = $ErrorText }
+    param($Config, [string]$Token, $Job, $Outcome)
+    $body = @{ claim_token = [string]$Job.claim_token; delivery = $Outcome.delivery; error = $Outcome.error }
     for ($try = 1; $try -le 5; $try++) {
         try {
             Invoke-ArkApi -BaseUrl $Config.base_url -Token $Token -Method POST -Path "/api/qr-inventory/print-agent/jobs/$($Job.id)/result" -Body $body | Out-Null
@@ -30,29 +30,37 @@ function Send-JobResult {
             Start-Sleep -Seconds (2 * $try)
         }
     }
-    # Ark will show this job as "结果未知" after its lease; the person decides whether to reprint.
+    # Ark shows this job as "结果未知" once heartbeats stop; the person decides whether to reprint.
     Write-AgentLog "任务 $($Job.id) 的结果没能回报给方舟，页面会提示结果未知"
 }
 
 function Invoke-LabelJob {
     param($Config, [string]$Token, $Job)
     $count = [int]$Job.label_count
-    Write-AgentLog "开始打印任务 $($Job.id)，共 $count 张（第 $($Job.attempt) 次）"
-    $errorText = $null
-    try {
-        $spoolId = Send-RawLabels -PrinterName $Config.printer_name -Payload ([string]$Job.payload_text) -DocName "Ark labels #$($Job.id)"
-        $timeout = [Math]::Min(120, 20 + 2 * $count)
-        $errorText = Wait-SpoolJob -PrinterName $Config.printer_name -JobId $spoolId -TimeoutSec $timeout
-    } catch {
-        $errorText = "发送到打印机失败：$($_.Exception.Message)"
+    Write-AgentLog "开始打印任务 $($Job.id)，共 $count 张"
+    # Heartbeats keep Ark from calling a long batch "结果未知" and keep the PC shown as online.
+    # The block runs inside Wait-SpoolDelivery and resolves variables through the caller chain, so it only
+    # uses names that no helper defines (PowerShell names are case-insensitive: $job would shadow $Job).
+    $heartbeatBase = $Config.base_url
+    $heartbeatToken = $Token
+    $heartbeatPath = "/api/qr-inventory/print-agent/jobs/$($Job.id)/heartbeat"
+    $heartbeatBody = @{ claim_token = [string]$Job.claim_token }
+    $heartbeat = {
+        try {
+            Invoke-ArkApi -BaseUrl $heartbeatBase -Token $heartbeatToken -Method POST -Path $heartbeatPath -Body $heartbeatBody | Out-Null
+        } catch {
+            Write-AgentLog "心跳失败（$heartbeatPath）：$($_.Exception.Message)"
+        }
     }
-    if ($errorText) {
-        Write-AgentLog "任务 $($Job.id) 失败：$errorText"
-    } else {
-        Write-AgentLog "任务 $($Job.id) 已出纸"
+    $timeout = [Math]::Min(120, 20 + 2 * $count)
+    $outcome = Invoke-RawPrint -PrinterName $Config.printer_name -Payload ([string]$Job.payload_text) -DocName "Ark labels #$($Job.id)" -TimeoutSec $timeout -OnTick $heartbeat
+    switch ($outcome.delivery) {
+        'delivered' { Write-AgentLog "任务 $($Job.id) 已交给打印机" }
+        'not_delivered' { Write-AgentLog "任务 $($Job.id) 没有打印：$($outcome.error)" }
+        default { Write-AgentLog "任务 $($Job.id) 结果不确定：$($outcome.error)" }
     }
-    Send-JobResult -Config $Config -Token $Token -Job $Job -Ok (-not $errorText) -ErrorText $errorText
-    return (-not $errorText)
+    Send-JobResult -Config $Config -Token $Token -Job $Job -Outcome $outcome
+    return ($outcome.delivery -eq 'delivered')
 }
 
 Initialize-AgentNetwork
@@ -67,7 +75,11 @@ if ($null -eq $config -or -not $token) {
     Write-AgentLog '尚未安装配置，请先运行 install.bat'
     exit 1
 }
-Write-AgentLog "打印小程序 $script:AgentVersion 启动：仓库 $($config.warehouse_id)，打印机 $($config.printer_name)"
+if (-not (Test-ArkBaseUrl $config.base_url.TrimEnd('/'))) {
+    Write-AgentLog '方舟网址必须以 https:// 开头，请重新运行 install.bat'
+    exit 1
+}
+Write-AgentLog "打印小程序 $script:AgentVersion 启动：$($config.agent_key)，打印机 $($config.printer_name)"
 
 $backoff = 1
 $cooldownUntil = [datetime]::MinValue
@@ -77,8 +89,6 @@ while ($true) {
         $readiness = Get-PrinterReadiness -PrinterName $config.printer_name
         if ($readiness.ready -and (Get-Date) -lt $cooldownUntil) { $readiness = @{ ready = $false; status = 'Stuck' } }
         $claim = Invoke-ArkApi -BaseUrl $config.base_url -Token $token -Method POST -Path '/api/qr-inventory/print-agent/claim' -Body @{
-            agent_key      = $config.agent_key
-            warehouse_id   = [int]$config.warehouse_id
             printer_name   = $config.printer_name
             printer_ready  = [bool]$readiness.ready
             printer_status = $readiness.status

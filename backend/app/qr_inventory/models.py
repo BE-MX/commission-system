@@ -43,8 +43,11 @@ class StockLabelPrintJob(Base):
         Text().with_variant(mysql.MEDIUMTEXT(), "mysql"), nullable=True, comment="生成的热转印打印指令文本",
     )
     status = Column(
-        String(24), nullable=False, default="generated",
-        comment="状态：generated 待打印/printing 打印中/printed 已出纸/failed 失败；dispatched 为历史值",
+        String(24), nullable=False, default="generated", server_default="generated",
+        comment=(
+            "状态：generated 待打印/printing 打印中/printed 已交给打印机/failed 确认未打印/"
+            "unconfirmed 可能部分打印；dispatched 为历史值"
+        ),
     )
     remark = Column(String(500), nullable=True, comment="备注或补打原因说明")
     created_by = Column(USER_ID, ForeignKey("ark_users.id", ondelete="RESTRICT"), nullable=True, comment="操作人方舟用户ID")
@@ -52,9 +55,11 @@ class StockLabelPrintJob(Base):
     queued_at = Column(DateTime, nullable=True, comment="最近一次排队时间（北京时间），空值按创建时间")
     attempt_count = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="打印小程序领取次数")
     claimed_by = Column(String(64), nullable=True, comment="领取任务的打印小程序编号")
+    claim_token = Column(String(64), nullable=True, comment="本次领取的随机凭据，回报和心跳须一致")
     claimed_at = Column(DateTime, nullable=True, comment="最近一次领取时间（北京时间）")
+    heartbeat_at = Column(DateTime, nullable=True, comment="打印中最近一次心跳时间（北京时间）")
     finished_at = Column(DateTime, nullable=True, comment="最近一次打印结束时间（北京时间）")
-    last_error = Column(String(500), nullable=True, comment="最近一次打印失败原因")
+    last_error = Column(String(500), nullable=True, comment="最近一次打印失败或不确定的原因")
 
 
 class StockLabelPrintAgent(Base):
@@ -62,7 +67,7 @@ class StockLabelPrintAgent(Base):
     __table_args__ = {"comment": "二维码标签打印小程序登记表，记录所服务仓库、打印机状态与最近心跳"}
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="打印小程序主键ID")
-    agent_key = Column(String(64), nullable=False, unique=True, comment="打印小程序编号，由仓库电脑配置")
+    agent_key = Column(String(64), nullable=False, unique=True, comment="打印小程序编号，来自后端凭证登记")
     warehouse_id = Column(
         BigInteger, ForeignKey("ark_warehouses.id", ondelete="RESTRICT"), nullable=False, index=True, comment="服务的仓库ID",
     )

@@ -160,26 +160,44 @@ class GateVerifyRequest(BaseModel):
     code: str = Field(min_length=1, max_length=32)
 
 
-AGENT_KEY = r"^[A-Za-z0-9_.-]{1,64}$"
+CLAIM_TOKEN = r"^[A-Za-z0-9_-]{16,64}$"
 
 
 class PrintAgentClaim(BaseModel):
-    """Heartbeat plus job request sent by the warehouse print agent every poll."""
+    """Heartbeat plus job request sent by the warehouse print agent every poll. Identity comes from the token."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    agent_key: str = Field(min_length=1, max_length=64, pattern=AGENT_KEY)
-    warehouse_id: int = Field(gt=0)
     printer_name: str | None = Field(None, max_length=128)
     printer_ready: bool
     printer_status: str | None = Field(None, max_length=200)
     agent_version: str | None = Field(None, max_length=32)
 
 
-class PrintAgentResult(BaseModel):
+class PrintAgentJobHeartbeat(BaseModel):
+    """Sent every few seconds while a job is printing, so a long batch is not mistaken for a lost one."""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    agent_key: str = Field(min_length=1, max_length=64, pattern=AGENT_KEY)
-    attempt: int = Field(ge=1)
-    ok: bool
+    claim_token: str = Field(pattern=CLAIM_TOKEN)
+
+
+class PrintAgentResult(BaseModel):
+    """delivered: Windows handed every byte to the printer. not_delivered: verified nothing printed.
+    unknown: some labels may have printed (stuck mid-batch, queue unreadable, cancel failed)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    claim_token: str = Field(pattern=CLAIM_TOKEN)
+    delivery: Literal["delivered", "not_delivered", "unknown"]
     error: str | None = Field(None, max_length=2000)
+
+
+class PrintJobRetry(BaseModel):
+    """What the person saw when pressing reprint; rejected if the job has moved on since."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_status: Literal["printed", "failed", "expired", "uncertain"]
+    expected_attempt: int = Field(ge=0)
+    confirm_duplicate: bool = False
