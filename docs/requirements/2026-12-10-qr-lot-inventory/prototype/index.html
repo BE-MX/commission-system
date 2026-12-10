@@ -229,41 +229,65 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
 .camera .sim button { min-height: 36px; padding: 6px 10px; border-radius: 10px; border: 1px solid #39424e; background: #161b22; color: #dfe6ee; font-size: 12.5px; text-align: left; }
 .camera .close { height: 44px; padding: 0 26px; border-radius: 22px; border: 0; background: #fff; color: #000; font-weight: 700; }
 
-/* ============ 手机发货质检页 ============ */
+/* ============ 手机发货质检页：照现有 station.css 还原，只新增扫码出库入口与数量进度 ============ */
 .ship { position: absolute; inset: 0; overflow: auto; background: var(--bg); }
-.ship-col { width: 100%; max-width: 440px; margin: 0 auto; padding: 0 14px 28px; display: flex; flex-direction: column; gap: 12px; }
-.ship-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 2px 2px; font-weight: 700; }
-.ship-head small { font-weight: 500; color: var(--ink-3); }
-.ship-sticky { position: sticky; top: 0; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding-top: 4px; background: var(--bg); }
-.ident { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 12px; padding: 12px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.06); }
-.ident .e { font-size: 12px; color: var(--ink-3); }
-.ident .n { font-size: 22px; font-weight: 800; }
-.ident .scanout { grid-row: 1 / span 2; grid-column: 2; height: 50px; padding: 0 16px; border-radius: 14px; border: 0; background: var(--primary); color: var(--primary-ink); font-weight: 700; display: inline-flex; align-items: center; gap: 7px; font-size: 15px; white-space: nowrap; }
-.ident .scanout svg { width: 20px; height: 20px; }
-.rcard h1 { margin: 0; font-size: 18px; }
-.rcard p { margin: 4px 0 0; color: var(--ink-2); font-size: 13.5px; }
-.rcard .rule { margin-top: 10px; font-size: 12.5px; color: var(--ink-3); line-height: 1.4; }
-.progress-sum { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13.5px; color: var(--ink-2); }
-.bar { flex: 1; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
-.bar i { display: block; height: 100%; width: 100%; background: var(--ok); transform-origin: left; transition: transform 240ms var(--ease-out); }
-.item { position: relative; }
-.item .top { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--ink-3); }
-.item .idx { font-weight: 700; }
-.item h2 { margin: 6px 0 2px; font-size: 17px; }
-.item .attr { font-size: 13.5px; color: var(--ink-2); }
-.qtyrow { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
-.qrbtn { height: 42px; padding: 0 12px; flex-shrink: 0; border-radius: 11px; border: 1px solid var(--line-strong); background: var(--surface); display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; }
-.qrbtn svg { width: 18px; height: 18px; }
-.qtyrow .xx { margin-left: auto; text-align: right; font-size: 13px; color: var(--ink-2); }
-.qtyrow .xx b { font-size: 20px; color: var(--ink); }
-.qtyrow .xx b.done { color: var(--ok); }
-.minibar { height: 4px; border-radius: 2px; background: var(--line); margin-top: 8px; overflow: hidden; }
-.minibar i { display: block; height: 100%; width: 100%; background: var(--ok); transform-origin: left; transition: transform 240ms var(--ease-out); }
-.item.target { border-color: var(--info); box-shadow: 0 0 0 3px var(--info-soft); }
-.item.complete .qrbtn { opacity: .5; }
-.media { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.media .mlbl { font-size: 12px; color: var(--ink-3); margin-right: 2px; }
-.media span.slot { width: 48px; height: 48px; border-radius: 9px; border: 1.5px dashed var(--line-strong); display: grid; place-items: center; font-size: 11.5px; color: var(--ink-3); }
+.st { max-width: 580px; margin: 0 auto; padding: 20px 20px 120px; color: var(--ink); }
+.st-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.st-brand { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 750; }
+.st-brand i { width: 32px; height: 32px; border-radius: 8px; background: var(--primary); display: inline-block; }
+.st-link { display: flex; align-items: center; gap: 6px; min-height: 44px; background: none; border: 0; color: var(--info); padding: 0; font-size: 13px; }
+.identity-card { position: sticky; top: 8px; z-index: 5; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; padding: 18px 20px; border: 1px solid var(--primary); border-radius: 20px; background: var(--warn-soft); box-shadow: 0 4px 20px rgba(0,0,0,.06); min-height: 112px; margin-bottom: 20px; }
+.identity-eyebrow { font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.identity-name { display: flex; align-items: center; gap: 10px; font-size: 30px; font-weight: 800; line-height: 1.4; margin: 3px 0; }
+.identity-name svg { width: 28px; height: 28px; color: var(--warn); }
+.identity-caption { font-size: 11px; color: var(--ink-2); }
+.identity-text { min-width: 0; }
+.st-scan { height: 56px; padding: 0 16px; border-radius: 14px; border: 0; background: var(--primary); color: var(--primary-ink); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.st-scan svg { width: 22px; height: 22px; }
+.station-success, .station-error { display: flex; gap: 12px; padding: 16px; border-radius: 14px; margin-bottom: 16px; font-size: 14px; line-height: 1.6; }
+.station-success { background: var(--ok-soft); color: var(--ink); }
+.station-success > svg { color: var(--ok); }
+.station-error { border: 1px solid var(--bad); background: var(--surface); color: var(--bad); }
+.station-success p, .station-error p { margin: 2px 0 0; font-size: 12px; color: var(--ink-2); }
+.station-card { border: 1px solid var(--line); background: var(--surface); padding: 20px; border-radius: 20px; margin-top: 16px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.section-heading h1, .section-heading h2 { font-size: 18px; margin: 0; }
+.section-heading > span { font-size: 11px; color: var(--ink-2); }
+.record-card > p { font-size: 15px; margin: 12px 0 4px; }
+.record-card > small { font-size: 12px; color: var(--ink-2); }
+.record-note { background: var(--bg); padding: 12px; margin: 16px 0; border-radius: 10px; line-height: 1.6; font-size: 13px; }
+.record-badge { padding: 6px 10px; border-radius: 20px; background: var(--surface-2); white-space: nowrap; font-size: 12px; }
+.item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.item-index { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-weight: 700; }
+.item-qty { display: inline-flex; align-items: center; gap: 8px; }
+.item-qty b { font-size: 16px; color: var(--ink); margin-left: 4px; }
+.item-qty b .done-n { color: var(--ink-3); }
+.item-qty b .done-n.part { color: var(--warn); }
+.item-qty b .done-n.full { color: var(--ok); }
+.item-qr { width: 40px; height: 40px; display: inline-grid; place-items: center; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); }
+.item-qr svg { width: 22px; height: 22px; }
+.item-qr.full { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.item-model { font-size: 24px; font-weight: 800; line-height: 1.4; margin: 16px 0 6px; }
+.item-attributes { font-size: 16px; line-height: 1.5; margin: 0; }
+.item-card.target { border-color: var(--info); box-shadow: 0 0 0 2px var(--info-soft); }
+.capture-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.capture-actions button { min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; font-weight: 600; }
+.media-empty { font-size: 13px; color: var(--ink-3); margin: 10px 0 0; }
+.remark-label { display: block; font-size: 16px; font-weight: 700; margin-bottom: 12px; }
+.st textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-size: 16px; background: var(--surface); min-height: 80px; }
+.st-help { font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.st-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+.st-submit, .st-secondary { display: flex; gap: 8px; align-items: center; justify-content: center; width: 100%; min-height: 52px; border-radius: 14px; border: 1px solid var(--line); font-size: 15px; font-weight: 650; }
+.st-submit { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.st-secondary { background: var(--surface); }
+.st-foot { text-align: center; font-size: 11px; color: var(--ink-3); padding: 24px 0 0; }
+.quick-actions { position: absolute; right: 16px; bottom: 20px; z-index: 6; display: flex; flex-direction: column; gap: 8px; }
+.quick-actions button { width: 54px; height: 54px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); font-size: 11px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.quick-actions button.primary { background: var(--primary); color: var(--primary-ink); }
+/* 演示用：标出本次新增的部分 */
+.device.mark-new .is-new { outline: 2px dashed var(--info); outline-offset: 3px; border-radius: 12px; }
+.device.mark-new .is-new-tag { display: inline-block; }
+.is-new-tag { display: none; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: var(--info); color: #fff; font-size: 11px; font-weight: 700; vertical-align: middle; }
 
 /* ============ 窄屏（手机）：容器宽度驱动，与设备框联动 ============ */
 @container (max-width: 760px) {
@@ -313,11 +337,13 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
   <div class="grp"><span class="hint">页面</span><button data-view="bench" class="on">仓库扫码台</button><button data-view="ship">发货质检页</button></div>
   <div class="grp"><span class="hint">屏幕</span><button data-dev="desktop" class="on">电脑</button><button data-dev="phone">手机</button></div>
   <div class="grp"><span class="hint">模拟扫码</span><select id="simCode"></select><button id="simScan">模拟扫一次</button></div>
+  <button id="formalBtn" title="正式发货在后台「出库管理」操作，这里模拟它对库存的影响">模拟后台正式发货</button>
+  <button id="markBtn" class="on">标出新增部分</button>
   <button id="themeBtn">切到深色</button>
   <span class="hint">扫码枪或手持机可直接扫，也可用键盘输入码后回车</span>
 </div>
 
-<div class="stage"><div class="device" id="device">
+<div class="stage"><div class="device mark-new" id="device">
   <!-- ===================== 仓库扫码工作台 ===================== -->
   <div class="app" id="bench">
     <header class="topbar">
@@ -344,6 +370,7 @@ svg.i { width: 18px; height: 18px; flex-shrink: 0; }
 
   <!-- ===================== 手机发货质检页（扫码出库） ===================== -->
   <div class="ship" id="ship" hidden></div>
+  <div class="quick-actions" id="shipQuick" hidden></div>
 
   <div class="scrim" id="scrim"></div>
   <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></section>
@@ -895,35 +922,49 @@ function doConfirm() {
 }
 
 /* ========================= 发货质检页 ========================= */
+const STI = {
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:20px;height:20px;flex-shrink:0"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>',
+};
+function shipFeedback() {
+  const b = S.ship.banner;
+  if (!b) return '';
+  // 沿用现有页面的成功 / 错误提示样式（原来用于「已提交」和报错）
+  if (b.type === 'ok' || b.type === 'idle') return `<section class="station-success is-new" role="status">${STI.check.replace('<svg', '<svg style="width:22px;height:22px;flex-shrink:0"')}<div><strong>${esc(b.title)}</strong>${b.sub ? `<p>${esc(b.sub)}</p>` : ''}</div></section>`;
+  return `<section class="station-error is-new" role="alert">${STI.warn}<div><strong>${esc(b.title)}</strong>${b.sub ? `<p>${esc(b.sub)}</p>` : ''}</div></section>`;
+}
 function shipLine(i) {
-  const l = OUT.lines[i], s = SKUS[l.sku], done = l.shipped >= l.qty, left = l.qty - l.shipped;
-  const stChip = done ? `<span class="chip ok">${I.check}已扫齐</span>` : l.shipped > 0 ? `<span class="chip warn">还差 ${left} 件</span>` : `<span class="chip">待扫 ${left} 件</span>`;
-  return `<section class="card item${S.ship.target === i ? ' target' : ''}${done ? ' complete' : ''}" data-item="${i}">
-    <div class="top"><span class="idx">第 ${String(i + 1).padStart(2, '0')} 项</span>${stChip}</div>
-    <h2>${esc(s.model)}</h2><div class="attr">${esc(skuAttr(s))}</div>
-    <div class="qtyrow"><button class="qrbtn press" data-lscan="${i}" aria-label="扫第 ${i + 1} 项标签码" ${done || OUT.posted ? 'disabled' : ''}>${I.qr}<span>${done ? '已扫齐' : '扫这项'}</span></button>
-      <div class="xx">已扫 <b class="num${done ? ' done' : ''}">${l.shipped}</b> / 应发 ${l.qty} 件</div></div>
-    <div class="minibar"><i style="transform:scaleX(${Math.min(1, l.shipped / l.qty)})"></i></div>
-    <div class="media"><span class="mlbl">质检照</span><span class="slot">拍照</span><span class="slot">拍照</span></div></section>`;
+  const l = OUT.lines[i], s = SKUS[l.sku], full = l.shipped >= l.qty;
+  const cls = full ? 'full' : l.shipped ? 'part' : '';
+  return `<section class="station-card item-card${S.ship.target === i ? ' target' : ''}" data-item="${i}">
+    <div class="item-top"><span class="item-index">${String(i + 1).padStart(2, '0')}</span>
+      <span class="item-qty"><button class="item-qr press is-new ${full ? 'full' : ''}" data-lscan="${i}" aria-label="扫码出库第 ${i + 1} 项" ${full || OUT.posted ? 'disabled' : ''}>${I.qr}</button>
+        <span aria-label="出库单 ${l.qty} 件，已出库 ${l.shipped} 件">数量 <b class="is-new">${l.qty}<span class="done-n ${cls}">/${l.shipped}</span> 件</b></span></span></div>
+    <h2 class="item-model">${esc(s.model)}</h2>
+    <p class="item-attributes">${esc(s.size)} / ${esc(s.color)}</p>
+    <div class="capture-actions"><button>拍照上传</button><button>相册照片</button><button>拍视频</button><button>相册视频</button></div>
+    <p class="media-empty">暂无照片或视频</p></section>`;
 }
 function renderShip() {
-  const done = OUT.lines.filter(l => l.shipped >= l.qty).length;
-  const totalQty = OUT.lines.reduce((a, l) => a + l.qty, 0);
-  $('ship').innerHTML = `<div class="ship-col">
-    <div class="ship-head"><span>莱莎发货质检</span><small>返回主页</small></div>
-    <div class="ship-sticky">
-      <section class="ident"><div class="e">本单操作人</div><button class="scanout press" data-act="shipScan" ${OUT.posted ? 'disabled' : ''}>${I.qr}扫码出库</button><div class="n">${OUT.operator}</div></section>
-      ${S.ship.banner ? bannerHtml(S.ship.banner) : ''}
-    </div>
-    <section class="card rcard"><h1>${OUT.no}</h1><p>${esc(OUT.customer)} · 发货日期 ${OUT.date}</p>
-      <div class="progress-sum"><span>已扫齐 <b class="num">${done}</b> / ${OUT.lines.length} 项</span><div class="bar"><i style="transform:scaleX(${done / OUT.lines.length})"></i></div></div>
-      ${OUT.posted ? '' : '<div class="rule">先扫标签码登记拿货；点底部「正式发货」时再统一扣库存</div>'}</section>
+  $('ship').innerHTML = `<main class="st">
+    <header class="st-header"><div class="st-brand"><i></i><span>莱莎出库检验</span></div><button class="st-link">返回主页</button></header>
+    <section class="identity-card"><div class="identity-text"><div class="identity-eyebrow">本单操作人</div>
+        <div class="identity-name">${OUT.operator}${STI.check}</div>
+        <div class="identity-caption">本次上传、删除和提交将记录为以上人员</div></div>
+      <button class="st-scan press is-new" data-act="shipScan" ${OUT.posted ? 'disabled' : ''}>${I.qr}扫码出库</button></section>
+    ${shipFeedback()}
+    <section class="station-card record-card"><div class="section-heading"><h1>${OUT.no}</h1><span class="record-badge">待提交</span></div>
+      <p>${esc(OUT.customer)}</p><small>出库日期 ${OUT.date}</small>
+      <div class="record-note">发货备注：无</div><button class="st-link">刷新状态及已上传内容</button></section>
+    <section class="station-card"><div class="section-heading"><h2>整单照片与视频</h2><span>整单留档</span></div>
+      <div class="capture-actions"><button>拍照上传</button><button>相册照片</button><button>拍视频</button><button>相册视频</button></div><p class="media-empty">暂无照片或视频</p></section>
     ${OUT.lines.map((_, i) => shipLine(i)).join('')}
-    <section class="card">${OUT.posted
-      ? `<div class="banner ok"><div class="btxt"><b>已正式发货，库存已扣减</b><span>已按 ${OUT.picks.length} 笔拿货记录逐批扣减库存</span></div></div>`
-      : `<button class="confirm press" data-act="formalShip" ${done === OUT.lines.length ? '' : 'disabled'}>正式发货并扣库存（共 ${totalQty} 件）</button>
-        <div class="limit" style="text-align:center">${done === OUT.lines.length ? '演示按钮：模拟收款放行且验货完成后发货，此时才扣减库存' : `还有 ${OUT.lines.length - done} 项没扫齐，扫齐后才能正式发货`}</div>`}</section>
-  </div>`;
+    <section class="station-card"><label class="remark-label">检验备注</label><textarea rows="3" placeholder="填写需要说明的情况（选填）"></textarea>
+      <p class="st-help">已上传 0 张照片、0 段视频。至少需要一张照片，视频不进入验货打印。</p></section>
+    <footer class="st-actions"><button class="st-submit">由 ${OUT.operator} 提交验货</button><button class="st-secondary">返回主页</button></footer>
+    <div class="st-foot">莱莎方舟 · 发货检验</div>
+  </main>`;
+  $('shipQuick').innerHTML = '<button>顶部</button><button>刷新</button><button class="primary">明细</button>';
 }
 function shipScan(raw, via, target = S.ship.target) {
   const p = parse(raw);
@@ -973,7 +1014,7 @@ function shipConfirm() {
   const all = OUT.lines.every(x => x.shipped >= x.qty);
   closeSheet(false);
   S.ship.target = null;
-  S.ship.banner = all ? { type: 'ok', title: `整单 ${OUT.lines.length} 项货品已扫齐`, sub: '可以照常拍照、提交验货；等点「正式发货」时再统一扣库存' }
+  S.ship.banner = all ? { type: 'ok', title: `整单 ${OUT.lines.length} 项都已扫码出库`, sub: '照常拍照、提交验货即可' }
     : l.shipped >= l.qty ? { type: 'ok', title: `第 ${String(st.line + 1).padStart(2, '0')} 项已扫齐`, sub: '请继续扫下一项的标签码' }
       : { type: 'ok', title: `已登记出库 ${q} 件（已扫 ${l.shipped} / 应发 ${l.qty}）`, sub: `这项还差 ${l.qty - l.shipped} 件，请扫下一批货` };
   tone(all || l.shipped >= l.qty ? 'done' : 'ok');
@@ -1093,13 +1134,20 @@ $('simScan').onclick = () => handleScan($('simCode').value, 'scan');
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
   S.view = b.dataset.view; closeSheet(true); closeCamera();
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
-  $('bench').hidden = S.view !== 'bench'; $('ship').hidden = S.view !== 'ship';
+  $('bench').hidden = S.view !== 'bench'; $('ship').hidden = S.view !== 'ship'; $('shipQuick').hidden = S.view !== 'ship';
   if (S.view === 'ship') { renderShip(); if (!document.getElementById('device').classList.contains('phone')) document.querySelector('[data-dev="phone"]').click() }
 });
 document.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => {
   $('device').classList.toggle('phone', b.dataset.dev === 'phone');
   document.querySelectorAll('[data-dev]').forEach(x => x.classList.toggle('on', x === b));
 });
+$('formalBtn').onclick = () => {
+  if (OUT.posted) return toast('这张出库单已经正式发货', null);
+  if (OUT.lines.some(l => l.shipped < l.qty)) { tone('err'); return toast(`还有 ${OUT.lines.filter(l => l.shipped < l.qty).length} 项没扫码出库，后台不能正式发货`, null) }
+  formalShip();
+  toast(`已正式发货：按 ${OUT.picks.length} 笔扫码记录扣减库存`, null);
+};
+$('markBtn').onclick = () => { const on = !$('device').classList.contains('mark-new'); $('device').classList.toggle('mark-new', on); $('markBtn').classList.toggle('on', on) };
 $('themeBtn').onclick = () => {
   const dark = $('device').dataset.theme !== 'dark';
   $('device').dataset.theme = dark ? 'dark' : ''; $('themeBtn').textContent = dark ? '切到浅色' : '切到深色';
