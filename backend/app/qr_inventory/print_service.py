@@ -46,26 +46,45 @@ def _escape_zpl(text: str) -> str:
 
 
 def _width_units(text: str) -> int:
-    """Width in half-width units: ASCII = 1, CJK and full-width = 2."""
-    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+    """Width in half-width units for the GB2312 printer font: ASCII = 1; CJK, full-width and
+    ambiguous punctuation such as “ ” （ ） = 2."""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F", "A") else 1 for ch in text)
 
 
-def _fit(text: str) -> tuple[str, int]:
-    """Pick the font scale for one row: double size when it fits, otherwise normal, truncating with '..'."""
+def _cut(text: str, limit: int, prefer_break: bool = True) -> tuple[str, str]:
+    """Split text so the head fits `limit` units; prefer breaking at a space or before a bracket."""
+    head, used = "", 0
+    for index, ch in enumerate(text):
+        w = _width_units(ch)
+        if used + w > limit and not prefer_break:
+            return head, text[index:].strip()
+        if used + w > limit:
+            # Prefer breaking at a space or before an opening bracket, never mid-number.
+            cut = max(head.rfind(" "), head.rfind("（"), head.rfind("("))
+            if cut > 0 and _width_units(head[:cut]) >= limit // 2:
+                return head[:cut].strip(), (head[cut:] + text[index:]).strip()
+            return head, text[index:].strip()
+        head, used = head + ch, used + w
+    return head, ""
+
+
+def _fit(text: str) -> tuple[list[str], int]:
+    """Lines and font scale for one row. A row is 56 dots tall: one double-size line (48 dots) when it
+    fits, else one normal line, else two normal lines (2 x 24 dots), truncated with '..' beyond that."""
     text = _plain(text)
     units = _width_units(text)
     if units * 24 <= TEXT_MAX_W:
-        return text, 2
+        return [text], 2
     limit = TEXT_MAX_W // 12
     if units <= limit:
-        return text, 1
-    out, used = "", 0
-    for ch in text:
-        w = _width_units(ch)
-        if used + w > limit - 2:
-            break
-        out, used = out + ch, used + w
-    return out + "..", 1
+        return [text], 1
+    first, rest = _cut(text, limit)
+    if _width_units(rest) > limit:
+        # A tidy break would push text off the second line; fill the first line completely instead.
+        first, rest = _cut(text, limit, prefer_break=False)
+    if _width_units(rest) > limit:
+        rest = _cut(rest, limit - 2)[0] + ".."
+    return [first, rest], 1
 
 
 def is_inverse_model(model: str | None) -> bool:
@@ -84,7 +103,13 @@ def _grams(value) -> str:
 def product_label_item(code: str, sku_meta: dict, quantity: int, batch_no: str | None = None) -> dict:
     """Four rows for a goods label. batch_no None = this print job's own inbound batch."""
     model = sku_meta.get("model") or sku_meta.get("product_name") or ""
-    unit = f"{quantity}g" if sku_meta.get("is_lot") else _grams(sku_meta.get("weight_grams"))
+    # The product's selling unit (e.g. 20g, 1g); a lot without a unit weight falls back to its grams.
+    unit = _grams(sku_meta.get("weight_grams")) or (f"{quantity}g" if sku_meta.get("is_lot") else "")
+    # Row one wraps to two lines at most; an over-long model is shortened so the unit always shows.
+    room = 2 * (TEXT_MAX_W // 12) - 6 - (_width_units(unit) + 1 if unit else 0)
+    model = _plain(model)
+    if _width_units(model) > room:
+        model = _cut(model, room - 2)[0] + ".."
     return {
         "code": code,
         "lines": [" ".join(part for part in (model, unit) if part), sku_meta.get("size") or "",
@@ -111,10 +136,14 @@ def _rows(item: dict, batch_no: str) -> list[tuple[int, int, str]]:
         lines[3] = f"批次 {batch_no}"
     rows = []
     for top, line in zip(ROW_TOPS, lines):
-        text, scale = _fit(line or "")
-        if text:
-            rows.append((top + (4 if scale == 2 else 16), scale, text))
-    return rows
+        texts, scale = _fit(line or "")
+        if scale == 2:
+            rows.append((top + 4, 2, texts[0]))
+        elif len(texts) == 1:
+            rows.append((top + 16, 1, texts[0]))
+        else:
+            rows.extend([(top + 4, 1, texts[0]), (top + 28, 1, texts[1])])
+    return [row for row in rows if row[2]]
 
 
 def _tspl_label(item: dict, batch_no: str) -> list[str]:

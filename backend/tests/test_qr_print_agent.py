@@ -405,8 +405,27 @@ def test_b3_models_print_reversed_in_both_protocols():
     assert "^GB296,240,240^FS" in zpl and "^FR^A0N" in zpl
 
 
-def test_lot_label_shows_grams_and_long_text_is_shortened():
+def test_long_real_model_wraps_inside_its_row_and_keeps_the_unit():
     from app.qr_inventory.print_service import build_label_payload, product_label_item
-    item = product_label_item("L-LAYOUT01-1", _meta("Flat Weft Super Long Model Name Here", is_lot=True), 320)
-    first = [l for l in build_label_payload([item]).split("\r\n") if l.startswith("TEXT ")][0]
-    assert first.endswith('..\"') and ",1,1," in first
+    meta = _meta("B3天才发帘（帘宽12“）", weight_grams="20", size="22", color="#18BTP18B/1006")
+    texts = [l for l in build_label_payload([product_label_item("U-REALDATA-1", meta, 1)]).split("\r\n") if l.startswith("TEXT ")]
+    first_row = [t for t in texts if int(t.split(",")[1]) < 64]
+    assert len(first_row) == 2 and all(",1,1," in t for t in first_row)
+    assert "".join(t.rsplit(",", 1)[1].strip('"') for t in first_row).replace(" ", "") == "B3天才发帘（帘宽12“）20g"
+
+
+def test_lot_label_prints_selling_unit_and_absurd_text_is_truncated():
+    from app.qr_inventory.print_service import build_label_payload, product_label_item
+    item = product_label_item("L-LAYOUT01-1", _meta("B3平型接发", weight_grams="1", is_lot=True), 320)
+    assert item["lines"][0] == "B3平型接发 1g" and item["inverse"]
+    long = product_label_item("L-LAYOUT02-1", _meta("X" * 80, weight_grams=None, is_lot=True), 320)
+    texts = [l for l in build_label_payload([long]).split("\r\n") if l.startswith("TEXT ")]
+    assert texts[1].endswith('.. 320g"')
+
+
+def test_over_long_model_is_shortened_but_unit_stays():
+    from app.qr_inventory.print_service import build_label_payload, product_label_item
+    item = product_label_item("U-LONGMOD1-1", _meta("B3三合片发帘（先花纹后齐边，帘宽90cm）加长加长", weight_grams="150"), 1)
+    assert item["lines"][0].endswith(".. 150g") and item["inverse"]
+    texts = [l for l in build_label_payload([item]).split("\r\n") if l.startswith("TEXT ")]
+    assert texts[1].endswith('150g"')
