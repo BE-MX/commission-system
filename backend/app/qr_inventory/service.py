@@ -22,7 +22,13 @@ from app.qr_inventory.models import (
     StockLabelPrintJob,
 )
 from app.qr_inventory.print_agent_service import pending_job_for_code
-from app.qr_inventory.print_service import create_print_job, print_job_dict
+from app.qr_inventory.print_service import (
+    create_print_job,
+    inbound_batch_no,
+    plain_label_item,
+    print_job_dict,
+    product_label_item,
+)
 from app.qr_inventory.schemas import (
     InboundConfirmRequest,
     InboundPrintRequest,
@@ -63,6 +69,9 @@ def _sku_info_map(db: Session, sku_ids: set[int]) -> dict[int, dict]:
             "sku_code": sku.code,
             "product_id": product.id,
             "product_name": product.display_name or product.name,
+            "model": product.model,
+            "size": sku.size,
+            "color": sku.color,
             "display_name": display,
             "unit": sku.unit,
             "unit_label": "g" if sku.unit == "gram" else "件",
@@ -84,6 +93,7 @@ def _label_dict(label: StockLabel, sku_map: dict, place_map: dict, replaced_code
     sku_meta = sku_map.get(label.sku_id) if label.sku_id else None
     place_meta = place_map.get(label.place_id) if label.place_id else None
     return {
+        "batch_no": label.batch_no,
         "id": label.id,
         "code": label.code,
         "kind": label.kind,
@@ -165,7 +175,7 @@ def create_place(db: Session, body: PlaceCreate, *, actor_id: int | None) -> dic
         db,
         warehouse_id=body.warehouse_id,
         reason="place",
-        items=[{"code": code, "title": body.name, "subtitle": f"库位 {body.zone or ''}".strip()}],
+        items=[plain_label_item(code, f"库位 {body.name}", f"区域 {body.zone}" if body.zone else "")],
         printer_name=body.printer_name,
         protocol=body.protocol,
         actor_id=actor_id,
@@ -203,6 +213,21 @@ def list_sku_cards(db: Session, warehouse_id: int | None = None) -> list[dict]:
     return [_label_dict(r, sku_map, {}) for r in rows]
 
 
+def _label_batch(db: Session, label: StockLabel) -> str:
+    """Batch number a replacement or split label inherits; labels from before batch numbers fall back
+    to their original print batch."""
+    if label.batch_no:
+        return label.batch_no
+    job = db.get(StockLabelPrintJob, label.print_job_id) if label.print_job_id else None
+    return inbound_batch_no(job) if job is not None else ""
+
+
+def _sku_card_item(code: str, sku_meta: dict) -> dict:
+    """Product card: same first three rows as goods labels, fourth row marks it as a card."""
+    item = product_label_item(code, sku_meta, 1)
+    return plain_label_item(code, item["lines"][0], item["lines"][1], item["lines"][2], f"产品卡 {sku_meta['sku_code']}")
+
+
 def create_or_get_sku_card(db: Session, body: SkuCardCreate, *, actor_id: int | None) -> dict:
     # Lock warehouse row to serialize active SKU card check-then-insert
     _lock_warehouse(db, body.warehouse_id)
@@ -227,7 +252,7 @@ def create_or_get_sku_card(db: Session, body: SkuCardCreate, *, actor_id: int | 
             db,
             warehouse_id=body.warehouse_id,
             reason="sku_card",
-            items=[{"code": existing.code, "title": sku_meta["display_name"], "subtitle": f"产品卡 · {sku_meta['sku_code']}"}],
+            items=[_sku_card_item(existing.code, sku_meta)],
             printer_name=body.printer_name,
             protocol=body.protocol,
             actor_id=actor_id,
@@ -240,7 +265,7 @@ def create_or_get_sku_card(db: Session, body: SkuCardCreate, *, actor_id: int | 
         db,
         warehouse_id=body.warehouse_id,
         reason="sku_card",
-        items=[{"code": code, "title": sku_meta["display_name"], "subtitle": f"产品卡 · {sku_meta['sku_code']}"}],
+        items=[_sku_card_item(code, sku_meta)],
         printer_name=body.printer_name,
         protocol=body.protocol,
         actor_id=actor_id,
@@ -416,14 +441,7 @@ def inbound_print(db: Session, body: InboundPrintRequest, *, actor_id: int | Non
         for _ in range(body.quantity):
             label_specs.append((_unique_code(db, "U"), 1))
 
-    print_items = [
-        {
-            "code": code,
-            "title": sku_meta["display_name"],
-            "subtitle": f"批次 {qty}g" if is_lot else f"{sku_meta['sku_code']} · 1件",
-        }
-        for code, qty in label_specs
-    ]
+    print_items = [product_label_item(code, sku_meta, qty) for code, qty in label_specs]
     job = create_print_job(
         db,
         warehouse_id=body.warehouse_id,
@@ -445,6 +463,7 @@ def inbound_print(db: Session, body: InboundPrintRequest, *, actor_id: int | Non
             unit_qty=qty,
             status="printed",
             print_job_id=job.id,
+            batch_no=inbound_batch_no(job),
             created_by=actor_id,
         )
         db.add(lbl)
@@ -892,17 +911,14 @@ def transfer_commit(db: Session, body: TransferCommitRequest, *, actor_id: int |
                 place_id=target.id,
                 unit_qty=move_qty,
                 status="in_stock",
+                batch_no=_label_batch(db, lbl),
                 created_by=actor_id,
             )
             db.add(new_lbl)
             db.flush()
             split_labels.append(new_lbl)
             sku_meta = sku_map.get(lbl.sku_id, {})
-            split_print_items.append({
-                "code": new_code,
-                "title": sku_meta.get("display_name", str(lbl.sku_id)),
-                "subtitle": f"拆批调库 {move_qty}g · {target.place_name}",
-            })
+            split_print_items.append(product_label_item(new_code, sku_meta, move_qty, new_lbl.batch_no))
             db.add(
                 StockLabelMovement(
                     label_id=lbl.id,
@@ -995,11 +1011,7 @@ def reprint_replace(db: Session, body: ReprintRequest, *, actor_id: int | None) 
         db,
         warehouse_id=old.warehouse_id,
         reason="reprint",
-        items=[{
-            "code": new_code,
-            "title": sku_meta.get("display_name", str(old.sku_id)),
-            "subtitle": f"补打({body.reason}) · {old.unit_qty}{sku_meta.get('unit_label', '件')}",
-        }],
+        items=[product_label_item(new_code, sku_meta, old.unit_qty, _label_batch(db, old))],
         printer_name=body.printer_name,
         protocol=body.protocol,
         actor_id=actor_id,
@@ -1015,6 +1027,7 @@ def reprint_replace(db: Session, body: ReprintRequest, *, actor_id: int | None) 
         unit_qty=old.unit_qty,
         status=old.status,
         print_job_id=job.id,
+        batch_no=_label_batch(db, old),
         created_by=actor_id,
     )
     db.add(new_lbl)

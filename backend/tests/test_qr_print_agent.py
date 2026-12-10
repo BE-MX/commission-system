@@ -376,3 +376,37 @@ def test_label_text_cannot_break_command_lines():
         lines = payload.split("\r\n")
         assert all("\r" not in line and "\n" not in line for line in lines)
         assert not any(line.startswith("PRINT 9") for line in lines)
+
+
+def _meta(model, **kw):
+    return {"model": model, "product_name": "P", "size": "22inch", "color": "#62", "is_lot": False,
+            "weight_grams": "20.000", "sku_code": "SKU-1", **kw}
+
+
+def test_label_layout_has_four_rows_and_qr_on_the_right():
+    from app.qr_inventory.print_service import build_label_payload, product_label_item
+    payload = build_label_payload([product_label_item("U-LAYOUT01-1", _meta("SDD"), 1)], batch_no="261210-41")
+    lines = payload.split("\r\n")
+    texts = [l for l in lines if l.startswith("TEXT ")]
+    assert [t.rsplit(",", 1)[1] for t in texts] == ['"SDD 20g"', '"22inch"', '"#62"', '"批次 261210-41"']
+    assert any(l.startswith('QRCODE 308,') for l in lines)
+    assert not any(l.startswith("REVERSE") for l in lines)
+
+
+def test_b3_models_print_reversed_in_both_protocols():
+    from app.qr_inventory.print_service import build_label_payload, is_inverse_model, product_label_item
+    assert is_inverse_model("Genius-B3") and is_inverse_model("b3 weft") and not is_inverse_model("SDD") and not is_inverse_model(None)
+    item = product_label_item("U-LAYOUTB3-1", _meta("SDD B3"), 1)
+    tspl = build_label_payload([item], batch_no="261210-41").split("\r\n")
+    rev = tspl.index("REVERSE 0,0,296,240")
+    assert all(i < rev for i, l in enumerate(tspl) if l.startswith("TEXT "))  # reverse after text
+    assert rev < next(i for i, l in enumerate(tspl) if l.startswith("QRCODE"))  # QR stays black on white
+    zpl = build_label_payload([item], protocol="ZPL", batch_no="261210-41")
+    assert "^GB296,240,240^FS" in zpl and "^FR^A0N" in zpl
+
+
+def test_lot_label_shows_grams_and_long_text_is_shortened():
+    from app.qr_inventory.print_service import build_label_payload, product_label_item
+    item = product_label_item("L-LAYOUT01-1", _meta("Flat Weft Super Long Model Name Here", is_lot=True), 320)
+    first = [l for l in build_label_payload([item]).split("\r\n") if l.startswith("TEXT ")][0]
+    assert first.endswith('..\"') and ",1,1," in first

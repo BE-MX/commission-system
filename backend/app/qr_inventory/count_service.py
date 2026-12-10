@@ -11,7 +11,7 @@ from app.inventory.service import post_document
 from app.qr_inventory.codes import parse_and_validate_code
 from app.qr_inventory.idempotency import claim_qr_command, save_qr_command_result
 from app.qr_inventory.models import StockLabel, StockLabelCount, StockLabelMovement
-from app.qr_inventory.print_service import create_print_job, print_job_dict
+from app.qr_inventory.print_service import create_print_job, inbound_batch_no, print_job_dict, product_label_item
 from app.qr_inventory.schemas import CountDecisionRequest, CountSubmitRequest, OpeningCommitRequest
 from app.qr_inventory.service import _lock_warehouse, _place_name_map, _sku_info_map, _unique_code
 
@@ -421,12 +421,12 @@ def opening_commit(db: Session, body: OpeningCommitRequest, *, actor_id: int | N
         if meta["is_lot"]:
             code = _unique_code(db, "L")
             label_specs.append((code, "lot", line["sku_id"], line["quantity"], place))
-            print_items.append({"code": code, "title": meta["display_name"], "subtitle": f"期初 {line['quantity']}g · {place.place_name}"})
+            print_items.append(product_label_item(code, meta, line["quantity"]))
         else:
             for _ in range(line["quantity"]):
                 code = _unique_code(db, "U")
                 label_specs.append((code, "unit", line["sku_id"], 1, place))
-                print_items.append({"code": code, "title": meta["display_name"], "subtitle": f"期初 · {place.place_name}"})
+                print_items.append(product_label_item(code, meta, 1))
 
     job = create_print_job(
         db,
@@ -450,6 +450,7 @@ def opening_commit(db: Session, body: OpeningCommitRequest, *, actor_id: int | N
             unit_qty=qty,
             status="in_stock",
             print_job_id=job.id,
+            batch_no=inbound_batch_no(job),
             created_by=actor_id,
         )
         db.add(lbl)

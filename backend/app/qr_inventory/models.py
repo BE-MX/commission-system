@@ -113,6 +113,7 @@ class StockLabel(Base):
         nullable=True, comment="生成标签的库存单据ID",
     )
     print_fail_count = Column(Integer, nullable=False, server_default=text("0"), comment="打印失败次数")
+    batch_no = Column(String(32), nullable=True, comment="入库批次号（入库日期-打印批次），补打换码与拆批沿用原值")
     replaced_by_id = Column(
         BigInteger, ForeignKey("ark_stock_labels.id", ondelete="RESTRICT"), nullable=True, comment="补打换码指向的新标签ID",
     )

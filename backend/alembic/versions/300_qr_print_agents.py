@@ -1,4 +1,4 @@
-"""Let a warehouse print agent claim QR label print jobs and report printer status."""
+"""Let a warehouse print agent claim QR label print jobs and report printer status; add label batch numbers."""
 
 from alembic import op
 import sqlalchemy as sa
@@ -11,6 +11,7 @@ branch_labels = None
 depends_on = None
 
 JOBS = "ark_stock_label_print_jobs"
+LABELS = "ark_stock_labels"
 AGENTS = "ark_stock_label_print_agents"
 READY = sa.Boolean().with_variant(mysql.TINYINT(display_width=1), "mysql")
 OLD_STATUS_COMMENT = "状态：generated/dispatched/failed"
@@ -41,6 +42,11 @@ def upgrade():
             comment=NEW_STATUS_COMMENT, existing_comment=OLD_STATUS_COMMENT,
         )
         batch.create_index("ix_ark_stock_label_print_jobs_wh_status", ["warehouse_id", "status", "id"])
+
+    with op.batch_alter_table(LABELS) as batch:
+        batch.add_column(sa.Column(
+            "batch_no", sa.String(32), nullable=True, comment="入库批次号（入库日期-打印批次），补打换码与拆批沿用原值",
+        ))
 
     op.create_table(
         AGENTS,
@@ -74,6 +80,8 @@ def downgrade():
     if used:
         # Old code cannot read these states, and dropping the claim columns would strand active jobs.
         raise RuntimeError(f"{used} 条打印任务已使用打印小程序状态，拒绝降级；请先停用小程序并以前向迁移处理")
+    with op.batch_alter_table(LABELS) as batch:
+        batch.drop_column("batch_no")
     op.drop_index("ix_ark_stock_label_print_agents_warehouse_id", table_name=AGENTS)
     op.drop_table(AGENTS)
     with op.batch_alter_table(JOBS) as batch:

@@ -7,6 +7,7 @@
 | 表 | 变更 |
 |---|---|
 | `ark_stock_label_print_jobs`（加列） | 可空 `queued_at`（最近排队时间，空值按 `created_at`）、`attempt_count INT` 默认 0、可空 `claimed_by VARCHAR(64)`、`claim_token VARCHAR(64)`（本次领取随机凭据）、`claimed_at`、`heartbeat_at`、`finished_at`、`last_error VARCHAR(500)`；新增索引 `ix_ark_stock_label_print_jobs_wh_status(warehouse_id, status, id)`。`status` 保留默认 `generated`，存储值为 `generated` / `printing` / `printed`（已交给打印机）/ `failed`（确认未打印）/ `unconfirmed`（可能部分打印），历史 `dispatched` 按已打印显示 |
+| `ark_stock_labels`（加列） | 可空 `batch_no VARCHAR(32)`：入库批次号（入库日期-打印批次），打印在标签第四行；补打换码与拆批沿用原值，历史标签为空时按原打印批次推算 |
 | `ark_stock_label_print_agents`（新表） | 打印小程序登记：唯一 `agent_key`（来自后端凭证登记）、服务仓库 `warehouse_id`（FK RESTRICT）、打印机名称、`printer_ready`、`printer_status`、版本、`last_seen_at`、`created_at` |
 
 不回填、不改历史数据。排队超过 30 分钟的历史 `generated` 任务按「已过期」显示，不会被自动打印。时间均为北京时间。已有任务进入打印小程序状态后拒绝降级。
