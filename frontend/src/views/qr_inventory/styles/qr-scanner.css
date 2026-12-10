@@ -8,14 +8,14 @@
   width: 100%;
   background: var(--qr-bg);
   color: var(--qr-ink);
+  color-scheme: light;
   position: relative;
   overflow: hidden;
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
+.qr-app[data-theme="dark"] { color-scheme: dark; }
 
-.qr-app button,
-.qr-app input,
-.qr-app select {
+.qr-app :where(button, input, select) {
   font-family: inherit;
   color: inherit;
   touch-action: manipulation;
@@ -238,14 +238,12 @@
   padding: 9px 16px;
   font-size: 14px;
   font-weight: 600;
-  background: var(--qr-bad);
-  color: var(--qr-white);
+  background: var(--qr-bad-banner-bg);
+  color: var(--qr-bad-banner-text);
   transition: background-color var(--motion-base) ease;
 }
-.qr-banner.is-ok { background: var(--qr-ok); }
-.qr-banner.is-warn { background: var(--qr-warn-text); }
-.qr-app[data-theme="dark"] .qr-banner { color: var(--qr-bg); }
-.qr-app[data-theme="dark"] .qr-banner.is-warn { background: var(--qr-warn); }
+.qr-banner.is-ok { background: var(--qr-ok-banner-bg); color: var(--qr-ok-banner-text); }
+.qr-banner.is-warn { background: var(--qr-warn-banner-bg); color: var(--qr-warn-banner-text); }
 
 .qr-manual-bar {
   display: flex;
@@ -273,6 +271,7 @@
   border-color: var(--qr-primary);
   background: var(--qr-surface);
 }
+.qr-manual-input::placeholder { color: var(--qr-ink-3); opacity: 1; }
 .qr-btn-sm {
   height: 44px;
   padding: 0 16px;
@@ -341,9 +340,9 @@
   background: var(--qr-surface-2);
   color: var(--qr-ink-3);
 }
-.qr-hero.ok .qr-hero-icon   { background: var(--qr-ok);   color: var(--qr-white); }
-.qr-hero.warn .qr-hero-icon { background: var(--qr-warn); color: var(--qr-white); }
-.qr-hero.bad .qr-hero-icon  { background: var(--qr-bad);  color: var(--qr-white); }
+.qr-hero.ok .qr-hero-icon   { background: var(--qr-ok-banner-bg);   color: var(--qr-ok-banner-text); }
+.qr-hero.warn .qr-hero-icon { background: var(--qr-warn-banner-bg); color: var(--qr-warn-banner-text); }
+.qr-hero.bad .qr-hero-icon  { background: var(--qr-bad-banner-bg);  color: var(--qr-bad-banner-text); }
 .qr-hero-icon svg { width: 22px; height: 22px; }
 
 .qr-svg-draw {
@@ -367,7 +366,6 @@
 .qr-hero-sub {
   font-size: 14px;
   font-weight: 500;
-  opacity: 0.85;
   margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
@@ -504,6 +502,7 @@
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, transform var(--motion-press) var(--ease-out-strong);
 }
 .qr-row-del:active { transform: scale(0.9); }
+.qr-row:where(.flagged, .row-dup) :is(.qr-row-code, .qr-row-del) { color: var(--qr-ink-2); }
 @media (hover: hover) and (pointer: fine) {
   .qr-row-del:hover { background: var(--qr-bad-soft); color: var(--qr-bad-text); }
 }
@@ -688,11 +687,16 @@
 }
 .qr-cta:active:not(:disabled) { transform: scale(0.97); }
 .qr-cta.success {
-  background: var(--qr-ok);
-  color: var(--qr-white);
+  background: var(--qr-ok-banner-bg);
+  color: var(--qr-ok-banner-text);
   box-shadow: 0 4px 14px var(--qr-ok-glow);
 }
-.qr-cta:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+.qr-cta:disabled {
+  background: var(--qr-pill);
+  color: var(--qr-ink-3);
+  cursor: not-allowed;
+  box-shadow: none;
+}
 
 .qr-spinner {
   width: 18px;
@@ -886,9 +890,10 @@
 }
 .qr-modal-actions button:active:not(:disabled) { transform: scale(0.97); }
 .qr-modal-actions .btn-cancel { background: var(--qr-surface-2); color: var(--qr-ink); border: 1px solid var(--qr-border); }
-.qr-modal-actions .btn-ok     { background: var(--qr-ok); color: var(--qr-white); }
+.qr-modal-actions .btn-ok     { background: var(--qr-ok-banner-bg); color: var(--qr-ok-banner-text); }
 .qr-modal-actions .btn-primary{ background: var(--qr-primary); color: var(--qr-primary-ink); }
-.qr-modal-actions .btn-danger { background: var(--qr-bad); color: var(--qr-white); }
+.qr-modal-actions .btn-danger { background: var(--qr-bad-banner-bg); color: var(--qr-bad-banner-text); }
+.qr-modal-actions button:disabled { background: var(--qr-pill); color: var(--qr-ink-3); cursor: not-allowed; }
 
 /* Gate Fullscreen */
 .qr-gate {
@@ -901,8 +906,8 @@
   color: var(--qr-ink);
   transition: background-color var(--motion-base) ease;
 }
-.qr-gate.state-ok  { background: var(--qr-ok);  color: var(--qr-white); }
-.qr-gate.state-bad { background: var(--qr-bad); color: var(--qr-white); }
+.qr-gate.state-ok  { background: var(--qr-ok-banner-bg);  color: var(--qr-ok-banner-text); }
+.qr-gate.state-bad { background: var(--qr-bad-banner-bg); color: var(--qr-bad-banner-text); }
 .qr-gate-top {
   display: flex;
   align-items: center;
@@ -941,7 +946,7 @@
 }
 .qr-gate.state-idle .qr-gate-circle { background: var(--qr-surface); border: 1px solid var(--qr-border); color: var(--qr-ink-2); }
 .qr-gate-big { font-size: clamp(32px, 6vw, 54px); font-weight: 900; }
-.qr-gate-detail { font-size: clamp(16px, 2.4vw, 22px); opacity: 0.9; max-width: 560px; }
+.qr-gate-detail { font-size: clamp(16px, 2.4vw, 22px); max-width: 560px; }
 
 /* Responsive */
 @media (max-width: 860px) {
