@@ -10,18 +10,19 @@ Rules that protect the warehouse from duplicate or surprise labels:
   for LEASE_SECONDS is shown as "uncertain", and it is never re-claimed automatically.
 - The agent reports what Windows can prove: delivered / not_delivered / unknown (maybe partly printed).
 - Reprint re-checks, under the row lock, that the job is still in the state the person saw; reprinting
-  a delivered batch needs an explicit duplicate confirmation.
+  a delivered or uncertain batch needs an explicit duplicate confirmation, and a batch holding a code
+  that was since replaced or voided is never replayed (that code must not reappear).
 """
 
 from datetime import datetime, timedelta
 import secrets
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.time import beijing_now
 from app.inventory.models import Warehouse
-from app.qr_inventory.models import StockLabelPrintAgent, StockLabelPrintJob
+from app.qr_inventory.models import StockLabel, StockLabelPrintAgent, StockLabelPrintJob
 
 LEASE_SECONDS = 60
 QUEUE_EXPIRE_MINUTES = 30
@@ -135,32 +136,32 @@ def claim_next_job(db: Session, principal, body) -> dict:
         .limit(3)
     ).all()
     for job_id in candidates:
+        # Lock the row first, then judge status and expiry with a clock read after the lock is held,
+        # so waiting on a lock can never carry a job past its 30-minute window.
+        job = db.execute(
+            select(StockLabelPrintJob).where(StockLabelPrintJob.id == job_id).with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
         claimed_at = beijing_now()
-        token = secrets.token_urlsafe(24)
-        # The conditional update is the claim: only one agent can move a job out of `generated`,
-        # and the expiry is evaluated again on the locked row with a fresh clock.
-        result = db.execute(
-            update(StockLabelPrintJob)
-            .where(
-                StockLabelPrintJob.id == job_id,
-                StockLabelPrintJob.status == "generated",
-                queued >= claimed_at - timedelta(minutes=QUEUE_EXPIRE_MINUTES),
-            )
-            .values(
-                status="printing",
-                claimed_by=principal.agent_key,
-                claim_token=token,
-                claimed_at=claimed_at,
-                heartbeat_at=claimed_at,
-                attempt_count=StockLabelPrintJob.attempt_count + 1,
-                last_error=None,
-            )
-            .execution_options(synchronize_session=False)
-        )
-        if result.rowcount != 1:
+        if job is None or job.status != "generated":
             continue
-        job = db.get(StockLabelPrintJob, job_id)
-        db.refresh(job)
+        if _queued_at(job) < claimed_at - timedelta(minutes=QUEUE_EXPIRE_MINUTES):
+            continue
+        if _has_retired_codes(db, job.id):
+            job.status = "failed"
+            job.finished_at = claimed_at
+            job.last_error = "这批里有标签已经换码或作废，不能原样打印；缺的标签请用补打换码"
+            db.flush()
+            continue
+        token = secrets.token_urlsafe(24)
+        job.status = "printing"
+        job.claimed_by = principal.agent_key
+        job.claim_token = token
+        job.claimed_at = claimed_at
+        job.heartbeat_at = claimed_at
+        job.attempt_count = (job.attempt_count or 0) + 1
+        job.last_error = None
+        db.flush()
         return {
             "job": {
                 "id": job.id,
@@ -171,6 +172,13 @@ def claim_next_job(db: Session, principal, body) -> dict:
             }
         }
     return {"job": None}
+
+
+def _has_retired_codes(db: Session, job_id: int) -> bool:
+    return db.scalar(
+        select(func.count()).select_from(StockLabel)
+        .where(StockLabel.print_job_id == job_id, StockLabel.status.in_(("replaced", "voided")))
+    ) > 0
 
 
 def _owned_printing_job(db: Session, principal, job_id: int, claim_token: str) -> StockLabelPrintJob:
@@ -227,6 +235,10 @@ def requeue_job(db: Session, job_id: int, body) -> dict:
         raise ValueError("这批标签正在打印或排队，不用重复操作")
     if status == "printed" and not body.confirm_duplicate:
         raise ValueError("这批标签已经交给打印机，重打会出现重复标签；确认没拿到后再重打")
+    if status == "uncertain" and not body.confirm_duplicate:
+        raise ValueError("这批标签不确定打出了没有；先看一眼打印机，确认一张都没出再重打")
+    if _has_retired_codes(db, job.id):
+        raise ValueError("这批里有标签已经换码或作废，不能原样重打；缺的标签请用补打换码")
     if not job.payload_text:
         raise ValueError("这批标签没有打印内容，无法重打")
     job.status = "generated"
@@ -270,3 +282,18 @@ def printer_status(db: Session, warehouse_id: int) -> dict:
     else:
         state = "not_installed"
     return {"state": state, "ready": ready, "agents": agents}
+
+
+def pending_job_for_code(db: Session, warehouse_id: int, reason: str, code: str) -> StockLabelPrintJob | None:
+    """A queued or printing job of this reason that already carries this code (repeat submission guard)."""
+    rows = db.scalars(
+        select(StockLabelPrintJob).where(
+            StockLabelPrintJob.warehouse_id == warehouse_id,
+            StockLabelPrintJob.reason == reason,
+            StockLabelPrintJob.status.in_(("generated", "printing")),
+        ).order_by(StockLabelPrintJob.id.desc()).limit(20)
+    ).all()
+    for job in rows:
+        if display_status(job) in ("queued", "printing") and f'"{code}"' in (job.payload_text or ""):
+            return job
+    return None

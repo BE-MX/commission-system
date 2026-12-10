@@ -48,7 +48,8 @@ while ($null -eq $arkProfile) {
     $baseUrl = $Matches[0]
     if (-not (Test-ArkBaseUrl $baseUrl)) { Write-Bad '为了保护凭证，方舟网址必须以 https:// 开头'; continue }
 
-    $hasSaved = Test-Path $script:TokenPath
+    # A saved token is only reused for the same Ark address it was set up with.
+    $hasSaved = (Test-Path $script:TokenPath) -and $existing -and ($existing.base_url -eq $baseUrl)
     $tokenPrompt = '打印小程序凭证（向方舟管理员索取，输入时不显示）'
     if ($hasSaved) { $tokenPrompt = '打印小程序凭证（直接回车沿用已保存的凭证）' }
     $secure = Read-Host $tokenPrompt -AsSecureString
@@ -107,15 +108,32 @@ Write-Ok '测试标签打印正常'
 
 # 4. Save, install to a fixed folder, start at logon.
 Write-Step '第 4 步：保存并设置开机自动运行'
+# Back up the current setup; if any step fails, put it back so the old agent keeps working.
+$managed = @($script:TokenPath, $script:ConfigPath) + @('Common.ps1', 'PrintAgent.ps1' | ForEach-Object { Join-Path $script:AppDir $_ })
+$backups = @{}
+foreach ($path in $managed) {
+    if (Test-Path $path) { $backups[$path] = "$path.bak"; Copy-Item -Path $path -Destination "$path.bak" -Force }
+}
 Stop-RunningAgent
-if ($null -ne $newToken) { Save-AgentToken $newToken }
-Save-AgentConfig ([pscustomobject]@{
-    base_url     = $baseUrl
-    agent_key    = $arkProfile.agent_key
-    printer_name = $printerName
-})
-foreach ($file in 'Common.ps1', 'PrintAgent.ps1') {
-    Copy-Item -Path (Join-Path $PSScriptRoot $file) -Destination (Join-Path $script:AppDir $file) -Force
+try {
+    if ($null -ne $newToken) { Save-AgentToken $newToken }
+    Save-AgentConfig ([pscustomobject]@{
+        base_url     = $baseUrl
+        agent_key    = $arkProfile.agent_key
+        printer_name = $printerName
+    })
+    foreach ($file in 'Common.ps1', 'PrintAgent.ps1') {
+        Copy-Item -Path (Join-Path $PSScriptRoot $file) -Destination (Join-Path $script:AppDir $file) -Force
+    }
+} catch {
+    Write-Bad "保存失败：$($_.Exception.Message)，已恢复原来的设置"
+    foreach ($path in $backups.Keys) { Copy-Item -Path $backups[$path] -Destination $path -Force }
+    if ($existing) {
+        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $script:AppDir 'PrintAgent.ps1')`"" -WindowStyle Hidden
+    }
+    exit 1
+} finally {
+    foreach ($path in $backups.Keys) { Remove-Item -Path $backups[$path] -Force -ErrorAction SilentlyContinue }
 }
 $agentScript = Join-Path $script:AppDir 'PrintAgent.ps1'
 $arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$agentScript`""

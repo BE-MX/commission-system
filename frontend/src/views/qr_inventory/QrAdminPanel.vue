@@ -221,13 +221,16 @@ onBeforeUnmount(() => clearTimeout(printLogTimer))
 async function loadAll() {
   if (!warehouseId.value) return
   try {
+    const wh = warehouseId.value
     const [pRes, cRes, cntRes, pjRes, psRes] = await Promise.all([
-      getPlaces({ warehouse_id: warehouseId.value }),
-      getSkuCards({ warehouse_id: warehouseId.value }),
-      getCounts({ warehouse_id: warehouseId.value }),
-      getPrintJobs({ warehouse_id: warehouseId.value }),
-      getPrinterStatus(warehouseId.value).catch(() => null),
+      getPlaces({ warehouse_id: wh }),
+      getSkuCards({ warehouse_id: wh }),
+      getCounts({ warehouse_id: wh }),
+      getPrintJobs({ warehouse_id: wh }),
+      getPrinterStatus(wh).catch(() => null),
     ])
+    // Another warehouse was picked while this one loaded: its rows must not land in the new view.
+    if (wh !== warehouseId.value) return
     printerState.value = psRes?.data?.state || 'unknown'
     places.value = pRes.data || []
     skuCards.value = cRes.data || []

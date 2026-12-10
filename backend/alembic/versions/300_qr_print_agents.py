@@ -66,7 +66,9 @@ def downgrade():
     bind = op.get_bind()
     statuses = ("printing", "printed", "failed", "unconfirmed")
     used = bind.execute(
-        sa.text(f"SELECT COUNT(*) FROM {JOBS} WHERE status IN :statuses").bindparams(sa.bindparam("statuses", expanding=True)),
+        sa.text(
+            f"SELECT COUNT(*) FROM {JOBS} WHERE status IN :statuses OR attempt_count > 0 OR queued_at IS NOT NULL"
+        ).bindparams(sa.bindparam("statuses", expanding=True)),
         {"statuses": list(statuses)},
     ).scalar()
     if used:

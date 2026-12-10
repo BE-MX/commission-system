@@ -279,6 +279,7 @@
 .qr-printer-pill.ok .qr-printer-dot { background: var(--qr-ok); }
 .qr-printer-pill.warn .qr-printer-dot { background: var(--qr-warn); }
 
+.qr-print-stack { display: flex; flex-direction: column; gap: 1px; background: var(--qr-warn-line); }
 .qr-print-banner { align-items: center; }
 .qr-print-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
 .qr-print-text span { font-weight: 500; opacity: 0.9; }

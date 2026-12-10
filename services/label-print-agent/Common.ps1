@@ -184,8 +184,9 @@ public class ArkPrintException : Exception
 
 function Send-RawLabels {
     param([Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][string]$Payload, [string]$DocName = 'Ark labels')
-    $text = $Payload
-    if (-not $text.EndsWith("`r`n")) { $text = $text.TrimEnd("`r", "`n") + "`r`n" }
+    # Every line ends in CRLF, including batches stored before payloads switched to CRLF.
+    $text = ($Payload -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd("`n") -replace "`n", "`r`n"
+    $text += "`r`n"
     $bytes = $script:PrinterEncoding.GetBytes($text)
     return [ArkRawPrinter]::Send($PrinterName, $DocName, $bytes)
 }
@@ -201,7 +202,12 @@ function Get-ArkPrintException {
 function Get-PrinterReadiness {
     param([Parameter(Mandatory)][string]$PrinterName)
     $escaped = $PrinterName.Replace('\', '\\').Replace("'", "\'")
-    $printer = Get-CimInstance -ClassName Win32_Printer -Filter "Name='$escaped'" -ErrorAction SilentlyContinue
+    try {
+        $printer = Get-CimInstance -ClassName Win32_Printer -Filter "Name='$escaped'" -ErrorAction Stop
+    } catch {
+        Write-AgentLog "查询打印机状态失败：$($_.Exception.Message)"
+        return @{ ready = $false; status = 'QueryFailed' }
+    }
     if ($null -eq $printer) { return @{ ready = $false; status = 'NotFound' } }
     if ($printer.WorkOffline) { return @{ ready = $false; status = 'Offline' } }
     $errors = @{ 4 = 'NoPaper'; 6 = 'NoToner'; 7 = 'DoorOpen'; 8 = 'Jammed'; 9 = 'Offline'; 10 = 'ServiceRequested' }
@@ -222,34 +228,29 @@ function Get-QueueJob {
     return ($jobs | Where-Object { $_.Id -eq $JobId } | Select-Object -First 1)
 }
 
-# Cancels a job that cannot finish. Reports not_delivered only when the job verifiably left the
-# queue before any label started printing; anything less certain is unknown.
+# Cancels a job that cannot finish. Once bytes reached the queue, Windows cannot prove how many labels
+# came out, so the result is always "unknown": the person checks the printer before any reprint.
 function Stop-StuckJob {
-    param([string]$PrinterName, [int]$JobId, [string]$Reason, [bool]$MayHavePrinted)
+    param([string]$PrinterName, [int]$JobId, [string]$Reason)
+    $removed = $false
     try {
         Remove-PrintJob -PrinterName $PrinterName -ID $JobId -ErrorAction Stop
         $deadline = (Get-Date).AddSeconds(8)
-        while ((Get-Date) -lt $deadline) {
-            if ($null -eq (Get-QueueJob $PrinterName $JobId)) {
-                if ($MayHavePrinted) { return (New-Delivery 'unknown' "$Reason；可能已打出一部分，请核对实物") }
-                return (New-Delivery 'not_delivered' $Reason)
-            }
-            Start-Sleep -Milliseconds 400
+        while (-not $removed -and (Get-Date) -lt $deadline) {
+            if ($null -eq (Get-QueueJob $PrinterName $JobId)) { $removed = $true } else { Start-Sleep -Milliseconds 400 }
         }
     } catch {
         Write-AgentLog "删除打印队列任务 $JobId 失败：$($_.Exception.Message)"
     }
-    return (New-Delivery 'unknown' "$Reason；没能从打印队列删除，打印机恢复后可能还会打出，请在 Windows 打印队列里删除后再重打")
+    if ($removed) { return (New-Delivery 'unknown' "$Reason；已停止这批打印，请看一眼打印机有没有出纸") }
+    return (New-Delivery 'unknown' "$Reason；没能从打印队列删除，打印机恢复后可能还会打出，请在 Windows 打印队列里删除后再处理")
 }
 
-# Waits until Windows has handed the whole job to the printer and returns what can be proven:
-# delivered (left the queue normally), not_delivered (cancelled before printing), or unknown.
-# Windows only proves hand-off to the printer, not that paper came out. $OnTick runs every ~5 s.
+# Waits until the job leaves the Windows queue normally (handed to the printer) or gets stuck.
+# Windows only proves hand-off to the printer, not that paper came out.
 function Wait-SpoolDelivery {
-    param([Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][int]$JobId, [int]$TimeoutSec = 30, [scriptblock]$OnTick = $null)
+    param([Parameter(Mandatory)][string]$PrinterName, [Parameter(Mandatory)][int]$JobId, [int]$TimeoutSec = 30)
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
-    $nextTick = (Get-Date).AddSeconds(5)
-    $mayHavePrinted = $false
     $deleting = $false
     $queryFailures = 0
     while ((Get-Date) -lt $deadline) {
@@ -268,23 +269,19 @@ function Wait-SpoolDelivery {
         }
         $status = [string]$queueJob.JobStatus
         if ($status -match 'Printed|Complete') { return (New-Delivery 'delivered') }
-        if ($status -match 'Deleting|Deleted') { $deleting = $true }
-        if ($status -match 'Printing' -or [int]$queueJob.PagesPrinted -gt 0) { $mayHavePrinted = $true }
-        if ($status -match 'PaperOut') { return (Stop-StuckJob $PrinterName $JobId '打印机缺纸' $mayHavePrinted) }
-        if ($status -match 'Offline') { return (Stop-StuckJob $PrinterName $JobId '打印机未连接，请检查电源和 USB 线' $mayHavePrinted) }
-        if ($status -match 'Error|Blocked|UserIntervention') { return (Stop-StuckJob $PrinterName $JobId "打印机报错（$status）" $mayHavePrinted) }
-        if ($null -ne $OnTick -and (Get-Date) -ge $nextTick) {
-            & $OnTick
-            $nextTick = (Get-Date).AddSeconds(5)
-        }
+        if ($status -match 'Deleting|Deleted') { $deleting = $true; Start-Sleep -Milliseconds 400; continue }
+        if ($status -match 'PaperOut') { return (Stop-StuckJob $PrinterName $JobId '打印机缺纸') }
+        if ($status -match 'Offline') { return (Stop-StuckJob $PrinterName $JobId '打印机未连接，请检查电源和 USB 线') }
+        if ($status -match 'Error|Blocked|UserIntervention') { return (Stop-StuckJob $PrinterName $JobId "打印机报错（$status）") }
         Start-Sleep -Milliseconds 400
     }
-    return (Stop-StuckJob $PrinterName $JobId '打印机一直没有出纸，请检查电源、USB 线和标签纸' $mayHavePrinted)
+    return (Stop-StuckJob $PrinterName $JobId '打印机一直没有出纸，请检查电源、USB 线和标签纸')
 }
 
 # Sends a payload and follows it until Windows proves the outcome. Used by the agent and the installer.
+# not_delivered only when nothing reached the print queue; anything later is delivered or unknown.
 function Invoke-RawPrint {
-    param([string]$PrinterName, [string]$Payload, [string]$DocName, [int]$TimeoutSec, [scriptblock]$OnTick = $null)
+    param([string]$PrinterName, [string]$Payload, [string]$DocName, [int]$TimeoutSec)
     try {
         $spoolId = Send-RawLabels -PrinterName $PrinterName -Payload $Payload -DocName $DocName
     } catch {
@@ -292,9 +289,63 @@ function Invoke-RawPrint {
         if ($null -eq $printError -or $printError.JobId -le 0) {
             return (New-Delivery 'not_delivered' "发送到打印机失败：$($_.Exception.Message)")
         }
-        return (Stop-StuckJob $PrinterName $printError.JobId "发送到打印机中途出错：$($printError.Message)" $true)
+        return (Stop-StuckJob $PrinterName $printError.JobId "发送到打印机中途出错：$($printError.Message)")
     }
-    return (Wait-SpoolDelivery -PrinterName $PrinterName -JobId $spoolId -TimeoutSec $TimeoutSec -OnTick $OnTick)
+    return (Wait-SpoolDelivery -PrinterName $PrinterName -JobId $spoolId -TimeoutSec $TimeoutSec)
+}
+
+# Heartbeats run on their own runspace so a print call blocked inside Windows (WritePrinter,
+# EndDocPrinter, cancel) still tells Ark the batch is alive and must not be reprinted yet.
+function Start-JobHeartbeat {
+    param([string]$Uri, [string]$Token, [string]$ClaimToken)
+    $state = [hashtable]::Synchronized(@{ Stop = $false; LastError = $null; Sent = 0 })
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript({
+        param($Uri, $Token, $ClaimToken, $State)
+        $body = [System.Text.Encoding]::UTF8.GetBytes((@{ claim_token = $ClaimToken } | ConvertTo-Json -Compress))
+        while (-not $State.Stop) {
+            try {
+                Invoke-WebRequest -Method POST -Uri $Uri -Headers @{ 'X-Print-Agent-Token' = $Token } -Body $body `
+                    -ContentType 'application/json; charset=utf-8' -TimeoutSec 10 -UseBasicParsing -MaximumRedirection 0 | Out-Null
+                $State.Sent++
+                $State.LastError = $null
+            } catch {
+                $State.LastError = $_.Exception.Message
+            }
+            for ($i = 0; $i -lt 25 -and -not $State.Stop; $i++) { Start-Sleep -Milliseconds 200 }
+        }
+    }).AddArgument($Uri).AddArgument($Token).AddArgument($ClaimToken).AddArgument($state)
+    $handle = $ps.BeginInvoke()
+    return @{ PowerShell = $ps; Handle = $handle; State = $state }
+}
+
+function Stop-JobHeartbeat {
+    param($Heartbeat)
+    if ($null -eq $Heartbeat) { return }
+    $Heartbeat.State.Stop = $true
+    try { [void]$Heartbeat.PowerShell.EndInvoke($Heartbeat.Handle) } catch { Write-AgentLog "心跳线程结束异常：$($_.Exception.Message)" }
+    $Heartbeat.PowerShell.Dispose()
+    if ($Heartbeat.State.LastError) { Write-AgentLog "心跳最近一次失败：$($Heartbeat.State.LastError)" }
+}
+
+# A previous agent process that died mid-print may have left Ark batches in the Windows queue.
+# Remove them so they cannot print by surprise later; Ark already shows those batches as uncertain.
+function Clear-LeftoverJobs {
+    param([string]$PrinterName)
+    try {
+        $leftovers = @(Get-PrintJob -PrinterName $PrinterName -ErrorAction Stop | Where-Object { [string]$_.DocumentName -like 'Ark labels #*' })
+    } catch {
+        Write-AgentLog "检查打印队列残留失败：$($_.Exception.Message)"
+        return
+    }
+    foreach ($leftover in $leftovers) {
+        try {
+            Remove-PrintJob -PrinterName $PrinterName -ID $leftover.Id -ErrorAction Stop
+            Write-AgentLog "已清理上次没打完的「$($leftover.DocumentName)」，方舟页面会显示结果未知"
+        } catch {
+            Write-AgentLog "清理残留打印任务「$($leftover.DocumentName)」失败：$($_.Exception.Message)"
+        }
+    }
 }
 
 function Get-TestLabelPayload {

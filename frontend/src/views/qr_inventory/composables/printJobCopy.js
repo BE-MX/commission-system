@@ -49,24 +49,27 @@ export function queuedCopy(what, printerState) {
   }
 }
 
-/** One line summarising unfinished print jobs, or null when everything printed. */
+/**
+ * Batches that can be re-queued in one tap: nothing of them reached paper (failed before the queue,
+ * or never claimed). Uncertain batches are handled one by one after someone looks at the printer.
+ */
 export function printProblemCopy(jobs) {
-  if (!jobs.length) return null
-  const labels = jobs.reduce((sum, job) => sum + (job.label_count || 0), 0)
-  if (jobs.length === 1) {
-    const job = jobs[0]
-    if (job.status === 'uncertain') {
-      const why = job.last_error ? `${job.last_error}。` : ''
-      return { text: `${labels} 张标签不确定打出了没有`, hint: `${why}看一眼打印机：一张都没出再点重打；缺几张就用补打换码`, action: '重打' }
-    }
-    if (job.status === 'expired') {
-      return { text: `${labels} 张标签排队超过 30 分钟没打`, hint: '打印机接好后点重打', action: '重打' }
-    }
-    return { text: `${labels} 张标签没打出来`, hint: `${job.last_error || '打印机出了问题'}，处理好后点重打`, action: '重打' }
+  const safe = jobs.filter(job => job.status !== 'uncertain')
+  if (!safe.length) return null
+  const labels = safe.reduce((sum, job) => sum + (job.label_count || 0), 0)
+  if (safe.length === 1 && safe[0].status === 'expired') {
+    return { text: `${labels} 张标签排队超过 30 分钟没打`, hint: '打印机接好后点重打', action: '重打' }
   }
-  const uncertain = jobs.some(job => job.status === 'uncertain')
-  if (uncertain) {
-    return { text: `${jobs.length} 批共 ${labels} 张标签没有确认打出`, hint: '看一眼打印机：没出纸的再重打，已经出了的点不用了', action: '全部重打' }
+  const reason = safe.find(job => job.last_error)?.last_error || '打印机出了问题'
+  if (safe.length === 1) return { text: `${labels} 张标签没打出来`, hint: `${reason}，处理好后点重打`, action: '重打' }
+  return { text: `${safe.length} 批共 ${labels} 张标签没打出来`, hint: `${reason}，处理好后点全部重打`, action: '全部重打' }
+}
+
+/** One row per uncertain batch: the person looks at the printer and answers for that batch only. */
+export function uncertainCopy(job) {
+  const why = job.last_error ? `${job.last_error}。` : '打印电脑没有回报结果。'
+  return {
+    text: `${job.label_count || 0} 张标签不确定打出了没有`,
+    hint: `${why}一张都没出就点「没出纸，重打」；出了或只出了几张就点「已出纸」，缺的用补打换码`,
   }
-  return { text: `${jobs.length} 批共 ${labels} 张标签没打出来`, hint: `${jobs.find(job => job.last_error)?.last_error || '打印机出了问题'}，处理好后点全部重打`, action: '全部重打' }
 }

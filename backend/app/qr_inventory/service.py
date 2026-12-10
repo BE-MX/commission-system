@@ -21,6 +21,7 @@ from app.qr_inventory.models import (
     StockLabelMovement,
     StockLabelPrintJob,
 )
+from app.qr_inventory.print_agent_service import pending_job_for_code
 from app.qr_inventory.print_service import create_print_job, print_job_dict
 from app.qr_inventory.schemas import (
     InboundConfirmRequest,
@@ -218,6 +219,10 @@ def create_or_get_sku_card(db: Session, body: SkuCardCreate, *, actor_id: int | 
         )
     )
     if existing is not None:
+        # A repeated submission (e.g. the first response was lost) reuses the batch still waiting to print.
+        pending = pending_job_for_code(db, body.warehouse_id, "sku_card", existing.code)
+        if pending is not None:
+            return {**_label_dict(existing, sku_map, {}), "print_job": print_job_dict(pending, include_payload=True)}
         job = create_print_job(
             db,
             warehouse_id=body.warehouse_id,

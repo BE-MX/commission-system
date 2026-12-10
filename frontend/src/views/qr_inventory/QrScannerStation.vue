@@ -95,23 +95,7 @@
       </div>
     </div>
 
-    <!-- Labels that did not print: one tap re-queues them, nothing is lost -->
-    <div class="qr-collapse" :class="{ open: Boolean(printNotice) }">
-      <div class="qr-collapse-inner">
-        <div class="qr-banner is-warn qr-print-banner" role="alert">
-          <div class="qr-print-text">
-            <b>{{ (printNotice || lastPrintNotice)?.text }}</b>
-            <span>{{ s.prints.retryError.value || (printNotice || lastPrintNotice)?.hint }}</span>
-          </div>
-          <div class="qr-print-actions">
-            <button type="button" class="qr-banner-btn" :disabled="printRetrying" @click="dismissPrintProblems">不用了</button>
-            <button v-permission="'inventory:print'" type="button" class="qr-banner-btn solid" :disabled="printRetrying" @click="retryPrintProblems">
-              {{ printRetrying ? '正在重打…' : (printNotice || lastPrintNotice)?.action }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <QrPrintBar :prints="s.prints" />
 
     <!-- Expandable Manual Code Input -->
     <div class="qr-collapse" :class="{ open: s.manualOpen.value }">
@@ -414,6 +398,7 @@ import { useQrScanner } from './composables/useQrScanner'
 import QrQtySheet from './components/QrQtySheet.vue'
 import QrAuxModals from './components/QrAuxModals.vue'
 import QrGateOverlay from './components/QrGateOverlay.vue'
+import QrPrintBar from './components/QrPrintBar.vue'
 
 const TABS = [
   { key: 'out', label: '出库' },
@@ -456,26 +441,10 @@ function submitManual() {
   s.handleScan(val)
 }
 
-// Keep the last notice text while the bar collapses so it does not go blank mid-animation.
-const lastPrintNotice = ref(null)
-const printNotice = computed(() => s.prints.problemNotice.value)
-watch(printNotice, notice => { if (notice) lastPrintNotice.value = notice })
-const printRetrying = computed(() => s.prints.retrying.value.size > 0)
-
 function explainPrinter() {
   const info = s.prints.printerInfo.value
   s.prints.refreshPrinter()
   s.setHero(info.tone === 'ok' ? 'ok' : 'warn', info.short, info.detail, null)
-}
-
-// Feedback stays in the print bar: re-queued batches leave it, refusals show their reason there,
-// and the scan banner the person is working with is never overwritten.
-async function retryPrintProblems() {
-  await s.prints.retryAll()
-}
-
-function dismissPrintProblems() {
-  s.prints.dismissAll()
 }
 
 const transferFromText = computed(() => {

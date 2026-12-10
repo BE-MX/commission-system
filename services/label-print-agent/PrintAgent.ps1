@@ -38,28 +38,20 @@ function Invoke-LabelJob {
     param($Config, [string]$Token, $Job)
     $count = [int]$Job.label_count
     Write-AgentLog "开始打印任务 $($Job.id)，共 $count 张"
-    # Heartbeats keep Ark from calling a long batch "结果未知" and keep the PC shown as online.
-    # The block runs inside Wait-SpoolDelivery and resolves variables through the caller chain, so it only
-    # uses names that no helper defines (PowerShell names are case-insensitive: $job would shadow $Job).
-    $heartbeatBase = $Config.base_url
-    $heartbeatToken = $Token
-    $heartbeatPath = "/api/qr-inventory/print-agent/jobs/$($Job.id)/heartbeat"
-    $heartbeatBody = @{ claim_token = [string]$Job.claim_token }
-    $heartbeat = {
-        try {
-            Invoke-ArkApi -BaseUrl $heartbeatBase -Token $heartbeatToken -Method POST -Path $heartbeatPath -Body $heartbeatBody | Out-Null
-        } catch {
-            Write-AgentLog "心跳失败（$heartbeatPath）：$($_.Exception.Message)"
+    # The heartbeat runs on its own thread from now until the result is reported.
+    $heartbeat = Start-JobHeartbeat -Uri ($Config.base_url.TrimEnd('/') + "/api/qr-inventory/print-agent/jobs/$($Job.id)/heartbeat") -Token $Token -ClaimToken ([string]$Job.claim_token)
+    try {
+        $timeout = [Math]::Min(120, 20 + 2 * $count)
+        $outcome = Invoke-RawPrint -PrinterName $Config.printer_name -Payload ([string]$Job.payload_text) -DocName "Ark labels #$($Job.id)" -TimeoutSec $timeout
+        switch ($outcome.delivery) {
+            'delivered' { Write-AgentLog "任务 $($Job.id) 已交给打印机" }
+            'not_delivered' { Write-AgentLog "任务 $($Job.id) 没有打印：$($outcome.error)" }
+            default { Write-AgentLog "任务 $($Job.id) 结果不确定：$($outcome.error)" }
         }
+        Send-JobResult -Config $Config -Token $Token -Job $Job -Outcome $outcome
+    } finally {
+        Stop-JobHeartbeat $heartbeat
     }
-    $timeout = [Math]::Min(120, 20 + 2 * $count)
-    $outcome = Invoke-RawPrint -PrinterName $Config.printer_name -Payload ([string]$Job.payload_text) -DocName "Ark labels #$($Job.id)" -TimeoutSec $timeout -OnTick $heartbeat
-    switch ($outcome.delivery) {
-        'delivered' { Write-AgentLog "任务 $($Job.id) 已交给打印机" }
-        'not_delivered' { Write-AgentLog "任务 $($Job.id) 没有打印：$($outcome.error)" }
-        default { Write-AgentLog "任务 $($Job.id) 结果不确定：$($outcome.error)" }
-    }
-    Send-JobResult -Config $Config -Token $Token -Job $Job -Outcome $outcome
     return ($outcome.delivery -eq 'delivered')
 }
 
@@ -81,6 +73,7 @@ if (-not (Test-ArkBaseUrl $config.base_url.TrimEnd('/'))) {
 }
 Write-AgentLog "打印小程序 $script:AgentVersion 启动：$($config.agent_key)，打印机 $($config.printer_name)"
 
+Clear-LeftoverJobs -PrinterName $config.printer_name
 $backoff = 1
 $cooldownUntil = [datetime]::MinValue
 $lastProblem = ''

@@ -166,14 +166,20 @@ export function useQrScanner() {
 
   function onPrintSettled(entry) {
     const job = entry.job
-    const untouched = entry.heroSeq != null && entry.heroSeq === hero.seq
-    if (job.status === 'printed') {
-      if (untouched) setHero('ok', `已打印 ${job.label_count} 张标签`, entry.followup || hero.sub, null)
+    if (entry.heroSeq == null || entry.heroSeq !== hero.seq) {
+      if (job.status !== 'printed') playScanTone('err', soundOn.value)
       return
     }
-    const copy = printProblemCopy([job])
-    if (untouched) setHero('bad', copy.text, copy.hint)
-    else playScanTone('err', soundOn.value)
+    if (job.status === 'printed') {
+      setHero('ok', `${job.label_count} 张标签已交给打印机`, entry.followup || hero.sub, null)
+    } else if (job.status === 'uncertain') {
+      setHero('warn', `${job.label_count} 张标签不确定打出了没有`, '看一眼打印机，再在上方提示条里选择')
+    } else {
+      const copy = printProblemCopy([job])
+      setHero('bad', copy.text, copy.hint)
+    }
+    // Still this batch's banner: a later change (e.g. a late success) may update it again.
+    prints.rebindHero(job.id, hero.seq)
   }
 
   function announcePrint(job, what, followup) {
@@ -578,7 +584,10 @@ export function useQrScanner() {
         if (busy.value || !warehouseId.value) return
         busy.value = true
         try {
-          const res = await inboundPrint({ warehouse_id: warehouseId.value, sku_id: skuMeta.sku_id, quantity: v })
+          const wh = warehouseId.value
+          const res = await inboundPrint({ warehouse_id: wh, sku_id: skuMeta.sku_id, quantity: v })
+          // Switched warehouse meanwhile: the labels stay pending in their own warehouse and reload there.
+          if (wh !== warehouseId.value) return
           const labels = res.data.labels || []
           inbPending.value.unshift({
             id: uid++,

@@ -7,6 +7,7 @@ import {
   printProblemCopy,
   printerCopy,
   queuedCopy,
+  uncertainCopy,
 } from '../src/views/qr_inventory/composables/printJobCopy.js'
 
 test('print command feedback depends on whether a printer can take it now', () => {
@@ -28,22 +29,27 @@ test('every printer state tells the person what to do next', () => {
   assert.equal(printerCopy('something-new').short, '检查打印机…')
 })
 
-test('problem notice covers failed, uncertain and expired jobs', () => {
+test('one-tap reprint only covers batches that never reached paper', () => {
   assert.equal(printProblemCopy([]), null)
-  assert.deepEqual(printProblemCopy([{ status: 'failed', label_count: 3, last_error: '打印机缺纸' }]), {
-    text: '3 张标签没打出来', hint: '打印机缺纸，处理好后点重打', action: '重打',
+  assert.deepEqual(printProblemCopy([{ status: 'failed', label_count: 3, last_error: '发送到打印机失败' }]), {
+    text: '3 张标签没打出来', hint: '发送到打印机失败，处理好后点重打', action: '重打',
   })
-  const partial = printProblemCopy([{ status: 'uncertain', label_count: 2, last_error: '打印机缺纸；可能已打出一部分，请核对实物' }])
-  assert.match(partial.hint, /^打印机缺纸；可能已打出一部分/)
-  assert.match(partial.hint, /补打换码/)
   assert.match(printProblemCopy([{ status: 'expired', label_count: 1 }]).text, /超过 30 分钟/)
   const many = printProblemCopy([{ status: 'failed', label_count: 2 }, { status: 'expired', label_count: 4, last_error: null }])
   assert.equal(many.text, '2 批共 6 张标签没打出来')
   assert.equal(many.action, '全部重打')
-  // A mix with an uncertain batch must not claim everything failed.
-  const mixed = printProblemCopy([{ status: 'uncertain', label_count: 1 }, { status: 'failed', label_count: 2 }])
-  assert.equal(mixed.text, '2 批共 3 张标签没有确认打出')
-  assert.match(mixed.hint, /没出纸的再重打/)
+  // Uncertain batches never join the one-tap reprint.
+  assert.equal(printProblemCopy([{ status: 'uncertain', label_count: 2 }]), null)
+  assert.equal(printProblemCopy([{ status: 'uncertain', label_count: 1 }, { status: 'failed', label_count: 2 }]).text, '2 张标签没打出来')
+})
+
+test('each uncertain batch explains what to check and both answers', () => {
+  const copy = uncertainCopy({ status: 'uncertain', label_count: 2, last_error: '打印机缺纸；已停止这批打印，请看一眼打印机有没有出纸' })
+  assert.equal(copy.text, '2 张标签不确定打出了没有')
+  assert.match(copy.hint, /^打印机缺纸/)
+  assert.match(copy.hint, /没出纸，重打/)
+  assert.match(copy.hint, /补打换码/)
+  assert.match(uncertainCopy({ label_count: 1 }).hint, /没有回报结果/)
 })
 
 test('uncertain stays watched while failed and expired are final', () => {

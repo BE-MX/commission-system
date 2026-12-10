@@ -311,3 +311,48 @@ def test_migration_keeps_status_default_and_blocks_unsafe_downgrade():
 def test_print_job_model_has_claim_index():
     names = {index.name for index in StockLabelPrintJob.__table__.indexes}
     assert "ix_ark_stock_label_print_jobs_wh_status" in names
+
+
+def test_uncertain_reprint_needs_the_person_to_confirm(db, warehouse, clock):
+    job = _job(db, warehouse)
+    _claim(db, warehouse)
+    clock(seconds=agent.LEASE_SECONDS + 1)
+    with pytest.raises(ValueError, match="确认一张都没出"):
+        _retry(db, job, "uncertain", 1)
+    assert _retry(db, job, "uncertain", 1, confirm=True)["status"] == "queued"
+
+
+def _label(db, warehouse, job, code, status):
+    from app.qr_inventory.models import StockLabel
+    row = StockLabel(code=code, kind="place", warehouse_id=warehouse.id, unit_qty=0, status=status,
+                     place_name=code, print_job_id=job.id)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def test_batch_with_replaced_code_is_never_replayed(db, warehouse, clock):
+    job = _job(db, warehouse, "U-REPLACE1-1")
+    got = _claim(db, warehouse)
+    _report(db, warehouse, job.id, got["claim_token"], delivery="not_delivered", error="缺纸")
+    _label(db, warehouse, job, "U-REPLACE1-1", "replaced")
+    with pytest.raises(ValueError, match="换码或作废"):
+        _retry(db, job, "failed", 1)
+
+
+def test_queued_batch_whose_code_was_voided_fails_instead_of_printing(db, warehouse, clock):
+    job = _job(db, warehouse, "U-VOIDED01-1")
+    _label(db, warehouse, job, "U-VOIDED01-1", "voided")
+    assert _claim(db, warehouse) is None
+    status = agent.get_job_status(db, job.id)
+    assert status["status"] == "failed" and "换码或作废" in status["last_error"]
+
+
+def test_repeated_sku_card_request_reuses_the_pending_batch(db, warehouse, clock):
+    first = _job(db, warehouse, "S-CARD0001-1")
+    first.reason = "sku_card"
+    db.flush()
+    assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-CARD0001-1").id == first.id
+    got = _claim(db, warehouse)
+    _report(db, warehouse, first.id, got["claim_token"])
+    assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-CARD0001-1") is None

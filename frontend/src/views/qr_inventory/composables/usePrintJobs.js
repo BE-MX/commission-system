@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getPrintJob, getPrintJobs, getPrinterStatus, retryPrintJob } from '@/api/qrInventory'
 import { parseApiDateTime } from '@/utils/datetime'
-import { FINAL_STATUSES, PROBLEM_STATUSES, printerCopy, printProblemCopy } from './printJobCopy.js'
+import { FINAL_STATUSES, PROBLEM_STATUSES, printerCopy, printProblemCopy, uncertainCopy } from './printJobCopy.js'
 
 const FAST_POLL_MS = 800
 const FAST_WINDOW_MS = 30_000
@@ -38,7 +38,11 @@ export function usePrintJobs({ warehouseId, onSettled }) {
     .filter(entry => PROBLEM_STATUSES.has(entry.job.status) && !dismissed.value.has(entry.job.id))
     .sort((a, b) => b.job.id - a.job.id))
 
+  // One-tap reprint is only offered for batches that never reached paper; uncertain ones are answered per batch.
   const problemNotice = computed(() => printProblemCopy(problems.value.map(entry => entry.job)))
+  const uncertainRows = computed(() => problems.value
+    .filter(entry => entry.job.status === 'uncertain')
+    .map(entry => ({ id: entry.job.id, ...uncertainCopy(entry.job) })))
 
   const sameWarehouse = wh => alive && wh === warehouseId.value
 
@@ -46,7 +50,9 @@ export function usePrintJobs({ warehouseId, onSettled }) {
     if (!job || job.warehouse_id !== warehouseId.value) return null
     const next = new Map(jobs.value)
     const prev = next.get(job.id)
-    next.set(job.id, { ...prev, ...extra, job, trackedAt: extra.trackedAt ?? prev?.trackedAt ?? Date.now() })
+    // The uncertain watch window starts when a batch becomes uncertain, not when it was queued.
+    const uncertainSince = job.status === 'uncertain' ? (prev?.job.status === 'uncertain' ? prev.uncertainSince : Date.now()) : null
+    next.set(job.id, { ...prev, ...extra, job, uncertainSince, trackedAt: extra.trackedAt ?? prev?.trackedAt ?? Date.now() })
     jobs.value = next
     return next.get(job.id)
   }
@@ -73,7 +79,7 @@ export function usePrintJobs({ warehouseId, onSettled }) {
   // Uncertain jobs are still watched for a while: a late success report clears the warning.
   function watched(entry) {
     if (FINAL_STATUSES.has(entry.job.status)) return false
-    if (entry.job.status === 'uncertain') return Date.now() - entry.trackedAt < UNCERTAIN_WATCH_MS
+    if (entry.job.status === 'uncertain') return Date.now() - (entry.uncertainSince ?? Date.now()) < UNCERTAIN_WATCH_MS
     return true
   }
 
@@ -116,7 +122,7 @@ export function usePrintJobs({ warehouseId, onSettled }) {
     scheduleJobs()
   }
 
-  async function retry(entry) {
+  async function retry(entry, { confirmDuplicate = false } = {}) {
     const job = entry.job
     if (retrying.value.has(job.id)) return { ok: true }
     const wh = warehouseId.value
@@ -125,6 +131,7 @@ export function usePrintJobs({ warehouseId, onSettled }) {
       const res = await retryPrintJob(job.id, {
         expected_status: job.status,
         expected_attempt: job.attempt_count || 0,
+        confirm_duplicate: confirmDuplicate,
       })
       if (sameWarehouse(wh)) upsert(res.data, { trackedAt: Date.now(), heroSeq: null, announced: null })
       return { ok: true }
@@ -143,20 +150,43 @@ export function usePrintJobs({ warehouseId, onSettled }) {
     }
   }
 
-  async function retryAll() {
-    retryError.value = ''
-    const results = await Promise.all(problems.value.map(entry => retry(entry)))
-    const failed = results.find(r => r && !r.ok)
-    if (failed) retryError.value = failed.message
-    return failed || { ok: true }
+  function showResult(wh, result) {
+    if (sameWarehouse(wh)) retryError.value = result.ok ? '' : result.message
   }
 
-  function dismissAll() {
+  /** Re-queue every batch that never reached paper. */
+  async function retrySafe() {
+    const wh = warehouseId.value
+    retryError.value = ''
+    const safe = problems.value.filter(entry => entry.job.status !== 'uncertain')
+    const results = await Promise.all(safe.map(entry => retry(entry)))
+    showResult(wh, results.find(r => r && !r.ok) || { ok: true })
+  }
+
+  /** The person checked the printer: nothing came out of this uncertain batch. */
+  async function retryUncertain(jobId) {
+    const entry = jobs.value.get(jobId)
+    if (!entry) return
+    const wh = warehouseId.value
+    retryError.value = ''
+    showResult(wh, await retry(entry, { confirmDuplicate: true }))
+  }
+
+  function dismiss(ids) {
     retryError.value = ''
     const next = new Set(dismissed.value)
-    for (const entry of problems.value) next.add(entry.job.id)
+    for (const id of ids) next.add(id)
     dismissed.value = next
     try { sessionStorage.setItem(DISMISS_KEY, JSON.stringify([...next].slice(-200))) } catch { /* private mode */ }
+  }
+
+  const dismissSafe = () => dismiss(problems.value.filter(entry => entry.job.status !== 'uncertain').map(entry => entry.job.id))
+  const dismissOne = jobId => dismiss([jobId])
+
+  /** Let a settled batch keep updating the scan banner it owns until the next scan takes it over. */
+  function rebindHero(jobId, heroSeq) {
+    const entry = jobs.value.get(jobId)
+    if (entry) upsert(entry.job, { heroSeq })
   }
 
   // Pick up jobs from before a page reload (or another station on the same warehouse).
@@ -206,6 +236,6 @@ export function usePrintJobs({ warehouseId, onSettled }) {
 
   return {
     printer, printerInfo, problems, problemNotice, retrying, retryError,
-    track, retryAll, dismissAll, refreshPrinter,
+    uncertainRows, track, retrySafe, retryUncertain, dismissSafe, dismissOne, rebindHero, refreshPrinter,
   }
 }
