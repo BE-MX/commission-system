@@ -69,6 +69,7 @@ export const PREFIX_LABELS = {
   aftersales: '客户售后单',
   aftersales_analytics: '售后分析',
   tracking: '物流跟踪',
+  tracking_calculator: '运费计算工具',
   shipping_inspection: '发货检验',
   shipping_station: '共用手机发货质检',
 
@@ -195,6 +196,7 @@ export const PAGE_PARENTS = {
   domestic_decision_report: 'domestic_decision',
   // 售后与物流发货
   aftersales_analytics: 'aftersales',
+  tracking_calculator: 'tracking',
   shipping_station: 'shipping_inspection',
   // 备货、仓储与生产
   stock_daily: 'stock',
@@ -289,7 +291,7 @@ export const PERMISSION_GROUPS = [
     shortLabel: '售后物流',
     prefixes: [
       'aftersales', 'aftersales_analytics',
-      'tracking',
+      'tracking', 'tracking_calculator',
       'shipping_inspection', 'shipping_station',
     ],
   },

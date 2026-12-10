@@ -1,5 +1,5 @@
 {
-  "source_sha256": "7f33ff33f291078fac95b129ac4cfd3b4ee8f8cf0ee78960e443cb547137f677",
+  "source_sha256": "52e8d64ca1e8a7047af3ce8541abde1eb800fc439ce6a91cac55889b748c0d5c",
   "nodes": [
     {
       "id": "customerPortal",
@@ -1722,7 +1722,7 @@
       "titleSync": false,
       "path": "/tracking",
       "external": false,
-      "rule": "tracking:read / tracking:write / tracking:read / tracking:write / tracking:read / tracking:write / tracking:daily_report",
+      "rule": "tracking:read / tracking:write / tracking:read / tracking:write / tracking:read / tracking:write / tracking:daily_report / tracking_calculator:read",
       "business": "",
       "phase": false
     },
@@ -1742,7 +1742,7 @@
       "titleSync": false,
       "path": "/tracking/upload",
       "external": false,
-      "rule": "tracking:write / tracking:write / tracking:read / tracking:write / tracking:daily_report",
+      "rule": "tracking:write / tracking:write / tracking:read / tracking:write / tracking:daily_report / tracking_calculator:read",
       "business": "",
       "phase": false
     },
@@ -1762,7 +1762,27 @@
       "titleSync": false,
       "path": "/tracking/daily-report",
       "external": false,
-      "rule": "tracking:daily_report / tracking:daily_report / tracking:read / tracking:write / tracking:daily_report",
+      "rule": "tracking:daily_report / tracking:daily_report / tracking:read / tracking:write / tracking:daily_report / tracking_calculator:read",
+      "business": "",
+      "phase": false
+    },
+    {
+      "id": "ShippingCalculator",
+      "kind": "page",
+      "label": "运费计算工具",
+      "icon": "Money",
+      "parent": "tracking",
+      "order": 40,
+      "visible": true,
+      "builtin": true,
+      "protected": false,
+      "badge": "BY 晓珍",
+      "badgePlace": "below",
+      "badgeTone": "gold",
+      "titleSync": false,
+      "path": "/tracking/shipping-calculator",
+      "external": false,
+      "rule": "tracking_calculator:read / tracking:read / tracking:write / tracking:daily_report / tracking_calculator:read",
       "business": "",
       "phase": false
     },

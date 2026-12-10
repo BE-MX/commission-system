@@ -106,7 +106,7 @@ export const MENU_GROUPS = {
   tracking: {
     title: '物流管理',
     icon: Van,
-    anyPermission: ['tracking:read', 'tracking:write', 'tracking:daily_report'],
+    anyPermission: ['tracking:read', 'tracking:write', 'tracking:daily_report', 'tracking_calculator:read'],
   },
   stock: {
     title: '备货管理',
@@ -923,6 +923,17 @@ export const NAV_ENTRIES = [
     menu: {
       group: 'tracking', title: '物流日报', icon: Document, order: 30,
       anyPermission: ['tracking:daily_report'],
+    },
+  },
+  {
+    path: '/tracking/shipping-calculator',
+    name: 'ShippingCalculator',
+    component: () => import('@/views/tracking/ShippingCalculator.vue'),
+    title: '运费计算工具',
+    permission: 'tracking_calculator:read',
+    menu: {
+      group: 'tracking', title: '运费计算工具', icon: Money, order: 40,
+      textBadge: 'BY 晓珍', badgePlace: 'below',
     },
   },
 

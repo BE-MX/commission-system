@@ -332,6 +332,7 @@ def seed_role_permissions(db: Session):
         ("tracking:write",        "tracking", "write",        "上传与编辑物流运单"),
         ("tracking:delete",       "tracking", "delete",       "删除物流运单"),
         ("tracking:daily_report", "tracking", "daily_report", "查看物流日报"),
+        ("tracking_calculator:read", "tracking_calculator", "read", "查看运费计算工具"),
         # 设计预约（2026-07-12 甘特图/我的预约/设计统计拆独立页面码；
         # design:read 保留为数据读取码，提交预约=write、审批队列=audit、设计管理=manage 不变）
         ("design:read",    "design", "read",     "查看设计预约数据"),

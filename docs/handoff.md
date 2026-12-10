@@ -1,3 +1,7 @@
+## 2026-12-10 物流管理运费计算工具
+
+- 「物流管理 → 运费计算工具」通过独立权限 `tracking_calculator:read` 开放。费率和页面资源随办公室、北京的后端版本发布。晓珍更新费率时，将新版 `shipping-calculator/dist` 的七个文件整体替换到 `backend/app/shipping_calculator/assets/`，随常规版本发布。
+
 ## 2026-12-09 代下订单的代回款授权和门户产品族封面
 
 - 将已在办公室、北京上线的产品族封面提交 `9df6ff74` 带回主线。代回款以该提交为基线，迁移 `299_invoice_delegate_receipt` 接在已发布的 `298_portal_family_cover` 后，已有授权默认不开通代回款。

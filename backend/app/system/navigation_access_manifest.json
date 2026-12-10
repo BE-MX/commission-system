@@ -1,5 +1,5 @@
 {
-  "source_sha256": "7f33ff33f291078fac95b129ac4cfd3b4ee8f8cf0ee78960e443cb547137f677",
+  "source_sha256": "52e8d64ca1e8a7047af3ce8541abde1eb800fc439ce6a91cac55889b748c0d5c",
   "favorite_access": {
     "CrossBorderReview": [
       {
@@ -1845,7 +1845,8 @@
         "anyPermission": [
           "tracking:read",
           "tracking:write",
-          "tracking:daily_report"
+          "tracking:daily_report",
+          "tracking_calculator:read"
         ]
       }
     ],
@@ -1862,7 +1863,8 @@
         "anyPermission": [
           "tracking:read",
           "tracking:write",
-          "tracking:daily_report"
+          "tracking:daily_report",
+          "tracking_calculator:read"
         ]
       }
     ],
@@ -1879,7 +1881,22 @@
         "anyPermission": [
           "tracking:read",
           "tracking:write",
-          "tracking:daily_report"
+          "tracking:daily_report",
+          "tracking_calculator:read"
+        ]
+      }
+    ],
+    "ShippingCalculator": [
+      {
+        "permission": "tracking_calculator:read"
+      },
+      {},
+      {
+        "anyPermission": [
+          "tracking:read",
+          "tracking:write",
+          "tracking:daily_report",
+          "tracking_calculator:read"
         ]
       }
     ],

@@ -55,3 +55,15 @@ test('shipped catalog matches current navigation source and registered access id
   assert.equal(new Set(catalog.nodes.map(n => n.id)).size, catalog.nodes.length)
   assert.ok(catalog.icons.includes('Connection'))
 })
+
+test('shipping calculator ships with the logistics group, independent permission and byline', () => {
+  const catalog = JSON.parse(fs.readFileSync(new URL('../../backend/app/system/navigation_config_catalog.json', import.meta.url)))
+  const access = JSON.parse(fs.readFileSync(new URL('../../backend/app/system/navigation_access_manifest.json', import.meta.url)))
+  const calculator = catalog.nodes.find(node => node.id === 'ShippingCalculator')
+  assert.equal(calculator.path, '/tracking/shipping-calculator')
+  assert.equal(calculator.parent, 'tracking')
+  assert.equal(calculator.badge, 'BY 晓珍')
+  assert.equal(calculator.badgePlace, 'below')
+  assert.equal(access.favorite_access.ShippingCalculator[0].permission, 'tracking_calculator:read')
+  assert.ok(access.favorite_access.ShippingCalculator[2].anyPermission.includes('tracking_calculator:read'))
+})

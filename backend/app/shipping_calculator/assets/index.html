@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="按承运商、目的地、计费重量和附加服务查询美元运费。">
+  <meta name="theme-color" content="#272a30">
+  <title>国际快递运费查询</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="rates.js" defer></script>
+  <script src="remote-data.js" defer></script>
+  <script src="fedex-oda-data.js" defer></script>
+  <script src="remote.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell masthead">
+      <div class="identity">
+        <svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="m14 3 10 5.5v11L14 25 4 19.5v-11L14 3Z M4 8.5 14 14l10-5.5 M14 14v11 M9 5.75l10 5.5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <span>国际物流</span>
+      </div>
+      <span class="currency-tag">报价币种 <strong>USD</strong></span>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>国际快递运费查询</h1>
+      <p>选择承运商、目的地和计费重量，即可查看美元运费与附加费。</p>
+    </div>
+    <div class="calculator">
+      <form class="panel inputs" id="shipment" novalidate>
+        <h2>货件信息</h2>
+        <fieldset class="carrier-set">
+          <legend>快递公司</legend>
+          <div class="carrier-options">
+            <label class="carrier">
+              <input type="radio" name="carrier" value="fedex" checked>
+              <span><strong>FedEx</strong><small>联邦快递</small></span>
+            </label>
+            <label class="carrier">
+              <input type="radio" name="carrier" value="dhl">
+              <span><strong>DHL</strong><small>环球快递</small></span>
+            </label>
+          </div>
+        </fieldset>
+        <div class="fields">
+          <div class="form-field destination-field">
+            <label for="destination">目的地</label>
+            <div class="country-picker">
+              <input id="destination" name="destination" type="text" role="combobox" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="country-options" aria-describedby="destination-hint" placeholder="输入国家或地区名称">
+              <div class="country-menu" id="country-menu" hidden>
+                <ul id="country-options" role="listbox" aria-label="可选目的地"></ul>
+                <p id="country-status" role="status" hidden></p>
+              </div>
+            </div>
+          </div>
+          <label class="form-field" for="weight">
+            <span>计费重量</span>
+            <span class="unit-field"><input id="weight" name="weight" type="number" inputmode="decimal" min="0.5" max="99999" step="0.5" value="0.5" aria-describedby="weight-hint"><span aria-hidden="true">kg</span></span>
+          </label>
+        </div>
+        <p class="field-hint" id="destination-hint"></p>
+        <p class="field-hint" id="weight-hint">每 0.5 kg 向上计费。</p>
+        <fieldset class="postal" id="postal-box" hidden>
+          <legend>偏远地区查询</legend>
+          <label class="form-field" for="postcode">
+            <span>收件邮编（选填）</span>
+            <input id="postcode" name="postcode" type="text" maxlength="16" spellcheck="false" autocomplete="off" placeholder="输入目的地邮编" aria-describedby="postal-result">
+          </label>
+          <label class="form-field postal-detail" id="postal-city-field" for="postal-city" hidden>
+            <span>收件城镇（选填）</span>
+            <input id="postal-city" name="postal-city" type="text" maxlength="100" spellcheck="false" autocomplete="off" placeholder="输入英文城镇名">
+          </label>
+          <p class="field-hint" id="postal-result" role="status">留空时按无偏远费估算。</p>
+          <a class="official-lookup" id="postal-source" target="_blank" rel="noopener" hidden>查阅承运商官方清单</a>
+        </fieldset>
+        <fieldset class="extras">
+          <legend>附加服务</legend>
+          <label class="extra"><input type="checkbox" name="residential"><span>住宅派送</span><small id="residential-rate"></small></label>
+          <label class="extra"><input type="checkbox" name="signature"><span>成年人签收</span><small id="signature-rate"></small></label>
+        </fieldset>
+      </form>
+      <section class="panel receipt" aria-labelledby="receipt-title">
+        <h2 id="receipt-title">运费预估</h2>
+        <div class="quote" aria-live="polite" aria-atomic="true">
+          <div class="service" id="service"></div>
+          <p class="price-label" id="price-label">预估总价</p>
+          <p class="price" id="price"></p>
+          <p class="quote-context" id="quote-context"></p>
+          <dl class="breakdown" id="breakdown"></dl>
+          <p class="notice" id="notice" hidden></p>
+        </div>
+      </section>
+    </div>
+    <details class="basis">
+      <summary>计价依据</summary>
+      <p>FedEx 基础费率自 2027 年 1 月 4 日生效。欧洲及南非走 IP，其余目的地走 FedEx International Connect Plus。美国统一按 2 区报价。包裹运费已含 50% 燃油附加费及指定截图的中国大陆出口需求附加费，按 1 USD = 6 CNY 换算后乘以 1.05。税费另计。</p>
+      <p>计费重量按 0.5 kg 向上取整。IP 从 21 kg、FICP 从 33 kg 起按重货公斤费率计算，按各重量区间的起始重量匹配。两项重货费率适用于广东、福建以外起运。</p>
+      <p>DHL 以中国大陆出口分区报价，0.5–20.0 kg 按票计费，超过 20.0 kg 按对应公斤价计算。需求附加费采用 2026 年 10 月 1 日至 2027 年 2 月 5 日费率，与基础运费一并加 50% 燃油。</p>
+      <p>偏远查询覆盖美洲、大洋洲、欧洲和非洲。人民币偏远派送费按中国大陆费率计算，加 50% 燃油后除以 6。FedEx 使用 2026 年 7 月 13 日生效的国际包裹派送分档和 2027 年 1 月 4 日起的费用。DHL 使用 2026 年 8 月 9 日生效的邮编清单，偏远派送每公斤人民币 4 元，2026 年最低 200 元／票，2027 年起最低 208 元／票。</p>
+    </details>
+  </main>
+</body>
+</html>

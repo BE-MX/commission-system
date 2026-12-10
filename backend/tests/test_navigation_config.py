@@ -39,6 +39,7 @@ def test_save_publish_restore_and_idempotency(context):
     initial = service.get_draft(db)
     nodes = initial["nodes"]
     nodes[2]["label"] = "Changed"
+    nodes[2].update(badge="BY 晓珍", badgePlace="below")
     saved = service.save_draft(db, NavigationDraftSave(**pre(initial), nodes=nodes), 7)
     assert service.effective(db)["version"] == 0
     assert service.effective(db)["nodes"][2]["label"] == "other"
@@ -54,6 +55,7 @@ def test_save_publish_restore_and_idempotency(context):
     restored = service.restore(db, published["id"], NavigationPrecondition(**pre(service.get_draft(db))), 7)
     assert restored["draft_revision"] == 3
     assert service.effective(db)["version"] == 1
+    assert service.effective(db)["nodes"][2]["badgePlace"] == "below"
     assert db.query(NavigationConfigAudit).count() == 3
     with pytest.raises(HTTPException):
         service.publish(db, request, 8)

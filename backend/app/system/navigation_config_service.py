@@ -77,13 +77,13 @@ def normalize(nodes, cat):
             invalid("导航名称须为1–24个可见字符")
         if not isinstance(n["icon"], str) or n["icon"] not in cat["icons"]:
             invalid("图标未注册")
-        if not isinstance(n["parent"], str) or type(n["order"]) is not int or not 0 <= n["order"] <= 100000:
+        if not isinstance(n["parent"], str) or type(n["order"]) is not int or not -100000 <= n["order"] <= 100000:
             invalid("归属分类或排序无效")
         if type(n["visible"]) is not bool or type(n["titleSync"]) is not bool:
             invalid("显示与标题同步必须为布尔值")
         if not isinstance(n["badge"], str) or len(n["badge"]) > 8 or any(unicodedata.category(c).startswith("C") for c in n["badge"]):
             invalid("文字角标最多8个可见字符")
-        if n["badgePlace"] not in ("text", "icon") or n["badgeTone"] not in ("gold", "blue", "neutral"):
+        if n["badgePlace"] not in ("text", "icon", "below") or n["badgeTone"] not in ("gold", "blue", "neutral"):
             invalid("角标样式无效")
         if source and source["kind"] == "group" and n["parent"] != source["parent"]:
             invalid("内置分类不可移动，只有自建分类可修改归属")
