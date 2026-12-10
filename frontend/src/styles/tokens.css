@@ -519,7 +519,8 @@
   --qr-ok-text:       var(--button-success-text);
   --qr-ok-glow:       rgba(15, 132, 121, 0.28);
 
-  --qr-warn:          var(--tag-warning-solid);
+  --qr-banner-text:   var(--qr-white);
+  --qr-warn-banner-bg: #874509;
   --qr-warn-soft:     var(--tag-warning-bg);
   --qr-warn-line:     var(--tag-warning-border);
   --qr-warn-text:     var(--tag-warning-text);
@@ -559,7 +560,8 @@
   --qr-ok-line:       rgba(20, 184, 166, 0.34);
   --qr-ok-text:       #5EEAD4;
 
-  --qr-warn:          #F59E0B;
+  --qr-banner-text:   var(--qr-bg);
+  --qr-warn-banner-bg: #F59E0B;
   --qr-warn-soft:     rgba(245, 158, 11, 0.15);
   --qr-warn-line:     rgba(245, 158, 11, 0.34);
   --qr-warn-text:     #FCD34D;

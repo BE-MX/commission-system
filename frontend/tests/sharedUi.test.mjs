@@ -105,11 +105,12 @@ test('documented design colors stay aligned with the three sites', () => {
   const portal = colors(portalCss)
   const qrLight = colors(mainCss.split('.qr-app {', 1)[0] + lightQr)
   const qrDark = colors(darkQr, declarations(lightQr))
-  const lightWarningToken = scanner.match(/\.qr-banner\.is-warn\s*\{\s*background:\s*var\((--[\w-]+)\)/)[1]
+  const warningBackground = scanner.match(/\.qr-banner\.is-warn\s*\{\s*background:\s*var\((--[\w-]+)\)/)[1]
+  const bannerText = scanner.match(/\.qr-banner\s*\{[^}]*\bcolor:\s*var\((--[\w-]+)\)/)[1]
   const expected = {
     primary: main('--button-primary'),
     'button-primary-ink': main('--button-primary-ink'),
-    white: qrLight('--qr-white'),
+    white: qrLight(bannerText),
     'button-disabled-bg': main('--button-disabled-bg'),
     'button-disabled-text': main('--button-disabled-text'),
     'pm-paper': pm('--paper'),
@@ -122,11 +123,11 @@ test('documented design colors stay aligned with the three sites', () => {
     'portal-muted': portal('--portal-muted'),
     'portal-gold-on-soft': portal('--portal-gold-on-soft'),
     'qr-light-ok': qrLight('--qr-ok'),
-    'qr-light-warn': qrLight(lightWarningToken),
+    'qr-light-warn': qrLight(warningBackground),
     'qr-light-bad': qrLight('--qr-bad'),
-    'qr-dark-ink': qrDark('--qr-bg'),
+    'qr-dark-ink': qrDark(bannerText),
     'qr-dark-ok': qrDark('--qr-ok'),
-    'qr-dark-warn': qrDark('--qr-warn'),
+    'qr-dark-warn': qrDark(warningBackground),
     'qr-dark-bad': qrDark('--qr-bad'),
   }
   const { designSystem } = lint(read('../../DESIGN.md'))
@@ -134,6 +135,8 @@ test('documented design colors stay aligned with the three sites', () => {
     assert.equal(designSystem.colors.get(name)?.hex, expectedColor, `同步 DESIGN.md 的颜色 ${name}`)
   }
   assert.equal(pm('--paper-raised'), expected.white)
+  assert.ok(contrast(expected.white, expected['qr-light-warn']) >= 4.5, 'light scanner warning banner')
+  assert.ok(contrast(expected['qr-dark-ink'], expected['qr-dark-warn']) >= 4.5, 'dark scanner warning banner')
   assert.ok(contrast(expected['portal-muted'], expected['portal-soft']) >= 4.5)
   assert.ok(contrast(expected['portal-gold-on-soft'], expected['portal-soft']) >= 4.5)
   assert.ok(contrast(expected['pm-gold-on-wash'], expected['pm-gold-wash']) >= 4.5)
