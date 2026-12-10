@@ -36,6 +36,24 @@ def danger(db):
     httpx.get("https://fixture.invalid")
 """)), 1)
 
+    def test_indexed_lock_from_list_comprehension(self):
+        findings = self.scan("""
+from threading import Lock as make_lock
+from PIL.Image import new as bitmap
+locks = [make_lock() for _ in range(16)]
+def context(index):
+    with locks[index]:
+        bitmap("RGB", (16, 16))
+    bitmap("RGB", (16, 16))
+def explicit(index):
+    locks[index].acquire()
+    bitmap("RGB", (32, 32))
+    locks[index].release()
+    bitmap("RGB", (32, 32))
+""")
+        self.assertEqual([key.split(":")[1:3] for key, _ in findings],
+                         [["context", "image"], ["explicit", "image"]])
+
     def test_http_outside_transaction_is_allowed(self):
         self.assertEqual(self.scan("""
 from sqlalchemy import text

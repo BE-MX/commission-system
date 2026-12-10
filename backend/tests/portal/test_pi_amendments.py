@@ -119,6 +119,7 @@ def test_actual_invoice_price_and_address_are_preserved_not_requoted(edited,monk
     accept(ctx,order,proposal)
     publish(ctx,invoice,order,proposal)
     _,_,snapshot = pi_service.capture(ctx.db,ctx.session_token,order.public_id)
+    ctx.db.commit()
     assert snapshot["items"][0]["unit_price"] == "25.1234"
     assert snapshot["items"][0]["discount_amount"] == "-1.00"
     assert snapshot["total_amount"] == "126.37"

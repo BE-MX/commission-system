@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -212,6 +214,43 @@ def test_cached_renditions_skip_decode_but_recheck_authority(images, monkeypatch
     permission.allow_preview = 0; ctx.db.commit()
     with pytest.raises(PortalError):
         service.customer_image(ctx.db, token, item.public_id, item.row_version)
+
+
+def test_concurrent_renditions_share_one_encode_without_blocking_other_sizes(images, monkeypatch):
+    from app.portal import image_renditions
+
+    _, _, asset, _, _ = images
+    ticket = {'key': asset.storage_path, 'record': None}
+    encode = service._encode
+    encoding_full = Event()
+    finish_full = Event()
+    sizes = []
+
+    def record(path, dimension):
+        sizes.append(dimension)
+        if dimension == 1200:
+            encoding_full.set()
+            assert finish_full.wait(timeout=10)
+        return encode(path, dimension)
+
+    monkeypatch.setattr(service, '_encode', record)
+    # Under the old striped lock, all these keys would contend for one stripe.
+    monkeypatch.setattr(image_renditions, 'hash', lambda key: 0, raising=False)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        first = workers.submit(service.render, ticket)
+        try:
+            assert encoding_full.wait(timeout=10)
+            same = workers.submit(service.render, ticket)
+            thumb = workers.submit(service.render, ticket, size='thumb').result(timeout=5)
+        finally:
+            finish_full.set()
+        full = first.result(timeout=10)
+        assert same.result(timeout=10) == full
+    assert sizes == [1200, 96]
+    for jpeg in (full, thumb):
+        with Image.open(BytesIO(jpeg)) as image:
+            assert image.format == 'JPEG'
+            image.load()
 
 
 def test_local_replacement_invalidates_rendition(images):

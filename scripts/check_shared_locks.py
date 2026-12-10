@@ -33,6 +33,7 @@ EFFECTS = {
     "delivery.deliver_report": "remote",
 }
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "send", "request", "stream", "urlopen"}
+PROCESS_LOCK_TYPES = {"threading.Lock", "threading.RLock", "threading.Semaphore", "threading.BoundedSemaphore"}
 SUBPROCESS_METHODS = {"Popen", "run", "call", "check_call", "check_output"}
 
 
@@ -66,12 +67,17 @@ class SourceCheck:
             if isinstance(node, ast.ImportFrom) and node.module:
                 for alias in node.names:
                     self.aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-        self.process_locks = {
-            attr(target)
-            for node in ast.walk(tree) if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
-            and self.resolve(node.value.func) in {"threading.Lock", "threading.RLock", "threading.Semaphore", "threading.BoundedSemaphore"}
-            for target in node.targets
-        }
+        self.process_locks = set()
+        self.process_lock_collections = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            value = node.value
+            if self.is_process_lock_constructor(value):
+                self.process_locks.update(attr(target) for target in node.targets)
+            elif (isinstance(value, ast.ListComp) and self.is_process_lock_constructor(value.elt)
+                  or isinstance(value, ast.DictComp) and self.is_process_lock_constructor(value.value)):
+                self.process_lock_collections.update(attr(target) for target in node.targets)
         for node in ast.walk(tree):
             if isinstance(node, ast.withitem) and node.optional_vars is not None and isinstance(node.context_expr, ast.Call):
                 value = self.resolve(node.context_expr.func)
@@ -102,6 +108,14 @@ class SourceCheck:
         head, _, tail = name.partition(".")
         return self.aliases.get(head, head) + (f".{tail}" if tail else "")
 
+    def is_process_lock_constructor(self, value):
+        return isinstance(value, ast.Call) and self.resolve(value.func) in PROCESS_LOCK_TYPES
+
+    def is_process_lock(self, value):
+        if isinstance(value, ast.Subscript):
+            return attr(value.value) in self.process_lock_collections
+        return attr(value) in self.process_locks
+
     def direct_effect(self, call):
         name = self.resolve(call.func)
         leaf = name.rsplit(".", 1)[-1]
@@ -125,7 +139,7 @@ class SourceCheck:
             return "row"
         if leaf == "lock_authority":
             return "row"
-        if leaf == "acquire" and attr(call.func).removesuffix(".acquire") in self.process_locks:
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "acquire" and self.is_process_lock(call.func.value):
             return "process"
         if leaf in {"execute", "exec_driver_sql", "scalar", "scalars"}:
             for item in expressions(call):
@@ -137,11 +151,11 @@ class SourceCheck:
         return None
 
     def context_lock(self, value):
-        if attr(value) in self.process_locks:
+        if self.is_process_lock(value):
             return "process"
         if isinstance(value, ast.Call):
             name = self.resolve(value.func)
-            if name.rsplit(".", 1)[-1] in LOCK_HELPERS or name.startswith("threading.") and name.rsplit(".", 1)[-1] in {"Lock", "RLock", "Semaphore", "BoundedSemaphore"}:
+            if name.rsplit(".", 1)[-1] in LOCK_HELPERS or name in PROCESS_LOCK_TYPES:
                 return "context"
         return None
 
@@ -171,7 +185,7 @@ class SourceCheck:
                 leaf = attr(call.func).rsplit(".", 1)[-1]
                 if leaf in {"commit", "rollback", "close"}:
                     active.discard("row")
-                if leaf == "release" and attr(call.func).removesuffix(".release") in self.process_locks:
+                if isinstance(call.func, ast.Attribute) and call.func.attr == "release" and self.is_process_lock(call.func.value):
                     active.discard("process")
                 if leaf in {"execute", "exec_driver_sql", "scalar"} and any(
                     isinstance(node, ast.Constant) and isinstance(node.value, str)
