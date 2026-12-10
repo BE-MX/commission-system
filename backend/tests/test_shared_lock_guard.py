@@ -23,6 +23,34 @@ from tests.test_whatsapp_baileys_sync import account, msg, page  # noqa: F401
 pytestmark = pytest.mark.shared_lock_probe
 
 
+def test_runtime_debt_rejects_new_sites_and_bounds_known_ones(monkeypatch):
+    nodeid = "tests/test_existing.py::test_render"
+    key = (object(), "ark_example", "exclusive")
+    acquire = [("example", "lock", 2)]
+    render = [("example", "render", 3)]
+    image = "image|ark_example|exclusive|example:lock+2|example:render+3|PIL.Image.open"
+    duration = "duration|ark_example|exclusive|example:lock+2"
+    monkeypatch.setattr(shared_lock_guard, "runtime_debt", lambda: {nodeid: {"calls": {
+        image: {"hits": 1}, duration: {"hits": 3, "max_ms": 8000},
+    }}})
+    guard = shared_lock_guard.SharedLockGuard(only_app=True, nodeid=nodeid)
+    monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: acquire)
+    guard.start(key)
+    monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: render)
+    guard.check_operation("image", "Image processing", boundary="PIL.Image.open")
+    for boundary in ("PIL.Image.save", "PIL.Image.open"):
+        with pytest.raises(AssertionError, match="Image processing"):
+            guard.check_operation("image", "Image processing", boundary=boundary)
+    monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: [("example", "render", 4)])
+    with pytest.raises(AssertionError, match="Image processing"):
+        guard.check_operation("image", "Image processing", boundary="PIL.Image.open")
+    assert guard.allows(duration, 8000)
+    assert not guard.allows(duration, 8001)
+    assert not guard.allows(duration.replace("+2", "+3"), 7000)
+    other = shared_lock_guard.SharedLockGuard(only_app=True, nodeid=nodeid + "_new")
+    assert not other.allows(image)
+
+
 def lock_authority_row(db, *, shared=False):
     return db.scalar(select(AuthorityBarrier).where(AuthorityBarrier.code == "authority")
                      .with_for_update(read=shared))
@@ -162,6 +190,10 @@ def test_raw_and_compiled_lock_targets_exclude_subquery():
         ("item", "shared"),
     ]
     assert row_locks(None, "SELECT id FROM item FOR UPDATE") == [("item", "exclusive")]
+    assert row_locks(None, "SELECT id FROM item FOR /* inline comment */ SHARE") == [("item", "shared")]
+    assert row_locks(None, "SELECT id FROM item LOCK IN SHARE MODE") == [("item", "shared")]
+    assert row_locks(None, "/* comment */ DELETE FROM item WHERE id = 1") == [("item", "write")]
+    assert row_locks(None, "SELECT id FROM item WHERE id = 1") == []
     other = WhatsAppAccount.__table__
     stmt = select(other).where(other.c.id == select(AuthorityBarrier.version).scalar_subquery()).with_for_update(of=other)
     assert row_locks(stmt, str(stmt)) == [(other.name, "exclusive")]

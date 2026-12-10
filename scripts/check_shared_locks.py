@@ -18,6 +18,7 @@ import sys
 
 
 DEBT = "backend/tests/shared_lock_debt.json"
+RUNTIME_DEBT = "backend/tests/shared_lock_runtime_debt.json"
 LOCK_SQL = re.compile(r"\b(?:FOR\s+(?:UPDATE|SHARE)|LOCK\s+IN\s+SHARE\s+MODE|GET_LOCK\s*\()", re.I)
 WRITE_SQL = re.compile(r"^\s*(?:UPDATE|DELETE\s+FROM)\b", re.I)
 LOCK_HELPERS = {"lock_authority", "_lock_for", "delivery_lock", "push_lock", "_report_lock", "executor_fence", "process_lock"}
@@ -33,6 +34,11 @@ EFFECTS = {
     "delivery.deliver_report": "remote",
 }
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "send", "request", "stream", "urlopen"}
+RUNTIME_SITE = r"[\w.]+:[\w<>]+\+\d+"
+RUNTIME_CALL = re.compile(
+    rf"(?:duration\|[\w ]+\|(exclusive|shared|write)\|{RUNTIME_SITE}"
+    rf"|image\|[\w ]+\|(exclusive|shared|write)\|{RUNTIME_SITE}\|{RUNTIME_SITE}\|[\w.]+(?:\.<module>)?)"
+)
 PROCESS_LOCK_TYPES = {"threading.Lock", "threading.RLock", "threading.Semaphore", "threading.BoundedSemaphore"}
 SUBPROCESS_METHODS = {"Popen", "run", "call", "check_call", "check_output"}
 
@@ -252,10 +258,42 @@ def validate_debt(baseline, previous):
     return errors
 
 
+def validate_runtime_debt(baseline, previous):
+    if not isinstance(baseline, dict):
+        return [f"{RUNTIME_DEBT}: expected an object keyed by exact pytest test IDs."]
+    errors = []
+    for nodeid, entry in baseline.items():
+        if not isinstance(entry, dict) or not re.fullmatch(r"tests/[^\n]+\.py::[^\n]+", nodeid):
+            errors.append(f"{RUNTIME_DEBT}: invalid test ID or entry {nodeid}.")
+            continue
+        reason = entry.get("reason")
+        scope = entry.get("scope")
+        calls = entry.get("calls")
+        if (not isinstance(scope, str) or scope not in {"production", "test_fixture"} or not isinstance(reason, str)
+            or not re.search(r"[\u3400-\u9fff]", reason) or "\ufffd" in reason
+            or not isinstance(calls, dict) or not calls):
+            errors.append(f"{RUNTIME_DEBT}: {nodeid} needs a scope, readable reason and exact calls.")
+            continue
+        prior = previous.get(nodeid, {}) if previous is not None else None
+        for call, limit in calls.items():
+            duration = call.startswith("duration|")
+            fields = {"hits", "max_ms"} if duration else {"hits"}
+            if (not RUNTIME_CALL.fullmatch(call) or not isinstance(limit, dict) or set(limit) != fields
+                or any(type(value) is not int or value < 1 for value in limit.values())):
+                errors.append(f"{RUNTIME_DEBT}: {nodeid} has an invalid call or limit: {call}.")
+                continue
+            if prior is not None:
+                old = prior.get("calls", {}).get(call, {})
+                if prior.get("scope") != scope or any(value > old.get(field, 0) for field, value in limit.items()):
+                    errors.append(f"Shared-lock runtime debt may only shrink: remove added or broadened exception {nodeid} {call}.")
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--previous-debt", type=Path)
+    parser.add_argument("--previous-runtime-debt", type=Path)
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
@@ -265,16 +303,20 @@ def main():
         return 0
     try:
         debt = json.loads((root / DEBT).read_text(encoding="utf-8"))
+        runtime_path = root / RUNTIME_DEBT
+        runtime = json.loads(runtime_path.read_text(encoding="utf-8")) if runtime_path.is_file() else {}
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        print(f"{DEBT}: save as valid UTF-8 JSON: {error}", file=sys.stderr)
+        print(f"{DEBT} / {RUNTIME_DEBT}: save as valid UTF-8 JSON: {error}", file=sys.stderr)
         return 1
     old_debt = json.loads(args.previous_debt.read_text(encoding="utf-8")) if args.previous_debt else None
+    old_runtime = (json.loads(args.previous_runtime_debt.read_text(encoding="utf-8"))
+                   if args.previous_runtime_debt else None)
     config = ConfigParser(interpolation=None)
     config.read(root / "backend/pytest.ini", encoding="utf-8-sig")
     accepted = Counter()
     for entry in debt.values():
         accepted.update(entry["static"])
-    errors = validate_debt(debt, old_debt)
+    errors = validate_debt(debt, old_debt) + validate_runtime_debt(runtime, old_runtime)
     if "-p tests.shared_lock_guard" not in config.get("pytest", "addopts", fallback=""):
         errors.append("Restore -p tests.shared_lock_guard in backend/pytest.ini so the observer runs in every backend suite.")
     for key, listed in accepted.items():

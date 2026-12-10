@@ -13,8 +13,11 @@ from app.mail_outreach.models import MailOutreachApproval, MailOutreachSendJob
 from app.mail_outreach.schemas import ApproveRequest
 from tests.mail_outreach_helpers import make_draft, make_mailbox, seed_graph
 
-SCHEDULED_AT = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5)
 SCHEDULE_POLICY = {"office_start": "09:00"}
+
+
+def _scheduled_at():
+    return datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5)
 
 
 def _payload(graph, mailbox, revision, **overrides):
@@ -23,7 +26,7 @@ def _payload(graph, mailbox, revision, **overrides):
         "mailbox_binding_id": mailbox.id,
         "expected_content_sha256": revision.content_sha256,
         "schedule_policy": dict(SCHEDULE_POLICY),
-        "scheduled_at_utc": SCHEDULED_AT,
+        "scheduled_at_utc": _scheduled_at(),
         "reason": "内容已核对",
     }
     params.update(overrides)
@@ -39,8 +42,9 @@ def test_approve_creates_job_with_correct_hashes(db):
     mailbox = make_mailbox(db, owner_user_id=graph.user.id)
     message, revision = make_draft(db, graph)
 
-    result = approve(db, graph.access, _user(graph), message.id,
-                     _payload(graph, mailbox, revision))
+    payload = _payload(graph, mailbox, revision)
+    scheduled_at = payload.scheduled_at_utc
+    result = approve(db, graph.access, _user(graph), message.id, payload)
 
     assert result["idempotent_replay"] is False
     approval = db.query(MailOutreachApproval).filter_by(message_id=message.id).one()
@@ -54,12 +58,12 @@ def test_approve_creates_job_with_correct_hashes(db):
         to_email_snapshot="jane@acme.com",
         language_tag="en",
         schedule_policy=SCHEDULE_POLICY,
-        scheduled_at_utc=SCHEDULED_AT.isoformat(),
+        scheduled_at_utc=scheduled_at.isoformat(),
     )
     assert job.idempotency_key == policies.job_idempotency_key(message.id, revision.id)
     assert job.status == "scheduled"
-    assert job.due_at == to_beijing_naive(SCHEDULED_AT, naive_is_beijing=False)
-    assert job.due_at_utc == SCHEDULED_AT.replace(tzinfo=None)
+    assert job.due_at == to_beijing_naive(scheduled_at, naive_is_beijing=False)
+    assert job.due_at_utc == scheduled_at.replace(tzinfo=None)
     assert result["job"]["id"] == job.id
     assert message.status == "approved"
 
@@ -69,7 +73,7 @@ def test_fractional_schedule_is_hashed_at_database_second_precision(db):
     mailbox = make_mailbox(db, owner_user_id=graph.user.id)
     message, revision = make_draft(db, graph)
     payload = _payload(graph, mailbox, revision,
-        scheduled_at_utc=SCHEDULED_AT.replace(microsecond=123456))
+        scheduled_at_utc=_scheduled_at().replace(microsecond=123456))
     result = approve(db, graph.access, _user(graph), message.id, payload)
     approval = db.get(MailOutreachApproval, result["approval"]["id"])
     assert approval.scheduled_at_utc.microsecond == 0

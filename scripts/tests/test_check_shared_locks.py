@@ -1,7 +1,8 @@
 import ast
+from copy import deepcopy
 import unittest
 
-from scripts.check_shared_locks import SourceCheck, validate_debt
+from scripts.check_shared_locks import SourceCheck, validate_debt, validate_runtime_debt
 
 
 class SharedLockSourceTests(unittest.TestCase):
@@ -89,3 +90,31 @@ def safe(db):
                 errors = validate_debt({"entry": {"reason": reason}}, None)
                 self.assertEqual(len(errors), 1)
                 self.assertIn("shared_lock_debt.json: entry.reason", errors[0])
+
+
+class RuntimeDebtTests(unittest.TestCase):
+    def test_enforces_specific_baseline_and_limits(self):
+        nodeid = "tests/test_fixture.py::test_existing"
+        duration = "duration|ark_example|exclusive|example:lock+2"
+        image = "image|ark_example|exclusive|example:lock+2|example:render+3|PIL.Image.open"
+        previous = {nodeid: {"scope": "test_fixture", "reason": "现有夹具持锁",
+                             "calls": {duration: {"hits": 2, "max_ms": 8000}, image: {"hits": 1}}}}
+        narrower = deepcopy(previous)
+        narrower[nodeid]["calls"].pop(image)
+        narrower[nodeid]["calls"][duration] = {"hits": 1, "max_ms": 7000}
+        self.assertEqual(validate_runtime_debt(narrower, previous), [])
+        self.assertEqual(validate_runtime_debt({}, previous), [])
+
+        for field in ("hits", "max_ms"):
+            widened = deepcopy(previous)
+            widened[nodeid]["calls"][duration][field] += 1
+            self.assertTrue(validate_runtime_debt(widened, previous))
+        for old_call, new_call in ((duration, duration.replace("+2", "+3")),
+                                   (image, image.replace("PIL.Image.open", "PIL.Image.save"))):
+            widened = deepcopy(previous)
+            widened[nodeid]["calls"][new_call] = widened[nodeid]["calls"][old_call]
+            self.assertIn("only shrink", validate_runtime_debt(widened, previous)[0])
+        wildcard = deepcopy(previous)
+        wildcard[nodeid]["calls"][image.replace("example:render+3", "*")] = {"hits": 1}
+        self.assertIn("invalid call", validate_runtime_debt(wildcard, previous)[0])
+        self.assertTrue(validate_runtime_debt({nodeid + "_new": previous[nodeid]}, previous))

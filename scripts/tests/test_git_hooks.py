@@ -117,6 +117,23 @@ class PreCommitTests(RepoCase):
         self.stage("backend/app/model.py", "value = 1\n")
         self.assertEqual(self.pre_commit(), 1)
 
+    def test_staged_lock_gate_rejects_runtime_debt_growth_and_removal(self):
+        for path in (*HOOKS.LOCK_TESTS, HOOKS.LOCK_TEST_HELPER):
+            self.stage(path, "# lock regression tests\n")
+        scanner = SCRIPT.parent / "check_shared_locks.py"
+        self.stage(HOOKS.LOCK_SCANNER, scanner.read_text(encoding="utf-8"))
+        self.stage(HOOKS.LOCK_DEBT, "{}\n")
+        self.stage("backend/pytest.ini", "[pytest]\naddopts = -p tests.shared_lock_guard\n")
+        debt = {"tests/test_fixture.py::test_old": {"scope": "test_fixture", "reason": "已有夹具持锁",
+                "calls": {"duration|ark_example|exclusive|example:lock+2": {"hits": 1, "max_ms": 8000}}}}
+        self.stage(HOOKS.LOCK_RUNTIME_DEBT, json.dumps(debt) + "\n")
+        run(self.repo, "commit", "-q", "-m", "record runtime lock debt").check_returncode()
+        widened = json.dumps(debt).replace('"hits": 1', '"hits": 2')
+        self.stage(HOOKS.LOCK_RUNTIME_DEBT, widened + "\n")
+        self.assertEqual(self.pre_commit(), 1)
+        run(self.repo, "rm", "-f", "--", HOOKS.LOCK_RUNTIME_DEBT).check_returncode()
+        self.assertEqual(self.pre_commit(), 1)
+
     def test_lints_single_staged_design_file_or_baseline(self):
         self.write("scripts/check_conventions.py", "import os\nraise SystemExit(os.getenv('ARK_DESIGN_STAGED') == '1')\n")
         for path in ("DESIGN.md", "scripts/design_contrast_baseline.json"):

@@ -1,8 +1,8 @@
 """Test-only observers for SQL, process locks and slow operations."""
 import asyncio
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
-from functools import wraps
+from functools import cache, wraps
 import ipaddress
 import json
 import os
@@ -26,7 +26,9 @@ MAX_HOLD_MS = 500
 GENERAL_HOLD_MS = 5000
 SIMULATED_SQL_MS = 10
 DEBT_PATH = Path(__file__).with_name("shared_lock_debt.json")
+RUNTIME_DEBT_PATH = DEBT_PATH.with_name("shared_lock_runtime_debt.json")
 SQL_WORDS = re.compile(r"""--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:[^"]|"")*"|\x60[^\x60]*\x60|\w+|[^\s]""", re.S)
+ROW_LOCK_WORD = re.compile(r"\b(?:UPDATE|DELETE|SHARE|LOCK)\b", re.I)
 LOCK_CLAUSES = (("FOR", "UPDATE"), ("FOR", "SHARE"), ("LOCK", "IN", "SHARE", "MODE"))
 SCOPES = threading.local()
 PROCESS_LOCK_NAMES = ("Lock", "RLock", "Semaphore", "BoundedSemaphore")
@@ -53,6 +55,10 @@ def row_locks(statement, sql):
     table = getattr(getattr(statement, "table", None), "name", None)
     if table and (getattr(statement, "is_update", False) or getattr(statement, "is_delete", False)):
         return [(table, "write")]
+    # Every raw lock clause contains one of these words. Skip tokenizing the
+    # ordinary reads, fixture inserts and schema statements without them.
+    if not ROW_LOCK_WORD.search(sql):
+        return []
     words = sql_words(sql)
     upper = [word.upper() for word in words]
     if upper[:1] == ["UPDATE"]:
@@ -99,8 +105,18 @@ def app_stack(frame=None):
     while frame:
         module = frame.f_globals.get("__name__", "")
         if module.startswith("app."):
-            yield module.removeprefix("app."), frame.f_code.co_name
+            yield module.removeprefix("app."), frame.f_code.co_name, frame.f_lineno - frame.f_code.co_firstlineno
         frame = frame.f_back
+
+
+def lock_site(frame):
+    module, function, offset = frame
+    return f"{module}:{function}+{offset}"
+
+
+@cache
+def runtime_debt():
+    return json.loads(RUNTIME_DEBT_PATH.read_text(encoding="utf-8"))
 
 
 def execution_owner():
@@ -112,7 +128,7 @@ def execution_owner():
 
 
 class SharedLockGuard:
-    def __init__(self, budgeted_tables=(), sql_latency_ms=0, *, only_app=False):
+    def __init__(self, budgeted_tables=(), sql_latency_ms=0, *, only_app=False, nodeid=None):
         self.budgeted_tables = set(budgeted_tables)
         self.sql_latency_ms = sql_latency_ms
         self.only_app = only_app
@@ -124,6 +140,18 @@ class SharedLockGuard:
         self.http_requests = []
         self.image_operations = 0
         self.debt = json.loads(DEBT_PATH.read_text(encoding="utf-8")) if only_app else {}
+        self.nodeid = nodeid
+        self.known = runtime_debt().get(nodeid, {}).get("calls", {}) if nodeid else {}
+        self.hits = Counter()
+        self.hits_lock = threading.Lock()
+
+    def allows(self, signature, measured=0):
+        limit = self.known.get(signature)
+        if limit is None:
+            return False
+        with self.hits_lock:
+            self.hits[signature] += 1
+            return self.hits[signature] <= limit["hits"] and measured <= limit.get("max_ms", 0)
 
     def before_sql(self, conn, cursor, sql, params, context, many):
         if self.sql_latency_ms and not sql.lstrip().upper().startswith(("SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO ")):
@@ -174,9 +202,13 @@ class SharedLockGuard:
             self.completed_ms[name] = max(elapsed_ms, self.completed_ms.get(name, 0))
             if self.sql_latency_ms:
                 self.completed_simulated_ms[name] = max(sql_budget, self.completed_simulated_ms.get(name, 0))
+        covered_elapsed = False
+        if self.known and site:
+            signature = f"duration|{name}|{mode}|{lock_site(site[0])}"
+            covered_elapsed = self.allows(signature, elapsed_ms)
         if not self.only_app or site:
             for measured, metric in ((elapsed_ms, "elapsed time"), (sql_budget, "simulated SQL round trips")):
-                if measured > cap:
+                if measured > cap and not (metric == "elapsed time" and covered_elapsed):
                     self.record("duration", f"{name}: shared lock held {measured:.0f} ms (limit {cap} ms; {metric}).", site)
 
     def end(self, conn):
@@ -186,13 +218,14 @@ class SharedLockGuard:
         if not any(key[0] is conn for key in self.active):
             self.connections.pop(conn, None)
 
-    def check_operation(self, kind, label, frame=None):
+    def check_operation(self, kind, label, frame=None, *, boundary=None):
         if not self.active:
             return
         stack = tuple(app_stack(frame))
         if self.only_app and not stack:
             return
         owner = execution_owner()
+        violation = None
         for key, (_, _, site, _, holder) in tuple(self.active.items()):
             if owner[0] != holder[0] or (owner[1] is not None and holder[1] is not None and owner[1] is not holder[1]):
                 continue
@@ -208,15 +241,19 @@ class SharedLockGuard:
                     continue
             if not self.only_app or site:
                 detail = f"{label} while holding {key[1]} ({key[2]})."
+                if self.nodeid and kind == "image" and site and boundary:
+                    signature = f"image|{key[1]}|{key[2]}|{lock_site(site[0])}|{lock_site(stack[0])}|{boundary}"
+                    if self.allows(signature):
+                        continue
                 if self.record(kind, detail, stack, site):
-                    raise AssertionError(detail)
+                    violation = detail
+        if violation:
+            raise AssertionError(violation)
 
     def record(self, kind, detail, stack, acquisition=()):
-        for entry in self.debt.values():
-            if kind in entry["kinds"] and any(
-                tuple(scope.split(":")) in stack or tuple(scope.split(":")) in acquisition
-                for scope in entry["runtime"]
-            ):
+        if self.debt:
+            scopes = {f"{module}:{function}" for module, function, _ in (*stack, *acquisition)}
+            if any(kind in entry["kinds"] and not scopes.isdisjoint(entry["runtime"]) for entry in self.debt.values()):
                 return False
         location = f" [{stack[0][0]}:{stack[0][1]}]" if stack else ""
         self.violations.add(f"{detail}{location} Move this work outside the lock, then recheck current state.")
@@ -350,6 +387,14 @@ def instrument(guard, monkeypatch, engine=Engine, http_response=None):
     previous_profile = sys.getprofile()
     previous_thread_profile = threading.getprofile()
 
+    def image_frame(frame):
+        module = frame.f_globals.get("__name__", "")
+        name = frame.f_code.co_name
+        return (module.startswith(("PIL.Image", "pypdfium2")) or
+                module == "qrcode.main" and name == "make_image" or
+                module.startswith("playwright.") and name in {"screenshot", "pdf"}) and not (
+            name.startswith("_") or name in {"close", "getbands", "isImageType", "getbbox", "getpixel"})
+
     def profile(frame, action, target):
         if previous_profile is not None:
             previous_profile(frame, action, target)
@@ -357,28 +402,32 @@ def instrument(guard, monkeypatch, engine=Engine, http_response=None):
             return
         if action == "call":
             module = frame.f_globals.get("__name__", "")
-            name = frame.f_code.co_name
-            if not (module.startswith(("PIL.Image", "pypdfium2")) or
-                    module.startswith("playwright.") and name in {"screenshot", "pdf"}):
+            if not module.startswith(("PIL.Image", "pypdfium2", "qrcode.", "playwright.")) or not image_frame(frame):
                 return
-            if name.startswith("_") or name in {"close", "getbands", "isImageType", "getbbox", "getpixel"}:
-                return
-        elif action == "c_call":
-            if id(target) not in CV2_FUNCTIONS:
-                return
+            # Count the image operation at the application boundary. Pillow may
+            # load plugins or call different internal helpers on a cold worker.
+            ancestor = frame.f_back
+            while ancestor and not ancestor.f_globals.get("__name__", "").startswith("app."):
+                if image_frame(ancestor):
+                    return
+                ancestor = ancestor.f_back
+            boundary = module + "." + frame.f_code.co_name
+        elif action == "c_call" and id(target) in CV2_FUNCTIONS:
+            boundary = f"{target.__module__}.{target.__name__}"
         else:
             return
         guard.image_operations += 1
         try:
-            guard.check_operation("image", "Image processing", frame)
+            guard.check_operation("image", "Image processing", frame, boundary=boundary)
         except AssertionError:
             # The scope always fails on recorded violations even if a caller catches errors.
             return
 
     listeners = (
-        ("before_cursor_execute", guard.before_sql), ("after_cursor_execute", guard.after_sql),
-        ("commit", guard.end), ("rollback", guard.end),
+        ("after_cursor_execute", guard.after_sql), ("commit", guard.end), ("rollback", guard.end),
     )
+    if guard.sql_latency_ms:
+        listeners += (("before_cursor_execute", guard.before_sql),)
     with monkeypatch.context() as patches:
         patches.setattr(httpx.Client, "send", sync_send(httpx.Client.send))
         patches.setattr(httpx.AsyncClient, "send", async_send(httpx.AsyncClient.send))
@@ -433,7 +482,7 @@ def pytest_runtest_protocol(item, nextitem):
         return
     # Enable before fixtures, keep active through teardown, and report through pytest.
     with pytest.MonkeyPatch.context() as patches:
-        guard = SharedLockGuard(only_app=True)
+        guard = SharedLockGuard(only_app=True, nodeid=item.nodeid)
         item.stash[GUARD_KEY] = guard
         with instrument(guard, patches):
             yield

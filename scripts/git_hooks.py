@@ -97,6 +97,7 @@ LOCK_TESTS = (
 LOCK_TEST_HELPER = "backend/tests/shared_lock_guard.py"
 LOCK_SCANNER = "scripts/check_shared_locks.py"
 LOCK_DEBT = "backend/tests/shared_lock_debt.json"
+LOCK_RUNTIME_DEBT = "backend/tests/shared_lock_runtime_debt.json"
 LOCK_TEST_INPUTS = ("backend/app", "backend/tests", "backend/pytest.ini", "backend/config", "backend/assets", LOCK_SCANNER)
 
 SECRET_PATH = re.compile(
@@ -389,7 +390,11 @@ def check_shared_locks(repo: Path, base: str = "HEAD") -> list[str]:
                              check=False).splitlines()) if has_base else set()
     adopted = git_ok(repo, "cat-file", "-e", f"{SOURCE_REF}:{LOCK_DEBT}") == 0
     expanded = adopted or any(path in indexed | previous_paths for path in extended)
+    runtime_base = next((ref for ref in (base, SOURCE_REF)
+                         if git_ok(repo, "cat-file", "-e", f"{ref}:{LOCK_RUNTIME_DEBT}") == 0), None)
     required = (*LOCK_TESTS, LOCK_TEST_HELPER, *extended) if expanded else core_tests
+    if runtime_base is not None:
+        required = (*required, LOCK_RUNTIME_DEBT)
     missing = set(required) - indexed
     if missing:
         if len(missing) == len(required) and not previous_paths and not adopted:
@@ -414,6 +419,10 @@ def check_shared_locks(repo: Path, base: str = "HEAD") -> list[str]:
                     previous_debt = snapshot / "previous-shared-lock-debt.json"
                     previous_debt.write_text(git(repo, "show", f"{base}:{LOCK_DEBT}"), encoding="utf-8")
                     command += ["--previous-debt", str(previous_debt)]
+                if runtime_base is not None:
+                    previous_runtime = snapshot / "previous-shared-lock-runtime-debt.json"
+                    previous_runtime.write_text(git(repo, "show", f"{runtime_base}:{LOCK_RUNTIME_DEBT}"), encoding="utf-8")
+                    command += ["--previous-runtime-debt", str(previous_runtime)]
                 static = subprocess.run(command, cwd=snapshot, env=env, capture_output=True, timeout=90)
                 if static.returncode:
                     return ["暂存版本的共享锁静态检查失败。\n" +

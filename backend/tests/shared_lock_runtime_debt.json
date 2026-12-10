@@ -1,0 +1,1268 @@
+{
+  "tests/test_aftersales_money.py::test_partial_completion_and_approval_cap": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 9500},
+      "duration|ark_catalog_products|exclusive|inventory.service:_validate_skus+3": {"hits": 1, "max_ms": 9000},
+      "duration|ark_catalog_skus|exclusive|inventory.service:_validate_skus+8": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_resource_scopes|exclusive|commerce_transition.service:require_resource_scope+3": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 9500},
+      "duration|ark_customer_accounts|exclusive|invoice.commerce_service:_apply_draft+11": {"hits": 1, "max_ms": 9000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 9500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 9500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 9500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 9500},
+      "duration|ark_stock_balances|write|inventory.service:_move+12": {"hits": 1, "max_ms": 9000},
+      "duration|ark_warehouses|exclusive|inventory.service:_lock_warehouses+3": {"hits": 1, "max_ms": 9000}
+    }
+  },
+  "tests/test_alibaba_feed_http.py::test_feature_gate_and_backpressure_replay": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_alibaba_feed_pilot|shared|alibaba_feed.pilot_service:active_pilot+1": {"hits": 7, "max_ms": 7500}
+    }
+  },
+  "tests/test_client_desk_unlinked_integration.py::test_role_revocation_blocks_b_track_access_and_worker": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_alibaba_feed_pilot|shared|client_desk.unlinked.worker:_current_deps+4": {"hits": 1, "max_ms": 8000},
+      "duration|ark_alibaba_feed_sources|exclusive|client_desk.unlinked.worker:lock_source+1": {"hits": 1, "max_ms": 8000},
+      "duration|ark_client_desk_unlinked_threads|exclusive|client_desk.unlinked.worker:_release_links+7": {"hits": 1, "max_ms": 8000}
+    }
+  },
+  "tests/test_commerce_material_pending.py::test_not_accepted_conflicts_with_actual_success_log_and_missing_original_reservation": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 3, "max_ms": 9000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 3, "max_ms": 9000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 9000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 9000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 9000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 9000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 9000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_actual_business_rejection_rolls_back_candidate_economic_claim": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 42000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 42000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 42000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 42000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 42000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_actual_target_connection_failure_keeps_pending_outbox": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 23500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_atomic_observation_outbox_rollback_and_immutable_evidence": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 44500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 44500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 44500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_contract_cash_allocation_reversal_shipment_execute_actual_domains": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 6, "max_ms": 26500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 26500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 26500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 12, "max_ms": 26500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 12, "max_ms": 26500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 26500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 26500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 26500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 6, "max_ms": 26500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 6, "max_ms": 26500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_false_formal_rejection_executes_candidate_and_records_difference": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 41000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 41000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 41000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 41000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_float_credentials_and_real_media_not_exportable": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_formal_result_not_seeded_and_numerical_difference_survives_review": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 24000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 24000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 24000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 24000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 24000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_incomplete_or_unsupported_can_never_be_consistent[missing_dependency]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 39000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 39000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 39500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 39500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 39500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 39500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 39500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_incomplete_or_unsupported_can_never_be_consistent[unknown]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 31000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 31000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 31000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 30500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 30500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 30500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 30500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_incomplete_or_unsupported_can_never_be_consistent[unsupported]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 23000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 23000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 23000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 23000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 23000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 23000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_incomplete_or_unsupported_can_never_be_consistent[version_gap]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 33000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 33000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 33000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 33000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 33000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 33000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_initial_stock_checkpoint_requires_exact_physical_baseline": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 19500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 19500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 19500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 19500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 19500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_isolation_blocks_same_database_capabilities_and_dataset_reuse": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 24000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 24000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 24000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_new_audit_times_use_beijing_midnight_on_non_beijing_hosts[-7]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 19500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 19500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 19500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 19500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 19500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 19500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 19500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 19500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_new_audit_times_use_beijing_midnight_on_non_beijing_hosts[0]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 20500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 20500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 20500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 20500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 20500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 20500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 20500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 20500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 20500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 20500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 20500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 20500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_payment_ancestor_is_collected_and_real_shared_payment_missing_order_is_incomplete": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 24000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 24000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 24000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 24000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 24000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_process_boundary_exports_no_expected_result_and_candidate_needs_no_source_session": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 26000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 26000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 26000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_real_payment_execution_has_independent_identity_and_reopen_retry": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 41500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 41500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_target_down_retains_outbox_and_recovery_reads_actual_receipt": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 24500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 24500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 24500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 24500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 24500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 24500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 24500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 24500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 24500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 24500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 24500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 24500}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_unallocated_prepayment_replays_without_any_invoice_identity": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 3, "max_ms": 25000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 3, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 3, "max_ms": 25500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 3, "max_ms": 25500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 3, "max_ms": 25000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_unknown_terminal_resolution_keeps_evidence_and_executes_only_once": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 26000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 26000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 26000}
+    }
+  },
+  "tests/test_commerce_shadow.py::test_unmapped_raw_business_identity_never_falls_through_to_same_numeric_candidate_id": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 21000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 21000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 21000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 21000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 21000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 21500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 21500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 21500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 21500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 21500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 21500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 21000}
+    }
+  },
+  "tests/test_commerce_shadow_hooks.py::test_actual_controller_failure_rolls_back_economy_then_commits_diagnostic": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 4, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 4, "max_ms": 41500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41500}
+    }
+  },
+  "tests/test_commerce_shadow_hooks.py::test_actual_controller_observes_atomic_success_and_keeps_original_retry_snapshot": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 4, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 4, "max_ms": 44500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 44500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 44500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 44500}
+    }
+  },
+  "tests/test_commerce_shadow_hooks.py::test_cli_ignores_environment_and_replays_real_domain_without_source_session": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 40500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 40500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 40500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 40500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 40500}
+    }
+  },
+  "tests/test_commerce_shadow_hooks.py::test_revoked_database_role_defeats_stale_superadmin_jwt_on_actual_mutations": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41000}
+    }
+  },
+  "tests/test_commerce_shadow_hooks.py::test_same_original_request_after_false_source_rejection_has_one_candidate_payment": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 3, "max_ms": 39500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 39500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 3, "max_ms": 39500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 3, "max_ms": 39500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 39500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 39500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 39500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 3, "max_ms": 39500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 3, "max_ms": 39500}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_claim_sent_before_observation_keeps_original_generation_and_unobserved_children_incomplete": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 7, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 7, "max_ms": 25000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_known_before_line_without_candidate_reference_never_becomes_a_new_line[existing]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_known_before_line_without_candidate_reference_never_becomes_a_new_line[new]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25500}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_late_original_order_generation_cannot_replace_current_contract_or_before_image": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 26000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 26000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 26000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 26000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_exact_identity_mapping_missing_or_ambiguous_is_incomplete[ambiguous]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25500}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_exact_identity_mapping_missing_or_ambiguous_is_incomplete[missing]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 26000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 26000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 26000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 26000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[False-None]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 14, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 14, "max_ms": 44500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 44500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 44500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 44500}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[False-add_line]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 23500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 23500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 24000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 23500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 23500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 27, "max_ms": 24000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 27, "max_ms": 24000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 24000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 24000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 24000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 24000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[True-None]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|write|commerce_transition.service:register_bank_domain+37": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 20, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 20, "max_ms": 41500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41500}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[True-bank_missing]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 2, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|write|commerce_transition.service:register_bank_domain+37": {"hits": 1, "max_ms": 25500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 20, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 20, "max_ms": 41500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41500}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[True-shared]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 2, "max_ms": 25000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 2, "max_ms": 25000},
+      "duration|ark_commerce_bank_domains|write|commerce_transition.service:register_bank_domain+37": {"hits": 1, "max_ms": 19500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 25000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 35, "max_ms": 25500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 35, "max_ms": 25500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 25500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 25000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 25000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 25000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[True-update]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 2, "max_ms": 34000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 2, "max_ms": 34000},
+      "duration|ark_commerce_bank_domains|write|commerce_transition.service:register_bank_domain+37": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 34500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 34000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 34000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 23, "max_ms": 34500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 23, "max_ms": 34500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 34500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 34500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 34500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 34500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 34000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[True-update_header_missing]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 2, "max_ms": 29500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 2, "max_ms": 29500},
+      "duration|ark_commerce_bank_domains|write|commerce_transition.service:register_bank_domain+37": {"hits": 1, "max_ms": 20500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 30000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 30000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 30000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 23, "max_ms": 30000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 23, "max_ms": 30000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 30000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 30000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 30000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 30000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 30000}
+    }
+  },
+  "tests/test_commerce_shadow_legacy.py::test_legacy_http_formal_order_replays_into_actual_independent_local_book[True-warehouse_missing]": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 2, "max_ms": 40000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 2, "max_ms": 40000},
+      "duration|ark_commerce_bank_domains|write|commerce_transition.service:register_bank_domain+37": {"hits": 1, "max_ms": 26000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 40000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 40000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 40000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 20, "max_ms": 40000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 20, "max_ms": 40000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 40000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 40000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 40000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 40000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 40000}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_candidate_cannot_confirm_money_using_a_frozen_non_finance_admin": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 30500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 30500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 30500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 30500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 30500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 30500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 30500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 30500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 30500}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_live_permissions_override_claims_and_revocation_is_immediate": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 44500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 44500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 44500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 44500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 44500}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_operator_transport_exports_inputs_only_and_imports_exact_candidate_receipt": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 39000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 39000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 2, "max_ms": 39000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 39000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 39000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 2, "max_ms": 39000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 2, "max_ms": 39000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 39000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 39000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 39000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 2, "max_ms": 39000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 2, "max_ms": 39000}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_pagination_and_filters_count_only_live_visible_rows": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 40500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41000}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_public_replay_cannot_accept_target_seed_credentials_or_shadow_bypass": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41000},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41000},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41000}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_shadow_read_role_cannot_export_commands_or_import_receipts": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 33500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 33500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 33500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 33500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 33500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 33500}
+    }
+  },
+  "tests/test_commerce_shadow_permissions.py::test_shadow_role_does_not_grant_financial_evidence_or_other_invoice_scope": {
+    "scope": "test_fixture",
+    "reason": "隔离交易影子验证夹具在财务或库存设置后，保留源事务准备目标库并运行指定用例。仅登记实测用例与锁位置。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 41500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 41500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 41500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 41500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 41500}
+    }
+  },
+  "tests/test_commerce_transition_handover.py::test_settlement_matches_unlinked_original_aftersales_by_original_order_identity": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 8500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 8500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 8500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 8500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 8500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 8500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 8500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 8500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 8500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 8500}
+    }
+  },
+  "tests/test_customer_ownership_execution_redirects.py::test_retained_split_rejects_wrong_source_profile_redirect": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_customer_accounts|exclusive|customer.ownership_execution_service:_lock_accounts+6": {"hits": 1, "max_ms": 12500},
+      "duration|ark_customer_actions|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_change_proposals|exclusive|customer.ownership_execution_service:_execute+8": {"hits": 1, "max_ms": 12500},
+      "duration|ark_customer_change_proposals|write|customer.ownership_execution_service:_execute+8": {"hits": 1, "max_ms": 12500},
+      "duration|ark_customer_contact_points|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_conversations|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_external_identities|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_facts|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_names|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_object_ownerships|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+4": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_opportunities|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_orders|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_research_tasks|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_source_records|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_work_items|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_order_portal_auth_barriers|exclusive|portal.authority:lock_authority+17": {"hits": 1, "max_ms": 12500},
+      "duration|ark_sales_search_results|exclusive|customer.ownership_execution_service:_lock_roots_and_transitions+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_users|exclusive|customer.ownership_execution_service:_require_actor+1": {"hits": 1, "max_ms": 12000}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[0-detail]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[0-single]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[1-detail]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[1-single]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_module.py::test_mixed_invoice_exports_independent_accessory_table_and_full_summary": {
+    "scope": "test_fixture",
+    "reason": "员工发票导出夹具直接建票并在提交前渲染。正常下载入口使用独立事务，本项只对应测试。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1}
+    }
+  },
+  "tests/test_local_amendment.py::test_failed_rebooking_rolls_back_money_and_previous_reservations": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_aftersales_executions|exclusive|aftersales.local_replacement:ensure_regular_amendment+1": {"hits": 1, "max_ms": 11500},
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 12500},
+      "duration|ark_catalog_products|exclusive|inventory.service:_validate_skus+3": {"hits": 1, "max_ms": 12500},
+      "duration|ark_catalog_skus|exclusive|inventory.service:_validate_skus+8": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_bank_identities|write|commerce_transition.service:bind_bank_payment+12": {"hits": 1, "max_ms": 12000},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_invoice_authorities|write|commerce_transition.service:_lock_authority+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_commerce_resource_scopes|exclusive|commerce_transition.service:require_resource_scope+3": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 12500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 12500},
+      "duration|ark_customer_accounts|exclusive|invoice.commerce_service:_apply_draft+11": {"hits": 1, "max_ms": 12500},
+      "duration|ark_customer_assignments|exclusive|customer.access_service:current+1": {"hits": 1, "max_ms": 12000},
+      "duration|ark_customer_order_items|exclusive|invoice.amendment_service:amend+37": {"hits": 1, "max_ms": 11500},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 12500},
+      "duration|ark_finance_books|exclusive|finance.service:lock+1": {"hits": 1, "max_ms": 12000},
+      "duration|ark_finance_currencies|exclusive|finance.service:register+18": {"hits": 1, "max_ms": 12000},
+      "duration|ark_finance_events|exclusive|finance.service:claim+4": {"hits": 1, "max_ms": 12000},
+      "duration|ark_finance_events|write|finance.service:register+46": {"hits": 1, "max_ms": 12000},
+      "duration|ark_invoice_commerce_events|write|commerce_transition.service:_lock_policy+3": {"hits": 1, "max_ms": 12000},
+      "duration|ark_invoice_items|exclusive|invoice.commerce_service:_get+26": {"hits": 1, "max_ms": 12000},
+      "duration|ark_invoice_items|write|invoice.commerce_service:create_draft+16": {"hits": 1, "max_ms": 12000},
+      "duration|ark_invoices|exclusive|invoice.commerce_service:_get+4": {"hits": 1, "max_ms": 12000},
+      "duration|ark_invoices|write|trade.department_service:freeze_departments+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_production_supplies|exclusive|invoice.amendment_service:amend+25": {"hits": 1, "max_ms": 11500},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 12500},
+      "duration|ark_receipt_batches|write|finance.service:confirm+16": {"hits": 1, "max_ms": 11500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 12500},
+      "duration|ark_receivables|exclusive|invoice.amendment_service:amend+50": {"hits": 1, "max_ms": 11500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 12500},
+      "duration|ark_sales_roster|exclusive|trade.department_service:freeze_departments+6": {"hits": 1, "max_ms": 12000},
+      "duration|ark_shipment_settlement_items|exclusive|invoice.amendment_service:amend+35": {"hits": 1, "max_ms": 11500},
+      "duration|ark_shipment_settlements|exclusive|invoice.amendment_service:amend+19": {"hits": 1, "max_ms": 11500},
+      "duration|ark_stock_balances|exclusive|inventory.service:_bucket+11": {"hits": 1, "max_ms": 12000},
+      "duration|ark_stock_balances|write|inventory.service:_move+12": {"hits": 1, "max_ms": 12500},
+      "duration|ark_stock_reservations|exclusive|invoice.amendment_service:amend+32": {"hits": 1, "max_ms": 11500},
+      "duration|ark_stock_reservations|write|inventory.reservation_service:_change+53": {"hits": 1, "max_ms": 12000},
+      "duration|ark_warehouses|exclusive|inventory.service:_lock_warehouses+3": {"hits": 1, "max_ms": 12500}
+    }
+  },
+  "tests/test_receipt_sender_takeover.py::test_valid_registrant_is_kept_when_another_user_retries": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:_lock_authority+2": {"hits": 1, "max_ms": 11000},
+      "duration|ark_commerce_invoice_authorities|exclusive|invoice.transition_gate:require_invoice+5": {"hits": 3, "max_ms": 11000},
+      "duration|ark_commerce_invoice_authorities|write|commerce_transition.service:_lock_authority+6": {"hits": 4, "max_ms": 11000},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 5, "max_ms": 11000},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 5, "max_ms": 11000},
+      "duration|ark_invoices|exclusive|receipt.sync_service:before_send+9": {"hits": 1, "max_ms": 11000},
+      "duration|ark_order_portal_auth_barriers|exclusive|portal.authority:lock_authority+17": {"hits": 5, "max_ms": 11000},
+      "duration|ark_receipt_attempts|exclusive|receipt.sync_service:before_send+17": {"hits": 1, "max_ms": 11000},
+      "duration|ark_receipt_attempts|write|commerce_transition.service:_lock_policy+3": {"hits": 1, "max_ms": 11000},
+      "duration|ark_receipts|exclusive|receipt.sync_service:before_send+11": {"hits": 1, "max_ms": 11000},
+      "duration|ark_receipts|write|receipt.sync_service:before_send+35": {"hits": 1, "max_ms": 11000}
+    }
+  },
+  "tests/test_shipping_customer_grade.py::test_print_api_and_word_use_invoice_bridge_and_same_metadata": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_inspection.py::test_outbound_list_read_all_sees_everything": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_inspection.py::test_outbound_list_scoped_to_actual_order_salesperson": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_inspection.py::test_pc_print_data_contains_qr": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_local_order_scope.py::test_local_owner_can_list_print_and_read_inspection_without_order_mirror[record-link]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_media_recall.py::test_word_download_preserves_layout_qr_and_scope": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_order_scope.py::test_explicit_all_scope_and_super_admin_keep_access[record-link]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_order_scope.py::test_historical_customer_relation_cannot_list_print_or_read_other_sellers_outbound[record-link]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_order.py::test_print_api_and_word_share_order": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_owner.py::test_html_payload_and_word_show_same_owner": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_spec.py::test_print_and_word_use_product_model_when_outbound_spec_is_blank[   ]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_spec.py::test_print_and_word_use_product_model_when_outbound_spec_is_blank[None]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_spec.py::test_print_and_word_use_product_model_when_outbound_spec_is_blank[]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_transition_merge_boundaries.py::test_native_and_legacy_refund_commissions_share_batch_without_double_consumption": {
+    "scope": "test_fixture",
+    "reason": "隔离测试中的既有墙钟持锁，包含夹具准备及直接业务调用。仅登记本用例，线上耗时尚无对应测量。",
+    "calls": {
+      "duration|ark_bank_accounts|exclusive|commerce_transition.service:register_bank_domain+15": {"hits": 1, "max_ms": 9500},
+      "duration|ark_catalog_products|exclusive|inventory.service:_validate_skus+3": {"hits": 1, "max_ms": 9000},
+      "duration|ark_catalog_skus|exclusive|inventory.service:_validate_skus+8": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_bank_domains|exclusive|commerce_transition.service:register_bank_domain+8": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_bank_identities|exclusive|finance.transition_identity:unmapped_legacy_money+18": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:set_policy+16": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_invoice_authorities|write|commerce_transition.service:_lock_authority+6": {"hits": 1, "max_ms": 9000},
+      "duration|ark_commerce_sending_claims|exclusive|commerce_transition.service:set_policy+17": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4": {"hits": 1, "max_ms": 9500},
+      "duration|ark_commerce_writer_receipts|exclusive|commerce_transition.service:set_writer_receipt+5": {"hits": 1, "max_ms": 9500},
+      "duration|ark_customer_accounts|exclusive|invoice.commerce_service:_apply_draft+11": {"hits": 1, "max_ms": 9000},
+      "duration|ark_customer_assignments|exclusive|customer.access_service:current+1": {"hits": 1, "max_ms": 9000},
+      "duration|ark_factory_inbound_batches|exclusive|commerce_transition.service:_require_factory_receipts_resolved+4": {"hits": 1, "max_ms": 9500},
+      "duration|ark_finance_books|exclusive|finance.service:lock+1": {"hits": 1, "max_ms": 9000},
+      "duration|ark_invoice_commerce_events|write|commerce_transition.service:_lock_policy+3": {"hits": 1, "max_ms": 9000},
+      "duration|ark_invoice_items|exclusive|invoice.commerce_service:_get+26": {"hits": 1, "max_ms": 9000},
+      "duration|ark_invoice_items|write|invoice.commerce_service:create_draft+16": {"hits": 1, "max_ms": 9000},
+      "duration|ark_invoices|exclusive|invoice.commerce_service:_get+4": {"hits": 1, "max_ms": 9000},
+      "duration|ark_invoices|write|trade.department_service:freeze_departments+6": {"hits": 1, "max_ms": 9000},
+      "duration|ark_receipt_batches|exclusive|finance.transition_identity:unmapped_legacy_money+16": {"hits": 1, "max_ms": 9500},
+      "duration|ark_receipts|exclusive|finance.transition_identity:unmapped_legacy_money+13": {"hits": 1, "max_ms": 9500},
+      "duration|ark_sales_returns|exclusive|finance.transition_identity:unmapped_legacy_money+25": {"hits": 1, "max_ms": 9500},
+      "duration|ark_sales_roster|exclusive|trade.department_service:freeze_departments+6": {"hits": 1, "max_ms": 9000}
+    }
+  }
+}
