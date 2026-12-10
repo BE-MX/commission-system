@@ -7,6 +7,7 @@ import * as Icons from '@element-plus/icons-vue'
 import * as status from '../src/utils/status.js'
 import * as responsive from '../src/utils/responsiveDescriptions.js'
 import { loadComponent, mountComponent, slotShell } from './helpers/mountComponent.mjs'
+import { measureQrScannerContrast } from './helpers/qrScannerContrast.mjs'
 
 test('domain status dictionaries retain labels, legacy tones and readable unknown codes', async t => {
   const dictionary = status.statusDictionary([['done', '已完成', 'success'], ['waiting', '待确认', 'warning']])
@@ -84,7 +85,6 @@ test('documented design colors stay aligned with the three sites', () => {
   const portalCss = read('../../frontend-portal/src/styles/tokens.css')
   const lightQr = mainCss.match(/\.qr-app\s*\{([^}]*)\}/)[1]
   const darkQr = mainCss.match(/\.qr-app\[data-theme="dark"\]\s*\{([^}]*)\}/)[1]
-  const scanner = read('../src/views/qr_inventory/styles/qr-scanner.css')
   const declarations = css => Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)]
     .map(([, key, value]) => [key, value.trim()]))
   const colors = (css, inherited = {}) => {
@@ -105,12 +105,10 @@ test('documented design colors stay aligned with the three sites', () => {
   const portal = colors(portalCss)
   const qrLight = colors(mainCss.split('.qr-app {', 1)[0] + lightQr)
   const qrDark = colors(darkQr, declarations(lightQr))
-  const warningBackground = scanner.match(/\.qr-banner\.is-warn\s*\{\s*background:\s*var\((--[\w-]+)\)/)[1]
-  const bannerText = scanner.match(/\.qr-banner\s*\{[^}]*\bcolor:\s*var\((--[\w-]+)\)/)[1]
   const expected = {
     primary: main('--button-primary'),
     'button-primary-ink': main('--button-primary-ink'),
-    white: qrLight(bannerText),
+    white: qrLight('--qr-white'),
     'button-disabled-bg': main('--button-disabled-bg'),
     'button-disabled-text': main('--button-disabled-text'),
     'pm-paper': pm('--paper'),
@@ -122,24 +120,36 @@ test('documented design colors stay aligned with the three sites', () => {
     'portal-soft': portal('--portal-soft'),
     'portal-muted': portal('--portal-muted'),
     'portal-gold-on-soft': portal('--portal-gold-on-soft'),
-    'qr-light-ok': qrLight('--qr-ok'),
-    'qr-light-warn': qrLight(warningBackground),
-    'qr-light-bad': qrLight('--qr-bad'),
-    'qr-dark-ink': qrDark(bannerText),
-    'qr-dark-ok': qrDark('--qr-ok'),
-    'qr-dark-warn': qrDark(warningBackground),
-    'qr-dark-bad': qrDark('--qr-bad'),
+    'qr-light-ok': qrLight('--qr-ok-banner-bg'),
+    'qr-light-warn': qrLight('--qr-warn-banner-bg'),
+    'qr-light-bad': qrLight('--qr-bad-banner-bg'),
+    'qr-dark-ink': qrDark('--qr-bg'),
+    'qr-dark-ok': qrDark('--qr-ok-banner-bg'),
+    'qr-dark-warn': qrDark('--qr-warn-banner-bg'),
+    'qr-dark-bad': qrDark('--qr-bad-banner-bg'),
   }
   const { designSystem } = lint(read('../../DESIGN.md'))
   for (const [name, expectedColor] of Object.entries(expected)) {
     assert.equal(designSystem.colors.get(name)?.hex, expectedColor, `同步 DESIGN.md 的颜色 ${name}`)
   }
+  for (const tone of ['ok', 'warn', 'bad']) {
+    assert.equal(qrLight(`--qr-${tone}-banner-text`), expected.white)
+    assert.equal(qrDark(`--qr-${tone}-banner-text`), expected['qr-dark-ink'])
+  }
   assert.equal(pm('--paper-raised'), expected.white)
-  assert.ok(contrast(expected.white, expected['qr-light-warn']) >= 4.5, 'light scanner warning banner')
-  assert.ok(contrast(expected['qr-dark-ink'], expected['qr-dark-warn']) >= 4.5, 'dark scanner warning banner')
   assert.ok(contrast(expected['portal-muted'], expected['portal-soft']) >= 4.5)
   assert.ok(contrast(expected['portal-gold-on-soft'], expected['portal-soft']) >= 4.5)
   assert.ok(contrast(expected['pm-gold-on-wash'], expected['pm-gold-wash']) >= 4.5)
+})
+
+test('scanner text and icons meet 4.5 contrast in both themes', () => {
+  const failures = []
+  for (const { path, light, dark } of measureQrScannerContrast()) {
+    for (const [theme, { ratio }] of Object.entries({ light, dark })) {
+      if (ratio < 4.5) failures.push(`${theme} ${path}: ${ratio.toFixed(2)}:1`)
+    }
+  }
+  assert.deepEqual(failures, [])
 })
 
 test('GlassButton links retain icons and block disabled/loading submissions', async t => {
