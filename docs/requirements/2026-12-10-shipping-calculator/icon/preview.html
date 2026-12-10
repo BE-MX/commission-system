@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>图标预览</title>
+<style>
+body{margin:0;font:14px "Microsoft YaHei",sans-serif;display:grid;grid-template-columns:1fr 1fr}
+section{padding:24px;display:flex;flex-wrap:wrap;gap:24px;align-items:end}
+.light{background:#f5f6f8;color:#333}.dark{background:#111317;color:#ddd}
+figure{margin:0;text-align:center}figcaption{margin-top:6px;font-size:12px}
+.px img{image-rendering:pixelated}
+.mask{border-radius:50%;overflow:hidden;width:192px;height:192px}.mask img{width:192px}
+.sq{border-radius:36px;overflow:hidden;width:192px;height:192px}.sq img{width:192px}
+</style>
+<script>
+const items=[['png/icon-512.png',192,'512→192 显示'],['png/icon-180.png',180,'180 实尺寸'],['png/icon-32.png',32,'32 实尺寸'],['png/icon-16.png',16,'16 实尺寸'],['png/icon-32.png',128,'32 放大 4×','px'],['png/icon-16.png',128,'16 放大 8×','px']]
+for(const cls of ['light','dark']){document.write(`<section class="${cls}">`+items.map(([s,w,c,k])=>`<figure class="${k||''}"><img src="${s}" width="${w}" height="${w}"><figcaption>${c}</figcaption></figure>`).join('')+`<figure><div class="mask"><img src="png/icon-512-maskable.png"></div><figcaption>maskable 圆形遮罩</figcaption></figure><figure><div class="sq"><img src="png/icon-512-maskable.png"></div><figcaption>maskable 圆角方遮罩</figcaption></figure></section>`)}
+</script>

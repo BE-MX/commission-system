@@ -6,7 +6,7 @@
     <el-form-item label="所属分类"><el-select v-model="node.parent" placeholder="主导航" :disabled="node.protected || node.builtin && node.kind === 'group'" class="full-width" @change="node.order = nextSiblingOrder(nodes, node.parent, node.id)"><el-option v-if="node.kind === 'group' || !node.external" label="主导航" value=""/><el-option v-for="group in parents" :key="group.id" :label="`${group.parent ? '　' : ''}${group.label}`" :value="group.id" /></el-select></el-form-item>
     <el-divider />
     <el-form-item label="文字角标" :error="nodeErrors.find(e => e.message.includes('角标'))?.message"><el-input v-model="node.badge" placeholder="如：新上线" maxlength="16" clearable /></el-form-item>
-    <div class="navigation-field-pair"><el-form-item label="角标位置"><el-select v-model="node.badgePlace"><el-option label="名称右侧" value="text"/><el-option label="名称左下方" value="below"/><el-option label="图标右上角" value="icon"/></el-select></el-form-item><el-form-item label="角标色调"><el-select v-model="node.badgeTone"><el-option label="品牌金" value="gold"/><el-option label="信息蓝" value="blue"/><el-option label="中性灰" value="neutral"/></el-select></el-form-item></div>
+    <div class="navigation-field-pair"><el-form-item label="角标位置"><el-select v-model="node.badgePlace"><el-option v-for="(label, value) in BADGE_PLACES" :key="value" :label="label" :value="value"/></el-select></el-form-item><el-form-item label="角标色调"><el-select v-model="node.badgeTone"><el-option v-for="(label, value) in BADGE_TONES" :key="value" :label="label" :value="value"/></el-select></el-form-item></div>
     <div class="navigation-setting"><div><strong>在导航中显示</strong><p v-if="node.kind === 'group'">关闭将隐藏 {{ descendantIds(nodes, node.id).size - 1 }} 个后代入口，保留内部配置。</p><p v-else>仅影响入口展示，保留已有访问权限。</p></div><el-switch v-model="node.visible" :disabled="node.protected" /></div>
     <div v-if="node.kind === 'page'" class="navigation-setting"><div><strong>同步页面标题</strong><p>同步页签与浏览器标题，页面地址保持不变。</p></div><el-switch v-model="node.titleSync"/></div>
     <section v-if="node.kind === 'page'" class="navigation-source"><strong>注册来源 · 只读</strong><p>{{ node.path || '已注册页面' }}</p><p v-if="node.rule">访问规则：{{ typeof node.rule === 'string' ? node.rule : JSON.stringify(node.rule) }}</p><p v-if="node.phase">业务阶段：{{ node.phase }}</p><p v-if="node.business">业务提醒：{{ typeof node.business === 'string' ? node.business : JSON.stringify(node.business) }}。提醒优先于文字角标，数量由业务系统提供。</p></section>
@@ -20,7 +20,7 @@
 import { computed } from 'vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import * as iconSet from '@element-plus/icons-vue'
-import { childrenOf, descendantIds, nextSiblingOrder } from './navigationEditor'
+import { BADGE_PLACES, BADGE_TONES, childrenOf, descendantIds, nextSiblingOrder } from './navigationEditor'
 const iconLabels = { Folder: '分类 文件夹', Document: '单据 文档', Setting: '设置 系统', User: '用户 人员', UserFilled: '用户 人员', House: '首页 工作台', HomeFilled: '首页 工作台', DataAnalysis: '分析 数据', OfficeBuilding: '公司 客户', Box: '库存 备货', Picture: '图片 素材', Reading: '阅读 知识', Connection: '连接 导航', Money: '金额 财务', ShoppingCart: '购物 订单', Search: '搜索', Bell: '通知 提醒', Calendar: '日历 排期', Truck: '物流 发货', Lock: '锁 权限', Clock: '时间 历史', Message: '邮件 消息', Star: '星标 收藏', Menu: '菜单 导航', Tools: '工具' }
 const props = defineProps({ node: Object, nodes: Array, icons: Array, errors: Array, disabled: Boolean, filtered: Boolean })
 defineEmits(['move', 'add', 'remove'])

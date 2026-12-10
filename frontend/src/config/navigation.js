@@ -18,7 +18,7 @@ import {
   Money, Refresh, List, Van, Upload, Box, Setting, Aim, Reading,
   MagicStick, Notebook, Calendar, Camera, EditPen, Stamp, TrendCharts,
   Lock, Lightning, Picture, Collection, CollectionTag, DataBoard, Key,
-  DataLine, Printer, Brush, Tickets, Goods, Postcard, Shop, Wallet, Monitor,
+  DataLine, Printer, Brush, Tickets, Goods, Postcard, Shop, Wallet, Monitor, Coin,
   Finished, ChatDotRound,
 } from '@element-plus/icons-vue'
 import { DOCUMENT_SCAN_PATH } from '../router/documentScanRoute.js'
@@ -932,7 +932,7 @@ export const NAV_ENTRIES = [
     title: '运费计算工具',
     permission: 'tracking_calculator:read',
     menu: {
-      group: 'tracking', title: '运费计算工具', icon: Money, order: 40,
+      group: 'tracking', title: '运费计算工具', icon: Coin, order: 40,
       textBadge: 'BY 晓珍', badgePlace: 'below',
     },
   },

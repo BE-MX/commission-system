@@ -1,0 +1,32 @@
+server {
+    listen 80;
+    server_name __HOST__;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location / { return 308 https://__HOST__$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name __HOST__;
+    ssl_certificate /etc/letsencrypt/live/__HOST__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__HOST__/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    root /var/www/ark-static/shipping-calculator/current;
+    index index.html;
+    autoindex off;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Cache-Control "no-cache" always;
+
+    location = /robots.txt { try_files $uri =404; }
+    location ~ /\. { return 404; }
+    location = /__APP_PATH__ { return 308 /__APP_PATH__/; }
+    location = /__APP_PATH__/manifest.webmanifest {
+        types { application/manifest+json webmanifest; }
+        try_files $uri =404;
+    }
+    location /__APP_PATH__/ { try_files $uri $uri/ =404; }
+    location / { return 404; }
+}

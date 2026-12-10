@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运费计算导航样式稿</title>
+<style>
+/* 取值照抄 frontend/src/styles/tokens.css 与 SidebarNavigation.vue / NavigationTextBadge.vue（2026-12-10） */
+:root {
+  --color-gold: #F5CB5C; --color-primary: #D4941C; --card-bg: #FFFFFF;
+  --sidebar-bg-from: #141210; --sidebar-glass-from: #262a33; --sidebar-glass-to: #1e2129;
+  --sidebar-glow-gold: rgba(245, 203, 92, 0.16); --sidebar-glow-slate: rgba(107, 140, 186, 0.12);
+  --page: #f5f3ee; --ink: #2b2822; --muted: #6b655c; --line: #e4dfd5;
+  --font-display: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --page: #16171a; --ink: #e9e6df; --muted: #a7a196; --line: #2f3137; --card-bg: #1d1f24; }
+}
+:root[data-theme="dark"] { --page: #16171a; --ink: #e9e6df; --muted: #a7a196; --line: #2f3137; --card-bg: #1d1f24; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.6 var(--font-display); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 28px 16px 48px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 24px; }
+.boards { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+figure { margin: 0; }
+figcaption { margin-top: 10px; font-size: 13px; color: var(--muted); max-width: 240px; }
+figcaption b { color: var(--ink); }
+
+/* ── 侧栏外壳 ── */
+.aside { position: relative; overflow: hidden; width: 240px; height: 560px; border-radius: 14px;
+  background: linear-gradient(180deg, var(--sidebar-glass-from) 0%, var(--sidebar-glass-to) 100%);
+  border-right: 1px solid rgba(255,255,255,.06); box-shadow: 4px 0 24px rgba(20,18,16,.25); }
+.aside.collapsed { width: 64px; overflow: visible; }
+.aside::before, .aside::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
+.aside::before { width: 280px; height: 280px; top: -90px; right: -110px; background: radial-gradient(circle, var(--sidebar-glow-gold) 0%, rgba(245,203,92,0) 68%); }
+.aside::after { width: 300px; height: 300px; bottom: -110px; left: -130px; background: radial-gradient(circle, var(--sidebar-glow-slate) 0%, rgba(107,140,186,0) 68%); }
+.logo { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 16px; position: relative; z-index: 1; }
+.logo i { width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, var(--color-gold), var(--color-primary)); flex: none; }
+.logo span { color: var(--color-gold); font-size: 17px; font-weight: 800; letter-spacing: .04em; }
+.menu { list-style: none; margin: 0; padding: 0 8px; position: relative; z-index: 1; }
+.item, .title { display: flex; align-items: center; height: 42px; margin: 1px 0; padding: 0 20px; border-radius: 10px;
+  color: rgba(255,255,255,.55); font-size: 13px; font-weight: 500; white-space: nowrap; position: relative; }
+.title.open { color: var(--color-gold); font-weight: 600; }
+.title .arrow { margin-left: auto; width: 12px; height: 12px; }
+.title.open .arrow { transform: rotate(180deg); }
+.sub .item { padding-left: 52px; }
+.item.hover { background: rgba(255,255,255,.08); color: rgba(255,255,255,.92); }
+.item.active { color: var(--card-bg); font-weight: 600; background: linear-gradient(135deg, var(--color-gold), var(--color-primary));
+  box-shadow: 0 4px 14px rgba(212,148,28,.35), inset 0 1px 0 rgba(255,255,255,.35); }
+.ico { position: relative; display: inline-flex; width: 24px; height: 18px; margin-right: 5px; align-items: center; justify-content: center; flex: none; }
+.ico svg { width: 18px; height: 18px; }
+.title > .ico { width: 24px; height: 24px; }
+.title > .ico svg { width: 20px; height: 20px; }
+
+/* ── 角标：完全复用 NavigationTextBadge 的 at-icon 规格 ── */
+.badge { --badge-tint: var(--color-gold); position: absolute; bottom: -9px; right: -12px; z-index: 1; padding: 1px 3px;
+  border: 1px solid color-mix(in srgb, var(--badge-tint) 44%, transparent); border-radius: 4px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--badge-tint) 20%, transparent), color-mix(in srgb, var(--badge-tint) 7%, transparent));
+  color: var(--badge-tint); box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 24%, transparent), 0 0 9px color-mix(in srgb, var(--badge-tint) 22%, transparent);
+  backdrop-filter: blur(8px) saturate(1.35); text-shadow: 0 0 6px color-mix(in srgb, var(--badge-tint) 22%, transparent);
+  font: 600 8px/10px var(--font-display); white-space: nowrap; pointer-events: none; }
+.item.active .badge { --badge-tint: var(--sidebar-bg-from); text-shadow: none; }
+.new-tag { margin-left: 8px; color: var(--color-gold); font-size: 10px; opacity: .8; }
+
+/* ── 折叠态弹出层 ── */
+.popup { position: absolute; left: 72px; top: 118px; width: 200px; padding: 6px; border-radius: 12px; z-index: 3;
+  background: linear-gradient(180deg, var(--sidebar-glass-from), var(--sidebar-glass-to)); box-shadow: 0 12px 32px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.08); }
+.popup .item { padding-left: 14px; border-radius: 8px; }
+.collapsed .menu .title { padding: 0; justify-content: center; }
+.collapsed .menu .title .label, .collapsed .menu .title .arrow { display: none; }
+.collapsed .title.focus { background: rgba(255,255,255,.08); }
+
+/* ── 规格说明 ── */
+.spec { margin-top: 32px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.card { background: var(--card-bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.card h2 { font-size: 15px; margin: 0 0 8px; }
+.card ul { margin: 0; padding-left: 18px; }
+.card code, pre { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; }
+pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 6%, transparent); overflow-x: auto; }
+.zoom { transform: scale(2); transform-origin: top left; width: 240px; height: 140px; margin-bottom: 170px; }
+.zoom .aside { height: 140px; }
+@media (max-width: 520px) { .zoom { transform: scale(1.35); margin-bottom: 60px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>「运费计算工具」导航项样式稿</h1>
+  <p class="lead">放在「物流管理」分组最后一项。角标「BY 晓珍」沿用「库存色块图」的「BY 加程」同一套样式，只是挂在页面项的图标上：位置落在名称左下角。侧栏本身深浅色主题下都是深色玻璃底，所以只有一套配色。</p>
+
+  <div class="boards">
+    <figure>
+      <nav class="aside" aria-label="展开态 默认">
+        <div class="logo"><i></i><span>莱莎方舟</span></div>
+        <ul class="menu">
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M317.056 128 128 344.064V896h768V344.064L706.944 128zm-14.528-64h418.944a32 32 0 0 1 24.064 10.88l206.528 236.096A32 32 0 0 1 960 332.032V928a32 32 0 0 1-32 32H96a32 32 0 0 1-32-32V332.032a32 32 0 0 1 7.936-21.12L278.4 75.008A32 32 0 0 1 302.528 64"></path><path fill="currentColor" d="M64 320h896v64H64z"></path><path fill="currentColor" d="M448 327.872V640h128V327.872L526.08 128h-28.16zM448 64h128l64 256v352a32 32 0 0 1-32 32H416a32 32 0 0 1-32-32V320z"></path></svg></span><span class="label">备货管理</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M896 448H128v192a64 64 0 0 0 64 64h192v192h256V704h192a64 64 0 0 0 64-64zm-770.752-64c0-47.552 5.248-90.24 15.552-128 14.72-54.016 42.496-107.392 83.2-160h417.28l-15.36 70.336L736 96h211.2c-24.832 42.88-41.92 96.256-51.2 160a664 664 0 0 0-6.144 128H960v256a128 128 0 0 1-128 128H704v160a32 32 0 0 1-32 32H352a32 32 0 0 1-32-32V768H192A128 128 0 0 1 64 640V384zm64 0h636.544c-2.048-45.824.256-91.584 6.848-137.216 4.48-30.848 10.688-59.776 18.688-86.784h-96.64l-221.12 141.248L561.92 160H256.512c-25.856 37.888-43.776 75.456-53.952 112.832-8.768 32.064-13.248 69.12-13.312 111.168"></path></svg><span class="badge">BY 加程</span></span><span class="label">库存色块图</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+          <li class="title open"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M128.896 736H96a32 32 0 0 1-32-32V224a32 32 0 0 1 32-32h576a32 32 0 0 1 32 32v96h164.544a32 32 0 0 1 31.616 27.136l54.144 352A32 32 0 0 1 922.688 736h-91.52a144 144 0 1 1-286.272 0H415.104a144 144 0 1 1-286.272 0zm23.36-64a143.872 143.872 0 0 1 239.488 0H568.32c17.088-25.6 42.24-45.376 71.744-55.808V256H128v416zm655.488 0h77.632l-19.648-128H704v64.896A144 144 0 0 1 807.744 672m48.128-192-14.72-96H704v96zM688 832a80 80 0 1 0 0-160 80 80 0 0 0 0 160m-416 0a80 80 0 1 0 0-160 80 80 0 0 0 0 160"></path></svg></span><span class="label">物流管理</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+          <li><ul class="menu sub" style="padding:0">
+            <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M704 192h160v736H160V192h160v64h384zM288 512h448v-64H288zm0 256h448v-64H288zm96-576V96h256v96z"></path></svg></span>物流跟踪</li>
+            <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-578.304V704h-64V247.296L237.248 490.048 192 444.8 508.8 128l316.8 316.8-45.312 45.248z"></path></svg></span>运单上传</li>
+            <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M832 384H576V128H192v768h640zm-26.496-64L640 154.496V320zM160 64h480l256 256v608a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V96a32 32 0 0 1 32-32m160 448h384v64H320zm0-192h160v64H320zm0 384h384v64H320z"></path></svg></span>物流日报</li>
+            <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="m161.92 580.736 29.888 58.88C171.328 659.776 160 681.728 160 704c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 615.808 928 657.664 928 704c0 129.728-188.544 224-416 224S96 833.728 96 704c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="m161.92 388.736 29.888 58.88C171.328 467.84 160 489.792 160 512c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 423.808 928 465.664 928 512c0 129.728-188.544 224-416 224S96 641.728 96 512c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="M512 544c-227.456 0-416-94.272-416-224S284.544 96 512 96s416 94.272 416 224-188.544 224-416 224m0-64c196.672 0 352-77.696 352-160S708.672 160 512 160s-352 77.696-352 160 155.328 160 352 160"></path></svg><span class="badge">BY 晓珍</span></span>运费计算工具</li>
+          </ul></li>
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M192 736h640V128H256a64 64 0 0 0-64 64zm64-672h608a32 32 0 0 1 32 32v672a32 32 0 0 1-32 32H160l-32 57.536V192A128 128 0 0 1 256 64"></path><path fill="currentColor" d="M240 800a48 48 0 1 0 0 96h592v-96zm0-64h656v160a64 64 0 0 1-64 64H240a112 112 0 0 1 0-224m144-608v250.88l96-76.8 96 76.8V128zm-64-64h320v381.44a32 32 0 0 1-51.968 24.96L480 384l-108.032 86.4A32 32 0 0 1 320 445.44z"></path></svg></span><span class="label">发货检验</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+        </ul>
+      </nav>
+      <figcaption><b>① 默认</b>：图标 <code>Coin</code>，角标贴图标右下、压在名称左下角，和上方「库存色块图 · BY 加程」同规格。</figcaption>
+    </figure>
+
+    <figure>
+      <nav class="aside" aria-label="展开态 悬停与选中">
+        <div class="logo"><i></i><span>莱莎方舟</span></div>
+        <ul class="menu">
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M317.056 128 128 344.064V896h768V344.064L706.944 128zm-14.528-64h418.944a32 32 0 0 1 24.064 10.88l206.528 236.096A32 32 0 0 1 960 332.032V928a32 32 0 0 1-32 32H96a32 32 0 0 1-32-32V332.032a32 32 0 0 1 7.936-21.12L278.4 75.008A32 32 0 0 1 302.528 64"></path><path fill="currentColor" d="M64 320h896v64H64z"></path><path fill="currentColor" d="M448 327.872V640h128V327.872L526.08 128h-28.16zM448 64h128l64 256v352a32 32 0 0 1-32 32H416a32 32 0 0 1-32-32V320z"></path></svg></span><span class="label">备货管理</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M896 448H128v192a64 64 0 0 0 64 64h192v192h256V704h192a64 64 0 0 0 64-64zm-770.752-64c0-47.552 5.248-90.24 15.552-128 14.72-54.016 42.496-107.392 83.2-160h417.28l-15.36 70.336L736 96h211.2c-24.832 42.88-41.92 96.256-51.2 160a664 664 0 0 0-6.144 128H960v256a128 128 0 0 1-128 128H704v160a32 32 0 0 1-32 32H352a32 32 0 0 1-32-32V768H192A128 128 0 0 1 64 640V384zm64 0h636.544c-2.048-45.824.256-91.584 6.848-137.216 4.48-30.848 10.688-59.776 18.688-86.784h-96.64l-221.12 141.248L561.92 160H256.512c-25.856 37.888-43.776 75.456-53.952 112.832-8.768 32.064-13.248 69.12-13.312 111.168"></path></svg><span class="badge">BY 加程</span></span><span class="label">库存色块图</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+          <li class="title open"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M128.896 736H96a32 32 0 0 1-32-32V224a32 32 0 0 1 32-32h576a32 32 0 0 1 32 32v96h164.544a32 32 0 0 1 31.616 27.136l54.144 352A32 32 0 0 1 922.688 736h-91.52a144 144 0 1 1-286.272 0H415.104a144 144 0 1 1-286.272 0zm23.36-64a143.872 143.872 0 0 1 239.488 0H568.32c17.088-25.6 42.24-45.376 71.744-55.808V256H128v416zm655.488 0h77.632l-19.648-128H704v64.896A144 144 0 0 1 807.744 672m48.128-192-14.72-96H704v96zM688 832a80 80 0 1 0 0-160 80 80 0 0 0 0 160m-416 0a80 80 0 1 0 0-160 80 80 0 0 0 0 160"></path></svg></span><span class="label">物流管理</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+          <li><ul class="menu sub" style="padding:0">
+            <li class="item hover"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M704 192h160v736H160V192h160v64h384zM288 512h448v-64H288zm0 256h448v-64H288zm96-576V96h256v96z"></path></svg></span>物流跟踪</li>
+            <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-578.304V704h-64V247.296L237.248 490.048 192 444.8 508.8 128l316.8 316.8-45.312 45.248z"></path></svg></span>运单上传</li>
+            <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M832 384H576V128H192v768h640zm-26.496-64L640 154.496V320zM160 64h480l256 256v608a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V96a32 32 0 0 1 32-32m160 448h384v64H320zm0-192h160v64H320zm0 384h384v64H320z"></path></svg></span>物流日报</li>
+            <li class="item active"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="m161.92 580.736 29.888 58.88C171.328 659.776 160 681.728 160 704c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 615.808 928 657.664 928 704c0 129.728-188.544 224-416 224S96 833.728 96 704c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="m161.92 388.736 29.888 58.88C171.328 467.84 160 489.792 160 512c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 423.808 928 465.664 928 512c0 129.728-188.544 224-416 224S96 641.728 96 512c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="M512 544c-227.456 0-416-94.272-416-224S284.544 96 512 96s416 94.272 416 224-188.544 224-416 224m0-64c196.672 0 352-77.696 352-160S708.672 160 512 160s-352 77.696-352 160 155.328 160 352 160"></path></svg><span class="badge">BY 晓珍</span></span>运费计算工具</li>
+          </ul></li>
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M192 736h640V128H256a64 64 0 0 0-64 64zm64-672h608a32 32 0 0 1 32 32v672a32 32 0 0 1-32 32H160l-32 57.536V192A128 128 0 0 1 256 64"></path><path fill="currentColor" d="M240 800a48 48 0 1 0 0 96h592v-96zm0-64h656v160a64 64 0 0 1-64 64H240a112 112 0 0 1 0-224m144-608v250.88l96-76.8 96 76.8V128zm-64-64h320v381.44a32 32 0 0 1-51.968 24.96L480 384l-108.032 86.4A32 32 0 0 1 320 445.44z"></path></svg></span><span class="label">发货检验</span><span class="arrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M831.872 340.864 512 652.672 192.128 340.864a30.59 30.59 0 0 0-42.752 0 29.12 29.12 0 0 0 0 41.6L489.664 714.24a32 32 0 0 0 44.672 0l340.288-331.712a29.12 29.12 0 0 0 0-41.728 30.59 30.59 0 0 0-42.752 0z"></path></svg></span></li>
+        </ul>
+      </nav>
+      <figcaption><b>② 选中</b>：金色底上角标自动换成深色字（现有 <code>.is-active</code> 规则），不需要新样式。「物流跟踪」演示悬停。</figcaption>
+    </figure>
+
+    <figure>
+      <nav class="aside collapsed" aria-label="折叠态">
+        <div class="logo"><i></i></div>
+        <ul class="menu">
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M317.056 128 128 344.064V896h768V344.064L706.944 128zm-14.528-64h418.944a32 32 0 0 1 24.064 10.88l206.528 236.096A32 32 0 0 1 960 332.032V928a32 32 0 0 1-32 32H96a32 32 0 0 1-32-32V332.032a32 32 0 0 1 7.936-21.12L278.4 75.008A32 32 0 0 1 302.528 64"></path><path fill="currentColor" d="M64 320h896v64H64z"></path><path fill="currentColor" d="M448 327.872V640h128V327.872L526.08 128h-28.16zM448 64h128l64 256v352a32 32 0 0 1-32 32H416a32 32 0 0 1-32-32V320z"></path></svg></span><span class="label">备货管理</span></li>
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M896 448H128v192a64 64 0 0 0 64 64h192v192h256V704h192a64 64 0 0 0 64-64zm-770.752-64c0-47.552 5.248-90.24 15.552-128 14.72-54.016 42.496-107.392 83.2-160h417.28l-15.36 70.336L736 96h211.2c-24.832 42.88-41.92 96.256-51.2 160a664 664 0 0 0-6.144 128H960v256a128 128 0 0 1-128 128H704v160a32 32 0 0 1-32 32H352a32 32 0 0 1-32-32V768H192A128 128 0 0 1 64 640V384zm64 0h636.544c-2.048-45.824.256-91.584 6.848-137.216 4.48-30.848 10.688-59.776 18.688-86.784h-96.64l-221.12 141.248L561.92 160H256.512c-25.856 37.888-43.776 75.456-53.952 112.832-8.768 32.064-13.248 69.12-13.312 111.168"></path></svg><span class="badge">BY 加程</span></span><span class="label">库存色块图</span></li>
+          <li class="title focus"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M128.896 736H96a32 32 0 0 1-32-32V224a32 32 0 0 1 32-32h576a32 32 0 0 1 32 32v96h164.544a32 32 0 0 1 31.616 27.136l54.144 352A32 32 0 0 1 922.688 736h-91.52a144 144 0 1 1-286.272 0H415.104a144 144 0 1 1-286.272 0zm23.36-64a143.872 143.872 0 0 1 239.488 0H568.32c17.088-25.6 42.24-45.376 71.744-55.808V256H128v416zm655.488 0h77.632l-19.648-128H704v64.896A144 144 0 0 1 807.744 672m48.128-192-14.72-96H704v96zM688 832a80 80 0 1 0 0-160 80 80 0 0 0 0 160m-416 0a80 80 0 1 0 0-160 80 80 0 0 0 0 160"></path></svg></span><span class="label">物流管理</span></li>
+          <li class="title"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M192 736h640V128H256a64 64 0 0 0-64 64zm64-672h608a32 32 0 0 1 32 32v672a32 32 0 0 1-32 32H160l-32 57.536V192A128 128 0 0 1 256 64"></path><path fill="currentColor" d="M240 800a48 48 0 1 0 0 96h592v-96zm0-64h656v160a64 64 0 0 1-64 64H240a112 112 0 0 1 0-224m144-608v250.88l96-76.8 96 76.8V128zm-64-64h320v381.44a32 32 0 0 1-51.968 24.96L480 384l-108.032 86.4A32 32 0 0 1 320 445.44z"></path></svg></span><span class="label">发货检验</span></li>
+        </ul>
+        <ul class="menu popup" aria-label="物流管理弹出层">
+          <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M704 192h160v736H160V192h160v64h384zM288 512h448v-64H288zm0 256h448v-64H288zm96-576V96h256v96z"></path></svg></span>物流跟踪</li>
+          <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-578.304V704h-64V247.296L237.248 490.048 192 444.8 508.8 128l316.8 316.8-45.312 45.248z"></path></svg></span>运单上传</li>
+          <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M832 384H576V128H192v768h640zm-26.496-64L640 154.496V320zM160 64h480l256 256v608a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V96a32 32 0 0 1 32-32m160 448h384v64H320zm0-192h160v64H320zm0 384h384v64H320z"></path></svg></span>物流日报</li>
+          <li class="item hover"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="m161.92 580.736 29.888 58.88C171.328 659.776 160 681.728 160 704c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 615.808 928 657.664 928 704c0 129.728-188.544 224-416 224S96 833.728 96 704c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="m161.92 388.736 29.888 58.88C171.328 467.84 160 489.792 160 512c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 423.808 928 465.664 928 512c0 129.728-188.544 224-416 224S96 641.728 96 512c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="M512 544c-227.456 0-416-94.272-416-224S284.544 96 512 96s416 94.272 416 224-188.544 224-416 224m0-64c196.672 0 352-77.696 352-160S708.672 160 512 160s-352 77.696-352 160 155.328 160 352 160"></path></svg><span class="badge">BY 晓珍</span></span>运费计算工具</li>
+        </ul>
+      </nav>
+      <figcaption style="margin-top:10px"><b>③ 侧栏折叠</b>：分组弹出层里同样带角标。</figcaption>
+    </figure>
+  </div>
+
+  <h2 style="font-size:16px;margin:36px 0 10px">放大 2 倍看角标细节</h2>
+  <div class="zoom">
+    <nav class="aside" aria-label="放大细节">
+      <ul class="menu" style="padding-top:12px">
+        <li><ul class="menu sub" style="padding:0">
+          <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="M832 384H576V128H192v768h640zm-26.496-64L640 154.496V320zM160 64h480l256 256v608a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V96a32 32 0 0 1 32-32m160 448h384v64H320zm0-192h160v64H320zm0 384h384v64H320z"></path></svg></span>物流日报</li>
+          <li class="item"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="m161.92 580.736 29.888 58.88C171.328 659.776 160 681.728 160 704c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 615.808 928 657.664 928 704c0 129.728-188.544 224-416 224S96 833.728 96 704c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="m161.92 388.736 29.888 58.88C171.328 467.84 160 489.792 160 512c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 423.808 928 465.664 928 512c0 129.728-188.544 224-416 224S96 641.728 96 512c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="M512 544c-227.456 0-416-94.272-416-224S284.544 96 512 96s416 94.272 416 224-188.544 224-416 224m0-64c196.672 0 352-77.696 352-160S708.672 160 512 160s-352 77.696-352 160 155.328 160 352 160"></path></svg><span class="badge">BY 晓珍</span></span>运费计算工具</li>
+          <li class="item active"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="currentColor" d="m161.92 580.736 29.888 58.88C171.328 659.776 160 681.728 160 704c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 615.808 928 657.664 928 704c0 129.728-188.544 224-416 224S96 833.728 96 704c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="m161.92 388.736 29.888 58.88C171.328 467.84 160 489.792 160 512c0 82.304 155.328 160 352 160s352-77.696 352-160c0-22.272-11.392-44.16-31.808-64.32l30.464-58.432C903.936 423.808 928 465.664 928 512c0 129.728-188.544 224-416 224S96 641.728 96 512c0-46.592 24.32-88.576 65.92-123.264"></path><path fill="currentColor" d="M512 544c-227.456 0-416-94.272-416-224S284.544 96 512 96s416 94.272 416 224-188.544 224-416 224m0-64c196.672 0 352-77.696 352-160S708.672 160 512 160s-352 77.696-352 160 155.328 160 352 160"></path></svg><span class="badge">BY 晓珍</span></span>运费计算工具</li>
+        </ul></li>
+      </ul>
+    </nav>
+  </div>
+
+  <div class="spec">
+    <section class="card">
+      <h2>样式规格</h2>
+      <ul>
+        <li>角标：复用 <code>NavigationTextBadge</code> 的 <code>at-icon</code>（金色描边玻璃、8px 字、距图标右 -12px 下 -9px）。不新增样式。</li>
+        <li>图标：Element Plus <code>Coin</code>（钱币，表达「算钱」；物流组已有货车/列表/上传/文档，不重复）。</li>
+        <li>名称：「运费计算工具」6 个字，在 150px 名称宽度内不截断。</li>
+        <li>位置：<code>tracking</code> 分组，<code>order: 40</code>，排在「物流日报」之后。</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>给实现的提示（Codex）</h2>
+      <ul>
+        <li>方舟导航使用 <code>menu.textBadge</code> 和 <code>badgePlace: 'below'</code> 把署名放在名称左下方，导航管理可覆盖默认样式。</li>
+        <li>方舟在当前页面内嵌工具，菜单、页面和静态资源接口使用 <code>tracking_calculator:read</code> 权限。</li>
+      </ul>
+<pre>{
+  path: '/tracking/freight-calculator',
+  title: '运费计算工具',
+  menu: { group: 'tracking', title: '运费计算工具', icon: Coin,
+          order: 40, textBadge: 'BY 晓珍', badgePlace: 'below' },
+}</pre>
+    </section>
+  </div>
+</div>
+</body>
+</html>

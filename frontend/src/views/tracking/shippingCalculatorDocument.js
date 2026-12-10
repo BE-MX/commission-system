@@ -3,6 +3,9 @@
 export function buildCalculatorDocument(files) {
   if (typeof files?.['index.html'] !== 'string') throw new Error('运费计算工具缺少入口文件')
   const calculator = new DOMParser().parseFromString(files['index.html'], 'text/html')
+  for (const link of calculator.querySelectorAll('link[rel="manifest"], link[rel~="icon"], link[rel="apple-touch-icon"]')) {
+    link.remove()
+  }
   const policy = calculator.createElement('meta')
   policy.httpEquiv = 'Content-Security-Policy'
   policy.content = "default-src 'none'; script-src data:; style-src data: 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"

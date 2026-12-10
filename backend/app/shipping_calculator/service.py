@@ -10,6 +10,7 @@ FILES = (
     "fedex-oda-data.js",
     "remote.js",
     "app.js",
+    "quote-bar.js",
 )
 
 

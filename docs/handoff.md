@@ -1,6 +1,7 @@
 ## 2026-12-10 物流管理运费计算工具
 
-- 「物流管理 → 运费计算工具」通过独立权限 `tracking_calculator:read` 开放。费率和页面资源随办公室、北京的后端版本发布。晓珍更新费率时，将新版 `shipping-calculator/dist` 的七个文件整体替换到 `backend/app/shipping_calculator/assets/`，随常规版本发布。
+- 「物流管理 → 运费计算工具」通过独立权限 `tracking_calculator:read` 开放，支持手机、平板、桌面及系统深浅色。晓珍更新费率时，只在 `backend/app/shipping_calculator/assets/` 替换新版费率和邮编数据（`rates.js`、`remote-data.js`、`fedex-oda-data.js`），如原工具同时更新计算脚本则一并核对并替换 `app.js`、`remote.js`。适配页面和署名由方舟仓库维护。
+- **方舟版**随办公室、北京常规版本发布，后端启动即使用同一份新文件。**单文件版**运行 `python -I docs/requirements/2026-12-10-shipping-calculator/offline/build_single.py` 生成新版 HTML，再分发新文件。**网址版**运行 `python deploy/build_shipping_calculator_pwa.py --host <获批专用域名>` 自动生成新版静态文件、缓存版本和配置，按 [网址版部署说明](../deploy/shipping-calculator-pwa.md) 单独发布。网址版仅向内部同事分发，采用公开免登录访问，上线待批准。
 
 ## 2026-12-09 代下订单的代回款授权和门户产品族封面
 

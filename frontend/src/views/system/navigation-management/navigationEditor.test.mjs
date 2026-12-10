@@ -1,7 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeNodes, nextSiblingOrder, validateNodes, writableNodes, reorderNode, diffNodes } from './navigationEditor.js'
+import { mergeNodes, nextSiblingOrder, validateNodes, writableNodes, reorderNode, diffNodes, navigationDiffValue } from './navigationEditor.js'
 const node = (id, label, parent = '', kind = 'group') => ({ id, label, parent, kind, order: 0, icon: 'Folder', visible: true, badge: '', badgePlace: 'text', badgeTone: 'gold', titleSync: false })
+
+test('publish diff renders the new badge placement on both sides as Chinese text', () => {
+  const before = { ...node('calculator', '运费计算工具'), badgePlace: 'below' }
+  const after = { ...before, badgePlace: 'icon' }
+  const [row] = diffNodes([before], [after])
+  assert.equal(navigationDiffValue(row, 'before', []), '名称左下方')
+  assert.equal(navigationDiffValue(row, 'after', []), '图标右上角')
+  const [reverted] = diffNodes([after], [before])
+  assert.equal(navigationDiffValue(reverted, 'after', []), '名称左下方')
+  assert.equal(navigationDiffValue({ field: '名称', after: 'below' }, 'after', []), 'below')
+})
 test('catalog authority cannot be replaced by draft fields', () => {
  const result = mergeNodes([{ ...node('g', 'G'), builtin: true, protected: true }], [{ ...node('g', 'G'), protected: false, builtin: false }])
  assert.equal(result[0].protected, true); assert.equal(result[0].builtin, true)

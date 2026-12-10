@@ -2,16 +2,28 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="按承运商、目的地、计费重量和附加服务查询美元运费。">
-  <meta name="theme-color" content="#272a30">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#272a30" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d0e11" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="运费查询">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <title>国际快递运费查询</title>
+  <link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="icons/icon-16.png" sizes="16x16" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
   <script src="rates.js" defer></script>
   <script src="remote-data.js" defer></script>
   <script src="fedex-oda-data.js" defer></script>
   <script src="remote.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="quote-bar.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -101,5 +113,9 @@
       <p>偏远查询覆盖美洲、大洋洲、欧洲和非洲。人民币偏远派送费按中国大陆费率计算，加 50% 燃油后除以 6。FedEx 使用 2026 年 7 月 13 日生效的国际包裹派送分档和 2027 年 1 月 4 日起的费用。DHL 使用 2026 年 8 月 9 日生效的邮编清单，偏远派送每公斤人民币 4 元，2026 年最低 200 元／票，2027 年起最低 208 元／票。</p>
     </details>
   </main>
+  <button type="button" class="quote-bar" id="quote-bar" hidden aria-controls="receipt-title">
+    <span><span class="quote-bar-label" id="quote-bar-label">预估总价</span><span class="quote-bar-price" id="quote-bar-price">—</span></span>
+    <span class="quote-bar-go">看明细</span>
+  </button>
 </body>
 </html>

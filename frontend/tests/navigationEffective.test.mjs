@@ -25,3 +25,15 @@ test('hidden ancestor suppresses all surfaces while source defaults and phase ch
   const phased = [{ ...entries[0], menu: { ...entries[0].menu, commercePhases: ['independent'] } }]
   assert.equal(flatten(resolve(phased, groups, user, { commercePhase: null }, nodes)).length, 0)
 })
+
+test('page byline inherits defaults, accepts a published override, and can be removed', () => {
+  const user = auth(['page:read', 'group:read'])
+  const entry = { ...entries[0], menu: { ...entries[0].menu, textBadge: 'BY 晓珍', badgePlace: 'below' } }
+  const byline = override => {
+    const [item] = flatten(resolve([entry], groups, user, {}, override ? [{ id: 'A', ...override }] : []))
+    return [item.textBadge, item.badgePlace, item.badgeTone, item.badge]
+  }
+  assert.deepEqual(byline(), ['BY 晓珍', 'below', 'gold', 'domesticReviews'])
+  assert.deepEqual(byline({ badge: '试用', badgePlace: 'icon', badgeTone: 'blue' }), ['试用', 'icon', 'blue', 'domesticReviews'])
+  assert.deepEqual(byline({ badge: '' }), ['', 'below', 'gold', 'domesticReviews'])
+})

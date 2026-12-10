@@ -1,4 +1,15 @@
 export const editableFields = ['id', 'kind', 'label', 'icon', 'parent', 'order', 'visible', 'badge', 'badgePlace', 'badgeTone', 'titleSync']
+export const BADGE_PLACES = { text: '名称右侧', below: '名称左下方', icon: '图标右上角' }
+export const BADGE_TONES = { gold: '品牌金', blue: '信息蓝', neutral: '中性灰' }
+
+export function navigationDiffValue(row, side, nodes) {
+  const value = row[side]
+  if (row.field === '归属分类') return !value || value === '—' ? '主导航' : nodes.find(node => node.id === value)?.label || value
+  if (row.field === '显示' || row.field === '同步标题') return value === 'true' ? '开启' : '关闭'
+  if (row.field === '角标位置') return BADGE_PLACES[value] ?? (value || '—')
+  if (row.field === '角标色调') return BADGE_TONES[value] ?? (value || '—')
+  return value || '—'
+}
 export function restoreSourceIcons(nodes, catalog) {
   const defaults = new Map(catalog.map(node => [node.id, node.icon]))
   return nodes.map(node => defaults.has(node.id) ? { ...node, icon: defaults.get(node.id) } : { ...node })

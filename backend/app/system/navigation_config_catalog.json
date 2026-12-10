@@ -1,5 +1,5 @@
 {
-  "source_sha256": "52e8d64ca1e8a7047af3ce8541abde1eb800fc439ce6a91cac55889b748c0d5c",
+  "source_sha256": "f04d26e0b0f7ec9f0488ede4d78925c6dfe73bdf575d9e92c204e5ea47957e4d",
   "nodes": [
     {
       "id": "customerPortal",
@@ -1770,7 +1770,7 @@
       "id": "ShippingCalculator",
       "kind": "page",
       "label": "运费计算工具",
-      "icon": "Money",
+      "icon": "Coin",
       "parent": "tracking",
       "order": 40,
       "visible": true,

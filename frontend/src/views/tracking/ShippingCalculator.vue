@@ -36,11 +36,13 @@ onMounted(load)
 </script>
 
 <style scoped>
-.shipping-calculator {
+div.shipping-calculator {
+  --calculator-inline-inset: 28px;
   height: calc(100dvh - var(--navigation-chrome-height));
   min-height: 360px;
+  width: calc(100% + 2 * var(--calculator-inline-inset));
   max-width: none;
-  margin: -24px -28px;
+  margin: -24px calc(-1 * var(--calculator-inline-inset));
   background: var(--page-bg);
 }
 
@@ -62,6 +64,9 @@ onMounted(load)
 }
 
 @media (max-width: 640px) {
-  .shipping-calculator { margin: -12px -10px; }
+  div.shipping-calculator {
+    --calculator-inline-inset: 10px;
+    margin-block: -12px;
+  }
 }
 </style>
