@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>扫码仓移动端样稿</title>
+<style>
+/* ============ 外层评审页（不属于样稿本身） ============ */
+:root {
+  --page-bg: #eef0f4; --page-ink: #1a1a2e; --page-ink-2: #4a5568; --page-card: #ffffff;
+  --page-line: #dfe3ea; --page-accent: #8f6508; --page-accent-bg: #fdf6dd;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page-bg: #15171c; --page-ink: #eef1f6; --page-ink-2: #a9b2c1; --page-card: #1e2129;
+    --page-line: #2d323c; --page-accent: #f7ce65; --page-accent-bg: #2e2610;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page-bg); color: var(--page-ink);
+  font: 14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  min-height: 100dvh; padding: 20px 16px 40px;
+}
+.review { max-width: 1040px; margin: 0 auto; display: grid; grid-template-columns: 375px minmax(0, 1fr); gap: 28px; align-items: start; }
+.review h1 { font-size: 18px; margin: 0 0 4px; }
+.review p { margin: 0; color: var(--page-ink-2); }
+.panel { background: var(--page-card); border: 1px solid var(--page-line); border-radius: 12px; padding: 16px; display: grid; gap: 14px; }
+.panel h2 { font-size: 13px; margin: 0 0 6px; color: var(--page-ink-2); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button {
+  min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--page-line);
+  background: transparent; color: var(--page-ink); font: inherit; cursor: pointer;
+}
+.chips button[aria-pressed="true"] { background: var(--page-accent-bg); border-color: var(--page-accent); color: var(--page-accent); font-weight: 600; }
+.chips button:disabled { opacity: .4; cursor: not-allowed; }
+.notes { margin: 0; padding-left: 18px; color: var(--page-ink-2); display: grid; gap: 4px; }
+.haptic-log { min-height: 22px; font-size: 13px; color: var(--page-accent); opacity: 0; transition: opacity 160ms ease; }
+.haptic-log.on { opacity: 1; transition: none; }
+@media (max-width: 760px) {
+  body { padding: 12px 0 32px; }
+  .review { grid-template-columns: 1fr; gap: 16px; }
+  .review > .side { padding: 0 16px; }
+  .phone { margin: 0 auto; }
+}
+
+/* ============ 样稿：手机 375 宽 ============ */
+.phone {
+  width: 375px; height: 780px; position: relative; overflow: hidden;
+  border-radius: 0; box-shadow: 0 0 0 1px var(--page-line);
+}
+
+/* --- 方舟现有扫码仓 token（含 2026-12-10 对比度修正，A 与 C 使用） --- */
+.app[data-skin="ark"][data-t="light"] {
+  --bg: #f2f4f7; --surface: #ffffff; --surface-2: #f7f8fa; --pill: #e8ecf2;
+  --ink: #141820; --ink-2: #475262; --ink-3: #596475;
+  --line: rgba(15, 23, 42, .09); --line-strong: rgba(15, 23, 42, .16);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, .05), 0 1px 3px rgba(15, 23, 42, .04);
+  --shadow-float: 0 6px 20px rgba(15, 23, 42, .10), 0 1px 3px rgba(15, 23, 42, .05);
+  --float-bg: rgba(255, 255, 255, .94); --scrim: rgba(15, 20, 30, .42);
+  --primary: #E0A50B; --primary-ink: #211903; --primary-text: #8F6508;
+  --ok-solid: #0C645B; --ok-on: #ffffff; --ok-soft: #E4F7F3; --ok-line: #A8E3D6; --ok-text: #0B6E63;
+  --warn-solid: #874509; --warn-on: #ffffff; --warn-soft: #FEF0DE; --warn-line: #F4CCA0; --warn-text: #874509;
+  --bad-solid: #A82731; --bad-on: #ffffff; --bad-soft: #FDEBEC; --bad-line: #F6C6CA; --bad-text: #A82731;
+}
+.app[data-skin="ark"][data-t="dark"] {
+  --bg: #0c0f14; --surface: #151a23; --surface-2: #1c2330; --pill: #1e2533;
+  --ink: #f1f4f9; --ink-2: #b0bac9; --ink-3: #9AA6B8;
+  --line: rgba(255, 255, 255, .09); --line-strong: rgba(255, 255, 255, .16);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, .5);
+  --float-bg: rgba(21, 26, 35, .94); --scrim: rgba(0, 0, 0, .64);
+  --primary: #F0B929; --primary-ink: #1E1602; --primary-text: #F7CE65;
+  --ok-solid: #14B8A6; --ok-on: #0c0f14; --ok-soft: rgba(20, 184, 166, .15); --ok-line: rgba(20, 184, 166, .34); --ok-text: #5EEAD4;
+  --warn-solid: #F59E0B; --warn-on: #0c0f14; --warn-soft: rgba(245, 158, 11, .15); --warn-line: rgba(245, 158, 11, .34); --warn-text: #FCD34D;
+  --bad-solid: #EF4444; --bad-on: #0c0f14; --bad-soft: rgba(239, 68, 68, .16); --bad-line: rgba(239, 68, 68, .36); --bad-text: #FCA5A5;
+}
+/* --- 规范原貌（B 使用）：暖炭深色；品牌色与状态色仍守方舟（规范的蓝色与浅色警告色不达标，见差距表） --- */
+.app[data-skin="eu"][data-t="light"] {
+  --bg: #F2F2F7; --surface: #ffffff; --surface-2: rgba(22, 21, 23, .03); --pill: rgba(116, 116, 128, .08);
+  --ink: #161517; --ink-2: #5c5c63; --ink-3: #6b6b73;
+  --line: rgba(22, 21, 23, .06); --line-strong: rgba(22, 21, 23, .14);
+  --shadow-card: 0 2px 8px rgba(22, 21, 23, .05), 0 1px 2px rgba(22, 21, 23, .03);
+  --shadow-float: 0 6px 20px rgba(22, 21, 23, .08), 0 1px 3px rgba(22, 21, 23, .04);
+  --float-bg: rgba(255, 255, 255, .93); --scrim: rgba(0, 0, 0, .45);
+  --primary: #E0A50B; --primary-ink: #211903; --primary-text: #8F6508;
+  --ok-solid: #0C645B; --ok-on: #ffffff; --ok-soft: #E4F7F3; --ok-line: #A8E3D6; --ok-text: #0B6E63;
+  --warn-solid: #874509; --warn-on: #ffffff; --warn-soft: #FEF0DE; --warn-line: #F4CCA0; --warn-text: #874509;
+  --bad-solid: #A82731; --bad-on: #ffffff; --bad-soft: #FDEBEC; --bad-line: #F6C6CA; --bad-text: #A82731;
+}
+.app[data-skin="eu"][data-t="dark"] {
+  --bg: #161517; --surface: #232125; --surface-2: rgba(255, 255, 255, .05); --pill: rgba(236, 239, 249, .12);
+  --ink: rgba(255, 255, 255, .85); --ink-2: rgba(246, 246, 251, .62); --ink-3: rgba(235, 235, 245, .55);
+  --line: rgba(255, 255, 255, .06); --line-strong: rgba(255, 255, 255, .12);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, .28);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, .42);
+  --float-bg: rgba(18, 17, 20, .92); --scrim: rgba(0, 0, 0, .65);
+  --primary: #F0B929; --primary-ink: #1E1602; --primary-text: #F7CE65;
+  --ok-solid: #14B8A6; --ok-on: #161517; --ok-soft: rgba(20, 184, 166, .15); --ok-line: rgba(20, 184, 166, .34); --ok-text: #5EEAD4;
+  --warn-solid: #F59E0B; --warn-on: #161517; --warn-soft: rgba(245, 158, 11, .15); --warn-line: rgba(245, 158, 11, .34); --warn-text: #FCD34D;
+  --bad-solid: #EF4444; --bad-on: #161517; --bad-soft: rgba(239, 68, 68, .16); --bad-line: rgba(239, 68, 68, .36); --bad-text: #FCA5A5;
+}
+/* --- 强光模式（B 与 C）：白底、实心反馈、加粗描边，正文 ≥7:1 --- */
+.app[data-t="hc"] {
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #f1f1f4; --pill: #e4e4ea;
+  --ink: #0d0c0e; --ink-2: #2c2b30; --ink-3: #45444b;
+  --line: rgba(22, 21, 23, .28); --line-strong: rgba(22, 21, 23, .5);
+  --shadow-card: none; --shadow-float: 0 0 0 1px rgba(22, 21, 23, .5);
+  --float-bg: #ffffff; --scrim: rgba(0, 0, 0, .55);
+  --primary: #E0A50B; --primary-ink: #211903; --primary-text: #6B4A04;
+  --ok-solid: #0C645B; --ok-on: #ffffff; --ok-soft: #0C645B; --ok-line: #0C645B; --ok-text: #ffffff;
+  --warn-solid: #874509; --warn-on: #ffffff; --warn-soft: #874509; --warn-line: #874509; --warn-text: #ffffff;
+  --bad-solid: #A82731; --bad-on: #ffffff; --bad-soft: #A82731; --bad-line: #A82731; --bad-text: #ffffff;
+}
+
+/* --- 版本差异：圆角与动效时长 --- */
+.app {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --d-press: 120ms; --d-fast: 160ms; --d-base: 220ms;
+  --sheet-in: 320ms; --sheet-out: 220ms; --ease-sheet: var(--ease-drawer);
+  --r-hero: 16px; --r-panel: 16px; --r-ctl: 10px; --r-sheet: 22px; --r-chip: 8px;
+}
+.app[data-v="c"] { --r-hero: 12px; --r-panel: 12px; --r-ctl: 8px; --r-sheet: 16px; --r-chip: 4px; }
+.app[data-v="b"] {
+  --d-press: 100ms; --d-base: 200ms;
+  --sheet-in: 200ms; --sheet-out: 150ms; --ease-sheet: cubic-bezier(0, 0, 0.2, 1);
+  --r-hero: 12px; --r-panel: 8px; --r-ctl: 8px; --r-sheet: 16px; --r-chip: 4px;
+}
+
+.app {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  background: var(--bg); color: var(--ink); color-scheme: light;
+  font: 14px/1.35 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+.app[data-t="dark"] { color-scheme: dark; }
+:where(.app) :where(button, input) { font: inherit; color: inherit; touch-action: manipulation; }
+:where(.app) :where(button) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.app :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .2px; }
+.press { transition: transform var(--d-press) var(--ease-out); }
+.press:active:not(:disabled) { transform: scale(.97); }
+.icon { width: 20px; height: 20px; flex-shrink: 0; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* 顶栏 */
+.topbar { flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+.top-row { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; }
+.app[data-v="a"] .top-row { height: 56px; }
+.app[data-v="c"] .top-row, .app[data-v="b"] .top-row { height: 44px; }
+.wh-btn {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 44px; padding: 0 4px;
+  border: 0; background: transparent; font-size: 16px; font-weight: 650; color: var(--ink);
+}
+.wh-btn small { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.app[data-v="a"] .wh-select {
+  height: 36px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--line);
+  background: var(--surface-2); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
+}
+.scan-pill {
+  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2);
+  font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap;
+}
+.app[data-v="c"] .scan-pill { height: 32px; padding: 0 10px; font-size: 12px; position: relative; }
+.app[data-v="c"] .scan-pill::before { content: ""; position: absolute; inset: -6px 0; } /* 热区扩到 44 */
+.scan-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok-solid); flex-shrink: 0; }
+.spacer { flex: 1; }
+.more-btn {
+  width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; border-radius: var(--r-ctl); color: var(--ink-2);
+}
+.nav-title { font-size: 17px; font-weight: 650; }
+
+/* 分段模式切换（A、C） */
+.seg-wrap { padding: 0 12px 8px; }
+.app[data-v="c"] .seg-wrap { padding: 0 12px 6px; }
+.seg { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); padding: 3px; border-radius: 12px; background: var(--pill); }
+.app[data-v="c"] .seg { border-radius: 10px; }
+.seg-ind {
+  position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 4);
+  background: var(--surface); border-radius: 9px; box-shadow: var(--shadow-card);
+  transition: transform var(--d-base) var(--ease-in-out);
+}
+.app[data-v="c"] .seg-ind { border-radius: 8px; }
+.app[data-t="hc"] .seg-ind { box-shadow: 0 0 0 1.5px var(--ink); }
+.seg button {
+  position: relative; z-index: 1; height: 36px; border: 0; background: transparent; border-radius: 9px;
+  font-size: 15px; font-weight: 600; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+}
+.seg button[aria-selected="true"] { color: var(--ink); }
+.badge {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--primary); color: var(--primary-ink);
+  font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+}
+
+/* 手输条（A 保留现状的展开式） */
+.manual { display: none; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.manual.open { display: flex; }
+.manual input {
+  flex: 1; min-width: 0; height: 44px; padding: 0 12px; border-radius: var(--r-ctl);
+  border: 1.5px solid var(--line-strong); background: var(--surface-2); font-size: 16px; text-transform: uppercase;
+}
+.manual input::placeholder { color: var(--ink-3); opacity: 1; text-transform: none; }
+
+/* 扫码结果条 */
+.hero-wrap { flex-shrink: 0; padding: 10px 12px 0; }
+.hero {
+  display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 10px 12px;
+  border-radius: var(--r-hero); border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  box-shadow: var(--shadow-card);
+  transition: background-color var(--d-fast) ease, border-color var(--d-fast) ease, color var(--d-fast) ease;
+}
+.hero.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok-text); }
+.hero.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-text); }
+.hero.bad { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad-text); }
+.hero.shake { animation: shake 280ms var(--ease-out); }
+@keyframes shake {
+  0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); }
+  45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 88% { transform: translateX(1.5px); }
+}
+.hero-icon {
+  width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; background: var(--surface-2); color: var(--ink-3);
+}
+.app[data-v="c"] .hero-icon, .app[data-v="b"] .hero-icon { border-radius: 8px; }
+.hero.ok .hero-icon { background: var(--ok-solid); color: var(--ok-on); }
+.hero.warn .hero-icon { background: var(--warn-solid); color: var(--warn-on); }
+.hero.bad .hero-icon { background: var(--bad-solid); color: var(--bad-on); }
+.app[data-t="hc"] .hero:not(.idle) .hero-icon { background: rgba(255, 255, 255, .18); color: #fff; }
+.hero-text { min-width: 0; flex: 1; }
+.hero-title { font-size: 16px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-sub { font-size: 13px; font-weight: 500; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 主区 */
+.stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 10px; }
+.view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.view.enter-fade { animation: viewFade 120ms ease-out; }
+.view.enter-push { animation: viewPush 300ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes viewFade { from { opacity: 0; } }
+@keyframes viewPush { from { opacity: 0; transform: translateX(8%); } }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-panel);
+  box-shadow: var(--shadow-card); display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+}
+.app[data-t="hc"] .card { border-width: 1.5px; }
+.list-card { flex: 1; }
+.card-head {
+  flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 6px 0 14px; min-height: 44px; border-bottom: 1px solid var(--line);
+}
+.card-title { font-size: 15px; font-weight: 700; }
+.card-meta { font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.text-btn {
+  min-height: 44px; padding: 0 10px; border: 0; background: transparent; font-size: 14px; font-weight: 600; color: var(--primary-text);
+}
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+.row {
+  position: relative; display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 8px 6px 8px 14px;
+  border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.row:last-child { border-bottom: 0; }
+.flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 700ms var(--ease-out); }
+.flash.ok { background: var(--ok-soft); }
+.flash.warn { background: var(--warn-soft); }
+.app[data-t="hc"] .flash { background: transparent; box-shadow: inset 4px 0 0 var(--ok-solid); }
+.app[data-t="hc"] .flash.warn { box-shadow: inset 4px 0 0 var(--warn-solid); }
+.flash.on { opacity: 1; transition: none; }
+.row-main { position: relative; flex: 1; min-width: 0; }
+.row-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-code { margin-top: 2px; font-size: 12px; color: var(--ink-3); }
+.qty {
+  position: relative; font-size: 15px; font-weight: 700; padding: 4px 9px; border-radius: var(--r-chip);
+  background: var(--surface-2); white-space: nowrap;
+}
+.row-del {
+  position: relative; width: 44px; height: 44px; border: 0; background: transparent; border-radius: var(--r-ctl);
+  color: var(--ink-3); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.badge[hidden] { display: none; }
+.scroll > .empty { min-height: 100%; }
+.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px 20px; text-align: center; }
+.empty-line { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.btn {
+  min-height: 44px; padding: 0 18px; border-radius: var(--r-ctl); border: 1px solid var(--line-strong);
+  background: var(--surface); font-size: 15px; font-weight: 650; color: var(--ink);
+}
+
+/* A：现状的订单进度侧栏（窄屏堆在清单下方） */
+.side-card { flex-shrink: 0; max-height: 46%; }
+.side-body { padding: 8px 12px; display: grid; gap: 8px; overflow-y: auto; }
+.prog { padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.app[data-v="c"] .prog, .app[data-v="b"] .prog { border-radius: 8px; }
+.prog-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
+.prog-top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prog.done .prog-top { color: var(--ok-text); }
+.app[data-t="hc"] .prog.done .prog-top { color: var(--ok-solid); }
+.track { margin-top: 6px; height: 6px; border-radius: 999px; background: var(--pill); overflow: hidden; }
+.fill { height: 100%; background: var(--primary); transform-origin: left center; transition: transform var(--d-base) var(--ease-out); }
+.prog.done .fill { background: var(--ok-solid); }
+.side-foot { padding: 8px 12px 12px; }
+.cta {
+  width: 100%; height: 52px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 800;
+  background: var(--primary); color: var(--primary-ink); display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.cta.success { background: var(--ok-solid); color: var(--ok-on); }
+.cta:disabled { background: var(--pill); color: var(--ink-3); cursor: not-allowed; }
+
+/* C、B：悬浮作业条 */
+.jobbar {
+  position: absolute; left: 12px; right: 12px; z-index: 5;
+  bottom: calc(var(--tabbar-h, 0px) + 10px);
+  height: 58px; border-radius: 8px; overflow: hidden;
+  background: var(--float-bg); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  border: 1px solid var(--line); box-shadow: var(--shadow-float);
+  display: flex; align-items: center; gap: 8px; padding: 0 7px 0 0;
+}
+.app[data-t="hc"] .jobbar { border: 1.5px solid var(--ink); }
+.job-info { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; text-align: left; padding: 0 0 0 12px; display: flex; flex-direction: column; justify-content: center; }
+.job-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-sub { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.job-sub b { font-size: 15px; color: var(--ink); }
+.job-track { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--pill); }
+.job-fill { height: 100%; background: var(--primary); transform-origin: left center; transition: transform var(--d-base) var(--ease-out); }
+.job-fill.done { background: var(--ok-solid); }
+.job-cta {
+  flex-shrink: 0; height: 44px; padding: 0 14px; border: 0; border-radius: 8px; font-size: 15px; font-weight: 750;
+  background: var(--primary); color: var(--primary-ink);
+}
+.job-cta.success { background: var(--ok-solid); color: var(--ok-on); }
+.job-cta:disabled { background: var(--pill); color: var(--ink-3); cursor: not-allowed; }
+.app[data-v="c"] .stage, .app[data-v="b"] .stage { padding-bottom: calc(var(--tabbar-h, 0px) + 78px); }
+
+/* B：底部模式栏 */
+.app[data-v="b"] { --tabbar-h: 50px; }
+.tabbar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 50px; z-index: 6;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  background: var(--float-bg); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-top: 1px solid var(--line);
+}
+.tabbar button {
+  position: relative; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--ink-3); font-size: 10px; font-weight: 600;
+}
+.tabbar button .icon { width: 24px; height: 24px; }
+.tabbar button[aria-selected="true"] { color: var(--primary-text); }
+.tabbar .badge { position: absolute; top: 3px; left: calc(50% + 6px); height: 16px; min-width: 16px; font-size: 10px; padding: 0 4px; }
+
+/* B：独立卡片行 + 左滑两个动作 */
+.cards { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
+.cards > * { flex-shrink: 0; }
+.cards-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 4px; min-height: 32px; }
+.swipe { position: relative; border-radius: 8px; overflow: hidden; }
+.swipe-actions { position: absolute; top: 0; right: 0; bottom: 0; display: flex; visibility: hidden; }
+.swipe.active .swipe-actions { visibility: visible; }
+.swipe-actions button { width: 72px; border: 0; font-size: 14px; font-weight: 700; }
+.swipe-actions .act-a { background: var(--ink-2); color: var(--surface); }
+.swipe-actions .act-b { background: var(--bad-solid); color: var(--bad-on); }
+.swipe .row {
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-card); padding-right: 12px; touch-action: pan-y;
+  transition: transform 200ms var(--ease-out);
+}
+.app[data-t="hc"] .swipe .row { border-width: 1.5px; }
+.swipe .row.dragging { transition: none; }
+
+/* 底部弹层 */
+.scrim {
+  position: absolute; inset: 0; z-index: 20; background: var(--scrim); opacity: 0; pointer-events: none;
+  transition: opacity var(--sheet-out) var(--ease-out);
+}
+.scrim.open { opacity: 1; pointer-events: auto; transition-duration: var(--sheet-in); }
+.sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 82%;
+  display: flex; flex-direction: column;
+  background: var(--surface); border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  transform: translateY(100%); transition: transform var(--sheet-out) var(--ease-out);
+  padding: 0 16px 16px;
+}
+.sheet.open { transform: translateY(0); transition: transform var(--sheet-in) var(--ease-sheet); }
+.sheet.dragging { transition: none; }
+.app[data-t="hc"] .sheet { border-top: 1.5px solid var(--ink); }
+.grab { height: 24px; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: grab; }
+.grab::after { content: ""; width: 36px; height: 4px; border-radius: 999px; background: var(--line-strong); }
+.sheet h3 { font-size: 16px; margin: 2px 0 8px; }
+.sheet-body { overflow-y: auto; display: grid; gap: 8px; }
+.menu { display: grid; }
+.menu-item {
+  min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 4px; border: 0; background: transparent;
+  border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 550; text-align: left;
+}
+.menu-item:last-child { border-bottom: 0; }
+.menu-item .icon { color: var(--ink-2); }
+.menu-item .end { margin-left: auto; font-size: 13px; color: var(--ink-3); }
+.switch { margin-left: auto; width: 46px; height: 28px; border-radius: 999px; background: var(--pill); position: relative; flex-shrink: 0; }
+.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform var(--d-fast) var(--ease-out);
+}
+.switch.on { background: var(--ok-solid); }
+.switch.on::after { transform: translateX(18px); }
+.theme-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 3px; border-radius: 10px; background: var(--pill); margin-top: 4px; }
+.theme-seg button { height: 40px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.theme-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
+.app[data-t="hc"] .theme-seg button[aria-pressed="true"] { box-shadow: 0 0 0 1.5px var(--ink); }
+.sheet-label { font-size: 12px; font-weight: 600; color: var(--ink-3); margin-top: 8px; }
+.sheet-input-row { display: flex; gap: 8px; }
+.sheet-input-row input {
+  flex: 1; min-width: 0; height: 48px; padding: 0 12px; border-radius: 8px; border: 1.5px solid var(--line-strong);
+  background: var(--surface-2); font-size: 16px; text-transform: uppercase;
+}
+.sheet-input-row input::placeholder { color: var(--ink-3); opacity: 1; text-transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .app *, .app *::before, .app *::after { animation: none !important; }
+  .sheet, .seg-ind, .press, .swipe .row, .fill, .job-fill, .switch::after { transition-property: opacity !important; }
+  .sheet:not(.open) { opacity: 0; }
+}
+</style>
+</head>
+<body>
+<div class="review">
+  <div class="phone" id="phone"><div class="app" id="app"></div></div>
+  <div class="side" style="display:grid;gap:16px">
+    <div>
+      <h1>扫码仓 · 出库 · 手机 375 宽</h1>
+      <p>三版样稿用同一份订单数据：订单 INV-20261210-07，3 个货品共 20 件，已扫 14 件。右侧按钮模拟扫码枪的输入。</p>
+    </div>
+    <div class="panel">
+      <div><h2>版本</h2><div class="chips" id="vChips"></div></div>
+      <div><h2>外观</h2><div class="chips" id="tChips"></div></div>
+      <div><h2>模拟扫码</h2><div class="chips">
+        <button type="button" data-sim="ok">扫到本单货品</button>
+        <button type="button" data-sim="dup">重复扫同一件</button>
+        <button type="button" data-sim="bad">扫到非本单货品</button>
+        <button type="button" data-sim="reset">回到 14/20</button>
+        <button type="button" data-sim="empty">清空看空状态</button>
+      </div></div>
+      <div><h2>震动反馈（电脑上用文字代替）</h2><div class="haptic-log" id="hapticLog" aria-live="polite"></div></div>
+      <div><h2>本版要点</h2><ul class="notes" id="notes"></ul></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search)
+  const S = {
+    v: ['a', 'b', 'c'].includes(params.get('v')) ? params.get('v') : 'c',
+    t: params.get('t') || 'light',
+    mode: 'out', haptics: true, sound: true, manual: false,
+    lines: [], rows: [], hero: null, seq: 0, flash: null, lastMode: 'out',
+  }
+  const VERSIONS = {
+    a: { label: 'A 现状小改', themes: ['light', 'dark'], notes: [
+      '布局保持现有窄屏版：模式切换在顶部，订单进度和「完成出库」堆在清单下方。',
+      '右上角 6 个 36px 小图标收进「更多」底部弹层，热区统一 44px。',
+      '去掉扫码状态点的无限脉冲和每次扫码的结果条缩放，只留颜色变化；报错仍保留短促抖动。',
+      '所有数字等宽；新加入的行只用底色淡出提示，不再位移。',
+    ] },
+    c: { label: 'C 推荐：现状 + 作业条', themes: ['light', 'dark', 'hc'], notes: [
+      '顶栏压到 44px 一行：仓库名、扫码状态、更多。模式切换仍在顶部（换模式一天几次，不占拇指区）。',
+      '订单进度改成底部悬浮作业条「已扫 14/20 件 + 完成出库」，清单可见行数从约 4 行增加到约 8 行；点作业条看各货品进度。',
+      '卡片用淡描边 + 轻阴影，圆角 4 / 8 / 12；空状态一句话加一个按钮。',
+      '三级震动反馈（加入 / 重复 / 报错），在「更多」里和提示音一起可关。',
+      '增加强光外观：白底、实心反馈条、加粗描边，正文对比度 ≥7:1。',
+      '弹层沿用方舟时长：进入 320ms、退出 220ms。',
+    ] },
+    b: { label: 'B 完整按规范', themes: ['light', 'dark', 'hc'], notes: [
+      '44px 顶栏 + 50px 底部模式栏 + 58px 悬浮作业条，切换模式做 8% 平移。',
+      '清单每条是独立卡片，左滑露出两个动作（查码 / 移除）。',
+      '深色用暖炭底 #161517，正文 85% 白。',
+      '弹层按规范：进入 200ms、退出 150ms。',
+      '与方舟规则冲突处已按方舟改：品牌金代替规范的蓝色；警告色用已过对比度检查的深杏橙；退出曲线不用 ease-in。',
+    ] },
+  }
+  const THEME_LABEL = { light: '浅色', dark: '深色', hc: '强光' }
+  const MODES = [['out', '出库'], ['inb', '入库'], ['tr', '调库'], ['cnt', '盘点']]
+  const EMPTY = {
+    out: ['还没有扫到货品', '手输标签码'],
+    inb: ['暂无待上架货品', '选择产品打标'],
+    tr: ['还没有要调库的货品', '手输标签码'],
+    cnt: ['先扫库位码开始盲盘', '手输库位码'],
+  }
+  const ICON = {
+    more: '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+    x: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+    ok: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4.2 4.2L19 7.5"/></svg>',
+    warn: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6"/><circle cx="12" cy="17" r=".9" fill="currentColor"/></svg>',
+    idle: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 12h10"/></svg>',
+    chev: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    search: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    print: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>',
+    gate: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>',
+    sound: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+    vib: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M3 9v6M21 9v6"/></svg>',
+    back: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+    out: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M12 13v8M12 13l9-5M12 13 3 8"/></svg>',
+    inb: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 17v3h16v-3"/></svg>',
+    tr: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h14l-3-3M20 16H6l3 3"/></svg>',
+    cnt: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/></svg>',
+  }
+
+  // ---------- 数据 ----------
+  const ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  let seed = 7
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  const newCode = () => 'U-' + Array.from({ length: 8 }, () => ALPH[Math.floor(rnd() * 32)]).join('') + '-' + Math.floor(rnd() * 10)
+  function resetData(count = 14) {
+    seed = 7
+    S.lines = [
+      { id: 1, name: '胶带接发 20g · 18寸 #613', need: 8, got: 0 },
+      { id: 2, name: '手织发帘 100g · 22寸 #1B', need: 6, got: 0 },
+      { id: 3, name: '卡子发 120g · 16寸 #4', need: 6, got: 0 },
+    ]
+    S.rows = []
+    const plan = [1, 2, 1, 2, 1, 2, 3, 1, 2, 1, 2, 1, 3, 2].slice(0, count)
+    for (const id of plan) addRow(S.lines.find(l => l.id === id))
+    const last = S.rows[0]
+    S.hero = count
+      ? { type: 'ok', title: `已加入 · ${last.name.split(' · ')[0]}`, sub: `本行 ${lineOf(last).got}/${lineOf(last).need} 件 · 订单 ${total().got}/${total().need} 件` }
+      : { type: 'idle', title: '扫码就绪', sub: '对准标签扫码，单件直接加入清单' }
+  }
+  function addRow(line) {
+    line.got += 1
+    const row = { id: ++S.seq, lineId: line.id, name: line.name, code: newCode() }
+    S.rows.unshift(row)
+    return row
+  }
+  const lineOf = row => S.lines.find(l => l.id === row.lineId)
+  const total = () => S.lines.reduce((a, l) => ({ got: a.got + l.got, need: a.need + l.need }), { got: 0, need: 0 })
+  const left = () => S.lines.filter(l => l.got < l.need).length
+
+  // ---------- 反馈 ----------
+  const HAPTIC = { light: [8], confirm: [18], alert: [30, 60, 30] }
+  const HAPTIC_TEXT = { light: '轻触（8ms）', confirm: '确认（18ms）', alert: '双震警示（30-60-30ms）' }
+  function haptic(level) {
+    if (S.v === 'a' || !S.haptics) return
+    try { navigator.vibrate?.(HAPTIC[level]) } catch {}
+    const log = document.getElementById('hapticLog')
+    log.textContent = '震动：' + HAPTIC_TEXT[level]
+    log.classList.add('on')
+    requestAnimationFrame(() => requestAnimationFrame(() => log.classList.remove('on')))
+  }
+
+  function simulate(kind) {
+    if (kind === 'reset') { resetData(14); S.mode = 'out'; render(); return }
+    if (kind === 'empty') { resetData(0); S.mode = 'out'; render(); return }
+    if (S.mode !== 'out') setMode('out')
+    if (kind === 'ok') {
+      const line = S.lines.find(l => l.got < l.need)
+      if (!line) { simulate('bad'); return }
+      const row = addRow(line)
+      const t = total()
+      S.hero = t.got === t.need
+        ? { type: 'ok', title: '全部扫齐', sub: `订单 ${t.got}/${t.need} 件，可以完成出库` }
+        : { type: 'ok', title: `已加入 · ${line.name.split(' · ')[0]}`, sub: `本行 ${line.got}/${line.need} 件 · 订单 ${t.got}/${t.need} 件` }
+      S.flash = { id: row.id, kind: 'ok' }
+      haptic('confirm')
+    } else if (kind === 'dup') {
+      const row = S.rows[Math.min(2, S.rows.length - 1)]
+      if (!row) { simulate('ok'); return }
+      S.hero = { type: 'warn', title: '这件已在清单里', sub: `${row.code} · 没有重复加入` }
+      S.flash = { id: row.id, kind: 'warn' }
+      haptic('alert')
+    } else if (kind === 'bad') {
+      S.hero = { type: 'bad', title: '不在本订单，未加入', sub: '卡子发 100g · 14寸 #2 · U-9QX24K7M-1' }
+      S.flash = null
+      haptic('alert')
+    }
+    updateDynamic(kind === 'bad')
+  }
+
+  // ---------- 渲染 ----------
+  const $ = sel => document.querySelector(sel)
+  const app = $('#app')
+
+  function topbar() {
+    const t = total()
+    if (S.v === 'a') return `
+      <header class="topbar">
+        <div class="top-row">
+          <button type="button" class="scan-pill press" data-act="manual" aria-expanded="${S.manual}"><span class="scan-dot"></span>${S.manual ? '收起手输' : '扫码就绪'}</button>
+          <button type="button" class="wh-select press" aria-label="选择仓库">青岛成品仓 ${ICON.chev}</button>
+          <span class="spacer"></span>
+          <button type="button" class="more-btn press" data-act="more" aria-label="更多操作">${ICON.more}</button>
+        </div>
+        ${segmented()}
+      </header>
+      <form class="manual ${S.manual ? 'open' : ''}" data-form="manual" autocomplete="off">
+        <input placeholder="输入标签码，例如 U-7K3M9QX2-4" aria-label="手动输入标签码">
+        <button type="submit" class="btn press">确认</button>
+      </form>`
+    if (S.v === 'c') return `
+      <header class="topbar">
+        <div class="top-row">
+          <button type="button" class="wh-btn press" aria-label="切换仓库，当前青岛成品仓">青岛成品仓 ${ICON.chev}</button>
+          <span class="spacer"></span>
+          <button type="button" class="scan-pill press" data-act="manual-sheet" aria-label="扫码就绪，点按手输标签码"><span class="scan-dot"></span>扫码就绪</button>
+          <button type="button" class="more-btn press" data-act="more" aria-label="更多操作">${ICON.more}</button>
+        </div>
+        ${segmented()}
+      </header>`
+    return `
+      <header class="topbar">
+        <div class="top-row">
+          <button type="button" class="wh-btn press" aria-label="切换仓库，当前青岛成品仓">青岛成品仓 ${ICON.chev}</button>
+          <span class="spacer"></span>
+          <button type="button" class="more-btn press" data-act="manual-sheet" aria-label="手输标签码">${ICON.search}</button>
+          <button type="button" class="more-btn press" data-act="more" aria-label="更多操作">${ICON.more}</button>
+        </div>
+      </header>`
+  }
+  function segmented() {
+    const idx = MODES.findIndex(m => m[0] === S.mode)
+    return `<div class="seg-wrap"><nav class="seg" role="tablist" aria-label="工作模式">
+      <div class="seg-ind" style="transform:translateX(${idx * 100}%)"></div>
+      ${MODES.map(([k, l]) => `<button type="button" role="tab" data-mode="${k}" aria-selected="${S.mode === k}">${l}${k === 'out' ? `<span class="badge" data-badge ${S.rows.length ? '' : 'hidden'}>${S.rows.length}</span>` : ''}</button>`).join('')}
+    </nav></div>`
+  }
+  function heroHtml() {
+    const h = S.hero
+    return `<div class="hero-wrap"><div class="hero ${h.type}" id="hero" role="status" aria-live="polite">
+      <div class="hero-icon">${ICON[h.type === 'bad' ? 'x' : h.type]}</div>
+      <div class="hero-text"><div class="hero-title">${h.title}</div><div class="hero-sub">${h.sub}</div></div>
+    </div></div>`
+  }
+  function rowHtml(r) {
+    const fl = S.flash && S.flash.id === r.id ? `<span class="flash ${S.flash.kind} on"></span>` : ''
+    const inner = `${fl}<div class="row-main"><div class="row-name">${r.name}</div><div class="row-code mono">${r.code}</div></div><span class="qty">1件</span>`
+    if (S.v === 'b') return `<div class="swipe" data-row="${r.id}">
+        <div class="swipe-actions"><button type="button" class="act-a" tabindex="-1">查码</button><button type="button" class="act-b" data-del="${r.id}" tabindex="-1">移除</button></div>
+        <div class="row">${inner}</div></div>`
+    return `<div class="row" data-row="${r.id}">${inner}<button type="button" class="row-del press" data-del="${r.id}" aria-label="移除 ${r.code}">${ICON.x}</button></div>`
+  }
+  function emptyHtml(mode) {
+    const [line, btn] = EMPTY[mode]
+    if (S.v === 'a') return `<div class="empty"><div class="empty-line"><b>${line}</b></div><div class="card-meta" style="font-weight:500">${mode === 'out' ? '单件直接扫即加入；批次码自动预填本单缺口' : '扫码即可开始'}</div></div>`
+    return `<div class="empty"><div class="empty-line">${line}</div><button type="button" class="btn press" data-act="manual-sheet">${btn}</button></div>`
+  }
+  function listHtml() {
+    if (S.mode !== 'out') return emptyHtml(S.mode)
+    if (S.v === 'b') return `<div class="cards-head"><span class="card-title">已扫 <span data-count>${S.rows.length}</span> 件</span>${S.rows.length ? '<button type="button" class="text-btn" data-act="clear">清空</button>' : ''}</div>
+      <div class="cards" id="list">${S.rows.length ? S.rows.map(rowHtml).join('') : emptyHtml('out')}</div>`
+    return `<section class="card list-card">
+      <div class="card-head"><span class="card-title">已扫清单</span>${S.v === 'a' ? `<span class="card-meta" style="padding-right:8px">共 ${S.rows.length} 条</span>` : (S.rows.length ? '<button type="button" class="text-btn" data-act="clear">清空</button>' : '')}</div>
+      <div class="scroll" id="list">${S.rows.length ? S.rows.map(rowHtml).join('') : emptyHtml('out')}</div>
+    </section>`
+  }
+  function progHtml() {
+    return S.lines.map(l => `<div class="prog ${l.got >= l.need ? 'done' : ''}">
+      <div class="prog-top"><span>${l.name}</span><span>${l.got}/${l.need}件</span></div>
+      <div class="track"><div class="fill" style="transform:scaleX(${Math.min(1, l.got / l.need)})"></div></div></div>`).join('')
+  }
+  function sideHtml() {
+    if (S.v !== 'a' || S.mode !== 'out') return ''
+    const t = total(); const done = t.got === t.need
+    return `<aside class="card side-card">
+      <div class="card-head"><span class="card-title">订单 INV-20261210-07</span><button type="button" class="text-btn" data-act="clear">清空</button></div>
+      <div class="side-body" id="sideBody">${progHtml()}</div>
+      <div class="side-foot"><button type="button" class="cta press ${done ? 'success' : ''}" data-act="commit" ${S.rows.length ? '' : 'disabled'}>${done ? '全部扫齐 · 完成出库' : `完成出库${S.rows.length ? ` (${S.rows.length})` : ''}`}</button></div>
+    </aside>`
+  }
+  function jobbarHtml() {
+    if (S.v === 'a' || S.mode !== 'out') return ''
+    const t = total(); const done = t.got === t.need
+    return `<div class="jobbar" id="jobbar">
+      <button type="button" class="job-info" data-act="progress" aria-label="查看订单 INV-20261210-07 各货品进度">
+        <span class="job-name">订单 INV-20261210-07</span>
+        <span class="job-sub">已扫 <b>${t.got}</b>/${t.need} 件${done ? ' · 已扫齐' : ` · 还差 ${left()} 个货品`}</span>
+      </button>
+      <button type="button" class="job-cta press ${done ? 'success' : ''}" data-act="commit" ${S.rows.length ? '' : 'disabled'}>完成出库</button>
+      <div class="job-track"><div class="job-fill ${done ? 'done' : ''}" style="transform:scaleX(${t.got / t.need})"></div></div>
+    </div>`
+  }
+  function tabbarHtml() {
+    if (S.v !== 'b') return ''
+    return `<nav class="tabbar" role="tablist" aria-label="工作模式">${MODES.map(([k, l]) =>
+      `<button type="button" role="tab" data-mode="${k}" aria-selected="${S.mode === k}">${ICON[k]}<span>${l}</span>${k === 'out' ? `<span class="badge" data-badge ${S.rows.length ? '' : 'hidden'}>${S.rows.length}</span>` : ''}</button>`).join('')}</nav>`
+  }
+  function sheetsHtml() {
+    const themes = VERSIONS[S.v].themes
+    return `<div class="scrim" data-act="close"></div>
+    <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" inert>
+      <div class="grab" data-grab aria-hidden="true"></div>
+      <h3 id="sheetTitle"></h3>
+      <div class="sheet-body" id="sheetBody"></div>
+    </section>`
+  }
+  function sheetContent(kind) {
+    const themes = VERSIONS[S.v].themes
+    if (kind === 'more') return ['更多', `<div class="menu">
+        <button type="button" class="menu-item">${ICON.search}查码</button>
+        <button type="button" class="menu-item">${ICON.print}补打换码</button>
+        <button type="button" class="menu-item">${ICON.gate}门口门禁屏</button>
+        <button type="button" class="menu-item" data-toggle="sound" aria-pressed="${S.sound}">${ICON.sound}提示音<span class="switch ${S.sound ? 'on' : ''}"></span></button>
+        ${S.v !== 'a' ? `<button type="button" class="menu-item" data-toggle="haptics" aria-pressed="${S.haptics}">${ICON.vib}震动反馈<span class="switch ${S.haptics ? 'on' : ''}"></span></button>` : ''}
+        <button type="button" class="menu-item">${ICON.back}返回后台</button>
+      </div>
+      <div class="sheet-label">外观</div>
+      <div class="theme-seg">${themes.map(t => `<button type="button" data-theme-set="${t}" aria-pressed="${S.t === t}">${THEME_LABEL[t]}</button>`).join('')}</div>`]
+    if (kind === 'progress') return ['订单 INV-20261210-07', `<div style="display:grid;gap:8px">${progHtml()}</div>`]
+    return ['手输标签码', `<form class="sheet-input-row" data-form="manual" autocomplete="off">
+        <input placeholder="例如 U-7K3M9QX2-4" aria-label="标签码"><button type="submit" class="job-cta press">确认</button></form>`]
+  }
+
+  function render(enterAnim) {
+    if (!VERSIONS[S.v].themes.includes(S.t)) S.t = 'light'
+    app.dataset.v = S.v
+    app.dataset.t = S.t
+    app.dataset.skin = S.v === 'b' ? 'eu' : 'ark'
+    app.innerHTML = `${topbar()}${heroHtml()}<main class="stage"><div class="view ${enterAnim || ''}" id="view">${listHtml()}${sideHtml()}</div></main>${jobbarHtml()}${tabbarHtml()}${sheetsHtml()}`
+    bindSwipes()
+    clearFlash()
+    renderPanel()
+  }
+  function updateDynamic(shake) {
+    const hero = $('#hero')
+    const fresh = document.createElement('div')
+    fresh.innerHTML = heroHtml()
+    const next = fresh.querySelector('.hero')
+    hero.className = next.className
+    hero.innerHTML = next.innerHTML
+    if (shake) { hero.classList.remove('shake'); void hero.offsetWidth; hero.classList.add('shake') }
+    const view = $('#view')
+    view.innerHTML = listHtml() + sideHtml()
+    const jb = $('#jobbar')
+    if (jb) { const tmp = document.createElement('div'); tmp.innerHTML = jobbarHtml(); jb.replaceWith(tmp.firstElementChild) }
+    app.querySelectorAll('[data-badge]').forEach(b => { b.textContent = S.rows.length; b.hidden = !S.rows.length })
+    bindSwipes()
+    clearFlash()
+  }
+  function clearFlash() {
+    if (!S.flash) return
+    const el = app.querySelector('.flash.on')
+    if (el && S.flash.kind === 'warn') el.closest('.row, .swipe')?.scrollIntoView({ block: 'nearest' })
+    requestAnimationFrame(() => requestAnimationFrame(() => el?.classList.remove('on')))
+    S.flash = null
+  }
+
+  // ---------- 弹层 ----------
+  let lastFocus = null
+  function openSheet(kind) {
+    const [title, body] = sheetContent(kind)
+    $('#sheetTitle').textContent = title
+    $('#sheetBody').innerHTML = body
+    const sheet = $('#sheet')
+    sheet.inert = false
+    sheet.dataset.kind = kind
+    lastFocus = document.activeElement
+    app.querySelector('.scrim').classList.add('open')
+    sheet.classList.add('open')
+    const input = sheet.querySelector('input')
+    if (input) setTimeout(() => input.focus(), 50)
+  }
+  function closeSheet() {
+    const sheet = $('#sheet')
+    if (!sheet || !sheet.classList.contains('open')) return
+    sheet.style.transform = ''
+    sheet.classList.remove('open')
+    app.querySelector('.scrim').classList.remove('open')
+    sheet.inert = true
+    lastFocus?.focus?.()
+  }
+  // 下拉关闭：越过 80px 或快速下甩即关
+  app.addEventListener('pointerdown', e => {
+    const grab = e.target.closest('[data-grab]')
+    if (!grab) return
+    const sheet = $('#sheet'); const y0 = e.clientY; const t0 = performance.now()
+    sheet.classList.add('dragging'); grab.setPointerCapture(e.pointerId)
+    const move = ev => {
+      const dy = ev.clientY - y0
+      sheet.style.transform = `translateY(${dy > 0 ? dy : dy * 0.2}px)`
+    }
+    const up = ev => {
+      grab.removeEventListener('pointermove', move); grab.removeEventListener('pointerup', up); grab.removeEventListener('pointercancel', up)
+      sheet.classList.remove('dragging')
+      const dy = ev.clientY - y0; const v = dy / (performance.now() - t0)
+      if (dy > 80 || v > 0.11) closeSheet(); else sheet.style.transform = ''
+    }
+    grab.addEventListener('pointermove', move); grab.addEventListener('pointerup', up); grab.addEventListener('pointercancel', up)
+  })
+
+  // ---------- 左滑（B） ----------
+  const ACT_W = 144
+  function bindSwipes() {
+    if (S.v !== 'b') return
+    app.querySelectorAll('.swipe').forEach(sw => {
+      const row = sw.querySelector('.row')
+      let x0 = 0, y0 = 0, base = 0, t0 = 0, dragging = false, decided = false, crossed = false
+      row.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return
+        app.querySelectorAll('.swipe.open').forEach(o => { if (o !== sw) { o.classList.remove('open'); o.querySelector('.row').style.transform = ''; setTimeout(() => o.classList.remove('active'), 220) } })
+        x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); decided = false; dragging = false
+        base = sw.classList.contains('open') ? -ACT_W : 0; crossed = base !== 0
+        row.setPointerCapture(e.pointerId)
+      })
+      row.addEventListener('pointermove', e => {
+        if (!row.hasPointerCapture(e.pointerId)) return
+        const dx = e.clientX - x0, dy = e.clientY - y0
+        if (!decided) {
+          if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+          decided = true; dragging = Math.abs(dx) > Math.abs(dy)
+          if (!dragging) { row.releasePointerCapture(e.pointerId); return }
+          row.classList.add('dragging'); sw.classList.add('active')
+        }
+        if (!dragging) return
+        let x = base + dx
+        if (x > 0) x = x * 0.2
+        if (x < -ACT_W) x = -ACT_W + (x + ACT_W) * 0.25
+        row.style.transform = `translateX(${x}px)`
+        const past = x < -ACT_W / 2
+        if (past !== crossed) { crossed = past; if (past) haptic('light') }
+      })
+      const end = e => {
+        if (!dragging) return
+        dragging = false; row.classList.remove('dragging')
+        const dx = e.clientX - x0; const v = dx / (performance.now() - t0)
+        const open = base + dx < -ACT_W / 2 || v < -0.11
+        sw.classList.toggle('open', open && !(v > 0.11))
+        row.style.transform = sw.classList.contains('open') ? `translateX(${-ACT_W}px)` : ''
+        if (!sw.classList.contains('open')) setTimeout(() => { if (!sw.classList.contains('open')) sw.classList.remove('active') }, 220)
+      }
+      row.addEventListener('pointerup', end); row.addEventListener('pointercancel', end)
+    })
+  }
+
+  // ---------- 交互 ----------
+  function setMode(mode) {
+    if (mode === S.mode) return
+    S.mode = mode
+    haptic('light')
+    if (S.v === 'b') { render('enter-push'); return }
+    const view = $('#view')
+    view.innerHTML = listHtml() + sideHtml()
+    view.classList.remove('enter-fade'); void view.offsetWidth; view.classList.add('enter-fade')
+    app.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === mode))
+    const idx = MODES.findIndex(m => m[0] === mode)
+    const ind = app.querySelector('.seg-ind'); if (ind) ind.style.transform = `translateX(${idx * 100}%)`
+    const jb = $('#jobbar'); if (jb) jb.remove()
+    if (mode === 'out') { const tmp = document.createElement('div'); tmp.innerHTML = jobbarHtml(); if (tmp.firstElementChild) app.querySelector('.stage').after(tmp.firstElementChild) }
+  }
+  app.addEventListener('click', e => {
+    const t = e.target.closest('button, .scrim')
+    if (!t) return
+    if (t.dataset.mode) return setMode(t.dataset.mode)
+    if (t.dataset.del) {
+      const id = Number(t.dataset.del); const r = S.rows.find(x => x.id === id)
+      if (r) { lineOf(r).got -= 1; S.rows = S.rows.filter(x => x.id !== id) }
+      S.hero = { type: 'idle', title: '已移除 1 件', sub: `${r ? r.code : ''} · 订单 ${total().got}/${total().need} 件` }
+      return updateDynamic()
+    }
+    if (t.dataset.themeSet) { S.t = t.dataset.themeSet; const kind = $('#sheet').dataset.kind; render(); openSheet(kind); return }
+    if (t.dataset.toggle) {
+      S[t.dataset.toggle] = !S[t.dataset.toggle]
+      t.setAttribute('aria-pressed', S[t.dataset.toggle]); t.querySelector('.switch').classList.toggle('on', S[t.dataset.toggle])
+      return
+    }
+    switch (t.dataset.act) {
+      case 'more': return openSheet('more')
+      case 'progress': return openSheet('progress')
+      case 'manual-sheet': return openSheet('manual')
+      case 'manual': S.manual = !S.manual; render(); if (S.manual) app.querySelector('.manual input').focus(); return
+      case 'close': return closeSheet()
+      case 'clear': resetData(0); return updateDynamic()
+      case 'commit': {
+        const n = S.rows.length
+        resetData(0)
+        S.hero = { type: 'ok', title: `出库单已生成 · ${n} 件`, sub: '可在后台「本地成品库存账」查看' }
+        haptic('confirm')
+        return updateDynamic()
+      }
+    }
+  })
+  app.addEventListener('submit', e => {
+    e.preventDefault()
+    closeSheet()
+    simulate('ok')
+  })
+  app.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet() })
+
+  // ---------- 外层面板 ----------
+  function renderPanel() {
+    $('#vChips').innerHTML = ['a', 'c', 'b'].map(v => `<button type="button" data-v="${v}" aria-pressed="${S.v === v}">${VERSIONS[v].label}</button>`).join('')
+    $('#tChips').innerHTML = ['light', 'dark', 'hc'].map(t => `<button type="button" data-t="${t}" aria-pressed="${S.t === t}" ${VERSIONS[S.v].themes.includes(t) ? '' : 'disabled title="现状没有强光外观"'}>${THEME_LABEL[t]}</button>`).join('')
+    $('#notes').innerHTML = VERSIONS[S.v].notes.map(n => `<li>${n}</li>`).join('')
+    const url = new URL(location.href); url.searchParams.set('v', S.v); url.searchParams.set('t', S.t)
+    history.replaceState(null, '', url)
+  }
+  document.querySelector('.side').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return
+    if (b.dataset.v) { S.v = b.dataset.v; render() }
+    else if (b.dataset.t) { S.t = b.dataset.t; render() }
+    else if (b.dataset.sim) simulate(b.dataset.sim)
+  })
+
+  // ---------- 初始状态（供截图） ----------
+  const st = params.get('s') || 'job'
+  resetData(st === 'empty' ? 0 : 14)
+  if (st === 'error') S.hero = { type: 'bad', title: '不在本订单，未加入', sub: '卡子发 100g · 14寸 #2 · U-9QX24K7M-1' }
+  if (st === 'dup') S.hero = { type: 'warn', title: '这件已在清单里', sub: `${S.rows[2].code} · 没有重复加入` }
+  render()
+  if (st === 'more') openSheet('more')
+  if (st === 'sheet') openSheet(S.v === 'a' ? 'more' : 'progress')
+  if (st === 'swipe' && S.v === 'b') {
+    const sw = app.querySelector('.swipe'); sw.classList.add('open', 'active'); sw.querySelector('.row').style.transform = `translateX(${-ACT_W}px)`
+  }
+})()
+</script>
+</body>
+</html>
