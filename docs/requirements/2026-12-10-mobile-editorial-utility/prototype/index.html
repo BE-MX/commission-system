@@ -47,7 +47,7 @@ body {
 
 /* ============ 样稿：手机 375 宽 ============ */
 .phone {
-  width: 375px; height: 780px; position: relative; overflow: hidden;
+  width: min(375px, 100vw); height: 780px; position: relative; overflow: hidden;
   border-radius: 0; box-shadow: 0 0 0 1px var(--page-line);
 }
 
@@ -123,7 +123,7 @@ body {
   --sheet-in: 320ms; --sheet-out: 220ms; --ease-sheet: var(--ease-drawer);
   --r-hero: 16px; --r-panel: 16px; --r-ctl: 10px; --r-sheet: 22px; --r-chip: 8px;
 }
-.app[data-v="c"] { --r-hero: 12px; --r-panel: 12px; --r-ctl: 8px; --r-sheet: 16px; --r-chip: 4px; }
+.app[data-v="c"] { --r-hero: 12px; --r-panel: 12px; --r-ctl: 8px; --r-sheet: 16px; --r-chip: 6px; } /* 对齐 DESIGN.md 圆角：卡片 12、输入 8、标签 6、弹层 16 */
 .app[data-v="b"] {
   --d-press: 100ms; --d-base: 200ms;
   --sheet-in: 200ms; --sheet-out: 150ms; --ease-sheet: cubic-bezier(0, 0, 0.2, 1);
@@ -158,16 +158,17 @@ body {
 }
 .wh-btn small { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .app[data-v="a"] .wh-select {
-  height: 36px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--line);
+  position: relative; height: 36px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--line);
   background: var(--surface-2); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;
 }
 .scan-pill {
-  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
+  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
   border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2);
   font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap;
 }
-.app[data-v="c"] .scan-pill { height: 32px; padding: 0 10px; font-size: 12px; position: relative; }
-.app[data-v="c"] .scan-pill::before { content: ""; position: absolute; inset: -6px 0; } /* 热区扩到 44 */
+.app[data-v="c"] .scan-pill { height: 32px; padding: 0 10px; font-size: 12px; }
+.scan-pill::before, .app[data-v="a"] .wh-select::before { content: ""; position: absolute; inset: -4px 0; } /* 视觉 36，热区 44 */
+.app[data-v="c"] .scan-pill::before { inset: -6px 0; } /* 视觉 32，热区 44 */
 .scan-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok-solid); flex-shrink: 0; }
 .spacer { flex: 1; }
 .more-btn {
@@ -189,7 +190,7 @@ body {
 .app[data-v="c"] .seg-ind { border-radius: 8px; }
 .app[data-t="hc"] .seg-ind { box-shadow: 0 0 0 1.5px var(--ink); }
 .seg button {
-  position: relative; z-index: 1; height: 36px; border: 0; background: transparent; border-radius: 9px;
+  position: relative; z-index: 1; height: 44px; border: 0; background: transparent; border-radius: 9px;
   font-size: 15px; font-weight: 600; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; gap: 5px;
 }
 .seg button[aria-selected="true"] { color: var(--ink); }
@@ -231,7 +232,7 @@ body {
 .hero.ok .hero-icon { background: var(--ok-solid); color: var(--ok-on); }
 .hero.warn .hero-icon { background: var(--warn-solid); color: var(--warn-on); }
 .hero.bad .hero-icon { background: var(--bad-solid); color: var(--bad-on); }
-.app[data-t="hc"] .hero:not(.idle) .hero-icon { background: rgba(255, 255, 255, .18); color: #fff; }
+.app[data-t="hc"] .hero:not(.idle) .hero-icon { background: transparent; box-shadow: inset 0 0 0 2px #fff; color: #fff; }
 .hero-text { min-width: 0; flex: 1; }
 .hero-title { font-size: 16px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-sub { font-size: 13px; font-weight: 500; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -299,6 +300,7 @@ body {
 .prog-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
 .prog-top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prog.done .prog-top { color: var(--ok-text); }
+.app[data-t="hc"] .prog { background: #fff; box-shadow: inset 0 0 0 1.5px var(--line); }
 .app[data-t="hc"] .prog.done .prog-top { color: var(--ok-solid); }
 .track { margin-top: 6px; height: 6px; border-radius: 999px; background: var(--pill); overflow: hidden; }
 .fill { height: 100%; background: var(--primary); transform-origin: left center; transition: transform var(--d-base) var(--ease-out); }
@@ -310,6 +312,7 @@ body {
 }
 .cta.success { background: var(--ok-solid); color: var(--ok-on); }
 .cta:disabled { background: var(--pill); color: var(--ink-3); cursor: not-allowed; }
+.app[data-skin="eu"] :is(.cta, .job-cta):disabled { color: var(--ink-2); }
 
 /* C、B：悬浮作业条 */
 .jobbar {
@@ -367,6 +370,7 @@ body {
 }
 .app[data-t="hc"] .swipe .row { border-width: 1.5px; }
 .swipe .row.dragging { transition: none; }
+.swipe > .row:focus-visible { outline-offset: -3px; }
 
 /* 底部弹层 */
 .scrim {
@@ -384,10 +388,10 @@ body {
 .sheet.open { transform: translateY(0); transition: transform var(--sheet-in) var(--ease-sheet); }
 .sheet.dragging { transition: none; }
 .app[data-t="hc"] .sheet { border-top: 1.5px solid var(--ink); }
-.grab { height: 24px; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: grab; }
+.grab { height: 36px; margin: 0 -16px; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: grab; }
 .grab::after { content: ""; width: 36px; height: 4px; border-radius: 999px; background: var(--line-strong); }
 .sheet h3 { font-size: 16px; margin: 2px 0 8px; }
-.sheet-body { overflow-y: auto; display: grid; gap: 8px; }
+.sheet-body { overflow-y: auto; display: grid; gap: 8px; padding: 4px; margin: -4px; }
 .menu { display: grid; }
 .menu-item {
   min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 4px; border: 0; background: transparent;
@@ -404,7 +408,7 @@ body {
 .switch.on { background: var(--ok-solid); }
 .switch.on::after { transform: translateX(18px); }
 .theme-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 3px; border-radius: 10px; background: var(--pill); margin-top: 4px; }
-.theme-seg button { height: 40px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.theme-seg button { height: 44px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .theme-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
 .app[data-t="hc"] .theme-seg button[aria-pressed="true"] { box-shadow: 0 0 0 1.5px var(--ink); }
 .sheet-label { font-size: 12px; font-weight: 600; color: var(--ink-3); margin-top: 8px; }
@@ -415,10 +419,44 @@ body {
 }
 .sheet-input-row input::placeholder { color: var(--ink-3); opacity: 1; text-transform: none; }
 
+/* 撤销提示：放在作业条 / 提交按钮上方，不遮挡 */
+.app { --toast-bottom: 16px; }
+.app[data-v="a"][data-mode="out"] { --toast-bottom: 86px; }
+.app[data-v="c"] { --toast-bottom: 78px; }
+.app[data-v="b"] { --toast-bottom: 128px; }
+.toast {
+  position: absolute; left: 12px; right: 12px; bottom: var(--toast-bottom); z-index: 15;
+  display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 4px 4px 14px;
+  border-radius: 8px; background: #1a202c; color: #f8fafc; box-shadow: 0 8px 24px rgba(0, 0, 0, .28); overflow: hidden;
+  opacity: 0; transform: translateY(8px); pointer-events: none;
+  transition: opacity var(--d-fast) ease, transform var(--d-fast) var(--ease-out);
+}
+.toast.show { opacity: 1; transform: none; pointer-events: auto; transition-duration: var(--d-base); }
+.app[data-t="hc"] .toast { background: #0d0c0e; box-shadow: none; }
+.toast-msg { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast-undo { min-height: 44px; padding: 0 16px; border: 0; border-radius: 6px; background: rgba(240, 185, 41, .2); color: #F7CE65; font-size: 15px; font-weight: 700; }
+.toast-timer { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #F0B929; transform-origin: left center; }
+.toast.show .toast-timer { animation: drain 5000ms linear forwards; }
+@keyframes drain { to { transform: scaleX(0); } }
+/* 表单与高危弹层：不显示拖动条，点遮罩不关闭，只能按按钮 */
+.sheet[data-locked] .grab { visibility: hidden; height: 16px; }
+.sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.sheet-actions button { min-height: 48px; border-radius: 8px; font-size: 16px; font-weight: 700; border: 1px solid var(--line-strong); background: var(--surface); }
+.sheet-actions .danger { background: var(--bad-solid); color: var(--bad-on); border-color: transparent; }
+.sheet-actions .primary { background: var(--primary); color: var(--primary-ink); border-color: transparent; }
+.sheet-text { margin: 0; color: var(--ink-2); font-size: 15px; }
+.sheet-input { width: 100%; height: 48px; padding: 0 12px; border-radius: 8px; border: 1.5px solid var(--line-strong); background: var(--surface-2); font-size: 16px; text-transform: uppercase; }
+.sheet-input::placeholder { color: var(--ink-3); opacity: 1; text-transform: none; }
+
 @media (prefers-reduced-motion: reduce) {
   .app *, .app *::before, .app *::after { animation: none !important; }
-  .sheet, .seg-ind, .press, .swipe .row, .fill, .job-fill, .switch::after { transition-property: opacity !important; }
-  .sheet:not(.open) { opacity: 0; }
+  .seg-ind, .fill, .job-fill, .switch::after { transition: none !important; }
+  .press:active:not(:disabled) { transform: none; }
+  /* 弹层只淡入淡出：关闭时停在原位淡出，淡完再隐藏，不再跳到屏外 */
+  .sheet, .sheet.open { transform: none !important; }
+  .sheet { opacity: 0; visibility: hidden; transition: opacity var(--sheet-out) ease, visibility 0s linear var(--sheet-out); }
+  .sheet.open { opacity: 1; visibility: visible; transition: opacity var(--sheet-in) ease, visibility 0s; }
+  .toast { transform: none !important; }
 }
 </style>
 </head>
@@ -461,20 +499,22 @@ body {
       '右上角 6 个 36px 小图标收进「更多」底部弹层，热区统一 44px。',
       '去掉扫码状态点的无限脉冲和每次扫码的结果条缩放，只留颜色变化；报错仍保留短促抖动。',
       '所有数字等宽；新加入的行只用底色淡出提示，不再位移。',
+      '扫码状态、仓库、模式切换的点按范围补到 44px；撤销提示抬到「完成出库」上方。',
     ] },
     c: { label: 'C 推荐：现状 + 作业条', themes: ['light', 'dark', 'hc'], notes: [
       '顶栏压到 44px 一行：仓库名、扫码状态、更多。模式切换仍在顶部（换模式一天几次，不占拇指区）。',
       '订单进度改成底部悬浮作业条「已扫 14/20 件 + 完成出库」，清单可见行数从约 4 行增加到约 8 行；点作业条看各货品进度。',
-      '卡片用淡描边 + 轻阴影，圆角 4 / 8 / 12；空状态一句话加一个按钮。',
+      '卡片用淡描边 + 轻阴影，圆角按方舟现有体系（卡片 12、输入 8、标签 6、弹层 16）；空状态一句话加一个按钮。',
       '三级震动反馈（加入 / 重复 / 报错），在「更多」里和提示音一起可关。',
       '增加强光外观：白底、实心反馈条、加粗描边，正文对比度 ≥7:1。',
-      '弹层沿用方舟时长：进入 320ms、退出 220ms。',
+      '弹层沿用方舟时长：进入 320ms、退出 220ms。手输和清空确认这类弹层不能下拉或点遮罩关闭，只能按按钮。',
+      '移除后 5 秒可撤销，撤销提示停在作业条上方；四个模式都有作业条，内容随模式变。',
     ] },
     b: { label: 'B 完整按规范', themes: ['light', 'dark', 'hc'], notes: [
       '44px 顶栏 + 50px 底部模式栏 + 58px 悬浮作业条，切换模式做 8% 平移。',
       '清单每条是独立卡片，左滑露出两个动作（查码 / 移除）。',
       '深色用暖炭底 #161517，正文 85% 白。',
-      '弹层按规范：进入 200ms、退出 150ms。',
+      '弹层按规范：进入 200ms、退出 150ms；手输和清空确认同样锁定，不能误滑关闭。',
       '与方舟规则冲突处已按方舟改：品牌金代替规范的蓝色；警告色用已过对比度检查的深杏橙；退出曲线不用 ease-in。',
     ] },
   }
@@ -540,7 +580,8 @@ body {
   const HAPTIC_TEXT = { light: '轻触（8ms）', confirm: '确认（18ms）', alert: '双震警示（30-60-30ms）' }
   function haptic(level) {
     if (S.v === 'a' || !S.haptics) return
-    try { navigator.vibrate?.(HAPTIC[level]) } catch {}
+    // 浏览器要求页面先被点过或按过键才允许震动；扫码枪按键算一次按键，落地时要真机确认
+    if (navigator.userActivation?.hasBeenActive !== false) { try { navigator.vibrate?.(HAPTIC[level]) } catch {} }
     const log = document.getElementById('hapticLog')
     log.textContent = '震动：' + HAPTIC_TEXT[level]
     log.classList.add('on')
@@ -633,14 +674,14 @@ body {
     const fl = S.flash && S.flash.id === r.id ? `<span class="flash ${S.flash.kind} on"></span>` : ''
     const inner = `${fl}<div class="row-main"><div class="row-name">${r.name}</div><div class="row-code mono">${r.code}</div></div><span class="qty">1件</span>`
     if (S.v === 'b') return `<div class="swipe" data-row="${r.id}">
-        <div class="swipe-actions"><button type="button" class="act-a" tabindex="-1">查码</button><button type="button" class="act-b" data-del="${r.id}" tabindex="-1">移除</button></div>
-        <div class="row">${inner}</div></div>`
+        <div class="swipe-actions"><button type="button" class="act-a" data-look="${r.id}" tabindex="-1">查码</button><button type="button" class="act-b" data-del="${r.id}" tabindex="-1">移除</button></div>
+        <div class="row" tabindex="0" aria-label="${r.name} ${r.code}，按回车显示操作">${inner}</div></div>`
     return `<div class="row" data-row="${r.id}">${inner}<button type="button" class="row-del press" data-del="${r.id}" aria-label="移除 ${r.code}">${ICON.x}</button></div>`
   }
   function emptyHtml(mode) {
     const [line, btn] = EMPTY[mode]
     if (S.v === 'a') return `<div class="empty"><div class="empty-line"><b>${line}</b></div><div class="card-meta" style="font-weight:500">${mode === 'out' ? '单件直接扫即加入；批次码自动预填本单缺口' : '扫码即可开始'}</div></div>`
-    return `<div class="empty"><div class="empty-line">${line}</div><button type="button" class="btn press" data-act="manual-sheet">${btn}</button></div>`
+    return `<div class="empty"><div class="empty-line">${line}</div><button type="button" class="btn press" data-act="${mode === 'inb' ? 'pick' : 'manual-sheet'}">${btn}</button></div>`
   }
   function listHtml() {
     if (S.mode !== 'out') return emptyHtml(S.mode)
@@ -665,8 +706,18 @@ body {
       <div class="side-foot"><button type="button" class="cta press ${done ? 'success' : ''}" data-act="commit" ${S.rows.length ? '' : 'disabled'}>${done ? '全部扫齐 · 完成出库' : `完成出库${S.rows.length ? ` (${S.rows.length})` : ''}`}</button></div>
     </aside>`
   }
+  const JOB = {
+    inb: ['目标库位 未设置', '待上架 0 批 · 扫库位码设定', '上架'],
+    tr: ['目标库位 请扫库位码', '待调 0 项', '确认调入'],
+    cnt: ['盘点库位 请扫库位码', '已盘 0 个标签', '提交盲盘'],
+  }
   function jobbarHtml() {
-    if (S.v === 'a' || S.mode !== 'out') return ''
+    if (S.v === 'a') return ''
+    if (S.mode !== 'out') {
+      const [name, sub, cta] = JOB[S.mode]
+      return `<div class="jobbar" id="jobbar"><div class="job-info"><span class="job-name">${name}</span><span class="job-sub">${sub}</span></div>
+        <button type="button" class="job-cta" disabled>${cta}</button></div>`
+    }
     const t = total(); const done = t.got === t.need
     return `<div class="jobbar" id="jobbar">
       <button type="button" class="job-info" data-act="progress" aria-label="查看订单 INV-20261210-07 各货品进度">
@@ -684,7 +735,8 @@ body {
   }
   function sheetsHtml() {
     const themes = VERSIONS[S.v].themes
-    return `<div class="scrim" data-act="close"></div>
+    return `<div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-msg" id="toastMsg"></span><button type="button" class="toast-undo" data-act="undo" tabindex="-1">撤销</button><span class="toast-timer"></span></div>
+    <div class="scrim" data-act="close"></div>
     <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" inert>
       <div class="grab" data-grab aria-hidden="true"></div>
       <h3 id="sheetTitle"></h3>
@@ -704,8 +756,12 @@ body {
       <div class="sheet-label">外观</div>
       <div class="theme-seg">${themes.map(t => `<button type="button" data-theme-set="${t}" aria-pressed="${S.t === t}">${THEME_LABEL[t]}</button>`).join('')}</div>`]
     if (kind === 'progress') return ['订单 INV-20261210-07', `<div style="display:grid;gap:8px">${progHtml()}</div>`]
-    return ['手输标签码', `<form class="sheet-input-row" data-form="manual" autocomplete="off">
-        <input placeholder="例如 U-7K3M9QX2-4" aria-label="标签码"><button type="submit" class="job-cta press">确认</button></form>`]
+    if (kind === 'pick') return ['选择产品打标', `<div class="menu">${['胶带接发 20g · 18寸 #613', '手织发帘 100g · 22寸 #1B', '卡子发 120g · 16寸 #4', '1g 微环接发 · 批次按克'].map(n => `<button type="button" class="menu-item">${n}<span class="end">打标</span></button>`).join('')}</div>`]
+    if (kind === 'confirm') return ['清空已扫清单？', `<p class="sheet-text">${S.rows.length} 件会从清单移除，还没出库，不影响库存。</p>
+        <div class="sheet-actions"><button type="button" class="press" data-act="close">取消</button><button type="button" class="danger press" data-act="clear-ok">清空</button></div>`, true]
+    return ['手输标签码', `<form data-form="manual" autocomplete="off" style="display:grid;gap:8px">
+        <input class="sheet-input" placeholder="例如 U-7K3M9QX2-4" aria-label="标签码">
+        <div class="sheet-actions" style="margin-top:0"><button type="button" class="press" data-act="close">取消</button><button type="submit" class="primary press">确认</button></div></form>`, true]
   }
 
   function render(enterAnim) {
@@ -713,6 +769,7 @@ body {
     app.dataset.v = S.v
     app.dataset.t = S.t
     app.dataset.skin = S.v === 'b' ? 'eu' : 'ark'
+    app.dataset.mode = S.mode
     app.innerHTML = `${topbar()}${heroHtml()}<main class="stage"><div class="view ${enterAnim || ''}" id="view">${listHtml()}${sideHtml()}</div></main>${jobbarHtml()}${tabbarHtml()}${sheetsHtml()}`
     bindSwipes()
     clearFlash()
@@ -734,6 +791,18 @@ body {
     bindSwipes()
     clearFlash()
   }
+  let toastTimer = null
+  function showToast(msg) {
+    const el = $('#toast'); $('#toastMsg').textContent = msg
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show')
+    el.querySelector('.toast-undo').tabIndex = 0
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000)
+  }
+  function hideToast() {
+    const el = $('#toast'); if (!el) return
+    el.classList.remove('show'); el.querySelector('.toast-undo').tabIndex = -1
+    clearTimeout(toastTimer); S.undo = null
+  }
   function clearFlash() {
     if (!S.flash) return
     const el = app.querySelector('.flash.on')
@@ -745,12 +814,13 @@ body {
   // ---------- 弹层 ----------
   let lastFocus = null
   function openSheet(kind) {
-    const [title, body] = sheetContent(kind)
+    const [title, body, locked] = sheetContent(kind)
     $('#sheetTitle').textContent = title
     $('#sheetBody').innerHTML = body
     const sheet = $('#sheet')
     sheet.inert = false
     sheet.dataset.kind = kind
+    if (locked) sheet.dataset.locked = ''; else delete sheet.dataset.locked
     lastFocus = document.activeElement
     app.querySelector('.scrim').classList.add('open')
     sheet.classList.add('open')
@@ -769,7 +839,7 @@ body {
   // 下拉关闭：越过 80px 或快速下甩即关
   app.addEventListener('pointerdown', e => {
     const grab = e.target.closest('[data-grab]')
-    if (!grab) return
+    if (!grab || $('#sheet').hasAttribute('data-locked')) return
     const sheet = $('#sheet'); const y0 = e.clientY; const t0 = performance.now()
     sheet.classList.add('dragging'); grab.setPointerCapture(e.pointerId)
     const move = ev => {
@@ -787,6 +857,13 @@ body {
 
   // ---------- 左滑（B） ----------
   const ACT_W = 144
+  function setSwipe(sw, open) {
+    sw.classList.toggle('open', open)
+    if (open) sw.classList.add('active')
+    else setTimeout(() => { if (!sw.classList.contains('open')) sw.classList.remove('active') }, 220)
+    sw.querySelector('.row').style.transform = open ? `translateX(${-ACT_W}px)` : ''
+    sw.querySelectorAll('.swipe-actions button').forEach(b => { b.tabIndex = open ? 0 : -1 })
+  }
   function bindSwipes() {
     if (S.v !== 'b') return
     app.querySelectorAll('.swipe').forEach(sw => {
@@ -794,7 +871,7 @@ body {
       let x0 = 0, y0 = 0, base = 0, t0 = 0, dragging = false, decided = false, crossed = false
       row.addEventListener('pointerdown', e => {
         if (e.button !== 0) return
-        app.querySelectorAll('.swipe.open').forEach(o => { if (o !== sw) { o.classList.remove('open'); o.querySelector('.row').style.transform = ''; setTimeout(() => o.classList.remove('active'), 220) } })
+        app.querySelectorAll('.swipe.open').forEach(o => { if (o !== sw) setSwipe(o, false) })
         x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); decided = false; dragging = false
         base = sw.classList.contains('open') ? -ACT_W : 0; crossed = base !== 0
         row.setPointerCapture(e.pointerId)
@@ -821,9 +898,7 @@ body {
         dragging = false; row.classList.remove('dragging')
         const dx = e.clientX - x0; const v = dx / (performance.now() - t0)
         const open = base + dx < -ACT_W / 2 || v < -0.11
-        sw.classList.toggle('open', open && !(v > 0.11))
-        row.style.transform = sw.classList.contains('open') ? `translateX(${-ACT_W}px)` : ''
-        if (!sw.classList.contains('open')) setTimeout(() => { if (!sw.classList.contains('open')) sw.classList.remove('active') }, 220)
+        setSwipe(sw, open && !(v > 0.11))
       }
       row.addEventListener('pointerup', end); row.addEventListener('pointercancel', end)
     })
@@ -833,7 +908,10 @@ body {
   function setMode(mode) {
     if (mode === S.mode) return
     S.mode = mode
+    S.hero = { type: 'idle', title: '扫码就绪', sub: { out: '对准标签扫码，单件直接加入清单', inb: '扫产品卡打标，或扫库位码设定上架位置', tr: '扫要调的货，再扫目标库位码', cnt: '先扫库位码，再逐码扫实物' }[mode] }
+    hideToast()
     haptic('light')
+    if (S.v !== 'b') { const tmp = document.createElement('div'); tmp.innerHTML = heroHtml(); $('#hero').replaceWith(tmp.querySelector('.hero')) }
     if (S.v === 'b') { render('enter-push'); return }
     const view = $('#view')
     view.innerHTML = listHtml() + sideHtml()
@@ -841,17 +919,25 @@ body {
     app.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === mode))
     const idx = MODES.findIndex(m => m[0] === mode)
     const ind = app.querySelector('.seg-ind'); if (ind) ind.style.transform = `translateX(${idx * 100}%)`
-    const jb = $('#jobbar'); if (jb) jb.remove()
-    if (mode === 'out') { const tmp = document.createElement('div'); tmp.innerHTML = jobbarHtml(); if (tmp.firstElementChild) app.querySelector('.stage').after(tmp.firstElementChild) }
+    app.dataset.mode = mode
+    const jb = $('#jobbar'); if (jb) { const tmp = document.createElement('div'); tmp.innerHTML = jobbarHtml(); jb.replaceWith(tmp.firstElementChild) }
   }
   app.addEventListener('click', e => {
     const t = e.target.closest('button, .scrim')
     if (!t) return
     if (t.dataset.mode) return setMode(t.dataset.mode)
     if (t.dataset.del) {
-      const id = Number(t.dataset.del); const r = S.rows.find(x => x.id === id)
-      if (r) { lineOf(r).got -= 1; S.rows = S.rows.filter(x => x.id !== id) }
-      S.hero = { type: 'idle', title: '已移除 1 件', sub: `${r ? r.code : ''} · 订单 ${total().got}/${total().need} 件` }
+      const id = Number(t.dataset.del); const idx = S.rows.findIndex(x => x.id === id)
+      if (idx < 0) return
+      const r = S.rows[idx]
+      lineOf(r).got -= 1; S.rows.splice(idx, 1)
+      S.undo = { row: r, idx }
+      updateDynamic()
+      return showToast(`已移除 ${r.name.split(' · ')[0]} · ${r.code}`)
+    }
+    if (t.dataset.look) {
+      const r = S.rows.find(x => x.id === Number(t.dataset.look))
+      S.hero = { type: 'idle', title: `查码 · ${r.code}`, sub: `${r.name} · 在库 A-03` }
       return updateDynamic()
     }
     if (t.dataset.themeSet) { S.t = t.dataset.themeSet; const kind = $('#sheet').dataset.kind; render(); openSheet(kind); return }
@@ -863,11 +949,23 @@ body {
     switch (t.dataset.act) {
       case 'more': return openSheet('more')
       case 'progress': return openSheet('progress')
+      case 'pick': return openSheet('pick')
       case 'manual-sheet': return openSheet('manual')
       case 'manual': S.manual = !S.manual; render(); if (S.manual) app.querySelector('.manual input').focus(); return
-      case 'close': return closeSheet()
-      case 'clear': resetData(0); return updateDynamic()
+      case 'close':
+        if (t.classList.contains('scrim') && $('#sheet').hasAttribute('data-locked')) return
+        return closeSheet()
+      case 'clear': return openSheet('confirm')
+      case 'clear-ok': closeSheet(); resetData(0); return updateDynamic()
+      case 'undo': {
+        if (!S.undo) return
+        const { row, idx } = S.undo
+        lineOf(row).got += 1; S.rows.splice(idx, 0, row); S.undo = null
+        S.flash = { id: row.id, kind: 'ok' }
+        hideToast(); return updateDynamic()
+      }
       case 'commit': {
+        hideToast()
         const n = S.rows.length
         resetData(0)
         S.hero = { type: 'ok', title: `出库单已生成 · ${n} 件`, sub: '可在后台「本地成品库存账」查看' }
@@ -881,7 +979,11 @@ body {
     closeSheet()
     simulate('ok')
   })
-  app.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet() })
+  app.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSheet()
+    const row = e.target.closest?.('.swipe > .row')
+    if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSwipe(row.parentElement, !row.parentElement.classList.contains('open')) }
+  })
 
   // ---------- 外层面板 ----------
   function renderPanel() {
@@ -905,9 +1007,13 @@ body {
   if (st === 'dup') S.hero = { type: 'warn', title: '这件已在清单里', sub: `${S.rows[2].code} · 没有重复加入` }
   render()
   if (st === 'more') openSheet('more')
+  if (st === 'manual') openSheet('manual')
+  if (st === 'confirm') openSheet('confirm')
+  if (st === 'undo') app.querySelector('[data-del]').click()
+  if (st === 'inb') setMode('inb')
   if (st === 'sheet') openSheet(S.v === 'a' ? 'more' : 'progress')
   if (st === 'swipe' && S.v === 'b') {
-    const sw = app.querySelector('.swipe'); sw.classList.add('open', 'active'); sw.querySelector('.row').style.transform = `translateX(${-ACT_W}px)`
+    setSwipe(app.querySelector('.swipe'), true)
   }
 })()
 </script>
