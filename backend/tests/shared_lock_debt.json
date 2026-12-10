@@ -79,19 +79,6 @@
     },
     "reason": "钉钉日报在命名锁内逐个收件人发送"
   },
-  "permission_first_seed": {
-    "max_simulated_ms": 3240,
-    "runtime": [
-      "auth.service:seed_role_permissions"
-    ],
-    "kinds": [
-      "duration"
-    ],
-    "static": {
-      "backend/app/auth/service.py:seed_role_permissions:duration:aaac8d21ded3f8bd": 1
-    },
-    "reason": "首次启动逐条写入初始权限时持有全站共用的门户授权锁"
-  },
   "battle_render_slots": {
     "runtime": [
       "battle_report.poster_renderer:render_posters"
