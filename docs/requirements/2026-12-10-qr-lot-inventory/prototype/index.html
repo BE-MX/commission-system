@@ -976,7 +976,7 @@ function shipScan(raw, via, target = S.ship.target) {
   const idxs = OUT.lines.map((l, i) => i).filter(i => OUT.lines[i].sku === p.sku && (target == null || i === target));
   if (!idxs.length) return fail('bad', '这款货不在本张发货单里', `刚扫到的是 ${skuName(s)}（${skuAttr(s)}），没有登记；请核对实物后重扫`);
   const i = idxs.find(i => OUT.lines[i].shipped < OUT.lines[i].qty);
-  if (i == null) return fail('warn', '这一项已经扫齐了', `${skuName(s)} 应发 ${OUT.lines[idxs[0]].qty} 件已全部登记，请扫下一项`);
+  if (i == null) return fail('warn', '这一项已经出够了', `${skuName(s)} 数量 ${OUT.lines[idxs[0]].qty}/${OUT.lines[idxs[0]].shipped} 件，已经出够，请扫下一项`);
   if (OUT.posted) return fail('warn', '这张单已经正式发货了', '已发货的单不能再扫码登记');
   const avail = lot ? lot.on - lot.fz - lot.picked : 0;
   if (!lot || avail <= 0) return fail('bad', '这批货已经没有可出的数量了', lot ? `在库 ${lot.on} 件（已锁 ${lot.fz}、已扫待发 ${lot.picked}），请换另一批货扫` : '仓库里还没录这批货，请换另一批货或先去入库');
@@ -993,7 +993,7 @@ function renderShipSheet() {
   const ok = Number.isInteger(q) && q >= 1 && q <= max;
   const why = st.ent < Math.min(st.need, st.avail) ? `这款货其余部分已留给别的订单，本单最多能拿 ${st.ent} 件`
     : st.avail < st.need ? `这项还差 ${st.need} 件，这批最多拿 ${st.avail} 件；拿完再扫下一批` : `这项还差 ${st.need} 件`;
-  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">登记出库</h2><span class="chip info">第 ${String(st.line + 1).padStart(2, '0')} 项 · 已扫 ${l.shipped} / 应发 ${l.qty}</span><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">登记出库</h2><span class="chip info">第 ${String(st.line + 1).padStart(2, '0')} 项 · 数量 ${l.qty}/${l.shipped} 件</span><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
     ${lotCard(st.lot, 'ship')}
     <div class="field"><label for="qtyIn">本次从这批拿几件</label><div class="qty"><button class="press" data-step="-1" aria-label="减一">−</button><input id="qtyIn" class="${!ok && st.qty !== '' ? 'err' : ''}" inputmode="numeric" value="${st.qty}"><button class="press" data-step="1" aria-label="加一">+</button></div>
     <div class="limit${!ok && st.qty !== '' ? ' err' : ''}">${esc(!ok && st.qty !== '' ? `不能超过 ${max} 件：${why}` : why)}</div></div>
@@ -1015,8 +1015,8 @@ function shipConfirm() {
   closeSheet(false);
   S.ship.target = null;
   S.ship.banner = all ? { type: 'ok', title: `整单 ${OUT.lines.length} 项都已扫码出库`, sub: '照常拍照、提交验货即可' }
-    : l.shipped >= l.qty ? { type: 'ok', title: `第 ${String(st.line + 1).padStart(2, '0')} 项已扫齐`, sub: '请继续扫下一项的标签码' }
-      : { type: 'ok', title: `已登记出库 ${q} 件（已扫 ${l.shipped} / 应发 ${l.qty}）`, sub: `这项还差 ${l.qty - l.shipped} 件，请扫下一批货` };
+    : l.shipped >= l.qty ? { type: 'ok', title: `第 ${String(st.line + 1).padStart(2, '0')} 项已出够`, sub: '请继续扫下一项' }
+      : { type: 'ok', title: `已出库 ${q} 件，这项数量 ${l.qty}/${l.shipped} 件`, sub: `这项还差 ${l.qty - l.shipped} 件，请扫下一批货` };
   tone(all || l.shipped >= l.qty ? 'done' : 'ok');
   renderShip();
   toast(`已登记出库 ${q} 件`, () => {
