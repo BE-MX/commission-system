@@ -91,6 +91,185 @@ def test_existing_tombstone_is_idempotent_and_keeps_generation_time(db, deleted)
     assert recovery.row_state(db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').one()) == before
 
 
+def test_empty_deleted_detail_uses_accepted_history_once_without_rewriting_it(db, deleted):
+    deleted[2]['outbound']['record_list'] = []
+    originals = {row.id: recovery.row_state(row) for row in db.query(ShippingOperationEvent)
+                 .filter(ShippingOperationEvent.scope.in_(facts.SCOPES)).all()}
+    attempt = facts.load(db, event(db))
+    claim = legacy_sending.find(db, 'legacy:outbound-sync:' + attempt.nonce)
+    original_claim = recovery.row_state(claim)
+    assert run(db, deleted) == {'outbound_invoice_id': '77', 'deleted': True}
+    deletion = db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').one()
+    proof = deletion.payload['deletion_recovery']['evidence']['historical_association']
+    assert proof == [{'nonce': attempt.nonce, 'start_fingerprint': recovery.plans.digest(attempt.data)}]
+    assert not facts.unresolved(db, 'OB001')
+    assert recovery.row_state(legacy_sending.find(db, claim.request_key)) == original_claim
+    assert all(recovery.row_state(db.get(ShippingOperationEvent, key)) == value
+               for key, value in originals.items())
+    assert run(db, deleted) is None
+    assert db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').count() == 1
+    assert db.query(ShippingOperationEvent).filter_by(scope=facts.FINISH).count() == 1
+    assert db.query(OkkiOutboundTask).one().reason == 'deleted:77'
+    assert len(deleted[2]['posts']) == 1
+
+
+@pytest.mark.parametrize('change', ['no_chain', 'before_empty', 'before_mixed', 'before_customer',
+    'before_shipped', 'before_target', 'before_missing_row_id', 'before_missing_order_row_id',
+    'order_identity', 'order_customer', 'record_order', 'record_customer'])
+def test_empty_deleted_detail_requires_consistent_original_association(db, deleted, monkeypatch, change):
+    deleted[2]['outbound']['record_list'] = []
+    original = recovery.original_chain
+    def chain(*args):
+        attempts = deepcopy(original(*args))
+        if change == 'no_chain':
+            return []
+        data = attempts[0].data
+        if change == 'before_empty':
+            data['plan']['before']['record_list'] = []
+        elif change == 'before_mixed':
+            data['plan']['before']['record_list'][0]['order_id'] = 999
+        elif change == 'before_customer':
+            data['plan']['before']['company_info']['id'] = '999'
+        elif change == 'before_shipped':
+            data['plan']['before']['status'] = 2
+        elif change == 'before_target':
+            data['plan']['before']['outbound_invoice_id'] = 99
+        elif change in {'before_missing_row_id', 'before_missing_order_row_id'}:
+            key = 'outbound_record_id' if change == 'before_missing_row_id' else 'order_record_id'
+            data['plan']['before']['record_list'][0].pop(key)
+        elif change.startswith('order_'):
+            data['plan']['order']['order_id' if change == 'order_identity' else 'company_id'] = '999'
+        else:
+            data['record']['order_id' if change == 'record_order' else 'company_id'] = '999'
+        return attempts
+    monkeypatch.setattr(recovery, 'original_chain', chain)
+    with pytest.raises(HTTPException):
+        run(db, deleted)
+    assert event(db).action == 'sync_uncertain'
+    assert db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').count() == 0
+    assert db.query(ShippingOperationEvent).filter_by(scope=facts.FINISH).count() == 0
+    assert db.query(OkkiOutboundTask).one().status == 'done'
+    assert len(deleted[2]['posts']) == 1
+
+
+def test_empty_deleted_detail_accepts_complete_multi_attempt_chain(db, sync_case, monkeypatch):
+    from app.shipping_inspection import outbound_sync_service as sync
+    _, fake, record, actor = _partial_additions(db, sync_case, monkeypatch)
+    db.rollback()
+    assert sync.synchronize(db, record, actor, None, repair=True)['status'] == 'sync_uncertain'
+    attempts = facts.chain(db, facts.load(db, event(db)))
+    assert len(attempts) == 2 and len(fake['posts']) == 2
+    identity = sync_case[1].id
+    db.execute(text('ALTER TABLE lsordertest.okki_outbound_records ADD COLUMN status INTEGER DEFAULT 1'))
+    db.commit(); outbound_service._columns_cache.clear()
+    fake['outbound']['record_list'] = []
+    monkeypatch.setattr(facts, 'expired', lambda _: True)
+    monkeypatch.setattr(recovery.outbound_delete_client, 'observe',
+                        lambda *_: {'detail': deepcopy(fake['outbound']), 'active': False})
+    monkeypatch.setattr(recovery, 'final_exact_observation',
+                        lambda *_: {'detail': deepcopy(fake['outbound']), 'active': False})
+    monkeypatch.setattr(recovery.linked_outbound_service, 'find_related', lambda *_: [])
+    monkeypatch.setattr(recovery.okki_client, 'ensure_access_token', lambda *_: 'fake-token')
+    deleted = identity, actor, fake
+    assert run(db, deleted)['deleted'] is True
+    assert not facts.unresolved(db, 'OB001')
+    assert db.query(ShippingOperationEvent).filter_by(scope=facts.FINISH).count() == 2
+    deletion = db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').one()
+    proof = deletion.payload['deletion_recovery']['evidence']['historical_association']
+    assert {row['nonce'] for row in proof} == {attempt.nonce for attempt in attempts}
+    assert run(db, deleted) is None
+    assert len(fake['posts']) == 2
+
+
+def test_empty_deleted_detail_without_attempts_cannot_use_mirror_alone(db, sync_case, monkeypatch):
+    user, invoice, _, fake = sync_case
+    identity, actor = invoice.id, {'sub': str(user.id)}
+    db.execute(text('ALTER TABLE lsordertest.okki_outbound_records ADD COLUMN status INTEGER DEFAULT 1'))
+    db.commit(); outbound_service._columns_cache.clear()
+    fake['outbound']['record_list'] = []
+    monkeypatch.setattr(recovery.outbound_delete_client, 'observe',
+                        lambda *_: {'detail': deepcopy(fake['outbound']), 'active': False})
+    monkeypatch.setattr(recovery.okki_client, 'ensure_access_token', lambda *_: 'fake-token')
+    db.rollback()
+    with pytest.raises(HTTPException, match='缺少已接受'):
+        recovery.before_sync(db, identity, actor)
+    assert db.query(ShippingOperationEvent).count() == 0
+    assert db.query(OkkiOutboundTask).one().status == 'done'
+    assert fake['posts'] == []
+
+
+@pytest.mark.parametrize('field,value', [('status', 2), ('status', True), ('company_info', {'id': '999'}),
+    ('outbound_invoice_id', 99), ('record_list', None), ('record_list', {})])
+def test_empty_deleted_detail_header_or_malformed_rows_still_reject(db, deleted, field, value):
+    deleted[2]['outbound']['record_list'] = []
+    deleted[2]['outbound'][field] = value
+    with pytest.raises(HTTPException):
+        run(db, deleted)
+    assert event(db).action == 'sync_uncertain'
+    assert db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').count() == 0
+    assert db.query(OkkiOutboundTask).one().status == 'done'
+    assert len(deleted[2]['posts']) == 1
+
+
+def test_empty_deleted_detail_rebuilds_once_through_existing_executor(db, deleted, monkeypatch):
+    import json
+    from app.invoice import outbound_worker as worker, outbound_followup_execution as followup
+    from app.invoice.models import InvoiceSyncLog
+    fake = deleted[2]
+    fake['outbound']['record_list'] = []
+    assert run(db, deleted)['deleted']
+    invoice = db.get(Invoice, deleted[0])
+    invoice.outbound_auto_requested = 1
+    db.add(InvoiceSyncLog(invoice_id=invoice.id, action='update', success=1,
+                         response_body=json.dumps({'order_id': 123})))
+    db.commit()
+    fake['order']['handler'] = ['9001']
+    created, posts, stock_reads = [], [], []
+    def related(*_):
+        return deepcopy(created)
+    def stock(_db):
+        def read(sku):
+            stock_reads.append(sku)
+            return {'count': 1, 'list': [{'sku_id': sku, 'warehouse_id': '8193514242746',
+                                         'disable_flag': 0, 'enable_count': 100}]}
+        return read
+    def read(_db, path, params):
+        if path.endswith('/order/info'):
+            return deepcopy(fake['order'])
+        assert path.endswith('/outbound/info') and str(params['outbound_invoice_id']) == '88'
+        return deepcopy(created[0])
+    def post(path, _token, payload, **_):
+        assert path == '/v1/invoices/outbound/push' and 'outbound_invoice_id' not in payload
+        posts.append(deepcopy(payload))
+        created.append({'outbound_invoice_id': 88, 'serial_id': payload['serial_id'], 'status': 1,
+            'currency': payload['currency'], 'company_info': {'id': payload['company_id']},
+            'remark': payload['remark'], 'invoice_warehouse_info': {'id': payload['invoice_warehouse_id']},
+            'handler_info': [{'user_id': value} for value in payload['handler']],
+            'exchange_rate': payload['exchange_rate'], 'exchange_rate_usd': payload['exchange_rate_usd'],
+            'record_list': [{**row, 'outbound_record_id': 901 + index}
+                            for index, row in enumerate(payload['record_list'])]})
+        return {'outbound_invoice_id': 88, 'serial_id': payload['serial_id']}
+    monkeypatch.setattr(worker.get_settings(), 'OKKI_OUTBOUND_AUTO_ENABLED', True)
+    monkeypatch.setattr(worker, 'token', lambda *_: 'fake-token')
+    monkeypatch.setattr(worker.followup.legacy, '_stock_reader', stock)
+    monkeypatch.setattr(worker.followup.legacy.remote, 'read', read)
+    monkeypatch.setattr(worker.followup.legacy.linked_outbound_service, 'find_related', related)
+    monkeypatch.setattr(worker.okki_client, 'find_outbound_by_serial',
+                        lambda _db, serial: deepcopy(created[0]) if created and created[0]['serial_id'] == serial else None)
+    monkeypatch.setattr(worker.okki_client, '_post_json', post)
+    db.rollback()
+    assert followup.run(db, deleted[0], deleted[1])['status'] == 'pending'
+    def process():
+        db.rollback()
+        db.info['outbound_manual_actor'] = int(deleted[1]['sub'])
+        return worker.process(db, deleted[0])
+    assert process() == {'status': 'done', 'posted': True}
+    assert process() == {'status': 'done', 'posted': False}
+    assert len(posts) == 1 and stock_reads
+    assert db.query(OkkiOutboundTask).one().status == 'done'
+    assert len(fake['posts']) == 1  # The accepted original update was never replayed.
+
+
 def test_done_task_without_sync_attempt_can_recover_changed_invoice(db, sync_case, monkeypatch):
     user, invoice, item, fake = sync_case
     identity, actor_id = invoice.id, user.id
@@ -108,8 +287,12 @@ def test_done_task_without_sync_attempt_can_recover_changed_invoice(db, sync_cas
     assert db.query(OkkiOutboundTask).one().status == 'skipped'
 
 
-@pytest.mark.parametrize('condition', ['active', 'young', 'unknown', 'other_outbound', 'mixed', 'duplicate', 'invalid_detail', 'event_drift', 'invoice_drift'])
-def test_unsafe_evidence_never_retires_or_rebuilds(db, deleted, monkeypatch, condition):
+@pytest.mark.parametrize('empty_detail', [False, True])
+@pytest.mark.parametrize('condition', ['active', 'young', 'unknown', 'claim_unknown', 'receipt_syncing',
+    'receipt_uncertain', 'other_outbound', 'mixed', 'duplicate', 'invalid_detail', 'event_drift', 'invoice_drift'])
+def test_unsafe_evidence_never_retires_or_rebuilds(db, deleted, monkeypatch, condition, empty_detail):
+    if empty_detail:
+        deleted[2]['outbound']['record_list'] = []
     if condition == 'active':
         monkeypatch.setattr(recovery.outbound_delete_client, 'observe', lambda *_: {'detail': deepcopy(deleted[2]['outbound']), 'active': True})
     elif condition == 'young':
@@ -120,6 +303,16 @@ def test_unsafe_evidence_never_retires_or_rebuilds(db, deleted, monkeypatch, con
         from types import SimpleNamespace
         monkeypatch.setattr(facts, 'get', lambda db, scope, key, **kw: SimpleNamespace(result={'result_class':'unknown'})
                             if scope == facts.FACT else original(db, scope, key, **kw))
+    elif condition == 'claim_unknown':
+        from types import SimpleNamespace
+        monkeypatch.setattr(legacy_sending, 'find', lambda *_: SimpleNamespace(state='unknown'))
+    elif condition.startswith('receipt_'):
+        receipt = recovery.Receipt(invoice_id=deleted[0], receipt_no='synthetic-receipt', source='manual',
+            request_key='synthetic-receipt', request_hash='0' * 64, amount=1, currency='USD',
+            collection_date=recovery.beijing_now().date(), payment_type='synthetic', customer_id='101',
+            xiaoman_order_id='123', created_by=int(deleted[1]['sub']),
+            sync_status=condition.removeprefix('receipt_'))
+        db.add(receipt); db.commit()
     elif condition == 'other_outbound':
         monkeypatch.setattr(recovery.linked_outbound_service, 'find_related', lambda *_: [{'outbound_invoice_id': 99}])
     elif condition == 'mixed':
@@ -217,10 +410,13 @@ def test_commit_failure_rolls_back_finishes_tombstone_and_task(db, deleted, monk
     assert db.query(OkkiOutboundTask).one().status == 'done'
 
 
-def test_python_worker_accepts_real_local_mirror_id_and_same_second_new_generation(db, deleted, monkeypatch):
+@pytest.mark.parametrize('empty_detail', [False, True])
+def test_python_worker_accepts_real_local_mirror_id_and_same_second_new_generation(db, deleted, monkeypatch, empty_detail):
     from app.invoice import outbound_worker as worker, outbound_followup_execution as followup
     from app.invoice.models import InvoiceSyncLog
     import json
+    if empty_detail:
+        deleted[2]['outbound']['record_list'] = []
     run(db, deleted)
     deletion = db.query(ShippingOperationEvent).filter_by(scope='outbound-delete').one()
     # DATETIME second precision: causal successful-log ordering must survive.
@@ -365,7 +561,10 @@ def test_busy_deleted_outbound_retirement_keeps_original_facts_for_resume(db, de
     assert event(db).action == 'sync_failed'
 
 
-def test_changed_exact_outbound_after_inventory_fence_is_not_retired(db, deleted, monkeypatch):
+@pytest.mark.parametrize('empty_detail', [False, True])
+def test_changed_exact_outbound_after_inventory_fence_is_not_retired(db, deleted, monkeypatch, empty_detail):
+    if empty_detail:
+        deleted[2]['outbound']['record_list'] = []
     def restored(*args):
         assert db.info.get('stock_executor_fence')
         assert not db.in_transaction()
@@ -379,7 +578,10 @@ def test_changed_exact_outbound_after_inventory_fence_is_not_retired(db, deleted
     assert db.query(OkkiOutboundTask).one().status == 'done'
 
 
-def test_last_creation_day_membership_restoration_stops_retirement(db, deleted, monkeypatch):
+@pytest.mark.parametrize('empty_detail', [False, True])
+def test_last_creation_day_membership_restoration_stops_retirement(db, deleted, monkeypatch, empty_detail):
+    if empty_detail:
+        deleted[2]['outbound']['record_list'] = []
     calls = []
     def observe(*args):
         calls.append(True)
