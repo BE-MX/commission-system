@@ -1,3 +1,9 @@
+## 2026-12-10 LOT 二维码出入库重新设计（Claude，方案与原型，未开发）
+
+- 依据亮哥《库存二维码的扫码逻辑调整》：一个码 = 一个 SKU 的一个生产批次，扫码输数量。新增 LOT 库存表，INVENTORY 沿用 `ark_stock_balances` 加手动冻结列；订单占用只记 INVENTORY。扫码仓收敛为入库 / 出库 / 冻结 / 盘点 / 打印，订单出库放进手机发货质检页。设计稿与原型见 [design.md](requirements/2026-12-10-qr-lot-inventory/design.md)、[prototype/](requirements/2026-12-10-qr-lot-inventory/prototype/index.html)。
+- 影响未合并的 `claude/qr-print-agent`：同码多打无害，合并前要删掉防重复打印部分，标签第四行改为生产批次号；此前的期初标签估算作废。
+- 待确认 D1–D5（码由谁印、LOT 是否分仓位、订单占用起点、盘亏低于占用、期初批次号），见设计稿第 11 节。
+
 ## 2026-12-10 二维码标签直接出纸：Windows 打印小程序（Claude，分支 `claude/qr-print-agent`，未合并、未部署）
 
 - 亮哥确认方案 2：扫码、打印都在仓库 Windows 电脑，得力 888B USB 直连。打印命令只存待打印任务；`services/label-print-agent/` 的 PowerShell 小程序（Windows 自带 5.1，无需装 Python）每秒领任务、RAW 发打印机、打印中每 5 秒心跳、按 Windows 队列能证明的结果回报（已交给打印机 / 确认没打 / 不确定）。扫码页顶部显示打印机状态，失败、过期、结果未知的批次出现提示条并可一键重打；管理页打印记录自动刷新，可重打。
