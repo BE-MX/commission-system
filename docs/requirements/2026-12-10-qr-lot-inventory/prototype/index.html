@@ -360,7 +360,7 @@ const SKUS = {
   3287: { code: '3287', model: 'B3平型接发', unit: '1g', size: '18', color: 'Cookies Cream', reserved: 120 },
   5489: { code: '5489', model: 'B1天才发帘（帘宽12“）', unit: '20g', size: '24', color: '#1BTP1B/2', reserved: 30 },
   5512: { code: '5512', model: 'B3天才发帘（帘宽12“）', unit: '20g', size: '24', color: '#1BTP1B/2', reserved: 0 },
-  6120: { code: '6120', model: 'B1中间打孔发帘（帘宽33cm）', unit: '60g', size: '22', color: '#2BTP18B/1006', reserved: 5 },
+  6120: { code: '6120', model: 'B1中间打孔发帘（帘宽33cm）', unit: '60g', size: '22', color: '#2BTP18B/1006', reserved: 5, holds: '销售订单 SO-261206-033 占用 5 件（出库单 LS-OB-261210-018）' },
   7034: { code: '7034', model: 'B1贴发（规格：4*0.8cm）', unit: '2.5g', size: '18', color: '#30/22', reserved: 0 },
 };
 const chk = (sku, batch) => { let h = 7; for (const c of sku + batch) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 65536).toString(16).toUpperCase().padStart(4, '0') };
@@ -371,22 +371,24 @@ const LOTS = [
   { sku: '5489', batch: 'P261201-07', place: 'B-02', on: 40, fz: 0 },
   { sku: '5512', batch: 'P261203-03', place: 'B-03', on: 18, fz: 0 },
   { sku: '6120', batch: 'P261120-11', place: 'C-01', on: 12, fz: 2 },
-].map(l => ({ ...l, code: codeOf(l.sku, l.batch) }));
+].map(l => ({ ...l, picked: 0, code: codeOf(l.sku, l.batch) }));
+const BATCH_RE = /^[A-Z0-9][A-Z0-9-]{0,23}$/;
 const PLACES = ['A-01', 'A-02', 'B-02', 'B-03', 'C-01', '待上架区'];
 const NOTE = {
   no: 'FI-261210-03', factory: '许昌三厂', lines: [
     { sku: '5512', batch: 'P261210-01', expect: 30, got: 0 },
     { sku: '7034', batch: 'P261209-05', expect: 200, got: 0 },
     { sku: '3287', batch: 'P261205-02', expect: 100, got: 60 },
+    { sku: '5512', batch: 'P261210-01', expect: 20, got: 0 },
   ],
 };
 NOTE.lines.forEach(l => { l.code = codeOf(l.sku, l.batch) });
 const OUT = {
   no: 'LS-OB-261210-018', customer: 'Bella Hair Studio', date: '2026-12-10', operator: '张三', lines: [
-    { sku: '5489', qty: 30, shipped: 0 },
-    { sku: '3287', qty: 120, shipped: 0 },
-    { sku: '6120', qty: 5, shipped: 0 },
-  ],
+    { sku: '5489', qty: 30, shipped: 0, res: 30 },
+    { sku: '3287', qty: 120, shipped: 0, res: 120 },
+    { sku: '6120', qty: 5, shipped: 0, res: 5 },
+  ], picks: [], posted: false,
 };
 const SIM = [
   ['B3平型接发 P261128-01（在库 500）', LOTS[0].code],
@@ -394,9 +396,10 @@ const SIM = [
   ['B1天才发帘 P261201-07（产品被占用 30）', LOTS[2].code],
   ['B3天才发帘 P261203-03（不在出库单）', LOTS[3].code],
   ['B1打孔发帘 P261120-11（冻结 2）', LOTS[4].code],
-  ['到货单行：B3天才发帘 新批次 P261210-01', NOTE.lines[0].code],
+  ['到货单行：B3天才发帘 P261210-01（单上有两行，弹候选）', NOTE.lines[0].code],
   ['到货单行：B1贴发 新批次 P261209-05', NOTE.lines[1].code],
   ['不是方舟码：6901234567890', '6901234567890'],
+  ['已拣待发的批次：B1天才发帘（先到发货页扫）', LOTS[2].code],
 ];
 
 /* ========================= 状态 ========================= */
@@ -438,6 +441,7 @@ function parse(raw) {
   const m = code.match(/^ARK-LOT:([^:]+):([^:]+):([0-9A-F]{4})$/i);
   if (!m) return { error: '不是方舟 LOT 码', hint: '请扫产品包装上的方舟标签；也可以在下方搜索产品' };
   if (chk(m[1], m[2]) !== m[3].toUpperCase()) return { error: '标签校验不通过', hint: '标签可能被改写或印糊了，请用「打印」补一张' };
+  if (!BATCH_RE.test(m[2].toUpperCase())) return { error: '批次号格式不对', hint: '批次号只能用字母、数字和连字符，最长 24 位' };
   if (!SKUS[m[1]]) return { error: '系统里没有这个产品', hint: `SKU 编码 ${m[1]}，请先在「产品与 SKU」里建档` };
   return { code: code.replace(/:[0-9a-f]{4}$/i, s => s.toUpperCase()), sku: m[1], batch: m[2] };
 }
@@ -534,7 +538,7 @@ function openNote(no) {
 /* 今日记录 */
 const KIND = {
   inb: ['入库', 'ok'], arr: ['到货入库', 'ok'], out: ['出库', 'info'], ord: ['订单出库', 'info'], frz: ['冻结', 'frozen'], ufz: ['解冻', 'frozen'],
-  gain: ['盘盈', 'ok'], loss: ['盘亏', 'warn'], prt: ['打印', ''],
+  gain: ['盘盈', 'ok'], loss: ['盘亏', 'warn'], prt: ['打印', ''], pick: ['拣货', 'info'],
 };
 function renderRecords(freshId) {
   $('recCount').textContent = S.records.length;
@@ -567,12 +571,13 @@ function handleScan(raw, via = 'scan') {
     const note = S.note || (NOTE.lines.some(l => l.code === p.code) ? NOTE : null);
     if (!note) { S.banner = { type: 'bad', title: '这个批次不在任何待入库的到货单上', sub: '如果是零散补货，请切到「调整入库」' }; tone('err'); return renderWork() }
     S.note = note;
-    const idx = note.lines.findIndex(l => l.code === p.code);
-    if (idx < 0) { S.banner = { type: 'bad', title: `这个批次不在 ${note.no} 上`, sub: `${skuName(SKUS[p.sku])} · 批次 ${p.batch}` }; tone('err'); return renderWork() }
-    const line = note.lines[idx];
-    if (line.got >= line.expect) { S.banner = { type: 'warn', title: '这一行已经入齐', sub: `${skuName(SKUS[p.sku])} · ${line.got} / ${line.expect}` }; tone('dup'); return renderWork() }
+    const cands = note.lines.map((l, i) => ({ l, i })).filter(x => x.l.code === p.code);
+    if (!cands.length) { S.banner = { type: 'bad', title: `这个批次不在 ${note.no} 上`, sub: `${skuName(SKUS[p.sku])} · 批次 ${p.batch}` }; tone('err'); return renderWork() }
+    const pending = cands.filter(x => x.l.got < x.l.expect);
+    if (!pending.length) { S.banner = { type: 'warn', title: '这个批次在单上的行都已收齐', sub: `${skuName(SKUS[p.sku])} · 批次 ${p.batch}` }; tone('dup'); return renderWork() }
     S.banner = null; renderWork();
-    return openSheet({ lot: lot || draftLot(p.sku, p.batch), line: idx, via });
+    if (pending.length > 1) { S.sheet = { linePicker: true, sku: p.sku, batch: p.batch, cands: pending.map(x => x.i) }; renderSheet(); return showSheet(via === 'scan') }
+    return openSheet({ lot: lot || draftLot(p.sku, p.batch), line: pending[0].i, via });
   }
   if (!lot) {
     if (S.mode === 'inb' || S.mode === 'prt') { S.banner = null; renderWork(); return openSheet({ lot: draftLot(p.sku, p.batch), via }) }
@@ -582,7 +587,7 @@ function handleScan(raw, via = 'scan') {
   S.banner = null; renderWork();
   openSheet({ lot, via });
 }
-const draftLot = (sku, batch) => ({ sku, batch, place: null, on: 0, fz: 0, code: batch ? codeOf(sku, batch) : null, draft: true });
+const draftLot = (sku, batch) => ({ sku, batch, place: null, on: 0, fz: 0, picked: 0, code: batch ? codeOf(sku, batch) : null, draft: true });
 
 /* ========================= 操作面板 ========================= */
 function placeChips(cur) {
@@ -590,11 +595,11 @@ function placeChips(cur) {
 }
 function lotCard(lot) {
   const s = SKUS[lot.sku], a = agg(lot.sku);
-  const avail = lot.on - lot.fz;
-  const prod = a.res > 0 ? `<div class="prodline${S.mode === 'out' || S.mode === 'frz' ? ' warn' : ''}">本产品共 ${a.on} 件，其中 ${a.res} 件已被出库单占用</div>` : '';
+  const avail = lot.on - lot.fz - (lot.picked || 0);
+  const prod = a.res > 0 ? `<div class="prodline${S.mode === 'out' || S.mode === 'frz' ? ' warn' : ''}">本产品共 ${a.on} 件，其中 ${a.res} 件被订单占用</div>` : '';
   return `<div class="lot"><div class="m">${esc(skuName(s))}${isB3(s) ? '<span class="chip" title="标签反色打印">B3</span>' : ''}</div>
     <div class="a">${esc(skuAttr(s))}</div>
-    <div class="chips"><span class="chip info">批次 ${lot.draft && !lot.batch ? '新建' : esc(lot.batch)}</span>${lot.place ? `<span class="chip">仓位 ${lot.place}</span>` : ''}${lot.draft ? '<span class="chip warn">新批次，确认后自动建档</span>' : ''}</div>
+    <div class="chips"><span class="chip info">批次 ${lot.draft && !lot.batch ? '新建' : esc(lot.batch)}</span>${lot.place ? `<span class="chip">仓位 ${lot.place}</span>` : ''}${lot.draft ? '<span class="chip warn">新批次，确认后自动建档</span>' : ''}${lot.picked ? `<span class="chip info">已拣待发 ${lot.picked}</span>` : ''}</div>
     ${lot.draft ? '' : `<div class="stats"><div><small>在库</small><b class="num">${lot.on}</b></div><div><small>冻结</small><b class="num" style="color:var(--frozen)">${lot.fz}</b></div><div><small>可出</small><b class="num">${avail}</b></div></div>${prod}`}</div>`;
 }
 function labelPreview(lot) {
@@ -613,26 +618,26 @@ const TITLES = { inb: '入库', out: '调整出库', frz: '冻结 / 解冻', cnt
 const REASONS = { frz: ['质量问题', '拍照领用', '待检', '其他'], cnt: ['点数差异', '包装破损', '找回', '其他'] };
 
 function limits(st) {
-  const lot = st.lot, a = agg(lot.sku), avail = lot.on - lot.fz;
+  const lot = st.lot, a = agg(lot.sku), pk = lot.picked || 0, avail = lot.on - lot.fz - pk;
   if (st.kind === 'inb') {
     if (st.line != null) { const l = S.note.lines[st.line]; return { min: 1, max: l.expect - l.got, why: `到货单这一行还差 ${l.expect - l.got} 件；多到的货请走调整入库` } }
     return { min: 1, max: 99999, why: '' };
   }
   if (st.kind === 'out') {
     const max = Math.max(0, Math.min(avail, a.free));
-    const why = a.free < avail ? `这个批次可出 ${avail} 件，但本产品有 ${a.res} 件已被出库单占用，现在最多能调出 ${max} 件` : `可出 ${avail} 件（冻结的 ${lot.fz} 件不能出库）`;
+    const why = a.free < avail ? `这个批次可出 ${avail} 件，但本产品有 ${a.res} 件被订单占用，现在最多能调出 ${max} 件` : `可出 ${avail} 件（冻结${pk ? '和已拣待发' : ''}的不能出库）`;
     return { min: 1, max, why };
   }
   if (st.kind === 'frz') {
     if (st.unfreeze) return { min: 1, max: lot.fz, why: `已冻结 ${lot.fz} 件` };
     const max = Math.max(0, Math.min(avail, a.on - a.res - a.fm));
-    const why = max < avail ? `冻结后剩余库存要够已占用的 ${a.res} 件，最多能冻结 ${max} 件` : `可冻结 ${avail} 件`;
+    const why = max < avail ? `冻结后剩余库存要够订单占用的 ${a.res} 件，最多能冻结 ${max} 件` : `可冻结 ${avail} 件`;
     return { min: 1, max, why };
   }
   if (st.kind === 'cnt') {
     const minByOrder = a.res + a.fm - (a.on - lot.on);
-    const min = Math.max(lot.fz, minByOrder, 0);
-    return { min, max: 99999, why: '', minWhy: lot.fz >= minByOrder ? `这个批次有 ${lot.fz} 件冻结，实盘不能少于 ${lot.fz}；冻结的货也少了请先解冻` : `本产品有 ${a.res} 件被出库单占用${a.fm ? `、${a.fm} 件冻结` : ''}，这个批次盘点后不能少于 ${min}；请先处理占用的出库单` };
+    const floor = lot.fz + pk, min = Math.max(floor, minByOrder, 0);
+    return { min, max: 99999, why: '', minWhy: floor >= minByOrder ? `这个批次有 ${lot.fz} 件冻结${pk ? `、${pk} 件已拣待发` : ''}，实盘不能少于 ${floor}` : `这个批次盘点后不能少于 ${min}：${SKUS[lot.sku].holds || `本产品有 ${a.res} 件被订单占用`}；请先处理占用的订单` };
   }
   if (st.kind === 'prt') return { min: 1, max: 200, why: '一次最多 200 张' };
 }
@@ -650,7 +655,10 @@ function openSheet({ lot, line = null, via = 'tap' }) {
 }
 function sheetValid(st) {
   const lim = limits(st), q = Number(st.qty);
-  if ((st.kind === 'inb' || st.kind === 'prt') && st.lot.draft && !st.batch.trim()) return { ok: false, msg: '请填写生产批次号' };
+  if ((st.kind === 'inb' || st.kind === 'prt') && st.lot.draft) {
+    if (!st.batch.trim()) return { ok: false, msg: '请填写生产批次号' };
+    if (!BATCH_RE.test(st.batch)) return { ok: false, msg: '批次号只能用字母、数字和连字符，最长 24 位', err: true };
+  }
   if (st.kind === 'inb' && !st.place) return { ok: false, msg: '请选择仓位' };
   if (st.qty === '' || !Number.isInteger(q)) return { ok: false, msg: '' };
   if (st.kind === 'cnt') {
@@ -674,6 +682,7 @@ function confirmText(st) {
 function renderSheet() {
   const st = S.sheet; if (!st) return;
   if (st.picker) return renderPicker();
+  if (st.linePicker) return renderLinePicker();
   const lim = limits(st), v = sheetValid(st);
   const lineInfo = st.line != null ? `<span class="chip info">${S.note.no} 第 ${st.line + 1} 行</span>` : '';
   let mid = '';
@@ -693,8 +702,10 @@ function renderSheet() {
     <input id="qtyIn" class="${v.err ? 'err' : ''}" inputmode="numeric" pattern="[0-9]*" value="${st.qty}" placeholder="0" autocomplete="off"><button class="press" data-step="1" aria-label="加一">+</button></div>
     <div class="limit ${limitCls}" id="limitLine">${esc(limitLine)}</div></div>`;
   if (st.kind === 'inb') {
-    const moved = st.lot.place && st.place && st.place !== st.lot.place && st.lot.on > 0;
-    mid += `<div class="field"><div class="lbl">仓位</div>${placeChips(st.place)}${moved ? `<div class="hint-place">这个批次原在 ${st.lot.place}，确认后整批改到 ${st.place}</div>` : ''}</div>`;
+    const locked = st.lot.place && st.lot.on > 0;
+    mid += locked
+      ? `<div class="field"><div class="lbl">仓位</div><div class="opts"><button class="opt on" disabled>${st.lot.place}</button></div><div class="limit">这个批次在 ${st.lot.place}，请放回同一仓位；整批搬位请用 LOT 详情里的「改仓位」</div></div>`
+      : `<div class="field"><div class="lbl">仓位</div>${placeChips(st.place)}</div>`;
     mid += `<div class="field"><label class="check"><input type="checkbox" id="printChk" ${st.print ? 'checked' : ''}>同时打印标签${st.print ? `<span class="copies">张数 <input id="copiesIn" inputmode="numeric" value="${st.copies}"></span>` : ''}</label></div>`;
   }
   if (REASONS[st.kind]) {
@@ -717,7 +728,7 @@ function wireSheet() {
     qty.oninput = () => { st.qty = qty.value.replace(/\D/g, '').slice(0, 6); refreshSheetKeepFocus('qtyIn') };
     qty.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doConfirm() } };
   }
-  const b = $('batchIn'); if (b) b.oninput = () => { st.batch = b.value.trim().toUpperCase(); refreshSheetKeepFocus('batchIn') };
+  const b = $('batchIn'); if (b) b.oninput = () => { st.batch = b.value.replace(/\s/g, '').toUpperCase(); refreshSheetKeepFocus('batchIn') };
   const r = $('remarkIn'); if (r) r.oninput = () => { st.remark = r.value };
   const pc = $('printChk'); if (pc) pc.onchange = () => { st.print = pc.checked; renderSheet(); $('copiesIn')?.focus() };
   const cp = $('copiesIn'); if (cp) cp.oninput = () => { st.copies = Math.max(1, Math.min(200, Number(cp.value.replace(/\D/g, '')) || 1)); refreshSheetKeepFocus('copiesIn') };
@@ -762,6 +773,13 @@ function renderPicker() {
     <div class="lotlist">${rows || '<div class="empty">这个产品还没有任何批次</div>'}${canNew ? '<button class="lotrow new press" data-pick="new">＋ 新建批次（填写生产批次号）</button>' : ''}</div>`;
 }
 
+function renderLinePicker() {
+  const st = S.sheet, s = SKUS[st.sku];
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">这个批次在单上有 ${st.cands.length} 行</h2><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+    <div class="lot" style="margin-bottom:12px"><div class="m">${esc(skuName(s))}</div><div class="a">${esc(skuAttr(s))} · 批次 ${esc(st.batch)}</div></div>
+    <div class="lotlist">${st.cands.map(i => { const l = S.note.lines[i]; return `<button class="lotrow press" data-cand="${i}"><div class="b">${S.note.no} 第 ${i + 1} 行</div><div class="r num">已收 <b>${l.got}</b> / ${l.expect}</div><div class="a">还差 ${l.expect - l.got} 件</div></button>` }).join('')}</div>`;
+}
+
 /* ========================= 提交 ========================= */
 const now = () => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 function addRecord(r) { r.id = recSeq++; r.time = now(); S.records.unshift(r); renderRecords(r.id); return r }
@@ -775,14 +793,14 @@ function toast(text, onUndo) {
   toastTimer = setTimeout(() => { $('toast').classList.remove('on'); undoFn = null }, 6000);
 }
 function doConfirm() {
-  const st = S.sheet; if (!st || st.picker) return;
+  const st = S.sheet; if (!st || st.picker || st.linePicker) return;
   if (!sheetValid(st).ok) { tone('err'); return }
   const q = Number(st.qty), s = SKUS[st.lot.sku];
   let lot = st.lot;
   if (lot.draft && st.kind !== 'cnt') {
     const batch = st.batch || lot.batch;
     const exists = LOTS.find(l => l.sku === lot.sku && l.batch === batch);
-    lot = exists || { sku: lot.sku, batch, place: null, on: 0, fz: 0, code: codeOf(lot.sku, batch) };
+    lot = exists || { sku: lot.sku, batch, place: null, on: 0, fz: 0, picked: 0, code: codeOf(lot.sku, batch) };
     if (!exists) LOTS.push(lot);
   }
   let rec, undo, msg;
@@ -793,8 +811,11 @@ function doConfirm() {
     rec = addRecord({ kind: st.line != null ? 'arr' : 'inb', sku: lot.sku, batch: `${lot.batch} · ${st.place}`, delta: q, note: st.line != null ? S.note.no : st.remark });
     if (st.print) addRecord({ kind: 'prt', sku: lot.sku, batch: lot.batch, copies: st.copies, delta: 0 });
     msg = `已入库 ${q} 件 · ${lot.place}${st.print ? ` · ${st.copies} 张标签已发送到打印机` : ''}`;
-    const line = st.line;
-    undo = () => { lot.on -= q; lot.place = prevPlace; if (line != null) S.note.lines[line].got -= q; rec.undone = true };
+    const lineObj = st.line != null ? S.note.lines[st.line] : null;
+    undo = () => {
+      if (lot.on - lot.fz - lot.picked < q) return '这批货已有部分被出库、冻结或拣货，不能直接撤销，请走调整出库';
+      lot.on -= q; if (!lot.on) lot.place = prevPlace; if (lineObj) lineObj.got -= q; rec.undone = true;
+    };
   } else if (st.kind === 'out') {
     lot.on -= q;
     rec = addRecord({ kind: 'out', sku: lot.sku, batch: lot.batch, delta: -q, note: st.remark });
@@ -805,12 +826,12 @@ function doConfirm() {
     lot.fz += d;
     rec = addRecord({ kind: st.unfreeze ? 'ufz' : 'frz', sku: lot.sku, batch: lot.batch, delta: d, note: [st.reason, st.remark].filter(Boolean).join(' · ') });
     msg = `${st.unfreeze ? '已解冻' : '已冻结'} ${q} 件 · 该批次冻结共 ${lot.fz}`;
-    undo = () => { lot.fz -= d; rec.undone = true };
+    undo = () => { if (lot.fz - d < 0 || lot.on - (lot.fz - d) - lot.picked < 0) return '冻结状态已经变化，不能撤销'; lot.fz -= d; rec.undone = true };
   } else if (st.kind === 'cnt') {
     const d = q - lot.on;
     if (d === 0) { msg = '盘点无差异，已记录'; rec = addRecord({ kind: 'gain', sku: lot.sku, batch: lot.batch, delta: 0, note: '无差异' }) }
     else { lot.on = q; rec = addRecord({ kind: d > 0 ? 'gain' : 'loss', sku: lot.sku, batch: lot.batch, delta: d, note: st.reason }); msg = `盘点已保存 · ${d > 0 ? '盘盈 +' + d + '，已生成入库记录' : '盘亏 −' + -d + '，已生成出库记录'}` }
-    undo = d ? () => { lot.on -= d; rec.undone = true } : null;
+    undo = d ? () => { if (lot.on - d < lot.fz + lot.picked) return '这个批次之后又有变动，不能撤销，请重新盘点'; lot.on -= d; rec.undone = true } : null;
   } else if (st.kind === 'prt') {
     rec = addRecord({ kind: 'prt', sku: lot.sku, batch: lot.batch, copies: q, delta: 0 });
     msg = `${q} 张标签已发送到打印机`;
@@ -819,7 +840,12 @@ function doConfirm() {
   closeSheet(false);
   S.banner = { type: 'ok', title: msg, sub: `${skuName(s)} · ${skuAttr(s)}` };
   renderWork();
-  toast(msg, undo ? () => { undo(); S.banner = { type: 'idle', title: '已撤销，已生成冲销记录', sub: '库存恢复到操作前' }; renderWork(); renderRecords() } : null);
+  toast(msg, undo ? () => {
+    const blocked = undo();
+    S.banner = blocked ? { type: 'bad', title: '不能撤销', sub: blocked } : { type: 'idle', title: '已撤销，已生成冲销记录', sub: '库存恢复到操作前' };
+    if (blocked) tone('err');
+    renderWork(); renderRecords();
+  } : null);
 }
 
 /* ========================= 发货质检页 ========================= */
@@ -828,7 +854,7 @@ function shipLine(i) {
   return `<section class="card item${S.ship.target === i ? ' target' : ''}${done ? ' complete' : ''}" data-item="${i}">
     <div class="top"><span class="idx">${String(i + 1).padStart(2, '0')}</span>${done ? `<span class="chip ok">${I.check}已出够</span>` : ''}</div>
     <h2>${esc(s.model)}</h2><div class="attr">${esc(skuAttr(s))}</div>
-    <div class="qtyrow"><button class="qrbtn press" data-lscan="${i}" aria-label="扫码出库这一项" ${done ? 'disabled' : ''}>${I.qr}</button>
+    <div class="qtyrow"><button class="qrbtn press" data-lscan="${i}" aria-label="扫码出库这一项" ${done || OUT.posted ? 'disabled' : ''}>${I.qr}</button>
       <div class="qn">数量 <b class="num">${l.qty}</b> 件</div>
       <div class="xx">应出 / 已出<br><b class="num${done ? ' done' : ''}">${l.qty} / ${l.shipped}</b></div></div>
     <div class="minibar"><i style="transform:scaleX(${Math.min(1, l.shipped / l.qty)})"></i></div>
@@ -843,7 +869,10 @@ function renderShip() {
     <section class="card rcard"><h1>${OUT.no}</h1><p>${esc(OUT.customer)} · 出库日期 ${OUT.date}</p>
       <div class="progress-sum"><span>已出够 <b class="num">${done}</b> / ${OUT.lines.length} 项</span><div class="bar"><i style="transform:scaleX(${done / OUT.lines.length})"></i></div></div></section>
     ${OUT.lines.map((_, i) => shipLine(i)).join('')}
-    <section class="card"><div class="muted" style="font-size:13px">检验备注、提交验货与现在一致；扫码出库只扣库存，不影响拍照验货。</div></section>
+    <section class="card">${OUT.posted
+      ? `<div class="banner ok"><div><b>已正式发货</b><span>按 ${OUT.picks.length} 条拣货记录逐批扣减在库和订单占用</span></div></div>`
+      : `<button class="confirm press" data-act="formalShip" ${done === OUT.lines.length ? '' : 'disabled'}>模拟正式发货（资金已放行、验货已提交）</button>
+        <div class="limit" style="text-align:center">${done === OUT.lines.length ? '发货时才扣在库；扫码只登记从哪个批次拿了几件' : `还有 ${OUT.lines.length - done} 项没扫码出库，不能发货`}</div>`}</section>
   </div>`;
 }
 function shipScan(raw, via, target = S.ship.target) {
@@ -857,16 +886,22 @@ function shipScan(raw, via, target = S.ship.target) {
   if (!idxs.length) return fail('bad', '这个批次的产品不在本出库单', `${skuName(s)} · ${skuAttr(s)}，没有出库`);
   const i = idxs.find(i => OUT.lines[i].shipped < OUT.lines[i].qty);
   if (i == null) return fail('warn', '这一项已经出够了', `${skuName(s)} · 应出 ${OUT.lines[idxs[0]].qty}`);
-  if (!lot || lot.on - lot.fz <= 0) return fail('bad', '这个批次没有可出库存', lot ? `在库 ${lot.on}，冻结 ${lot.fz}。换一个批次扫` : '系统里还没有这个批次的库存');
+  if (OUT.posted) return fail('warn', '本单已经正式发货', '不能再扫码出库');
+  const avail = lot ? lot.on - lot.fz - lot.picked : 0;
+  if (!lot || avail <= 0) return fail('bad', '这个批次没有可出库存', lot ? `在库 ${lot.on}，冻结 ${lot.fz}，已拣待发 ${lot.picked}。换一个批次扫` : '系统里还没有这个批次的库存');
+  const l = OUT.lines[i], need = l.qty - l.shipped;
+  // 本行可用额度：本行订单占用中还没拣的部分 + 产品空闲，不能动别的订单占用的货
+  const ent = Math.max(0, l.res - l.shipped) + Math.max(0, agg(l.sku).free);
+  if (ent <= 0) return fail('bad', '本行没有可用的订单占用', '这一项的货已被别的订单占用，请联系业务核对');
   S.ship.banner = null; renderShip();
-  const l = OUT.lines[i], avail = lot.on - lot.fz, need = l.qty - l.shipped;
-  S.sheet = { ship: true, line: i, lot, qty: Math.min(need, avail), need, avail, via };
+  S.sheet = { ship: true, line: i, lot, qty: Math.min(need, avail, ent), need, avail, ent, via };
   renderShipSheet(); showSheet(via === 'scan');
 }
 function renderShipSheet() {
-  const st = S.sheet, l = OUT.lines[st.line], q = Number(st.qty), max = Math.min(st.need, st.avail);
+  const st = S.sheet, l = OUT.lines[st.line], q = Number(st.qty), max = Math.min(st.need, st.avail, st.ent);
   const ok = Number.isInteger(q) && q >= 1 && q <= max;
-  const why = st.avail < st.need ? `这一项还差 ${st.need}，这个批次可出 ${st.avail}；出完再扫下一个批次` : `这一项还差 ${st.need}`;
+  const why = st.ent < Math.min(st.need, st.avail) ? `本行可用额度只有 ${st.ent} 件，其余已被别的订单占用`
+    : st.avail < st.need ? `这一项还差 ${st.need}，这个批次可出 ${st.avail}；出完再扫下一个批次` : `这一项还差 ${st.need}`;
   $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">订单出库</h2><span class="chip info">第 ${String(st.line + 1).padStart(2, '0')} 项 · 应出 ${l.qty} / 已出 ${l.shipped}</span><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
     ${lotCard(st.lot)}
     <div class="field"><label for="qtyIn">本次从这个批次拿了几件</label><div class="qty"><button class="press" data-step="-1" aria-label="减一">−</button><input id="qtyIn" class="${!ok && st.qty !== '' ? 'err' : ''}" inputmode="numeric" value="${st.qty}"><button class="press" data-step="1" aria-label="加一">+</button></div>
@@ -879,9 +914,12 @@ function renderShipSheet() {
 }
 function shipConfirm() {
   const st = S.sheet, q = Number(st.qty), l = OUT.lines[st.line];
-  if (!(q >= 1 && q <= Math.min(st.need, st.avail))) return tone('err');
-  st.lot.on -= q; SKUS[l.sku].reserved -= q; l.shipped += q;
-  addRecord({ kind: 'ord', sku: l.sku, batch: `${st.lot.batch} · ${OUT.no}`, delta: -q });
+  if (!(q >= 1 && q <= Math.min(st.need, st.avail, st.ent))) return tone('err');
+  // 只登记拣货：批次可出立刻减少，在库和订单占用等正式发货时再扣
+  st.lot.picked += q; l.shipped += q;
+  const pick = { line: st.line, lot: st.lot, q };
+  OUT.picks.push(pick);
+  const rec = addRecord({ kind: 'pick', sku: l.sku, batch: `${st.lot.batch} · ${OUT.no}`, delta: -q, note: '待正式发货' });
   const all = OUT.lines.every(x => x.shipped >= x.qty);
   closeSheet(false);
   S.ship.target = null;
@@ -890,7 +928,20 @@ function shipConfirm() {
       : { type: 'ok', title: `已出库 ${q} 件 · 应出 ${l.qty} / 已出 ${l.shipped}`, sub: '这一项还没出够，扫下一个批次' };
   tone(all || l.shipped >= l.qty ? 'done' : 'ok');
   renderShip();
-  toast(`已出库 ${q} 件`, () => { st.lot.on += q; SKUS[l.sku].reserved += q; l.shipped -= q; S.ship.banner = { type: 'idle', title: '已撤销这次出库', sub: '库存和出库单占用已恢复' }; renderShip() });
+  toast(`已出库 ${q} 件`, () => {
+    if (OUT.posted) { S.ship.banner = { type: 'bad', title: '已经正式发货，不能撤销', sub: '请走退货流程' }; return renderShip() }
+    st.lot.picked -= q; l.shipped -= q; OUT.picks.splice(OUT.picks.indexOf(pick), 1); rec.undone = true; renderRecords();
+    S.ship.banner = { type: 'idle', title: '已撤销这次出库', sub: '批次可出已恢复' }; renderShip();
+  });
+}
+function formalShip() {
+  if (OUT.posted || OUT.lines.some(l => l.shipped < l.qty)) return tone('err');
+  for (const pk of OUT.picks) {
+    const l = OUT.lines[pk.line];
+    pk.lot.on -= pk.q; pk.lot.picked -= pk.q; SKUS[l.sku].reserved -= pk.q; l.res -= pk.q;
+    addRecord({ kind: 'ord', sku: l.sku, batch: `${pk.lot.batch} · ${OUT.no}`, delta: -pk.q, note: '正式发货' });
+  }
+  OUT.posted = true; S.ship.banner = null; tone('done'); renderShip();
 }
 
 /* ========================= 摄像头（模拟） ========================= */
@@ -909,6 +960,7 @@ document.addEventListener('click', e => {
   const d = t.dataset;
   if (d.act === 'camera') return openCamera();
   if (d.act === 'shipScan') return openCamera(null);
+  if (d.act === 'formalShip') return formalShip();
   if (d.lscan != null) return openCamera(Number(d.lscan));
   if (d.sim != null) return handleScan(d.sim, 'camera');
   if (d.act === 'close') { if (S.view === 'ship') S.ship.target = null, renderShip(); return closeSheet(false) }
@@ -917,6 +969,10 @@ document.addEventListener('click', e => {
   if (d.sub) { S.inbSub = d.sub; S.banner = null; return renderWork() }
   if (d.sku) { S.query = ''; renderWork(); return openPicker(d.sku) }
   if (d.line != null && S.note) { const l = S.note.lines[Number(d.line)]; const lot = LOTS.find(x => x.code === l.code) || draftLot(l.sku, l.batch); return openSheet({ lot, line: Number(d.line), via: 'tap' }) }
+  if (d.cand != null && S.sheet?.linePicker) {
+    const l = S.note.lines[Number(d.cand)], lot = LOTS.find(x => x.code === l.code) || draftLot(l.sku, l.batch);
+    S.sheet = null; return openSheet({ lot, line: Number(d.cand), via: 'tap' });
+  }
   if (d.pick != null && S.sheet?.picker) {
     const lot = d.pick === 'new' ? draftLot(S.sheet.sku, '') : LOTS[Number(d.pick)];
     if (d.pick !== 'new' && S.mode === 'frz' && lot.on === 0) return;
@@ -952,6 +1008,16 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Enter') { capturing = false; const code = buf; buf = ''; if (code.length >= 6) handleScan(code, 'scan'); return }
     if (printable) buf += e.key;
     return;
+  }
+  // 文本框里扫入完整的 LOT 码：识别为扫码，并吃掉扫码枪的回车；手输单号回车照常查询
+  if (inField && !numeric && e.key === 'Enter') {
+    const m = String(el.value || '').match(/ARK-LOT:\S+$/i);
+    if (m) {
+      e.preventDefault(); e.stopPropagation();
+      el.value = el.value.slice(0, m.index);
+      if (el.id === 'q') S.query = el.value;
+      return handleScan(m[0], 'scan');
+    }
   }
   if (inField) return;
   if (gap > 120) buf = '';
