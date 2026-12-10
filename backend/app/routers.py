@@ -11,7 +11,6 @@ from app.api import (
 from app.api.short_link import router as short_link_router
 from app.report.router import router as report_center_router
 from app.tracking.router import router as tracking_router
-from app.shipping_calculator.router import router as shipping_calculator_router
 from app.design.router import router as design_router
 from app.auth.router import router as auth_router
 from app.auth.admin_router import router as admin_router
@@ -125,7 +124,6 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(commission_router, prefix="/api/v1/commission", tags=["提成计算"])
     app.include_router(report_router, prefix="/api/v1/report", tags=["报表导出"])
     app.include_router(tracking_router, prefix="/api/v1/tracking", tags=["物流跟踪"])
-    app.include_router(shipping_calculator_router, prefix="/api/shipping-calculator", tags=["运费计算工具"])
     app.include_router(design_router, prefix="/api/design", tags=["设计预约"])
     app.include_router(dingtalk_router, prefix="/api/dingtalk", tags=["钉钉集成"])
     app.include_router(dingtalk_callback_router, prefix="/api", tags=["钉钉回调"])

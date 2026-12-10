@@ -1,32 +1,31 @@
 server {
     listen 80;
-    server_name __HOST__;
+    server_name fee.leshine.cloud;
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
     location ^~ /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
-    location / { return 308 https://__HOST__$request_uri; }
+    location / { return 308 https://fee.leshine.cloud$request_uri; }
 }
 
 server {
     listen 443 ssl;
-    server_name __HOST__;
-    ssl_certificate /etc/letsencrypt/live/__HOST__/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/__HOST__/privkey.pem;
+    server_name fee.leshine.cloud;
+    ssl_certificate /etc/letsencrypt/live/fee.leshine.cloud/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/fee.leshine.cloud/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 
     root /var/www/ark-static/shipping-calculator/current;
     index index.html;
     autoindex off;
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header Content-Security-Policy "frame-ancestors https://leshine.cloud https://www.leshine.cloud https://leshine.work https://www.leshine.work https://lan.leshine.cloud http://192.168.100.3:8001" always;
     add_header X-Content-Type-Options nosniff always;
     add_header Cache-Control "no-cache" always;
 
     location = /robots.txt { try_files $uri =404; }
     location ~ /\. { return 404; }
-    location = /__APP_PATH__ { return 308 /__APP_PATH__/; }
-    location = /__APP_PATH__/manifest.webmanifest {
+    location = /manifest.webmanifest {
         types { application/manifest+json webmanifest; }
         try_files $uri =404;
     }
-    location /__APP_PATH__/ { try_files $uri $uri/ =404; }
-    location / { return 404; }
+    location / { try_files $uri $uri/ =404; }
 }

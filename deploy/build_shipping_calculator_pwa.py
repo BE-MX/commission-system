@@ -3,22 +3,17 @@
 import argparse
 import hashlib
 import json
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "backend/app/shipping_calculator/assets"
 DESIGN = ROOT / "docs/requirements/2026-12-10-shipping-calculator"
+ASSETS = DESIGN / "tool"
 STATE = ROOT / ".deploy_state/shipping-calculator"
-APP_PATH = "q-693917822c769aca291f7357"
-DEFAULT_HOST = "freight.leshine.cloud"
+HOST = "fee.leshine.cloud"
 ROBOTS = b"User-agent: *\nDisallow: /\n"
 
 
-def build(host: str, state: Path = STATE) -> Path:
-    if not re.fullmatch(r"[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?)+", host):
-        raise ValueError("Provide the dedicated PWA hostname without a scheme or path")
-
+def build(state: Path = STATE) -> Path:
     templates = DESIGN / "pwa"
     files = {source.name: source.read_bytes() for source in ASSETS.iterdir() if source.suffix in {".html", ".js", ".css"}}
     index = files["index.html"].decode("utf-8")
@@ -38,11 +33,10 @@ def build(host: str, state: Path = STATE) -> Path:
         "__PRECACHE_FILES__", json.dumps(sorted(files), ensure_ascii=True),
     ).encode("utf-8")
     config = (ROOT / "deploy/nginx/shipping-calculator.conf.template").read_text(encoding="utf-8")
-    config = config.replace("__HOST__", host).replace("__APP_PATH__", APP_PATH)
 
-    candidate = state / host / release
+    candidate = state / HOST / release
     site = candidate / "site"
-    deployed = {"robots.txt": ROBOTS, **{f"{APP_PATH}/{name}": content for name, content in files.items()}}
+    deployed = {"robots.txt": ROBOTS, **files}
     existing = {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()}
     if existing - deployed.keys():
         raise ValueError(f"Unexpected files in candidate {site}")
@@ -54,7 +48,7 @@ def build(host: str, state: Path = STATE) -> Path:
     manifest = {name: hashlib.sha256(content).hexdigest() for name, content in sorted(deployed.items())}
     (candidate / "nginx.conf").write_text(config, encoding="utf-8", newline="\n")
     (candidate / "manifest.json").write_text(
-        json.dumps({"host": host, "path": f"/{APP_PATH}/", "release": release, "files": manifest}, indent=2) + "\n",
+        json.dumps({"host": HOST, "path": "/", "release": release, "files": manifest}, indent=2) + "\n",
         encoding="utf-8", newline="\n",
     )
     return candidate
@@ -62,6 +56,5 @@ def build(host: str, state: Path = STATE) -> Path:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default=DEFAULT_HOST)
-    args = parser.parse_args()
-    print(build(args.host))
+    parser.parse_args()
+    print(build())

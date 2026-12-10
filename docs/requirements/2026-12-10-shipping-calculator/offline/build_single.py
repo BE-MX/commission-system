@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOOL = HERE.parents[3] / "backend" / "app" / "shipping_calculator" / "assets"
+TOOL = HERE.parent / "tool"
 ICONS = HERE.parent / "icon" / "png"
 OUT = HERE / "国际快递运费查询.html"
 SCRIPTS = ["rates.js", "remote-data.js", "fedex-oda-data.js", "remote.js", "app.js", "quote-bar.js"]

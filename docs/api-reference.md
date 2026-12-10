@@ -800,7 +800,6 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
     - `POST /self/batch/{id}/confirm` — 确认提成（输入"确认无误"）
     - `GET /self/batch/{id}/export` — 导出我的提成明细
 - `/api/v1/report` — 报表导出
-- `GET /api/shipping-calculator/bundle` — 获取运费计算工具的页面和静态费率资源，需 `tracking_calculator:read`。
 - `/api/v1/tracking` — 物流运单追踪
   - `GET /shipments` — 运单列表(`status` `carrier` `keyword` `is_active` `page` `page_size`,要求登录;数据范围由权限自动决定:`tracking:read` 仅本人,`tracking:read_all` 全部)
   - `GET /stats` — 状态概览统计(数据范围同上,与列表保持同口径)
