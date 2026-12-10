@@ -125,7 +125,7 @@ class PreCommitTests(RepoCase):
         self.stage(HOOKS.LOCK_DEBT, "{}\n")
         self.stage("backend/pytest.ini", "[pytest]\naddopts = -p tests.shared_lock_guard\n")
         debt = {"tests/test_fixture.py::test_old": {"scope": "test_fixture", "reason": "已有夹具持锁",
-                "calls": {"duration|ark_example|exclusive|example:lock+2": {"hits": 1, "max_ms": 8000}}}}
+                "calls": {"image|ark_example|exclusive|example:lock+2|example:render+3|PIL.Image.open": {"hits": 1}}}}
         self.stage(HOOKS.LOCK_RUNTIME_DEBT, json.dumps(debt) + "\n")
         run(self.repo, "commit", "-q", "-m", "record runtime lock debt").check_returncode()
         widened = json.dumps(debt).replace('"hits": 1', '"hits": 2')

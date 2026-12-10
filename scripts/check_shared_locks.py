@@ -36,8 +36,7 @@ EFFECTS = {
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "send", "request", "stream", "urlopen"}
 RUNTIME_SITE = r"[\w.]+:[\w<>]+\+\d+"
 RUNTIME_CALL = re.compile(
-    rf"(?:duration\|[\w ]+\|(exclusive|shared|write)\|{RUNTIME_SITE}"
-    rf"|image\|[\w ]+\|(exclusive|shared|write)\|{RUNTIME_SITE}\|{RUNTIME_SITE}\|[\w.]+(?:\.<module>)?)"
+    rf"image\|[\w ]+\|(?:exclusive|shared|write)\|{RUNTIME_SITE}\|{RUNTIME_SITE}\|[\w.]+(?:\.<module>)?"
 )
 PROCESS_LOCK_TYPES = {"threading.Lock", "threading.RLock", "threading.Semaphore", "threading.BoundedSemaphore"}
 SUBPROCESS_METHODS = {"Popen", "run", "call", "check_call", "check_output"}
@@ -276,9 +275,7 @@ def validate_runtime_debt(baseline, previous):
             continue
         prior = previous.get(nodeid, {}) if previous is not None else None
         for call, limit in calls.items():
-            duration = call.startswith("duration|")
-            fields = {"hits", "max_ms"} if duration else {"hits"}
-            if (not RUNTIME_CALL.fullmatch(call) or not isinstance(limit, dict) or set(limit) != fields
+            if (not RUNTIME_CALL.fullmatch(call) or not isinstance(limit, dict) or set(limit) != {"hits"}
                 or any(type(value) is not int or value < 1 for value in limit.values())):
                 errors.append(f"{RUNTIME_DEBT}: {nodeid} has an invalid call or limit: {call}.")
                 continue

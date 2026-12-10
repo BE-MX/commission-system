@@ -2,7 +2,9 @@
 import asyncio
 from collections import Counter, deque
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import cache, wraps
+import gc
 import ipaddress
 import json
 import os
@@ -12,7 +14,7 @@ import socket
 import subprocess
 import sys
 import threading
-from time import perf_counter
+from time import perf_counter, thread_time_ns
 from types import BuiltinFunctionType
 
 import cv2
@@ -24,6 +26,8 @@ from sqlalchemy.engine.cursor import BufferedRowCursorFetchStrategy
 
 MAX_HOLD_MS = 500
 GENERAL_HOLD_MS = 5000
+PROBE_WALL_LIMIT_MS = 10_000
+GENERAL_WALL_LIMIT_MS = 45_000
 SIMULATED_SQL_MS = 10
 DEBT_PATH = Path(__file__).with_name("shared_lock_debt.json")
 RUNTIME_DEBT_PATH = DEBT_PATH.with_name("shared_lock_runtime_debt.json")
@@ -31,6 +35,7 @@ SQL_WORDS = re.compile(r"""--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:[^"]|"")*"|\x60
 ROW_LOCK_WORD = re.compile(r"\b(?:UPDATE|DELETE|SHARE|LOCK)\b", re.I)
 LOCK_CLAUSES = (("FOR", "UPDATE"), ("FOR", "SHARE"), ("LOCK", "IN", "SHARE", "MODE"))
 SCOPES = threading.local()
+GC_CPU = threading.local()
 PROCESS_LOCK_NAMES = ("Lock", "RLock", "Semaphore", "BoundedSemaphore")
 CURRENT_GUARD = None
 CV2_FUNCTIONS = {id(value) for value in vars(cv2).values() if isinstance(value, BuiltinFunctionType)}
@@ -127,6 +132,42 @@ def execution_owner():
     return threading.get_ident(), task
 
 
+def track_gc_cpu(phase, info):
+    if phase == "start":
+        GC_CPU.started = thread_time_ns()
+    elif (started := getattr(GC_CPU, "started", None)) is not None:
+        GC_CPU.excluded = getattr(GC_CPU, "excluded", 0) + thread_time_ns() - started
+        GC_CPU.started = None
+
+
+def active_cpu_ns():
+    started = getattr(GC_CPU, "started", None)
+    now = thread_time_ns() if started is None else started
+    return now - getattr(GC_CPU, "excluded", 0)
+
+
+@contextmanager
+def exclude_gc_cpu():
+    if track_gc_cpu in gc.callbacks:
+        yield
+        return
+    gc.callbacks.append(track_gc_cpu)
+    try:
+        yield
+    finally:
+        gc.callbacks.remove(track_gc_cpu)
+
+
+@dataclass(slots=True)
+class Acquisition:
+    wall_start: float
+    cpu_start: int | None
+    sql_start: int
+    site: tuple
+    owner: tuple
+    depth: int = 1
+
+
 class SharedLockGuard:
     def __init__(self, budgeted_tables=(), sql_latency_ms=0, *, only_app=False, nodeid=None):
         self.budgeted_tables = set(budgeted_tables)
@@ -135,6 +176,7 @@ class SharedLockGuard:
         self.connections = {}
         self.active = {}
         self.completed_ms = {}
+        self.completed_cpu_ms = {}
         self.completed_simulated_ms = {}
         self.violations = set()
         self.http_requests = []
@@ -145,13 +187,13 @@ class SharedLockGuard:
         self.hits = Counter()
         self.hits_lock = threading.Lock()
 
-    def allows(self, signature, measured=0):
+    def allows(self, signature):
         limit = self.known.get(signature)
         if limit is None:
             return False
         with self.hits_lock:
             self.hits[signature] += 1
-            return self.hits[signature] <= limit["hits"] and measured <= limit.get("max_ms", 0)
+            return self.hits[signature] <= limit["hits"]
 
     def before_sql(self, conn, cursor, sql, params, context, many):
         if self.sql_latency_ms and not sql.lstrip().upper().startswith(("SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO ")):
@@ -181,35 +223,54 @@ class SharedLockGuard:
     def start(self, key, *, reentrant=True):
         if key in self.active:
             if reentrant:
-                self.active[key][3] += 1
+                self.active[key].depth += 1
             return
-        scope, _, _ = key
-        self.active[key] = [perf_counter(), self.connections.get(scope, 0), tuple(app_stack()), 1, execution_owner()]
+        scope, _, mode = key
+        wall_start = perf_counter()
+        owner = execution_owner()
+        # The default checks judge row locks by operation. A transaction can
+        # stay open while its thread prepares an unrelated fixture or database.
+        # Explicit probes and synchronous, scoped process locks can use CPU time.
+        scoped = not self.only_app or mode in {"process", "file", "named"}
+        # An event loop may run other tasks on this thread during an await.
+        cpu_start = active_cpu_ns() if scoped and owner[1] is None else None
+        self.active[key] = Acquisition(wall_start, cpu_start, self.connections.get(scope, 0),
+                                       tuple(app_stack()), owner)
 
     def finish(self, key):
         state = self.active.get(key)
         if state is None:
             return
-        state[3] -= 1
-        if state[3]:
+        state.depth -= 1
+        if state.depth:
             return
-        started, sql_start, site, _, _ = self.active.pop(key)
+        self.active.pop(key)
         scope, name, mode = key
-        elapsed_ms = (perf_counter() - started) * 1000
-        sql_budget = self.connections.get(scope, 0) - sql_start
-        cap = MAX_HOLD_MS if name in self.budgeted_tables and mode != "shared" else GENERAL_HOLD_MS
-        if mode != "shared" or name not in self.budgeted_tables:
+        elapsed_ms = (perf_counter() - state.wall_start) * 1000
+        cpu_ms = None
+        if state.cpu_start is not None and state.owner == execution_owner():
+            cpu_ms = (active_cpu_ns() - state.cpu_start) / 1_000_000
+        sql_budget = self.connections.get(scope, 0) - state.sql_start
+        strict = name in self.budgeted_tables and mode != "shared"
+        cap = MAX_HOLD_MS if strict else GENERAL_HOLD_MS
+        if strict or name not in self.budgeted_tables:
             self.completed_ms[name] = max(elapsed_ms, self.completed_ms.get(name, 0))
+            if cpu_ms is not None:
+                self.completed_cpu_ms[name] = max(cpu_ms, self.completed_cpu_ms.get(name, 0))
             if self.sql_latency_ms:
                 self.completed_simulated_ms[name] = max(sql_budget, self.completed_simulated_ms.get(name, 0))
-        covered_elapsed = False
-        if self.known and site:
-            signature = f"duration|{name}|{mode}|{lock_site(site[0])}"
-            covered_elapsed = self.allows(signature, elapsed_ms)
-        if not self.only_app or site:
-            for measured, metric in ((elapsed_ms, "elapsed time"), (sql_budget, "simulated SQL round trips")):
-                if measured > cap and not (metric == "elapsed time" and covered_elapsed):
-                    self.record("duration", f"{name}: shared lock held {measured:.0f} ms (limit {cap} ms; {metric}).", site)
+        if not self.only_app or state.site:
+            wall_cap = PROBE_WALL_LIMIT_MS if strict else GENERAL_WALL_LIMIT_MS
+            # Slow operations are also checked at their call sites. Wall time
+            # catches extreme stalls where the owner has little attributable CPU.
+            for measured, limit, metric in (
+                (cpu_ms, cap, "active thread CPU"),
+                (sql_budget, cap, "simulated SQL round trips"),
+                (elapsed_ms, wall_cap, "wall-clock backstop"),
+            ):
+                if measured is not None and measured > limit:
+                    self.record("duration", f"{name}: shared lock held {measured:.0f} ms (limit {limit} ms; {metric}).",
+                                state.site)
 
     def end(self, conn):
         for key in list(self.active):
@@ -226,7 +287,8 @@ class SharedLockGuard:
             return
         owner = execution_owner()
         violation = None
-        for key, (_, _, site, _, holder) in tuple(self.active.items()):
+        for key, state in tuple(self.active.items()):
+            site, holder = state.site, state.owner
             if owner[0] != holder[0] or (owner[1] is not None and holder[1] is not None and owner[1] is not holder[1]):
                 continue
             if key[2] == "file":
@@ -251,7 +313,7 @@ class SharedLockGuard:
             raise AssertionError(violation)
 
     def record(self, kind, detail, stack, acquisition=()):
-        if self.debt:
+        if self.debt and kind != "duration":
             scopes = {f"{module}:{function}" for module, function, _ in (*stack, *acquisition)}
             if any(kind in entry["kinds"] and not scopes.isdisjoint(entry["runtime"]) for entry in self.debt.values()):
                 return False
@@ -428,7 +490,7 @@ def instrument(guard, monkeypatch, engine=Engine, http_response=None):
     )
     if guard.sql_latency_ms:
         listeners += (("before_cursor_execute", guard.before_sql),)
-    with monkeypatch.context() as patches:
+    with exclude_gc_cpu(), monkeypatch.context() as patches:
         patches.setattr(httpx.Client, "send", sync_send(httpx.Client.send))
         patches.setattr(httpx.AsyncClient, "send", async_send(httpx.AsyncClient.send))
         for name in ("connect", "connect_ex", "sendto"):

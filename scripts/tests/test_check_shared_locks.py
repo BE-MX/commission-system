@@ -100,21 +100,19 @@ class RuntimeDebtTests(unittest.TestCase):
         previous = {nodeid: {"scope": "test_fixture", "reason": "现有夹具持锁",
                              "calls": {duration: {"hits": 2, "max_ms": 8000}, image: {"hits": 1}}}}
         narrower = deepcopy(previous)
-        narrower[nodeid]["calls"].pop(image)
-        narrower[nodeid]["calls"][duration] = {"hits": 1, "max_ms": 7000}
+        narrower[nodeid]["calls"].pop(duration)
         self.assertEqual(validate_runtime_debt(narrower, previous), [])
         self.assertEqual(validate_runtime_debt({}, previous), [])
+        self.assertIn("invalid call", validate_runtime_debt(previous, previous)[0])
 
-        for field in ("hits", "max_ms"):
-            widened = deepcopy(previous)
-            widened[nodeid]["calls"][duration][field] += 1
-            self.assertTrue(validate_runtime_debt(widened, previous))
-        for old_call, new_call in ((duration, duration.replace("+2", "+3")),
-                                   (image, image.replace("PIL.Image.open", "PIL.Image.save"))):
-            widened = deepcopy(previous)
-            widened[nodeid]["calls"][new_call] = widened[nodeid]["calls"][old_call]
+        widened = deepcopy(narrower)
+        widened[nodeid]["calls"][image]["hits"] += 1
+        self.assertIn("only shrink", validate_runtime_debt(widened, previous)[0])
+        for new_call in (image.replace("lock+2", "lock+3"), image.replace("PIL.Image.open", "PIL.Image.save")):
+            widened = deepcopy(narrower)
+            widened[nodeid]["calls"][new_call] = {"hits": 1}
             self.assertIn("only shrink", validate_runtime_debt(widened, previous)[0])
-        wildcard = deepcopy(previous)
+        wildcard = deepcopy(narrower)
         wildcard[nodeid]["calls"][image.replace("example:render+3", "*")] = {"hits": 1}
         self.assertIn("invalid call", validate_runtime_debt(wildcard, previous)[0])
-        self.assertTrue(validate_runtime_debt({nodeid + "_new": previous[nodeid]}, previous))
+        self.assertTrue(validate_runtime_debt({nodeid + "_new": narrower[nodeid]}, previous))

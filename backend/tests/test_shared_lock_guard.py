@@ -29,9 +29,8 @@ def test_runtime_debt_rejects_new_sites_and_bounds_known_ones(monkeypatch):
     acquire = [("example", "lock", 2)]
     render = [("example", "render", 3)]
     image = "image|ark_example|exclusive|example:lock+2|example:render+3|PIL.Image.open"
-    duration = "duration|ark_example|exclusive|example:lock+2"
     monkeypatch.setattr(shared_lock_guard, "runtime_debt", lambda: {nodeid: {"calls": {
-        image: {"hits": 1}, duration: {"hits": 3, "max_ms": 8000},
+        image: {"hits": 1},
     }}})
     guard = shared_lock_guard.SharedLockGuard(only_app=True, nodeid=nodeid)
     monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: acquire)
@@ -44,9 +43,6 @@ def test_runtime_debt_rejects_new_sites_and_bounds_known_ones(monkeypatch):
     monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: [("example", "render", 4)])
     with pytest.raises(AssertionError, match="Image processing"):
         guard.check_operation("image", "Image processing", boundary="PIL.Image.open")
-    assert guard.allows(duration, 8000)
-    assert not guard.allows(duration, 8001)
-    assert not guard.allows(duration.replace("+2", "+3"), 7000)
     other = shared_lock_guard.SharedLockGuard(only_app=True, nodeid=nodeid + "_new")
     assert not other.allows(image)
 
@@ -68,7 +64,7 @@ def test_short_transaction_allows_work_before_lock_and_after_release(db, monkeyp
         assert lock_authority_row(db) is not None
         db.scalar(select(AuthorityBarrier))
         getattr(db, finish)()
-        assert 0 <= guard.completed_ms[table] <= MAX_HOLD_MS
+        assert 0 <= guard.completed_cpu_ms[table] <= MAX_HOLD_MS
         assert guard.completed_simulated_ms[table] == SIMULATED_SQL_MS
         Image.new("RGB", (1, 1))
         assert httpx.get("https://fixture.invalid").json() == {"fake": True}
@@ -103,11 +99,119 @@ def test_savepoint_release_does_not_reset_parent_lock_duration(db, monkeypatch):
 
 
 @pytest.mark.parametrize("sql_latency_ms", [0, SIMULATED_SQL_MS])
-def test_guard_counts_elapsed_time_without_another_query(db, monkeypatch, sql_latency_ms):
-    ticks = iter((0, 0.6))
-    monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: next(ticks))
-    with pytest.raises(AssertionError, match=r"shared lock held 600 ms \(limit 500 ms; elapsed time"):
+def test_guard_counts_active_cpu_without_another_query(db, monkeypatch, sql_latency_ms):
+    cpu_ticks = iter((0, 600_000_000))
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: next(cpu_ticks))
+    with pytest.raises(AssertionError, match=r"shared lock held 600 ms \(limit 500 ms; active thread CPU"):
         with monitor_shared_locks(db, monkeypatch, AuthorityBarrier.__tablename__, sql_latency_ms=sql_latency_ms):
+            assert lock_authority_row(db) is not None
+            db.rollback()
+
+
+def test_scheduling_pause_does_not_use_the_short_lock_budget(db, monkeypatch):
+    ticks = iter((0, 8))
+    monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: next(ticks))
+    cpu_ticks = iter((0, 25_000_000))
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: next(cpu_ticks))
+    table = AuthorityBarrier.__tablename__
+    with monitor_shared_locks(db, monkeypatch, table) as guard:
+        assert lock_authority_row(db) is not None
+        db.rollback()
+    assert guard.completed_ms[table] == 8000
+    assert guard.completed_cpu_ms[table] == 25
+
+
+def test_waiting_for_a_process_lock_is_outside_the_hold_interval(db, monkeypatch):
+    wall = 0
+    monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: wall)
+
+    def acquire():
+        nonlocal wall
+        wall = 46
+        return True
+
+    native = SimpleNamespace(acquire=acquire, release=lambda: None)
+    lock = shared_lock_guard.TrackedLock(native, "example")
+    with monitor_shared_locks(db, monkeypatch) as guard:
+        with lock:
+            wall += 0.125
+    assert guard.completed_ms["example"] == 125
+
+
+def test_garbage_collection_cpu_does_not_use_the_lock_budget(db, monkeypatch):
+    cpu_ns = 0
+    monkeypatch.setattr(shared_lock_guard, "thread_time_ns", lambda: cpu_ns)
+    monkeypatch.setattr(shared_lock_guard, "GC_CPU", threading.local())
+    table = AuthorityBarrier.__tablename__
+    with monitor_shared_locks(db, monkeypatch, table) as guard:
+        assert lock_authority_row(db) is not None
+        assert shared_lock_guard.track_gc_cpu in shared_lock_guard.gc.callbacks
+        shared_lock_guard.track_gc_cpu("start", {})
+        cpu_ns += 800_000_000
+        shared_lock_guard.track_gc_cpu("stop", {})
+        cpu_ns += 25_000_000
+        db.rollback()
+    assert guard.completed_cpu_ms[table] == 25
+
+
+@pytest.mark.parametrize("mode", ["async", "different_thread"])
+def test_guard_does_not_attribute_cpu_from_another_execution_owner(monkeypatch, mode):
+    guard = shared_lock_guard.SharedLockGuard()
+    key = (object(), "ark_example", "exclusive")
+    owner = (1, object() if mode == "async" else None)
+    monkeypatch.setattr(shared_lock_guard, "execution_owner", lambda: owner)
+    cpu_ns = 0
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: cpu_ns)
+    guard.start(key)
+    cpu_ns += 8_000_000_000
+    if mode == "different_thread":
+        owner = (2, None)
+    guard.finish(key)
+    assert "ark_example" not in guard.completed_cpu_ms
+    guard.assert_clean()
+
+
+@pytest.mark.parametrize("mode", ["exclusive", "shared", "write"])
+def test_default_transaction_guards_check_operations_instead_of_unrelated_thread_cpu(monkeypatch, mode):
+    guard = shared_lock_guard.SharedLockGuard(only_app=True)
+    key = (object(), "ark_example", mode)
+    monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: [("example", "transfer", 2)])
+    cpu_ns = 0
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: cpu_ns)
+    guard.start(key)
+    cpu_ns += 8_000_000_000
+    guard.finish(key)
+    guard.assert_clean()
+
+    guard.start(key)
+    with pytest.raises(AssertionError, match="Remote HTTP request while holding ark_example"):
+        guard.check_operation("remote", "Remote HTTP request")
+    guard.finish(key)
+
+
+def test_default_process_lock_guard_still_checks_active_cpu(monkeypatch):
+    guard = shared_lock_guard.SharedLockGuard(only_app=True)
+    key = (object(), "Lock", "process")
+    monkeypatch.setattr(shared_lock_guard, "app_stack", lambda frame=None: [("example", "transfer", 2)])
+    cpu_ticks = iter((0, 6_000_000_000))
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: next(cpu_ticks))
+    guard.start(key)
+    guard.finish(key)
+    with pytest.raises(AssertionError, match=r"limit 5000 ms; active thread CPU"):
+        guard.assert_clean()
+
+
+@pytest.mark.parametrize(("strict", "seconds", "limit"), [
+    (True, 11, shared_lock_guard.PROBE_WALL_LIMIT_MS),
+    (False, 46, shared_lock_guard.GENERAL_WALL_LIMIT_MS),
+])
+def test_wall_clock_backstop_catches_extreme_lock_stalls(db, monkeypatch, strict, seconds, limit):
+    ticks = iter((0, seconds))
+    monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: next(ticks))
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: 0)
+    budgeted = (AuthorityBarrier.__tablename__,) if strict else ()
+    with pytest.raises(AssertionError, match=rf"limit {limit} ms; wall-clock backstop"):
+        with monitor_shared_locks(db, monkeypatch, *budgeted):
             assert lock_authority_row(db) is not None
             db.rollback()
 
@@ -115,12 +219,15 @@ def test_guard_counts_elapsed_time_without_another_query(db, monkeypatch, sql_la
 def test_short_elapsed_time_and_simulated_budget_are_not_added(db, monkeypatch):
     ticks = iter((0, 0.3))
     monkeypatch.setattr(shared_lock_guard, "perf_counter", lambda: next(ticks))
+    cpu_ticks = iter((0, 300_000_000))
+    monkeypatch.setattr(shared_lock_guard, "active_cpu_ns", lambda: next(cpu_ticks))
     table = AuthorityBarrier.__tablename__
     with monitor_shared_locks(db, monkeypatch, table, sql_latency_ms=300) as guard:
         assert lock_authority_row(db) is not None
         db.scalar(select(literal(1)))
         db.commit()
     assert guard.completed_ms[table] == pytest.approx(300)
+    assert guard.completed_cpu_ms[table] == 300
     assert guard.completed_simulated_ms[table] == 300
 
 
