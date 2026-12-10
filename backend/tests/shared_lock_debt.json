@@ -1,0 +1,170 @@
+{
+  "wx_token": {
+    "runtime": [
+      "mini.wx_client:get_access_token"
+    ],
+    "kinds": [
+      "remote"
+    ],
+    "static": {
+      "backend/app/mini/wx_client.py:get_access_token:remote:23d0497bd659de94": 1
+    },
+    "reason": "微信小程序令牌刷新在进程互斥锁内发出 HTTP 请求"
+  },
+  "fx_quotes": {
+    "runtime": [
+      "fx_settlement.market_service:get_market"
+    ],
+    "kinds": [
+      "remote"
+    ],
+    "static": {
+      "backend/app/fx_settlement/market_service.py:get_market:remote:552ef17409bf4dd2": 1,
+      "backend/app/fx_settlement/market_service.py:get_market:remote:f92dee6d39162b28": 1
+    },
+    "reason": "公用汇率缓存刷新在同一把锁内请求报价和历史汇率"
+  },
+  "sales_insight": {
+    "runtime": [
+      "product_sales.insight_service:explain_grade"
+    ],
+    "kinds": [
+      "remote"
+    ],
+    "static": {
+      "backend/app/product_sales/insight_service.py:explain_grade:remote:d0f69281b7326c9f": 1
+    },
+    "reason": "按缓存键串行生成销量分析时持锁调用远端模型"
+  },
+  "battle_poster": {
+    "runtime": [
+      "battle_report.poster_delivery:send_slot"
+    ],
+    "kinds": [
+      "image",
+      "remote",
+      "process"
+    ],
+    "static": {
+      "backend/app/battle_report/poster_delivery.py:send_slot:image:b5b0fe809c2704ae": 1,
+      "backend/app/battle_report/poster_delivery.py:send_slot:remote:30d2f42fa8a73363": 1
+    },
+    "reason": "战报定时投递在防重复发送的命名锁内生成海报并推送"
+  },
+  "perf_goal_push": {
+    "runtime": [
+      "perf_goal.jobs:perf_report_push_job",
+      "perf_goal.router:resend_report"
+    ],
+    "kinds": [
+      "image",
+      "remote",
+      "process"
+    ],
+    "static": {
+      "backend/app/perf_goal/jobs.py:perf_report_push_job:remote:b49bbaf223076af5": 1,
+      "backend/app/perf_goal/router.py:resend_report:remote:1708c13ac45047c0": 1
+    },
+    "reason": "绩效报告定时投递与手动补发共用命名锁，锁内完成渲染、上传和发送"
+  },
+  "gmv_daily": {
+    "runtime": [
+      "dingtalk.gmv_daily_service:send_daily_report"
+    ],
+    "kinds": [
+      "remote"
+    ],
+    "static": {
+      "backend/app/dingtalk/gmv_daily_service.py:send_daily_report:remote:fd3216eb3d4be8c8": 1
+    },
+    "reason": "钉钉日报在命名锁内逐个收件人发送"
+  },
+  "permission_first_seed": {
+    "max_simulated_ms": 3240,
+    "runtime": [
+      "auth.service:seed_role_permissions"
+    ],
+    "kinds": [
+      "duration"
+    ],
+    "static": {
+      "backend/app/auth/service.py:seed_role_permissions:duration:aaac8d21ded3f8bd": 1
+    },
+    "reason": "首次启动逐条写入初始权限时持有全站共用的门户授权锁"
+  },
+  "battle_render_slots": {
+    "runtime": [
+      "battle_report.poster_renderer:render_posters"
+    ],
+    "kinds": [
+      "image",
+      "process"
+    ],
+    "static": {
+      "backend/app/battle_report/poster_renderer.py:render_posters:image:56b768a8f4fffed0": 1
+    },
+    "reason": "战报渲染占用并发配额期间调用浏览器截图，以免多份海报同时生成耗尽资源"
+  },
+  "perf_render_slots": {
+    "runtime": [
+      "perf_goal.report_image:render_image"
+    ],
+    "kinds": [
+      "image",
+      "process"
+    ],
+    "static": {
+      "backend/app/perf_goal/report_image.py:render_image:image:4a721bf1584ce9d6": 1
+    },
+    "reason": "绩效报告在占用渲染并发配额期间调用浏览器截图"
+  },
+  "pdf_renderer": {
+    "runtime": [
+      "design_image.reference_document:_render_pdf"
+    ],
+    "kinds": [
+      "image"
+    ],
+    "static": {
+      "backend/app/design_image/reference_document.py:_render_pdf:image:013d5d29d7da625e": 1
+    },
+    "reason": "PDFium 解析和渲染在进程互斥锁内执行，避免多个线程并发调用"
+  },
+  "private_images": {
+    "runtime": [
+      "design_image.file_service:save_private_image"
+    ],
+    "kinds": [
+      "image",
+      "remote"
+    ],
+    "static": {
+      "backend/app/design_image/file_service.py:save_private_image:image:a00af8d2940f14d4": 1
+    },
+    "reason": "私有图片的存储锁覆盖缩略图处理和云端存储调用"
+  },
+  "mail_revision": {
+    "runtime": [
+      "mail_outreach.generation_service:create_human_revision"
+    ],
+    "kinds": [
+      "remote"
+    ],
+    "static": {
+      "backend/app/mail_outreach/generation_service.py:create_human_revision:remote:438c09eee1e8cfb6": 1
+    },
+    "reason": "重新生成邮件修订时在草稿行锁内调用远端模型"
+  },
+  "stock_daily": {
+    "runtime": [
+      "stock.daily_report_service:push_daily_report_once"
+    ],
+    "kinds": [
+      "remote"
+    ],
+    "static": {
+      "backend/app/stock/daily_report_service.py:push_daily_report_once:remote:e390aef9866da993": 1
+    },
+    "reason": "库存日报以行锁串行执行发送，防止重复推送"
+  }
+}
