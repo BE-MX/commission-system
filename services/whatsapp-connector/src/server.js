@@ -72,7 +72,7 @@ export async function main(env = process.env) {
   const dispatcher = whatsappProxyDispatcher(env)
   const store = new Store(path.resolve(env.WHATSAPP_DATA_DIR || './data', 'connector.sqlite'), {
     encryptionKey: env.WHATSAPP_ENCRYPTION_KEY, keyVersion: env.WHATSAPP_KEY_VERSION || '1',
-    maxBytes: Number(env.WHATSAPP_MAX_DISK_BYTES || 1024 ** 3), maxRows: Number(env.WHATSAPP_MAX_CHANGE_ROWS || 1000000),
+    maxBytes: Number(env.WHATSAPP_MAX_DISK_BYTES || 2 * 1024 ** 3), maxRows: Number(env.WHATSAPP_MAX_CHANGE_ROWS || 1000000),
   })
   const manager = new Manager(store, { authorize: backendAuthorizer(env.ARK_API_BASE_URL, apiKey), agent, dispatcher,
     versionSource: waWebVersionSource(dispatcher) })

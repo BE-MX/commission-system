@@ -904,18 +904,69 @@ test('a second 405 within one login does not refresh again; recovery probes use 
   assert.deepEqual(sockets[2].config.version, NEW)
 })
 
-test('a proxy-reported 500 gets the delayed retries instead of a permanent stop', async t => {
+const closeWith = (socket, statusCode, message) => socket.ev.emit('connection.update',
+  { connection: 'close', lastDisconnect: { error: { message, output: { statusCode } } } })
+
+test('a WebSocket/proxy 500 gets the delayed retries; a protocol bad-session 500 stays stopped', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
-  const { manager, store, sockets } = fakeManager(t)
-  await manager.start('account_a')
-  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
-  sockets[0].ev.emit('connection.update', { connection: 'open' })
-  disconnect(sockets[0], 500)
+  for (const [message, retried] of [['WebSocket Error (Proxy connection ended before receiving CONNECT response)', true],
+    ['Stream Errored (bad-session)', false]]) {
+    const { manager, store, sockets } = fakeManager(t)
+    await manager.start('account_a')
+    sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+    sockets[0].ev.emit('connection.update', { connection: 'open' })
+    closeWith(sockets[0], 500, message)
+    await tick()
+    assert.equal(store.account('account_a').last_error_code, retried ? 'connection_405_retry_pending' : 'protected_pause', message)
+    t.mock.timers.tick(3_600_000)
+    await tick()
+    assert.equal(sockets.length, retried ? 2 : 1, message)
+    if (retried) {
+      sockets[1].ev.emit('connection.update', { connection: 'open' })
+      closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
+      await tick()
+      t.mock.timers.tick(48 * 3_600_000)
+      await tick()
+      assert.equal(sockets.length, 2, 'a bad-session after a recovered login does not loop hourly')
+    }
+    manager.shutdown()
+  }
+})
+
+test('authorization withdrawn while the revision lookup is in flight opens no socket', async t => {
+  let answer
+  const { manager, sockets, setAuthorization } = fakeManager(t,
+    { versionSource: () => new Promise(resolve => { answer = resolve }) })
+  const started = manager.start('account_a').catch(err => err)
   await tick()
+  assert.equal(typeof answer, 'function')
+  setAuthorization({ ...authorization, allowed: false })
+  answer({ version: NEW, isLatest: true })
+  assert.match(String((await started)?.code), /authorization_denied/)
+  assert.equal(sockets.length, 0)
+})
+
+test('a socket on the Baileys default revision does not insta-retry when the lookup returns that same revision', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed(new Error('offline'), { version: OLD, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  t.mock.timers.tick(120_000)
+  await pauseLinkedAccountOn405(manager, sockets)
+  await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 1)
   assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
-  t.mock.timers.tick(3_600_000)
+})
+
+test('a 405 right after a failed lookup does not hit web.whatsapp.com again within the cooldown', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed(new Error('offline'))
+  const { manager, sockets } = fakeManager(t, { versionSource: feed.source })
+  t.mock.timers.tick(120_000)
+  await pauseLinkedAccountOn405(manager, sockets)
   await tick()
-  assert.equal(sockets.length, 2)
+  assert.equal(feed.calls.length, 1)
 })
 
 test('the production version source asks web.whatsapp.com through the WhatsApp proxy dispatcher', async t => {

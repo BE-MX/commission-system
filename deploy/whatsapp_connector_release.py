@@ -16,7 +16,8 @@ ALLOWED = {
     'services/whatsapp-connector/src/diagnostics.js',
     'services/whatsapp-connector/src/manager.js',
     'services/whatsapp-connector/src/projection.js',
-    # Capacity accounting and the version-source wiring; no schema or dependency change.
+    # Disk budget default and the version-source wiring; no schema or dependency change.
+    'services/whatsapp-connector/.env.example',
     'services/whatsapp-connector/src/server.js',
     'services/whatsapp-connector/src/store.js',
     'services/whatsapp-connector/test/contact-metadata.test.mjs',

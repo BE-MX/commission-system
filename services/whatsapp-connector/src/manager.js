@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import makeWASocket, { BufferJSON, DisconnectReason, fetchLatestWaWebVersion } from 'baileys'
+import makeWASocket, { BufferJSON, DEFAULT_CONNECTION_CONFIG, DisconnectReason, fetchLatestWaWebVersion } from 'baileys'
 import pino from 'pino'
 import qrcode from 'qrcode'
 import { authState } from './auth-state.js'
@@ -23,9 +23,11 @@ const PROTECTED_PROBE_TIMEOUT_MS = 2 * 60 * 1000
 const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000
 const WA_VERSION_FAILURE_BACKOFF_MS = 10 * 60 * 1000
 const WA_VERSION_FORCE_COOLDOWN_MS = 60 * 1000
-// Server-side login rejections that get the widening delayed retries instead of an immediate permanent stop.
-// Baileys also reports proxy/WebSocket failures without a code as 500.
-const PROTECTED_RETRY_CODES = [405, 500]
+// Login rejections that get the widening delayed retries instead of an immediate permanent stop: a 405, and a 500
+// only when Baileys raised it for a WebSocket/proxy failure. A protocol stream error 500 (bad-session) is a
+// verdict on the binding and keeps the permanent stop, otherwise it would reconnect every hour forever.
+const retryableLoginFailure = (code, err) => code === 405
+  || (code === 500 && typeof err?.message === 'string' && err.message.startsWith('WebSocket Error'))
 const validVersion = value => Array.isArray(value) && value.length === 3 && value.every(part => Number.isSafeInteger(part) && part >= 0)
 export const waWebVersionSource = dispatcher => () =>
   fetchLatestWaWebVersion({ dispatcher, signal: AbortSignal.timeout(10000) })
@@ -139,7 +141,7 @@ export class Manager {
     if (!this.versionSource) return Promise.resolve({ version: null, source: 'baileys_default' })
     if (this.versionFetch) return this.versionFetch
     const now = Date.now()
-    const due = force ? now - this.versionForcedAt >= WA_VERSION_FORCE_COOLDOWN_MS
+    const due = force ? now - this.versionForcedAt >= WA_VERSION_FORCE_COOLDOWN_MS && now - this.versionFailedAt >= WA_VERSION_FORCE_COOLDOWN_MS
       : now - this.versionFailedAt >= WA_VERSION_FAILURE_BACKOFF_MS && (!this.waVersion || now - this.waVersion.at >= WA_VERSION_TTL_MS)
     if (!due) return Promise.resolve(this.cachedVersion())
     if (force) this.versionForcedAt = now
@@ -283,6 +285,9 @@ export class Manager {
     if (entry.opening || entry.stopped) return
     entry.opening = true
     try {
+    // The revision lookup can take seconds; do it first so the authorization recheck stays right before the socket.
+    const wa = await this.resolveVersion()
+    if (entry.stopped) return
     await this.authorized(entry.uid, this.store.account(entry.uid)) // Recheck immediately before every socket construction.
     if (entry.stopped) return
     this.store.renew(entry.lease)
@@ -291,9 +296,8 @@ export class Manager {
       await this.projector.refreshMetadata(entry.lease, () => this.authorized(entry.uid, this.store.account(entry.uid)))
     }
     if (entry.stopped) return
-    const wa = await this.resolveVersion()
-    if (entry.stopped) return
-    entry.waVersion = wa.version ? wa.version.join('.') : null
+    // Record the revision the socket really uses, including Baileys' own default, so a 405 compares like with like.
+    entry.waVersion = (wa.version || DEFAULT_CONNECTION_CONFIG.version).join('.')
     const auth = authState(this.store, entry.lease, err => this.protect(entry, err.code || 'auth_store_failed'))
     entry.auth = auth.state
     this.recordSelfIdentity(entry, auth.state.creds.me)
@@ -412,6 +416,7 @@ export class Manager {
     if (update.connection !== 'close') return
     const code = update.lastDisconnect?.error?.output?.statusCode || update.lastDisconnect?.error?.statusCode
     const classification = classifyDisconnect(code)
+    const disconnectError = update.lastDisconnect?.error
     this.diagnostic('connection_closed', entry.uid, { status_code: code, classification,
       registered: entry.auth?.creds.registered, has_identity: Boolean(entry.auth?.creds.me) })
     this.detachSocket(entry)
@@ -419,8 +424,8 @@ export class Manager {
     if (code === 405 && !entry.versionRetried && await this.retryWithNewerVersion(entry)) return
     if (['reauth_required', 'blocked', 'protected_pause'].includes(classification)) {
       if (classification === 'reauth_required') this.store.clearAuth(entry.lease)
-      if (entry.recoveringProtection && PROTECTED_RETRY_CODES.includes(code)) { this.protectRecovery(entry, classification); return }
-      const shouldRetry = PROTECTED_RETRY_CODES.includes(code) && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
+      if (entry.recoveringProtection && retryableLoginFailure(code, disconnectError)) { this.protectRecovery(entry, classification); return }
+      const shouldRetry = retryableLoginFailure(code, disconnectError) && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
         && this.store.account(entry.uid).status === 'active'
       this.protect(entry, classification, classification === 'reauth_required' ? 'reconnect_required' : 'paused',
         shouldRetry ? Date.now() + PROTECTED_RETRY_DELAYS_MS[0] : null, 0)
@@ -448,7 +453,7 @@ export class Manager {
     const previous = entry.waVersion
     const wa = await this.resolveVersion({ force: true })
     if (entry.stopped || this.entries.get(entry.uid) !== entry) return true
-    const next = wa.version ? wa.version.join('.') : null
+    const next = wa.version ? wa.version.join('.') : null // null: nothing newer than Baileys' default is known
     if (!next || next === previous) return false
     entry.versionRetried = true
     this.diagnostic('wa_version_refresh', entry.uid, { wa_version: next, version_source: wa.source })

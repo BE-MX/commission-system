@@ -566,7 +566,7 @@ Windows journal replacement retries only transient WinError 5/32/33 on the same 
 
 ## 仅办公室 WhatsApp 连接器专项发布
 
-联系人元数据、同步恢复、WhatsApp 版本号跟随与连接器存储容量计算的专项修复可用此窄入口（白名单含 `src/store.js`、`src/server.js`，不含依赖与迁移）。从已导入并核验的 `.deploy_state/sources/<候选完整SHA>/deploy/deploy.bat` 执行：
+联系人元数据、同步恢复、WhatsApp 版本号跟随与连接器磁盘上限的专项修复可用此窄入口（白名单含 `src/store.js`、`src/server.js`、`.env.example`，不含依赖与迁移）。生产 `.env` 的 `WHATSAPP_MAX_DISK_BYTES` 不随代码更新，调整上限须在发布时另行修改并经授权。从已导入并核验的 `.deploy_state/sources/<候选完整SHA>/deploy/deploy.bat` 执行：
 
 ```powershell
 deploy.bat --whatsapp-connector-only <线上基线完整SHA> --live-root D:/commission-system --revision <候选完整SHA> --no-pull --prepare-only
