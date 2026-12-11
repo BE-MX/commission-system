@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { baseParse } from '@vue/compiler-dom'
-import { parse, compileTemplate } from '@vue/compiler-sfc'
+import { parse, compileTemplate, compileScript } from '@vue/compiler-sfc'
 import { parseExpression } from '@babel/parser'
 import * as Vue from 'vue'
 import { viewController } from './helpers/viewController.mjs'
@@ -139,4 +139,49 @@ test('native buttons cannot submit an enclosing invoice form', () => {
       if (node.tag === 'button') assert.equal(node.props.find(prop => prop.type === 6 && prop.name === 'type')?.value.content, 'button', name)
     })
   }
+})
+
+// 审查回归：共享组件模板里引用的函数必须都在脚本绑定中（曾漏掉 loadSemifinished，桌面「重新计算」点击报错）
+test('shared desktop components bind every function their templates call', () => {
+  for (const path of ['invoice/components/InvoiceHairTable.vue', 'invoice/components/InvoiceDetailDialog.vue', 'commerce-transition/LocalInvoiceLines.vue', 'invoice/mobile/InvoiceMobileLineSheet.vue']) {
+    const { descriptor } = parse(read(path))
+    const bindings = compileScript(descriptor, { id: 'x' }).bindings
+    const ast = baseParse(descriptor.template.content)
+    walk(ast, node => {
+      for (const prop of node.props || []) {
+        if (prop.type !== 7 || prop.name !== 'on' || !prop.exp) continue
+        const call = prop.exp.content.match(/^\s*(?:\([^)]*\)\s*=>\s*|\w+\s*=>\s*)?([A-Za-z_$][\w$]*)\s*\(/)
+        if (call && !['$emit', 'emit'].includes(call[1])) assert.ok(call[1] in bindings, `${path}: ${call[1]} is not bound`)
+      }
+    })
+  }
+  assert.match(read('invoice/components/InvoiceHairTable.vue'), /@click="loadSemifinished\(row\)"/)
+})
+
+// 审查回归：手机样式全局注入，必须挂在手机根类下，不能污染其他页面同名类（如外汇结算页的 .mobile-section）
+test('mobile stylesheets only target invoice mobile surfaces', () => {
+  for (const name of ['invoice-mobile.css', 'invoice-mobile-list.css']) {
+    const css = mobile(name).replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const match of css.matchAll(/(?:^|[{};])\s*([^{};@][^{};]*)\{/g)) {
+      const selectors = match[1].trim()
+      if (selectors.startsWith('@') || /^(from|to|\d+%)$/.test(selectors)) continue
+      let depth = 0, current = ''
+      for (const ch of `${selectors},`) {
+        if (ch === '(') depth++
+        if (ch === ')') depth--
+        if (ch === ',' && depth === 0) { assert.match(current, /invoice-mobile/, `${name}: ${current.trim()}`); current = '' } else current += ch
+      }
+    }
+  }
+})
+
+// 审查回归：保存或同步任务进行中时，顶栏粘贴入口与表单一起禁用；Curl 只选不重新匹配
+test('header paste entries follow the form lock and Curl does not rematch products', () => {
+  const editor = mobile('InvoiceMobileEditor.vue')
+  assert.match(editor, /const formLocked = computed\(\(\) => Boolean\(e\.editorBusy \|\| invoiceSyncTaskBlocked\(e\.form\.sync_task\)\)\)/)
+  assert.match(editor, /:disabled="formLocked"\s+@click="\$emit\('whole-paste'\)"/)
+  assert.match(editor, /:disabled="formLocked \|\| !pasteEnabled"/)
+  const sheet = mobile('InvoiceMobileLineSheet.vue')
+  const curl = sheet.slice(sheet.indexOf('v-model="row.curl"'), sheet.indexOf('</el-select', sheet.indexOf('v-model="row.curl"')))
+  assert.doesNotMatch(curl, /allow-create|@change/)
 })

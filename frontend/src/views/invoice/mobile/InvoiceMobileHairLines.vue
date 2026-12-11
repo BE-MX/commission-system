@@ -49,7 +49,7 @@
     />
     <div class="mobile-heading">
       <el-checkbox v-model="onlyShortage">仅库存不足</el-checkbox
-      ><el-button :loading="inventoryLoading" @click="refreshInventory"
+      ><el-button v-if="e.form.id" :loading="inventoryLoading" @click="refreshInventory"
         >刷新库存</el-button
       >
     </div>

@@ -471,7 +471,7 @@
 
     <InvoiceLifecycle v-if="lifecycleInvoiceId !== null" :key="lifecycleInvoiceId" ref="lifecycleRef" :invoice-id="lifecycleInvoiceId" @changed="refreshUpdate" />
 
-    <InvoiceDetailDialog :mobile="isMobile" @edit="openEdit" ref="invoiceDetailRef" @print="row => handleExport('print', row)" />
+    <InvoiceDetailDialog :mobile="isMobile" @edit="id => !isInvoiceDeleting(id) && openEdit(id)" ref="invoiceDetailRef" @print="row => handleExport('print', row)" />
     <InvoiceCustomerReconcileDialog v-if="customerReconcileId" :invoice-id="customerReconcileId" @close="customerReconcileId = null" @saved="refreshUpdate" />
     <InvoiceSyncLogsDialog
       v-model="syncLogsVisible"

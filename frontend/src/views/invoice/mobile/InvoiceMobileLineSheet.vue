@@ -98,14 +98,7 @@
         ><el-select
           v-model="row.curl"
           clearable
-          filterable
-          allow-create
-          default-first-option
-          @change="
-            e.isProduction
-              ? e.onCustomFieldChange(row)
-              : e.onLineFilterChange(row)
-          "
+          placeholder="可选"
           ><el-option
             v-for="value in CURL_OPTIONS"
             :key="value"
@@ -122,12 +115,12 @@
       <div v-if="e.isProduction">
         <el-checkbox
           v-model="row.semifinished_enabled"
-          :disabled="!row.product_id"
+          :disabled="row.semifinished_loading"
           @change="(enabled) => onSemifinishedToggle(row, enabled)"
           >使用半成品库存</el-checkbox
         >
         <div
-          v-for="(material, i) in row.semifinished_plan || []"
+          v-for="material in row.semifinished_plan || []"
           :key="material.material_id"
           class="mobile-heading"
         >
@@ -136,13 +129,19 @@
             {{ material.available_grams }} g</span
           ><el-input-number
             v-model="material.quantity_grams"
-            :min="0"
+            :min="0.001"
             :precision="3"
             :controls="false"
-          /><el-button @click="row.semifinished_plan.splice(i, 1)"
-            >移除</el-button
-          >
+          />
         </div>
+        <el-button
+          v-if="row.semifinished_enabled"
+          link
+          type="primary"
+          :loading="row.semifinished_loading"
+          @click="loadSemifinished(row)"
+          >重新计算</el-button
+        >
       </div>
       <p>
         标准价
@@ -171,7 +170,7 @@ const props = defineProps({
 defineEmits(['close', 'navigate'])
 const e = reactive(props.editor)
 const index = computed(() => props.rows.indexOf(props.row))
-const { onQuantityChange, onSemifinishedToggle } =
+const { loadSemifinished, onQuantityChange, onSemifinishedToggle } =
   useInvoiceProductionMaterials((row) => e.updateLineTotal(row))
 const fields = [
   { key: 'model', options: 'models', label: '型号' },

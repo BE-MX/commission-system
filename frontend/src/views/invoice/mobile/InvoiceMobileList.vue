@@ -42,6 +42,7 @@
           value-format="YYYY-MM-DD"
           :clearable="false"
           aria-label="开始日期"
+          :disabled-date="(d) => p.summaryDateRange[1] && pickerDay(d) > p.summaryDateRange[1]"
           @change="p.handleDateRangeChange"
         /><span>至</span
         ><el-date-picker
@@ -50,6 +51,7 @@
           value-format="YYYY-MM-DD"
           :clearable="false"
           aria-label="结束日期"
+          :disabled-date="(d) => p.summaryDateRange[0] && pickerDay(d) < p.summaryDateRange[0]"
           @change="p.handleDateRangeChange"
         />
       </div>
@@ -314,6 +316,9 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { CopyDocument } from '@element-plus/icons-vue'
+import { formatCalendarDate } from '@/utils/datetime'
+// 保证开始不晚于结束（桌面范围选择器自带此约束）；选择器格子是日历标签，与 value-format 同口径比较
+const pickerDay = (d) => formatCalendarDate(d)
 import ListPageStatus from '@/components/ListPageStatus.vue'
 import InvoiceMobileOrderActions from './InvoiceMobileOrderActions.vue'
 import InvoiceAnomalyBadge from '../components/InvoiceAnomalyBadge.vue'

@@ -53,47 +53,48 @@
             (isInvoiceSyncing(row.id) ? '同步中' : '同步')
       }}
     </el-button>
+    <!-- 与桌面一致：待核对是独立入口，不嵌在「更多」菜单里 -->
+    <el-dropdown
+      v-if="
+        !row.delegate_read_only &&
+        !row.delegate_portal_followup &&
+        !invoiceIsLocal(row) &&
+        row.sync_status === 'sync_uncertain'
+      "
+      v-permission="'invoice:admin'"
+      trigger="click"
+      @command="(command) => resolveUncertain(row, command)"
+    >
+      <el-button link type="danger"
+        ><el-icon><Check /></el-icon>处理待核对</el-button
+      >
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item
+            v-if="!row.xiaoman_order_id"
+            command="bind_order"
+            >绑定已生成订单</el-dropdown-item
+          >
+          <el-dropdown-item
+            v-if="!row.xiaoman_order_id"
+            command="confirm_not_created"
+            >确认未生成并允许重试</el-dropdown-item
+          >
+          <el-dropdown-item
+            v-if="row.xiaoman_order_id"
+            command="confirm_existing"
+            >核实原订单更新结果</el-dropdown-item
+          >
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
     <el-dropdown trigger="click" placement="bottom-end">
       <el-button link
         >更多<el-icon><ArrowDown /></el-icon
       ></el-button>
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown
-            v-if="
-              !row.delegate_read_only &&
-              !row.delegate_portal_followup &&
-              !invoiceIsLocal(row) &&
-              row.sync_status === 'sync_uncertain'
-            "
-            v-permission="'invoice:admin'"
-            trigger="click"
-            @command="(command) => resolveUncertain(row, command)"
-          >
-            <el-button link type="danger"
-              ><el-icon><Check /></el-icon>处理待核对</el-button
-            >
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
-                  v-if="!row.xiaoman_order_id"
-                  command="bind_order"
-                  >绑定已生成订单</el-dropdown-item
-                >
-                <el-dropdown-item
-                  v-if="!row.xiaoman_order_id"
-                  command="confirm_not_created"
-                  >确认未生成并允许重试</el-dropdown-item
-                >
-                <el-dropdown-item
-                  v-if="row.xiaoman_order_id"
-                  command="confirm_existing"
-                  >核实原订单更新结果</el-dropdown-item
-                >
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-button
+          <el-dropdown-item
             v-if="
               !row.delegate_read_only &&
               !row.delegate_portal_followup &&
@@ -101,15 +102,14 @@
               !invoiceIsLocal(row)
             "
             v-permission="'shipment:write'"
-            link
-            type="primary"
             :disabled="
               !shipmentCapabilities.enabled ||
               row.sync_status !== 'synced' ||
               ['cancel_pending', 'cancelled'].includes(row.status)
             "
+            :icon="Box"
             @click="$emit('shipment', row)"
-            ><el-icon><Box /></el-icon>生成出库单</el-button
+            >生成出库单</el-dropdown-item
           >
 
           <div

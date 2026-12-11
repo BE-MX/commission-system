@@ -20,10 +20,12 @@
           ><template #dropdown
             ><el-dropdown-menu
               ><div v-permission="'invoice:write'">
-                <el-dropdown-item @click="$emit('whole-paste')"
+                <el-dropdown-item
+                  :disabled="formLocked"
+                  @click="$emit('whole-paste')"
                   >整单粘贴</el-dropdown-item
                 ><el-dropdown-item
-                  :disabled="!pasteEnabled"
+                  :disabled="formLocked || !pasteEnabled"
                   @click="$emit('paste')"
                   >从 Excel 粘贴</el-dropdown-item
                 >
@@ -45,7 +47,7 @@
     <el-form @submit.prevent
       label-position="top"
       :model="e.form"
-      :disabled="e.editorBusy || invoiceSyncTaskBlocked(e.form.sync_task)"
+      :disabled="formLocked"
       class="mobile-invoice-form"
     >
       <el-alert
@@ -176,6 +178,7 @@ const props = defineProps({
 })
 defineEmits(['paste', 'whole-paste'])
 const e = reactive(props.editor)
+const formLocked = computed(() => Boolean(e.editorBusy || invoiceSyncTaskBlocked(e.form.sync_task)))
 const pasteEnabled = computed(
   () =>
     props.canPasteImport &&

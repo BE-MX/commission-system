@@ -5,9 +5,24 @@
       <el-button @click="e.addAccessory">＋ 添加配件</el-button>
     </div>
     <div class="mobile-heading">
-      <small>仅可选择已配置标准价的真实 OKKI SKU</small
-      ><el-button :disabled="!e.accessoryItems.length" @click="clearAll"
-        >清空配件</el-button
+      <small>仅可选择已配置标准价的真实 OKKI SKU</small>
+      <span v-if="!selecting"
+        ><el-button :disabled="!e.accessoryItems.length" @click="selecting = true"
+          >选择多行</el-button
+        ><el-button :disabled="!e.accessoryItems.length" @click="clearAll"
+          >清空配件</el-button
+        ></span
+      >
+    </div>
+    <div v-if="selecting" class="mobile-heading">
+      <span>已选 {{ selected.size }} 行</span>
+      <span
+        ><el-button @click="toggleAll">{{
+          selected.size === e.accessoryItems.length ? '取消全选' : '全选'
+        }}</el-button
+        ><el-button type="danger" :disabled="!selected.size" @click="removeSelected"
+          >删除所选</el-button
+        ><el-button @click="exitSelect">完成</el-button></span
       >
     </div>
     <article
@@ -15,6 +30,12 @@
       :key="row._key || row.id || index"
       class="mobile-line-card"
     >
+      <el-checkbox
+        v-if="selecting"
+        :model-value="selected.has(row)"
+        @change="toggle(row)"
+        >选择配件 {{ index + 1 }}</el-checkbox
+      >
       <el-form-item :label="`配件 ${index + 1}`"
         ><el-select
           :model-value="identity(row)"
@@ -92,7 +113,7 @@
   </section>
 </template>
 <script setup>
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { accessoryStandardPriceState } from '../composables/accessoryPricing'
 import {
   hiddenPricePrecision,
@@ -130,9 +151,35 @@ function commitPrice(row) {
   row.price_per_piece = snapPriceToRule(row.price_per_piece, row.customer_price)
   e.updateAccessoryTotal(row)
 }
+// 与桌面 InvoiceAccessoryTable 一致：勾选后删除所选、清空前二次确认
+const selecting = ref(false)
+const selected = ref(new Set())
+function toggle(row) {
+  const next = new Set(selected.value)
+  next.has(row) ? next.delete(row) : next.add(row)
+  selected.value = next
+}
+function toggleAll() {
+  selected.value = selected.value.size === e.accessoryItems.length ? new Set() : new Set(e.accessoryItems)
+}
+function exitSelect() {
+  selecting.value = false
+  selected.value = new Set()
+}
+async function removeSelected() {
+  const rows = e.accessoryItems.filter((row) => selected.value.has(row))
+  try {
+    await confirmDanger('删除', `所选 ${rows.length} 行配件`, '删除后可重新添加，但本行录入内容会丢失。')
+  } catch (error) {
+    if (!isFeedbackCancelled(error)) throw error
+    return
+  }
+  e.removeAccessories(rows)
+  exitSelect()
+}
 async function clearAll() {
   try {
-    await confirmDanger('清空', `全部 ${e.accessoryItems.length} 行配件`)
+    await confirmDanger('清空', `全部 ${e.accessoryItems.length} 行配件`, '清空后可重新添加，但已录入内容会丢失。')
     e.removeAccessories([...e.accessoryItems])
   } catch (error) {
     if (!isFeedbackCancelled(error)) throw error

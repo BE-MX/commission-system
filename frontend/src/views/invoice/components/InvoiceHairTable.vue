@@ -487,8 +487,11 @@ watch([visibleItems, pageSize], () => {
   if (onlyShortage.value) clearSelection()
 })
 
-function onSemifinishedToggle(row, enabled) { return useInvoiceProductionMaterials(props.updateLineTotal).onSemifinishedToggle(row, enabled) }
-function onQuantityChange(row) { return useInvoiceProductionMaterials(props.updateLineTotal).onQuantityChange(row) }
+// 调用时才取共享半成品函数，每次读最新的 props.updateLineTotal（与抽取前行为一致）
+const materials = () => useInvoiceProductionMaterials(row => props.updateLineTotal(row))
+function loadSemifinished(row) { return materials().loadSemifinished(row) }
+function onSemifinishedToggle(row, enabled) { return materials().onSemifinishedToggle(row, enabled) }
+function onQuantityChange(row) { return materials().onQuantityChange(row) }
 
 const OPTION_GROUP_LABELS = { models: '全部型号', colors: '全部颜色', sizes: '全部长度', units: '全部克重' }
 // 级联候选（按行内其余维度过滤）置顶，全量差集垫底：整行复制后其余维度已满时，

@@ -1,8 +1,5 @@
 /* Every override is anchored to an invoice mobile surface, including teleported dialogs. */
-.invoice-mobile,
-.invoice-mobile-editor,
-.invoice-mobile-sheet,
-.invoice-mobile-detail {
+.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail {
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -11,18 +8,16 @@
 .invoice-mobile {
   min-width: 0;
 }
-.invoice-mobile *,
-.invoice-mobile-editor *,
-.invoice-mobile-sheet * {
+.invoice-mobile *, .invoice-mobile-editor *, .invoice-mobile-sheet * {
   box-sizing: border-box;
 }
-.mobile-list {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-list {
   display: grid;
   gap: 12px;
   padding-bottom: 24px;
   min-width: 0;
 }
-.mobile-heading {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -30,54 +25,50 @@
   min-width: 0;
   flex-wrap: wrap;
 }
-.mobile-heading h2,
-.mobile-heading h3 {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-heading h2, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-heading h3 {
   margin: 0;
   font-size: 19px;
 }
-.mobile-heading h3 {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-heading h3 {
   font-size: 16px;
 }
-.mobile-heading small,
-.mobile-list small,
-.mobile-line-card small {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-heading small, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-list small, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-line-card small {
   color: var(--text-secondary);
   line-height: 1.6;
 }
-.mobile-card,
-.mobile-section {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-card, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-section {
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: 16px;
   padding: 14px;
   min-width: 0;
 }
-.mobile-overview {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-overview {
   display: grid;
   gap: 12px;
 }
-.mobile-overview p {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-overview p {
   font-size: 12px;
   margin: 0;
   line-height: 1.6;
   color: var(--text-secondary);
 }
-.mobile-date-range {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-date-range {
   display: flex;
   gap: 6px;
   align-items: center;
 }
-.mobile-date-range .el-date-editor {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-date-range .el-date-editor {
   width: 0;
   flex: 1;
   min-width: 0;
 }
-.mobile-metrics {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
-.mobile-metrics > * {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-metrics > * {
   display: flex;
   flex-direction: column;
   align-items: start;
@@ -91,51 +82,47 @@
   text-align: left;
   font: inherit;
 }
-.mobile-metrics strong {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-metrics strong {
   font-size: 16px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.mobile-metrics [aria-pressed='true'] {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-metrics [aria-pressed='true'] {
   outline: 2px solid var(--color-primary);
   background: var(--color-primary-light);
 }
-.mobile-search,
-.mobile-inline {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-search, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-inline {
   display: flex;
   gap: 6px;
   min-width: 0;
   align-items: center;
 }
-.mobile-inline .el-select {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-inline .el-select {
   width: 135px;
 }
-.mobile-search .el-input {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-search .el-input {
   min-width: 0;
 }
-.mobile-tags {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-tags {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
 }
-.mobile-tags:empty {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-tags:empty {
   display: none;
 }
-.mobile-tags .el-tag {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-tags .el-tag {
   height: 44px;
   white-space: normal;
 }
-.mobile-tags .el-tag__close {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-tags .el-tag__close {
   width: 32px;
   height: 44px;
 }
-.mobile-order {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order {
   padding: 12px 14px;
 }
-.mobile-order-number,
-.mobile-order-body,
-.mobile-line-title,
-.mobile-line-spec {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-number, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-body, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-line-title, :where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-line-spec {
   display: block;
   background: none;
   border: 0;
@@ -148,38 +135,38 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.mobile-order-number {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-number {
   font-weight: 700;
   color: var(--color-primary-text);
 }
-.mobile-order-body {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-body {
   width: 100%;
 }
-.mobile-order-body > small {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-body > small {
   display: block;
   margin: 4px 0 10px;
 }
-.mobile-order-money {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-money {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 12px;
   font-size: 12px;
 }
-.mobile-order-money b {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-money b {
   display: block;
   margin-top: 5px;
   font-size: 14px;
 }
-.mobile-order-money .received-partial {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-money .received-partial {
   color: var(--tag-warning-text);
 }
-.mobile-sync-label {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-sync-label {
   font-size: 12px;
   margin-left: 6px;
   color: var(--text-secondary);
 }
-.mobile-order-actions {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-actions {
   display: flex;
   gap: 4px 12px;
   flex-wrap: wrap;
@@ -188,16 +175,16 @@
   padding-top: 4px;
   align-items: center;
 }
-.mobile-order-actions .el-dropdown {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-actions .el-dropdown {
   margin-left: auto;
 }
-.mobile-order-actions .el-button {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-actions .el-button {
   margin-left: 0;
   min-height: 44px;
 }
-.mobile-load-more {
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-load-more {
   width: 100%;
   margin-top: 10px;
 }
 
-.mobile-order-error { color: var(--tag-danger-text); font-size: 12px; line-height: 1.6; margin: 4px 0; }
+:where(.invoice-mobile, .invoice-mobile-editor, .invoice-mobile-sheet, .invoice-mobile-detail) .mobile-order-error { color: var(--tag-danger-text); font-size: 12px; line-height: 1.6; margin: 4px 0; }
