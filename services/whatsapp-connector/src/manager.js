@@ -16,6 +16,11 @@ const PROTECTED_RETRY_DELAYS_MS = [1, 2, 4, 8].map(hours => hours * 60 * 60 * 10
 const PROTECTED_RETRY_PENDING = 'connection_405_retry_pending'
 // Codes during a recovery probe that are a verdict on the account rather than on the network.
 const PROTECTED_RETRY_STOP_CODES = ['authorization_denied', 'authorization_changed']
+// A probe that neither logs in nor closes (keepalive frames keep it alive) must not hold the account forever.
+const PROTECTED_PROBE_TIMEOUT_MS = 2 * 60 * 1000
+// Contention that clears by itself; anything else from the store at the due time is a real fault.
+const isContention = err => ['lease_busy', 'account_operation_busy'].includes(err?.code)
+  || (err?.code === 'ERR_SQLITE_ERROR' && [5, 6].includes(err.errcode & 0xff)) // SQLITE_BUSY / SQLITE_LOCKED
 const logger = pino({ level: 'silent' }) // Upstream debug records can contain keys/bodies/QR; never enable them here.
 
 const serializedBytes = value => Buffer.byteLength(JSON.stringify(value, BufferJSON.replacer))
@@ -82,12 +87,12 @@ export class Manager {
   constructor(store, { authorize, socketFactory = makeWASocket, encodeQR = qrcode.toDataURL,
     authInterval = 10000, leaseTTL = 30000, maxEventBytes = 8 * 1024 ** 2, maxHistoryBatchBytes = 64 * 1024 ** 2,
     maxRetries = 5, retryBase = 1000, random = Math.random, agent, dispatcher,
-    resumeBase = 5000, resumeMax = 300000, diagnostic = defaultDiagnostic } = {}) {
+    resumeBase = 5000, resumeMax = 300000, probeTimeout = PROTECTED_PROBE_TIMEOUT_MS, diagnostic = defaultDiagnostic } = {}) {
     if (!authorize) throw error('authorizer_required', 500)
     if (authInterval > 15000 || authInterval < 20 || leaseTTL <= authInterval * 2) throw error('invalid_lease_interval', 500)
     Object.assign(this, { store, authorize, socketFactory, encodeQR, authInterval, leaseTTL,
       maxEventBytes, maxHistoryBatchBytes, maxRetries, retryBase, random, agent, dispatcher,
-      resumeBase, resumeMax, diagnostic })
+      resumeBase, resumeMax, probeTimeout, diagnostic })
     // Consecutive unavailable checks tolerated while the lease is still valid; renewal stops meanwhile,
     // so the fence expires (and collection stops) no later than one lease TTL after the last success.
     this.authGrace = Math.max(0, Math.floor(leaseTTL / authInterval) - 2)
@@ -210,6 +215,13 @@ export class Manager {
       recoveringProtection: Boolean(protectedLease),
       retries: 0, authFailures: 0, listeners: [], socket: null, qr: null, validating: false, epoch: 0 }
     this.entries.set(uid, entry)
+    if (protectedLease) {
+      // One deadline per probe; restartRequired reopens inside it rather than extending it.
+      entry.probeTimer = setTimeout(() => {
+        if (!entry.stopped && entry.recoveringProtection) this.protectRecovery(entry, 'recovery_timeout')
+      }, this.probeTimeout)
+      entry.probeTimer.unref?.()
+    }
     try {
       if (!protectedLease) this.store.patchAccount(lease, { status: freshBind ? 'binding' : account.status,
         connection_state: 'connecting', sync_state: 'collecting', needs_user_action: false, last_error_code: null,
@@ -344,6 +356,7 @@ export class Manager {
         needs_user_action: false, last_error_code: null, protected_retry_at_ms: null, protected_retry_count: 0, self_jid: me.id || null,
         phone_number: phone(me.id), display_name: me.name || null })
       entry.recoveringProtection = false
+      clearTimeout(entry.probeTimer)
       entry.collecting = true
       if (entry.session) entry.session.status = 'active'
       this.diagnostic('connection_open', entry.uid, { registered: entry.auth?.creds.registered, has_identity: Boolean(entry.auth?.creds.me) })
@@ -408,7 +421,7 @@ export class Manager {
     const entry = this.entries.get(uid)
     if (!entry) return null
     entry.collecting = false; entry.stopped = true
-    clearInterval(entry.heartbeat); clearTimeout(entry.retryTimer); this.clearQR(entry)
+    clearInterval(entry.heartbeat); clearTimeout(entry.retryTimer); clearTimeout(entry.probeTimer); this.clearQR(entry)
     this.detachSocket(entry, !preserveSocket)
     this.entries.delete(uid)
     if (!preserveSocket) this.store.release(entry.lease)
@@ -425,8 +438,17 @@ export class Manager {
         protected_retry_at_ms: retryAt, ...(retryAt === null ? {} : { protected_retry_count: retryCount }),
         needs_user_action: true, coverage: { ...account.coverage, gap_reason: code } })
     } catch (err) { console.warn(`connector_protection_failed:${err.code || 'store_error'}`) }
+    const recovering = entry.recoveringProtection
     this.stop(entry.uid)
     if (saved && retryAt !== null) this.scheduleResume(entry.uid, retryAt)
+    else if (!saved && recovering && retryAt !== null) {
+      // The outcome could not be written; the attempt's booked time is still on disk, so keep a timer
+      // behind the pending code Ark is reading instead of waiting for a restart.
+      let booked = null
+      try { booked = this.protectedRetryAt(this.store.account(entry.uid)) }
+      catch (err) { console.warn(`connector_protection_readback_failed:${err.code || 'store_error'}`) }
+      if (booked !== null) this.scheduleResume(entry.uid, booked)
+    }
   }
   // A failed recovery attempt schedules the next one until the attempts run out.
   protectRecovery(entry, code) {
@@ -441,7 +463,7 @@ export class Manager {
       lease = this.store.acquire(uid, this.holder, this.leaseTTL)
       const account = this.store.account(uid)
       this.store.patchAccount(lease, { status: 'paused', connection_state: 'protected_pause', sync_state: 'paused',
-        last_error_code: code, needs_user_action: true, coverage: { ...account.coverage, gap_reason: code } })
+        last_error_code: code, protected_retry_at_ms: null, needs_user_action: true, coverage: { ...account.coverage, gap_reason: code } })
     } catch (err) { console.warn(`connector_offline_protection_failed:${err.code || 'store_error'}`) }
     finally { if (lease) this.store.release(lease) }
   }
@@ -502,13 +524,15 @@ export class Manager {
         console.warn(`connector_protected_retry_failed:${err.code || 'start_failed'}`)
         // Lease contention or a locked SQLite file before the attempt was claimed: keep the booked
         // time and back off, so Ark never polls a pending account that has no timer behind it.
-        let pending = null
-        try { pending = this.protectedRetryAt(this.store.account(uid)) }
-        catch (readErr) { console.warn(`connector_protected_retry_readback_failed:${readErr.code || 'store_error'}`); pending = state.protectedRetryAt }
-        if (pending !== null && !this.closed) {
-          this.scheduleResume(uid, pending, Math.min(this.resumeMax, this.resumeBase * 2 ** (state.attempt - 1)))
-          return
-        }
+        if (isContention(err) && !this.closed) {
+          let pending = state.protectedRetryAt
+          try { pending = this.protectedRetryAt(this.store.account(uid)) }
+          catch (readErr) { console.warn(`connector_protected_retry_readback_failed:${readErr.code || 'store_error'}`) }
+          if (pending !== null) {
+            this.scheduleResume(uid, pending, Math.min(this.resumeMax, this.resumeBase * 2 ** (state.attempt - 1)))
+            return
+          }
+        } else if (!this.closed) this.settleProtectedRetry(uid, state.protectedRetryAt)
       }
       if (this.resumeTimers.get(uid) === state) this.cancelResume(uid)
       return
@@ -527,6 +551,13 @@ export class Manager {
       this.cancelResume(uid)
       if (!this.entries.has(uid)) this.protectOffline(uid, err.code || 'start_failed')
     }
+  }
+  // A non-transient fault at the due time ends the retries with an explicit code, so Ark stops waiting.
+  settleProtectedRetry(uid, retryAt) {
+    try {
+      if (this.entries.has(uid) || this.protectedRetryAt(this.store.account(uid)) !== retryAt) return
+      this.protectOffline(uid, 'protected_retry_failed')
+    } catch (err) { console.warn(`connector_protected_retry_settle_failed:${err.code || 'store_error'}`) }
   }
   protectedRetryAt(account) {
     return account?.status === 'paused' && account.connection_state === 'protected_pause'
@@ -557,7 +588,10 @@ export class Manager {
       } catch (err) {
         // Failures inside start() already recorded their outcome through protect(); only failures before
         // an entry existed leave the booked state untouched and are settled here.
-        if (this.closed || this.entries.has(uid) || this.protectedRetryAt(this.store.account(uid)) === null) throw err
+        const current = this.store.account(uid)
+        const unsettled = current?.status === 'paused' && current.last_error_code === PROTECTED_RETRY_PENDING
+          && current.protected_retry_count === count && (current.protected_retry_at_ms ?? null) === next
+        if (this.closed || this.entries.has(uid) || !unsettled) throw err
         if (PROTECTED_RETRY_STOP_CODES.includes(err.code)) {
           this.store.patchAccount(lease, { last_error_code: err.code, protected_retry_at_ms: null, needs_user_action: true })
         } else if (next !== null) {

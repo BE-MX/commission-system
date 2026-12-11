@@ -232,7 +232,7 @@ test('a locked store at the due time keeps the retry and tries again shortly', a
   const acquire = store.acquire.bind(store)
   let locked = true
   store.acquire = (...args) => {
-    if (locked) { locked = false; throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }) }
+    if (locked) { locked = false; throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
     return acquire(...args)
   }
   t.mock.timers.tick(HOUR)
@@ -242,6 +242,82 @@ test('a locked store at the due time keeps the retry and tries again shortly', a
   t.mock.timers.tick(1000)
   await tick()
   assert.equal(sockets.length, 2)
+})
+
+test('a probe that never logs in or closes gives up at its deadline and uses the next attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(sockets.length, 2)
+  disconnect(sockets[1], 515) // restartRequired reopens inside the same deadline
+  await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 3)
+  t.mock.timers.tick(2 * 60 * 1000)
+  await tick()
+  assert.equal(sockets[2].closed, true)
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 4)
+})
+
+test('a non-contention store fault at the due time ends the retries with an explicit code', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { resumeBase: 1000 })
+  await pauseLinkedAccountOn405(manager, sockets)
+  const acquire = store.acquire.bind(store)
+  let faults = 1
+  store.acquire = (...args) => {
+    if (faults-- > 0) throw Object.assign(new Error('readonly'), { code: 'ERR_SQLITE_ERROR', errcode: 8 })
+    return acquire(...args)
+  }
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(manager.resumeTimers.size, 0)
+  assert.equal(store.account('account_a').last_error_code, 'protected_retry_failed')
+  t.mock.timers.tick(48 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 1)
+})
+
+test('an unwritable attempt outcome keeps a timer on the booked time', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  const booked = store.account('account_a').protected_retry_at_ms
+  const patch = store.patchAccount.bind(store)
+  store.patchAccount = () => { throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+  disconnect(sockets[1], 502)
+  await tick()
+  store.patchAccount = patch
+  assert.equal(sockets[1].closed, true)
+  assert.equal(manager.resumeTimers.get('account_a').protectedRetryAt, booked)
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 3)
+})
+
+test('a denial on the last attempt records the reason instead of the pending code', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets, setAuthorization } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  for (const [index, gap] of [[1, 1], [2, 2], [3, 4]]) {
+    t.mock.timers.tick(gap * HOUR)
+    await tick()
+    disconnect(sockets[index], 405)
+    await tick()
+  }
+  setAuthorization({ ...authorization, allowed: false })
+  t.mock.timers.tick(8 * HOUR)
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'authorization_denied')
+  assert.equal(sockets.length, 4)
 })
 
 test('a denied or changed grant at the due time ends the retries and reports it', async t => {
