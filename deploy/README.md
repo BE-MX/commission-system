@@ -566,7 +566,7 @@ Windows journal replacement retries only transient WinError 5/32/33 on the same 
 
 ## 仅办公室 WhatsApp 连接器专项发布
 
-联系人元数据或同步恢复专项修复可用此窄入口。从已导入并核验的 `.deploy_state/sources/<候选完整SHA>/deploy/deploy.bat` 执行：
+联系人元数据、同步恢复、WhatsApp 版本号跟随与连接器存储容量计算的专项修复可用此窄入口（白名单含 `src/store.js`、`src/server.js`，不含依赖与迁移）。从已导入并核验的 `.deploy_state/sources/<候选完整SHA>/deploy/deploy.bat` 执行：
 
 ```powershell
 deploy.bat --whatsapp-connector-only <线上基线完整SHA> --live-root D:/commission-system --revision <候选完整SHA> --no-pull --prepare-only

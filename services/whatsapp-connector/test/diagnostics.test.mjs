@@ -107,3 +107,19 @@ test('diagnostic output failure never prevents authorization or protected pause'
   assert.equal(entry.stopped, true)
   assert.equal(store.account('account_a').status, 'paused')
 })
+
+test('version fields are validated and newer stop reasons are not folded into other', () => {
+  const lines = []
+  const diagnostic = createDiagnostics(line => lines.push(line), () => 0)
+  diagnostic('socket_start', 'uid', { wa_version: '2.3000.1058535688', version_source: 'live', registered: true })
+  diagnostic('wa_version_refresh', 'uid', { wa_version: 'https://evil/2.3', version_source: 'PRIVATE' })
+  for (const reason of ['retention_capacity', 'recovery_timeout', 'protected_retry_failed', 'message_size_limit']) {
+    diagnostic('protected_pause', 'uid', { reason })
+  }
+  const [start, refresh, ...stops] = lines.map(line => JSON.parse(line))
+  assert.equal(start.wa_version, '2.3000.1058535688')
+  assert.equal(start.version_source, 'live')
+  assert.equal(refresh.wa_version, null)
+  assert.equal(refresh.version_source, 'other')
+  assert.deepEqual(stops.map(value => value.reason), ['retention_capacity', 'recovery_timeout', 'protected_retry_failed', 'message_size_limit'])
+})

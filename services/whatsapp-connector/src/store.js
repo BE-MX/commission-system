@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto'
 import { Cipher, error } from './crypto.js'
 
 // SQLite engine UTC clock is used only for the cross-process lease protocol.
+// Existing pages a single transaction may rewrite besides the pages it adds (~4 MiB at the default page size).
+const DIRTY_PAGE_ALLOWANCE = 1024
 const CLOCK = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
 export class Store {
   constructor(filename, { encryptionKey, keyVersion = '1', maxBytes = 1024 ** 3, maxRows = 1000000 } = {}) {
@@ -40,6 +42,7 @@ export class Store {
   close() { this.db.close() }
   transaction(fn) {
     this.db.exec('BEGIN IMMEDIATE')
+    this.txPages = this.db.prepare('PRAGMA page_count').get().page_count
     try { const result = fn(); this.db.exec('COMMIT'); return result }
     catch (err) { this.db.exec('ROLLBACK'); throw err }
   }
@@ -171,6 +174,10 @@ export class Store {
     })
   }
   republish(lease) {
+    // Rewrites every conversation and message row of the account, so reserve for that volume explicitly.
+    const rewritten = this.db.prepare(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS bytes FROM entities
+      WHERE uid=? AND kind IN ('conversation','message')`).get(lease.uid).bytes
+    this.capacity(rewritten)
     this.transaction(() => {
       this.fence(lease)
       for (const kind of ['conversation', 'message']) for (const value of this.iterEntities(lease.uid, kind)) {
@@ -183,7 +190,7 @@ export class Store {
           fromMe: row.from_me === null ? undefined : Boolean(row.from_me), participant: row.participant })
       }
       this.fence(lease)
-      this.capacity(0, true)
+      this.capacity(rewritten, true)
     })
   }
   capacity(extraBytes = 0, committing = false) {
@@ -196,12 +203,16 @@ export class Store {
         if (!suffix) databaseBytes = size
       } catch (err) { if (err.code !== 'ENOENT') throw err }
     }
-    // Uncommitted pages do not appear in stat(DB/WAL). Reserve a worst-case WAL frame for every
-    // logical SQLite page before COMMIT; disabling cache_spill keeps an aborted batch off disk.
+    // Uncommitted pages do not appear in stat(DB/WAL); cache_spill=OFF keeps an aborted batch off disk.
+    // Reserve WAL frames for the pages this transaction can have dirtied: every page it added (counted twice for
+    // the B-tree pages split around them) plus a fixed allowance for rewritten existing pages. Reserving a frame
+    // for every logical page, as before, counted the whole database a second time and halved the usable budget.
     const pages = committing ? this.db.prepare('PRAGMA page_count').get().page_count : 0
     const pageSize = committing ? this.db.prepare('PRAGMA page_size').get().page_size : 0
+    const addedPages = Math.max(0, pages - (this.txPages ?? pages))
+    const dirtyPages = committing ? Math.min(pages, addedPages * 2 + DIRTY_PAGE_ALLOWANCE) : 0
     const checkpointGrowth = Math.max(0, pages * pageSize - databaseBytes)
-    if (bytes + extraBytes * 4 + pages * (pageSize + 24) + checkpointGrowth + (committing ? 32 : 0) > this.maxBytes) throw error('disk_capacity')
+    if (bytes + extraBytes * 4 + dirtyPages * (pageSize + 24) + checkpointGrowth + (committing ? 32 : 0) > this.maxBytes) throw error('disk_capacity')
     // rowCount + rowsAdded never under-estimates (deletes only lower the true count).
     const margin = Math.max(1, Math.floor(this.maxRows / 64))
     if (this.rowCount === null || this.rowCount + this.rowsAdded + margin >= this.maxRows) {

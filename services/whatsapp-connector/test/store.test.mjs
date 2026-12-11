@@ -383,3 +383,21 @@ test('real SQLite uncommitted page expansion cannot commit a batch beyond disk b
   assert.ok(size() <= budget)
   store.release(lease)
 })
+
+test('a database over half the disk budget still accepts a small batch', t => {
+  const { store, filename } = fixture(t)
+  const lease = store.acquire('account_a')
+  const projector = new Projector(store)
+  for (let batch = 0; batch < 10; batch++) {
+    projector.ingest(lease, 'messages.upsert', { type: 'notify',
+      messages: Array.from({ length: 100 }, (_, i) => message(`bulk-${batch}-${i}`, 'x'.repeat(4000), 1)) })
+  }
+  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const size = () => ['', '-wal'].reduce((sum, suffix) => { try { return sum + statSync(filename + suffix).size } catch { return sum } }, 0)
+  const used = size()
+  assert.ok(used > 4 * 1024 ** 2)
+  // Old rule reserved a frame for every page: needs about 2x the database. Budget sits well below that.
+  store.maxBytes = Math.floor(used * 1.6)
+  assert.equal(projector.ingest(lease, 'messages.upsert', { type: 'notify', messages: [message('after-half', 'small', 2)] }), true)
+  store.release(lease)
+})
