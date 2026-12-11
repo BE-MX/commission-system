@@ -1022,9 +1022,35 @@ test('a proxy answering the WebSocket upgrade with HTTP 502/500 ends the login i
   assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
 })
 
-test('an unwritable final state of a recovery probe is written later, not left pending', async t => {
+test('an unwritable final outcome of a recovery probe falls back to the booked attempt, which records it', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
-  const { manager, store, sockets } = fakeManager(t, { resumeBase: 1000 })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  const booked = store.account('account_a').protected_retry_at_ms
+  const patch = store.patchAccount.bind(store)
+  const release = store.release.bind(store)
+  store.patchAccount = () => { throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+  // The release throws (as under a lock) after doing its work, so the test clock does not need SQLite's real-time TTL.
+  store.release = lease => { release(lease); throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+  closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
+  await tick()
+  store.patchAccount = patch
+  store.release = release
+  assert.equal(manager.resumeTimers.get('account_a').protectedRetryAt, booked)
+  t.mock.timers.tick(2 * HOUR)
+  await tick(); await tick()
+  assert.equal(sockets.length, 3)
+  closeWith(sockets[2], 500, 'Stream Errored (bad-session)')
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'protected_pause')
+  assert.equal(store.account('account_a').protected_retry_at_ms, null)
+})
+
+test('a manual resume after an unwritten outcome is not overridden by the old booked attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
   await pauseLinkedAccountOn405(manager, sockets)
   t.mock.timers.tick(HOUR)
   await tick()
@@ -1036,14 +1062,33 @@ test('an unwritable final state of a recovery probe is written later, not left p
   }
   closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
   await tick()
-  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
-  t.mock.timers.tick(1000)
-  await tick()
-  assert.equal(store.account('account_a').last_error_code, 'protected_pause')
-  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'protected_pause')
+  await manager.reauthorize('account_a')
+  const resumed = sockets.length
+  sockets[resumed - 1].ev.emit('connection.update', { connection: 'open' })
   t.mock.timers.tick(48 * HOUR)
   await tick()
-  assert.equal(sockets.length, 2)
+  assert.equal(sockets.length, resumed)
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('an HTTP 401/440 on the WebSocket upgrade keeps the credentials and gets delayed retries', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const statusCode of [401, 440]) {
+    const { manager, store, sockets } = fakeManager(t)
+    wsSocketFactory(manager)
+    await manager.start('account_a')
+    sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+    sockets[0].ev.emit('connection.update', { connection: 'open' })
+    sockets[0].ws.emit('unexpected-response', { destroy() {} }, { statusCode })
+    await tick()
+    const account = store.account('account_a')
+    assert.equal(account.status, 'paused', String(statusCode))
+    assert.equal(account.last_error_code, 'connection_405_retry_pending', String(statusCode))
+    const lease = store.acquire('account_a', 'probe', 1000)
+    assert.ok(store.authGet(lease, 'creds', ['current']).current, `credentials kept on ${statusCode}`)
+    store.release(lease)
+    manager.shutdown()
+  }
 })
 
 test('an older revision never replaces a newer one or triggers an immediate reconnect', async t => {
