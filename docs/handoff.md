@@ -5,6 +5,20 @@
 - Codex 实现（`31f64adf`），Claude 独立审查后修复（`14a71686`）：桌面生产单「重新计算」点击报错、手机样式全局泄漏到外汇结算页 `.mobile-section`、手机 Curl 触发重新取价、粘贴入口未随表单锁定等；Codex 复审后再修（`18b1ab68`）：出库菜单项 `v-permission` 挂在 Fragment 上失效、键盘可提交反向日期、配件勾选残留。
 - 坑：`el-dropdown-item` 渲染为 Fragment，`v-permission` 必须挂在包裹的 `div role="none"` 上；手机样式未 scoped、全局注入，选择器一律挂在 `.invoice-mobile*` 根类下（测试已守护）。
 - 验证：构建通过；手机测试 15/15；permissionMatrix 5/5；invoice 全量 507 项 479 通过，28 项失败与 main 基线逐条同名；规范检查（uv Python 3.12）无增量违规。浏览器 390×844 检查由 Codex 在修复前做过，修复后未重新目视；真实后端保存/同步/回款写入、上传、打印未联调。
+## 2026-12-11 WhatsApp 保护性暂停根因修复：版本号跟随、分次重连、磁盘上限（Claude，已合入 main 并推送，未部署）
+
+- 现象：张心茹、凯丽、毕晓珍等号保护性暂停，手动「恢复采集」后很快再次暂停。Claude 与 Gemini 独立分析一致：Baileys rc14 固定 WhatsApp Web 版本号 `1043857760`，当前 `web.whatsapp.com` 为 `1058535688`，被淘汰版本登录即收 405。**生产日志未核对**，断开码是否为 405 待上线后看 `socket_start.wa_version` / `wa_version_refresh` 确认。
+- 分支 `claude/whatsapp-405-retries`（worktree `commission-system-claude-wa405`），仅连接器、发布白名单与文档；无依赖升级、无迁移。
+  - 版本号：连接前经 WhatsApp 代理读 `sw.js`，全账号共享缓存 6 小时，失败沿用上次成功值；405 时强制重读一次，版本确实变化才立即重连，否则按保护规则。
+  - 分次重连：405 与 `WebSocket Error` 类 500 在 1/2/4/8 小时共 4 次；每次先预约下一次（重启接续）、单次 2 分钟截止、锁竞争退避、其他存储故障 `protected_retry_failed` 终止。协议层 bad-session 500、授权变化、需重扫、被顶替仍永久暂停。502/504 按临时断线。
+  - 磁盘上限：提交前为每页预留 WAL 的算法保留（批量删除/重新发布确实可能改写全部页，审查证实收紧估算会超限），上限语义明确为总占用，默认改 2 GiB（约存 1 GiB 数据）。**生产 `.env` 若写死 `WHATSAPP_MAX_DISK_BYTES=1073741824` 不会随代码变化，需发布时另改。**
+  - 诊断日志补 `retention_capacity` 等原因及版本号字段；`--whatsapp-connector-only` 白名单加入 `src/store.js`、`src/server.js`、`.env.example`。
+- 代理对 WebSocket 升级回 HTTP 500/502/504 时 rc14 会无限挂起（Baileys 转发 `unexpected-response` 后 ws 不再自行报错），已按状态码结束登录。
+- 握手 HTTP 状态来自代理：401/440 不清凭据、不算被顶替，按临时断线或延迟重试处理。
+- 验证：连接器 120 项、发布白名单 19 项测试通过，约定检查无增量违规；新增用例逐项在旧实现上确认失败。Codex 五轮对抗审查（28 项），除下条与「状态写入绕过容量检查」外均已修：后者只在远小于 WAL 自动整理量（约 4 MiB）的上限下复现，实际配置下数据写入停在约半个上限，状态写入余量充足，故不改。
+- 未修（预先存在）：持有人暂停/撤销恰逢重试或版本读取进行中返回 `account_operation_busy`；建连前授权复查与 10 秒心跳兜底，撤销可能需再点一次。
+- 上线：`deploy.bat --whatsapp-connector-only`，视磁盘情况同步改生产 `.env` 上限；上线后三号持有人各点一次「恢复采集」。亮哥 12-11 授权合并推送；发布与生产 `.env` 调整仍待授权。
+
 ## 2026-12-10 物流管理运费计算工具
 
 - 「物流管理 → 运费计算工具」保留 `tracking_calculator:read` 和「BY 晓珍」，在方舟页面内嵌入 `https://fee.leshine.cloud/`。iPhone 直接使用同一网址和主屏幕离线功能。网址免登录，方舟权限控制导航和页面，嵌入来源由网址的安全标头控制。

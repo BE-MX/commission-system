@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
-import { Manager, backendAuthorizer, classifyDisconnect } from '../src/manager.js'
+import { Manager, backendAuthorizer, classifyDisconnect, waWebVersionSource } from '../src/manager.js'
 import { error } from '../src/crypto.js'
 import { encryptionKey, authorization, fakeManager, fixture, message, tick, sleep } from './fixtures.mjs'
 
@@ -106,27 +106,257 @@ async function pauseLinkedAccountOn405(manager, sockets) {
   await tick()
 }
 
-test('a 405 protection stop retries once, one hour later, with the same linked device', async t => {
+const HOUR = 3_600_000
+
+test('a 405 protection stop retries four times at 1, 2, 4 and 8 hour gaps, then waits for the owner', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T23:30:00+08:00') })
   const { manager, store, sockets } = fakeManager(t)
   await pauseLinkedAccountOn405(manager, sockets)
   assert.equal(store.account('account_a').connection_state, 'protected_pause')
-  t.mock.timers.tick(3_599_999)
+  for (const [attempt, gap] of [[1, 1], [2, 2], [3, 4], [4, 8]]) {
+    t.mock.timers.tick(gap * HOUR - 1)
+    await tick()
+    assert.equal(sockets.length, attempt, `attempt ${attempt} not before its gap`)
+    t.mock.timers.tick(1)
+    await tick()
+    assert.equal(sockets.length, attempt + 1, `attempt ${attempt} opens a socket`)
+    assert.equal(sockets[attempt].config.auth.creds.me.id, sockets[0].user.id)
+    assert.equal(store.account('account_a').status, 'paused')
+    assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+    disconnect(sockets[attempt], 405)
+    await tick()
+  }
+  t.mock.timers.tick(48 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 5)
+  const final = store.account('account_a')
+  assert.equal(final.connection_state, 'protected_pause')
+  assert.equal(final.last_error_code, 'protected_pause')
+  assert.equal(final.needs_user_action, true)
+})
+
+test('a dropped recovery probe or an unreachable Ark uses the next attempt instead of giving up', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets, setAuthorization } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(sockets.length, 2)
+  disconnect(sockets[1], 428) // connectionClosed: transient network drop
+  await tick()
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+
+  setAuthorization(error('authorization_unavailable', 503))
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 2, 'no socket without a live authorization')
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+
+  setAuthorization({ ...authorization })
+  t.mock.timers.tick(4 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 3)
+  sockets[2].ev.emit('connection.update', { connection: 'open' })
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('restartRequired during a recovery probe reopens without dropping the pending code', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  disconnect(sockets[1], 515)
+  await tick()
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 3)
+  sockets[2].ev.emit('connection.update', { connection: 'open' })
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('a shutdown mid-attempt keeps the booked next attempt for restore()', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets, onCleanup } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  const authorize = manager.authorize
+  let answer
+  manager.authorize = () => new Promise(resolve => { answer = resolve })
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(typeof answer, 'function', 'attempt is waiting on Ark')
+  manager.shutdown()
+  const booked = store.account('account_a').protected_retry_at_ms
+  assert.equal(booked, Date.now() + 2 * HOUR)
+  const restored = new Manager(store, { authorize, socketFactory: manager.socketFactory })
+  onCleanup(() => restored.shutdown())
+  assert.equal(restored.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  await restored.restore()
+  assert.equal(restored.resumeTimers.get('account_a').protectedRetryAt, booked)
+  answer({ ...authorization })
+  await tick()
+  assert.equal(sockets.length, 1, 'the abandoned attempt opens nothing after shutdown')
+})
+
+test('socket start errors and 502/504 handshakes during an attempt move on to the next attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  const factory = manager.socketFactory
+  manager.socketFactory = () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  manager.socketFactory = factory
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 2)
+  disconnect(sockets[1], 502)
+  await tick()
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(4 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 3)
+  disconnect(sockets[2], 504)
+  await tick()
+  t.mock.timers.tick(8 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 4)
+})
+
+test('a locked store at the due time keeps the retry and tries again shortly', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { resumeBase: 1000 })
+  await pauseLinkedAccountOn405(manager, sockets)
+  const acquire = store.acquire.bind(store)
+  let locked = true
+  store.acquire = (...args) => {
+    if (locked) { locked = false; throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+    return acquire(...args)
+  }
+  t.mock.timers.tick(HOUR)
   await tick()
   assert.equal(sockets.length, 1)
-
-  t.mock.timers.tick(1)
+  assert.equal(manager.resumeTimers.size, 1)
+  t.mock.timers.tick(1000)
   await tick()
   assert.equal(sockets.length, 2)
-  assert.equal(sockets[1].config.auth.creds.me.id, sockets[0].user.id)
-  assert.equal(store.account('account_a').status, 'paused')
+})
+
+test('a probe that never logs in or closes gives up at its deadline and uses the next attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(sockets.length, 2)
+  disconnect(sockets[1], 515) // restartRequired reopens inside the same deadline
+  await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 3)
+  t.mock.timers.tick(2 * 60 * 1000)
+  await tick()
+  assert.equal(sockets[2].closed, true)
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 4)
+})
+
+test('a non-contention store fault at the due time ends the retries with an explicit code', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { resumeBase: 1000 })
+  await pauseLinkedAccountOn405(manager, sockets)
+  const acquire = store.acquire.bind(store)
+  let faults = 1
+  store.acquire = (...args) => {
+    if (faults-- > 0) throw Object.assign(new Error('readonly'), { code: 'ERR_SQLITE_ERROR', errcode: 8 })
+    return acquire(...args)
+  }
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(manager.resumeTimers.size, 0)
+  assert.equal(store.account('account_a').last_error_code, 'protected_retry_failed')
+  t.mock.timers.tick(48 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 1)
+})
+
+test('an unwritable attempt outcome keeps a timer on the booked time', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  const booked = store.account('account_a').protected_retry_at_ms
+  const patch = store.patchAccount.bind(store)
+  store.patchAccount = () => { throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+  disconnect(sockets[1], 502)
+  await tick()
+  store.patchAccount = patch
+  assert.equal(sockets[1].closed, true)
+  assert.equal(manager.resumeTimers.get('account_a').protectedRetryAt, booked)
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 3)
+})
+
+test('a denial on the last attempt records the reason instead of the pending code', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets, setAuthorization } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  for (const [index, gap] of [[1, 1], [2, 2], [3, 4]]) {
+    t.mock.timers.tick(gap * HOUR)
+    await tick()
+    disconnect(sockets[index], 405)
+    await tick()
+  }
+  setAuthorization({ ...authorization, allowed: false })
+  t.mock.timers.tick(8 * HOUR)
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'authorization_denied')
+  assert.equal(sockets.length, 4)
+})
+
+test('a denied or changed grant at the due time ends the retries and reports it', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const value of [{ ...authorization, allowed: false }, { ...authorization, consent_version: '2' }]) {
+    const { manager, store, sockets, setAuthorization } = fakeManager(t)
+    await pauseLinkedAccountOn405(manager, sockets)
+    setAuthorization(value)
+    t.mock.timers.tick(HOUR)
+    await tick()
+    const account = store.account('account_a')
+    assert.notEqual(manager.metadata(account).last_error_code, 'connection_405_retry_pending')
+    assert.equal(account.protected_retry_at_ms, null)
+    setAuthorization({ ...authorization })
+    t.mock.timers.tick(48 * HOUR)
+    await tick()
+    assert.equal(sockets.length, 1)
+    manager.shutdown()
+  }
+})
+
+test('a recovered account starts a later 405 from the first one-hour gap again', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
   disconnect(sockets[1], 405)
   await tick()
-  t.mock.timers.tick(7_200_000)
+  t.mock.timers.tick(2 * HOUR)
   await tick()
-  assert.equal(sockets.length, 2)
-  assert.equal(store.account('account_a').connection_state, 'protected_pause')
-  assert.equal(store.account('account_a').needs_user_action, true)
+  sockets[2].ev.emit('connection.update', { connection: 'open' })
+  assert.equal(store.account('account_a').protected_retry_count, 0)
+  assert.equal('protected_retry_count' in manager.metadata(store.account('account_a')), false)
+  disconnect(sockets[2], 405)
+  await tick()
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(sockets.length, 4)
 })
 
 test('a connector restart preserves the original 405 retry time and a successful retry resumes collection', async t => {
@@ -288,6 +518,8 @@ test('disconnect classification, transient restart and timer cancellation are bo
   assert.equal(classifyDisconnect(515), 'restart')
   assert.equal(classifyDisconnect(408), 'transient')
   assert.equal(classifyDisconnect(500), 'protected_pause')
+  assert.equal(classifyDisconnect(502), 'transient')
+  assert.equal(classifyDisconnect(504), 'transient')
   const { manager, store, sockets } = fakeManager(t, { retryBase: 20, maxRetries: 1, random: () => 0 })
   const entry = await manager.start('account_a')
   sockets[0].ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 } } } })
@@ -581,4 +813,294 @@ test('refresh is ignored without an accepted child or once the session has an id
   await tick()
   assert.equal(creds.advSecretKey, original)
   assert.equal(entry.stopped, false)
+})
+
+const OLD = [2, 3000, 1043857760]
+const NEW = [2, 3000, 1058535688]
+function versionFeed(...answers) {
+  const calls = []
+  const source = async () => {
+    calls.push(Date.now())
+    const next = answers.length > 1 ? answers.shift() : answers[0]
+    if (next instanceof Error) throw next
+    return next
+  }
+  return { source, calls }
+}
+
+test('sockets log in with the live WhatsApp Web revision, shared and cached across accounts', async t => {
+  const feed = versionFeed({ version: NEW, isLatest: true })
+  const { manager, sockets } = fakeManager(t, { versionSource: feed.source })
+  const [first, second] = await Promise.all([manager.resolveVersion(), manager.resolveVersion()])
+  assert.deepEqual(first, { version: NEW, source: 'live' })
+  assert.equal(second, first)
+  await manager.start('account_a')
+  assert.deepEqual(sockets[0].config.version, NEW)
+  assert.equal(feed.calls.length, 1, 'one lookup serves concurrent callers and the next socket')
+})
+
+test('an unavailable lookup keeps the last good revision; without one Baileys keeps its default', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const feed = versionFeed({ version: NEW, isLatest: true }, { version: OLD, isLatest: false }, new Error('offline'))
+  const { manager } = fakeManager(t, { versionSource: feed.source })
+  assert.equal((await manager.resolveVersion()).source, 'live')
+  t.mock.timers.tick(7 * 3_600_000)
+  assert.deepEqual(await manager.resolveVersion(), { version: NEW, source: 'cache' })
+  assert.deepEqual(await manager.resolveVersion(), { version: NEW, source: 'cache' }, 'failure backoff avoids refetching')
+  assert.equal(feed.calls.length, 2)
+
+  const bare = fakeManager(t, { versionSource: versionFeed(new Error('offline')).source })
+  assert.deepEqual(await bare.manager.resolveVersion(), { version: null, source: 'baileys_default' })
+  await bare.manager.start('account_a')
+  assert.equal('version' in bare.sockets[0].config, false)
+})
+
+test('a 405 on a retired revision reconnects at once with the newer revision instead of pausing', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: OLD, isLatest: true }, { version: NEW, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  disconnect(sockets[0], 405)
+  await tick(); await tick()
+  assert.notEqual(store.account('account_a').connection_state, 'protected_pause')
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.deepEqual(sockets[1].config.version, NEW)
+  sockets[1].ev.emit('connection.update', { connection: 'open' })
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('a 405 with an unchanged revision keeps the protective stop and its delayed retries', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: NEW, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await pauseLinkedAccountOn405(manager, sockets)
+  await tick()
+  assert.equal(sockets.length, 1)
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  assert.equal(feed.calls.length, 2, 'the 405 forced one fresh lookup')
+})
+
+test('a second 405 within one login does not refresh again; recovery probes use the newer revision', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: OLD, isLatest: true }, { version: NEW, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  disconnect(sockets[0], 405)
+  await tick(); await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  disconnect(sockets[1], 405)
+  await tick(); await tick()
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(3_600_000)
+  await tick(); await tick()
+  assert.equal(sockets.length, 3)
+  assert.deepEqual(sockets[2].config.version, NEW)
+})
+
+const closeWith = (socket, statusCode, message) => socket.ev.emit('connection.update',
+  { connection: 'close', lastDisconnect: { error: { message, output: { statusCode } } } })
+
+test('a WebSocket/proxy 500 gets the delayed retries; a protocol bad-session 500 stays stopped', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const [message, retried] of [['WebSocket Error (Proxy connection ended before receiving CONNECT response)', true],
+    ['Stream Errored (bad-session)', false]]) {
+    const { manager, store, sockets } = fakeManager(t)
+    await manager.start('account_a')
+    sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+    sockets[0].ev.emit('connection.update', { connection: 'open' })
+    closeWith(sockets[0], 500, message)
+    await tick()
+    assert.equal(store.account('account_a').last_error_code, retried ? 'connection_405_retry_pending' : 'protected_pause', message)
+    t.mock.timers.tick(3_600_000)
+    await tick()
+    assert.equal(sockets.length, retried ? 2 : 1, message)
+    if (retried) {
+      sockets[1].ev.emit('connection.update', { connection: 'open' })
+      closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
+      await tick()
+      t.mock.timers.tick(48 * 3_600_000)
+      await tick()
+      assert.equal(sockets.length, 2, 'a bad-session after a recovered login does not loop hourly')
+    }
+    manager.shutdown()
+  }
+})
+
+test('authorization withdrawn while the revision lookup is in flight opens no socket', async t => {
+  let answer
+  const { manager, sockets, setAuthorization } = fakeManager(t,
+    { versionSource: () => new Promise(resolve => { answer = resolve }) })
+  const started = manager.start('account_a').catch(err => err)
+  await tick()
+  assert.equal(typeof answer, 'function')
+  setAuthorization({ ...authorization, allowed: false })
+  answer({ version: NEW, isLatest: true })
+  assert.match(String((await started)?.code), /authorization_denied/)
+  assert.equal(sockets.length, 0)
+})
+
+test('a socket on the Baileys default revision does not insta-retry when the lookup returns that same revision', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed(new Error('offline'), { version: OLD, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  t.mock.timers.tick(120_000)
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  t.mock.timers.tick(60_000)
+  disconnect(sockets[0], 405)
+  await tick(); await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 1)
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  assert.equal(feed.calls.length, 2, 'the cooldown had passed, so the 405 really looked the revision up again')
+})
+
+test('a 405 right after a failed lookup does not hit web.whatsapp.com again within the cooldown', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed(new Error('offline'))
+  const { manager, sockets } = fakeManager(t, { versionSource: feed.source })
+  t.mock.timers.tick(120_000)
+  await pauseLinkedAccountOn405(manager, sockets)
+  await tick()
+  assert.equal(feed.calls.length, 1)
+})
+
+test('the production version source asks web.whatsapp.com through the WhatsApp proxy dispatcher', async t => {
+  const dispatcher = { marker: 'proxy' }
+  let seen
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    seen = { url, options }
+    return new Response('self.__x={\\"client_revision\\":1058535688}', { status: 200 })
+  })
+  const result = await waWebVersionSource(dispatcher)()
+  assert.equal(seen.url, 'https://web.whatsapp.com/sw.js')
+  assert.equal(seen.options.dispatcher, dispatcher)
+  assert.ok(seen.options.signal instanceof AbortSignal)
+  assert.deepEqual(result, { version: NEW, isLatest: true })
+})
+
+function wsSocketFactory(manager) {
+  const original = manager.socketFactory
+  manager.socketFactory = config => {
+    const socket = original(config)
+    socket.ws = new EventEmitter()
+    socket.end = function (error) {
+      this.closed = true
+      this.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error } })
+    }
+    return socket
+  }
+}
+
+test('a proxy answering the WebSocket upgrade with HTTP 502/500 ends the login instead of hanging', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { retryBase: 1000, random: () => 0.5 })
+  wsSocketFactory(manager)
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  let aborted = false
+  sockets[0].ws.emit('unexpected-response', { destroy() { aborted = true } }, { statusCode: 502 })
+  await tick()
+  assert.equal(aborted, true)
+  assert.equal(store.account('account_a').connection_state, 'reconnecting')
+  t.mock.timers.tick(1000)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.equal(sockets[0].ws.listenerCount('unexpected-response'), 0, 'listeners leave with the old socket')
+  sockets[1].ev.emit('connection.update', { connection: 'open' })
+  sockets[1].ws.emit('unexpected-response', { destroy() {} }, { statusCode: 500 })
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+})
+
+test('an unwritable final outcome of a recovery probe falls back to the booked attempt, which records it', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  const booked = store.account('account_a').protected_retry_at_ms
+  const patch = store.patchAccount.bind(store)
+  const release = store.release.bind(store)
+  store.patchAccount = () => { throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+  // The release throws (as under a lock) after doing its work, so the test clock does not need SQLite's real-time TTL.
+  store.release = lease => { release(lease); throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }) }
+  closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
+  await tick()
+  store.patchAccount = patch
+  store.release = release
+  assert.equal(manager.resumeTimers.get('account_a').protectedRetryAt, booked)
+  t.mock.timers.tick(2 * HOUR)
+  await tick(); await tick()
+  assert.equal(sockets.length, 3)
+  closeWith(sockets[2], 500, 'Stream Errored (bad-session)')
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'protected_pause')
+  assert.equal(store.account('account_a').protected_retry_at_ms, null)
+})
+
+test('a manual resume after an unwritten outcome is not overridden by the old booked attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  const patch = store.patchAccount.bind(store)
+  let failures = 1
+  store.patchAccount = (...args) => {
+    if (failures-- > 0) throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })
+    return patch(...args)
+  }
+  closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
+  await tick()
+  await manager.reauthorize('account_a')
+  const resumed = sockets.length
+  sockets[resumed - 1].ev.emit('connection.update', { connection: 'open' })
+  t.mock.timers.tick(48 * HOUR)
+  await tick()
+  assert.equal(sockets.length, resumed)
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('an HTTP 401/440 on the WebSocket upgrade keeps the credentials and gets delayed retries', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const statusCode of [401, 440]) {
+    const { manager, store, sockets } = fakeManager(t)
+    wsSocketFactory(manager)
+    await manager.start('account_a')
+    sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+    sockets[0].ev.emit('connection.update', { connection: 'open' })
+    sockets[0].ws.emit('unexpected-response', { destroy() {} }, { statusCode })
+    await tick()
+    const account = store.account('account_a')
+    assert.equal(account.status, 'paused', String(statusCode))
+    assert.equal(account.last_error_code, 'connection_405_retry_pending', String(statusCode))
+    const lease = store.acquire('account_a', 'probe', 1000)
+    assert.ok(store.authGet(lease, 'creds', ['current']).current, `credentials kept on ${statusCode}`)
+    store.release(lease)
+    manager.shutdown()
+  }
+})
+
+test('an older revision never replaces a newer one or triggers an immediate reconnect', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: NEW, isLatest: true }, { version: OLD, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await pauseLinkedAccountOn405(manager, sockets)
+  await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 1)
+  assert.equal(feed.calls.length, 2)
+  assert.deepEqual(manager.cachedVersion().version, NEW)
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
 })
