@@ -176,6 +176,93 @@ test('restartRequired during a recovery probe reopens without dropping the pendi
   assert.equal(store.account('account_a').connection_state, 'connected')
 })
 
+test('a shutdown mid-attempt keeps the booked next attempt for restore()', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets, onCleanup } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  const authorize = manager.authorize
+  let answer
+  manager.authorize = () => new Promise(resolve => { answer = resolve })
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(typeof answer, 'function', 'attempt is waiting on Ark')
+  manager.shutdown()
+  const booked = store.account('account_a').protected_retry_at_ms
+  assert.equal(booked, Date.now() + 2 * HOUR)
+  const restored = new Manager(store, { authorize, socketFactory: manager.socketFactory })
+  onCleanup(() => restored.shutdown())
+  assert.equal(restored.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  await restored.restore()
+  assert.equal(restored.resumeTimers.get('account_a').protectedRetryAt, booked)
+  answer({ ...authorization })
+  await tick()
+  assert.equal(sockets.length, 1, 'the abandoned attempt opens nothing after shutdown')
+})
+
+test('socket start errors and 502/504 handshakes during an attempt move on to the next attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await pauseLinkedAccountOn405(manager, sockets)
+  const factory = manager.socketFactory
+  manager.socketFactory = () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  manager.socketFactory = factory
+  t.mock.timers.tick(2 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 2)
+  disconnect(sockets[1], 502)
+  await tick()
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(4 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 3)
+  disconnect(sockets[2], 504)
+  await tick()
+  t.mock.timers.tick(8 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 4)
+})
+
+test('a locked store at the due time keeps the retry and tries again shortly', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { resumeBase: 1000 })
+  await pauseLinkedAccountOn405(manager, sockets)
+  const acquire = store.acquire.bind(store)
+  let locked = true
+  store.acquire = (...args) => {
+    if (locked) { locked = false; throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }) }
+    return acquire(...args)
+  }
+  t.mock.timers.tick(HOUR)
+  await tick()
+  assert.equal(sockets.length, 1)
+  assert.equal(manager.resumeTimers.size, 1)
+  t.mock.timers.tick(1000)
+  await tick()
+  assert.equal(sockets.length, 2)
+})
+
+test('a denied or changed grant at the due time ends the retries and reports it', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  for (const value of [{ ...authorization, allowed: false }, { ...authorization, consent_version: '2' }]) {
+    const { manager, store, sockets, setAuthorization } = fakeManager(t)
+    await pauseLinkedAccountOn405(manager, sockets)
+    setAuthorization(value)
+    t.mock.timers.tick(HOUR)
+    await tick()
+    const account = store.account('account_a')
+    assert.notEqual(manager.metadata(account).last_error_code, 'connection_405_retry_pending')
+    assert.equal(account.protected_retry_at_ms, null)
+    setAuthorization({ ...authorization })
+    t.mock.timers.tick(48 * HOUR)
+    await tick()
+    assert.equal(sockets.length, 1)
+    manager.shutdown()
+  }
+})
+
 test('a recovered account starts a later 405 from the first one-hour gap again', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const { manager, store, sockets } = fakeManager(t)

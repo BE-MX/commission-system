@@ -14,6 +14,8 @@ const HISTORY_COLLECTIONS = ['lidPnMappings', 'contacts', 'chats', 'messages']
 // yet cover an overnight outage. protected_retry_count is the number of attempts consumed.
 const PROTECTED_RETRY_DELAYS_MS = [1, 2, 4, 8].map(hours => hours * 60 * 60 * 1000)
 const PROTECTED_RETRY_PENDING = 'connection_405_retry_pending'
+// Codes during a recovery probe that are a verdict on the account rather than on the network.
+const PROTECTED_RETRY_STOP_CODES = ['authorization_denied', 'authorization_changed']
 const logger = pino({ level: 'silent' }) // Upstream debug records can contain keys/bodies/QR; never enable them here.
 
 const serializedBytes = value => Buffer.byteLength(JSON.stringify(value, BufferJSON.replacer))
@@ -239,11 +241,18 @@ export class Manager {
     const pairing = () => ({ registered: auth.state.creds.registered === true, has_identity: Boolean(auth.state.creds.me) })
     let lastPairing = pairing()
     this.diagnostic('socket_start', entry.uid, lastPairing)
-    const socket = this.socketFactory({ auth: auth.state, logger, agent: this.agent, fetchAgent: this.agent,
+    let socket
+    try {
+      socket = this.socketFactory({ auth: auth.state, logger, agent: this.agent, fetchAgent: this.agent,
       options: { dispatcher: this.dispatcher },
       markOnlineOnConnect: false, syncFullHistory: true,
       shouldSyncHistoryMessage: () => true, emitOwnEvents: true, fireInitQueries: true,
       getMessage: async () => undefined, connectTimeoutMs: 20000, defaultQueryTimeoutMs: 20000 })
+    } catch (err) {
+      // Provider/network errors carry arbitrary codes; classify them so recovery treats them as retryable.
+      console.warn(`connector_socket_factory_failed:${err.code || 'unknown'}`)
+      throw error('socket_start_failed', 503)
+    }
     entry.socket = socket
     const epoch = ++entry.epoch
     // rc14 has no handler for companion_reg_refresh: the server retires the adv secret the QR
@@ -332,7 +341,7 @@ export class Manager {
       this.cancelResume(entry.uid)
       const me = entry.socket.user || {}
       this.store.patchAccount(entry.lease, { status: 'active', connection_state: 'connected', sync_state: 'collecting',
-        needs_user_action: false, last_error_code: null, protected_retry_count: 0, self_jid: me.id || null,
+        needs_user_action: false, last_error_code: null, protected_retry_at_ms: null, protected_retry_count: 0, self_jid: me.id || null,
         phone_number: phone(me.id), display_name: me.name || null })
       entry.recoveringProtection = false
       entry.collecting = true
@@ -348,7 +357,7 @@ export class Manager {
     this.clearQR(entry)
     if (['reauth_required', 'blocked', 'protected_pause'].includes(classification)) {
       if (classification === 'reauth_required') this.store.clearAuth(entry.lease)
-      if (entry.recoveringProtection && code === 405) { this.protectRecovery(entry, classification); return }
+      if (entry.recoveringProtection && [405, 502, 504].includes(code)) { this.protectRecovery(entry, classification); return }
       const shouldRetry = code === 405 && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
         && this.store.account(entry.uid).status === 'active'
       this.protect(entry, classification, classification === 'reauth_required' ? 'reconnect_required' : 'paused',
@@ -360,8 +369,10 @@ export class Manager {
     if (entry.recoveringProtection && classification !== 'restart') { this.protectRecovery(entry, 'protected_pause'); return }
     if (++entry.retries > this.maxRetries) { this.fail(entry, 'reconnect_exhausted'); return }
     // Ark keeps polling a recovering account only while it reports the pending code.
-    this.store.patchAccount(entry.lease, { connection_state: 'reconnecting', sync_state: 'idle',
-      last_error_code: entry.recoveringProtection ? PROTECTED_RETRY_PENDING : classification })
+    // A recovering account keeps its protected_pause/pending state so Ark keeps polling and a crash
+    // mid-probe still finds the booked next attempt in restore().
+    this.store.patchAccount(entry.lease, entry.recoveringProtection ? { sync_state: 'idle' }
+      : { connection_state: 'reconnecting', sync_state: 'idle', last_error_code: classification })
     const delay = classification === 'restart' ? 100 : Math.min(30000, this.retryBase * 2 ** (entry.retries - 1)) * (0.75 + this.random() * 0.5)
     entry.retryTimer = setTimeout(() => {
       if (!entry.stopped) void this.openSocket(entry).catch(err => this.fail(entry, err.code || 'socket_start_failed'))
@@ -488,12 +499,16 @@ export class Manager {
         await this.exclusive(uid, () => this.retryProtected(uid, state.protectedRetryAt))
       } catch (err) {
         if (this.resumeTimers.get(uid) !== state) return
-        if (['lease_busy', 'account_operation_busy'].includes(err.code)
-          && this.protectedRetryAt(this.store.account(uid)) === state.protectedRetryAt) {
-          this.scheduleResume(uid, state.protectedRetryAt, this.resumeBase)
+        console.warn(`connector_protected_retry_failed:${err.code || 'start_failed'}`)
+        // Lease contention or a locked SQLite file before the attempt was claimed: keep the booked
+        // time and back off, so Ark never polls a pending account that has no timer behind it.
+        let pending = null
+        try { pending = this.protectedRetryAt(this.store.account(uid)) }
+        catch (readErr) { console.warn(`connector_protected_retry_readback_failed:${readErr.code || 'store_error'}`); pending = state.protectedRetryAt }
+        if (pending !== null && !this.closed) {
+          this.scheduleResume(uid, pending, Math.min(this.resumeMax, this.resumeBase * 2 ** (state.attempt - 1)))
           return
         }
-        console.warn(`connector_protected_retry_failed:${err.code || 'start_failed'}`)
       }
       if (this.resumeTimers.get(uid) === state) this.cancelResume(uid)
       return
@@ -524,30 +539,40 @@ export class Manager {
     try {
       const account = this.store.fence(lease)
       if (this.protectedRetryAt(account) !== retryAt) return
-      // Consume this attempt durably before authorizing or opening a socket.
+      // Claim this attempt and book the next one in the same write, so a crash or shutdown mid-attempt
+      // leaves restore() a due time instead of silently ending the retries.
       const count = (account.protected_retry_count || 0) + 1
-      this.store.patchAccount(lease, { protected_retry_at_ms: null, protected_retry_count: count })
-      let auth
-      try { auth = await this.authorized(uid, account) }
-      catch (err) {
-        // Ark being briefly unreachable is not a verdict on the account; denial or a changed grant still stops here.
-        if (err.code === 'authorization_unavailable' && count < PROTECTED_RETRY_DELAYS_MS.length && !this.closed) {
-          const next = Date.now() + PROTECTED_RETRY_DELAYS_MS[count]
-          this.store.patchAccount(lease, { protected_retry_at_ms: next })
+      const next = count < PROTECTED_RETRY_DELAYS_MS.length ? Date.now() + PROTECTED_RETRY_DELAYS_MS[count] : null
+      this.store.patchAccount(lease, { protected_retry_at_ms: next, protected_retry_count: count })
+      try {
+        const auth = await this.authorized(uid, account)
+        if (this.closed) return
+        const credentials = this.store.authGet(lease, 'creds', ['current']).current?.value
+        if (!hasLinkedCredentials(credentials)) {
+          this.store.patchAccount(lease, { status: 'reconnect_required', connection_state: 'reauth_required',
+            last_error_code: 'rebind_required', protected_retry_at_ms: null })
+          return
+        }
+        await this.start(uid, { auth, protectedLease: lease })
+      } catch (err) {
+        // Failures inside start() already recorded their outcome through protect(); only failures before
+        // an entry existed leave the booked state untouched and are settled here.
+        if (this.closed || this.entries.has(uid) || this.protectedRetryAt(this.store.account(uid)) === null) throw err
+        if (PROTECTED_RETRY_STOP_CODES.includes(err.code)) {
+          this.store.patchAccount(lease, { last_error_code: err.code, protected_retry_at_ms: null, needs_user_action: true })
+        } else if (next !== null) {
           this.scheduleResume(uid, next)
+        } else {
+          this.store.patchAccount(lease, { last_error_code: 'protected_pause', needs_user_action: true })
         }
         throw err
       }
-      if (this.closed) return
-      const credentials = this.store.authGet(lease, 'creds', ['current']).current?.value
-      if (!hasLinkedCredentials(credentials)) {
-        this.store.patchAccount(lease, { status: 'reconnect_required', connection_state: 'reauth_required',
-          last_error_code: 'rebind_required' })
-        return
-      }
-      await this.start(uid, { auth, protectedLease: lease })
     } finally {
-      if (this.entries.get(uid)?.lease !== lease) this.store.release(lease)
+      if (this.entries.get(uid)?.lease !== lease) {
+        // shutdown() may close the store while Ark answers; the lease then expires on its own TTL.
+        try { this.store.release(lease) }
+        catch (err) { console.warn(`connector_protected_retry_release_failed:${err.code || 'store_error'}`) }
+      }
     }
   }
   async pause(uid) {
@@ -585,7 +610,7 @@ export class Manager {
           return this.metadata(this.store.account(uid))
         }
         this.store.patchAccount(lease, { status: 'active', connection_state: 'reconnecting', sync_state: 'idle',
-          needs_user_action: false, last_error_code: null })
+          needs_user_action: false, last_error_code: null, protected_retry_at_ms: null })
         this.store.republish(lease)
       } catch (err) {
         const account = this.store.account(uid)
