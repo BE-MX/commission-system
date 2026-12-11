@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import makeWASocket, { BufferJSON, DisconnectReason } from 'baileys'
+import makeWASocket, { BufferJSON, DisconnectReason, fetchLatestWaWebVersion } from 'baileys'
 import pino from 'pino'
 import qrcode from 'qrcode'
 import { authState } from './auth-state.js'
@@ -18,6 +18,17 @@ const PROTECTED_RETRY_PENDING = 'connection_405_retry_pending'
 const PROTECTED_RETRY_STOP_CODES = ['authorization_denied', 'authorization_changed']
 // A probe that neither logs in nor closes (keepalive frames keep it alive) must not hold the account forever.
 const PROTECTED_PROBE_TIMEOUT_MS = 2 * 60 * 1000
+// WhatsApp rejects logins from a retired Web client revision with 405, so the revision follows web.whatsapp.com
+// instead of the constant baked into the installed Baileys release.
+const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000
+const WA_VERSION_FAILURE_BACKOFF_MS = 10 * 60 * 1000
+const WA_VERSION_FORCE_COOLDOWN_MS = 60 * 1000
+// Server-side login rejections that get the widening delayed retries instead of an immediate permanent stop.
+// Baileys also reports proxy/WebSocket failures without a code as 500.
+const PROTECTED_RETRY_CODES = [405, 500]
+const validVersion = value => Array.isArray(value) && value.length === 3 && value.every(part => Number.isSafeInteger(part) && part >= 0)
+export const waWebVersionSource = dispatcher => () =>
+  fetchLatestWaWebVersion({ dispatcher, signal: AbortSignal.timeout(10000) })
 // Contention that clears by itself; anything else from the store at the due time is a real fault.
 const isContention = err => ['lease_busy', 'account_operation_busy'].includes(err?.code)
   || (err?.code === 'ERR_SQLITE_ERROR' && [5, 6].includes(err.errcode & 0xff)) // SQLITE_BUSY / SQLITE_LOCKED
@@ -50,8 +61,9 @@ export function classifyDisconnect(code) {
   if (code === DisconnectReason.loggedOut) return 'reauth_required'
   if (code === DisconnectReason.connectionReplaced) return 'blocked'
   if (code === DisconnectReason.restartRequired) return 'restart'
+  // 502/504 come from a gateway or the office proxy, not from a verdict on the account.
   if ([DisconnectReason.connectionClosed, DisconnectReason.connectionLost, DisconnectReason.timedOut,
-    DisconnectReason.unavailableService].includes(code)) return 'transient'
+    DisconnectReason.unavailableService, 502, 504].includes(code)) return 'transient'
   return 'protected_pause'
 }
 
@@ -87,12 +99,13 @@ export class Manager {
   constructor(store, { authorize, socketFactory = makeWASocket, encodeQR = qrcode.toDataURL,
     authInterval = 10000, leaseTTL = 30000, maxEventBytes = 8 * 1024 ** 2, maxHistoryBatchBytes = 64 * 1024 ** 2,
     maxRetries = 5, retryBase = 1000, random = Math.random, agent, dispatcher,
-    resumeBase = 5000, resumeMax = 300000, probeTimeout = PROTECTED_PROBE_TIMEOUT_MS, diagnostic = defaultDiagnostic } = {}) {
+    resumeBase = 5000, resumeMax = 300000, probeTimeout = PROTECTED_PROBE_TIMEOUT_MS, versionSource = null,
+    diagnostic = defaultDiagnostic } = {}) {
     if (!authorize) throw error('authorizer_required', 500)
     if (authInterval > 15000 || authInterval < 20 || leaseTTL <= authInterval * 2) throw error('invalid_lease_interval', 500)
     Object.assign(this, { store, authorize, socketFactory, encodeQR, authInterval, leaseTTL,
       maxEventBytes, maxHistoryBatchBytes, maxRetries, retryBase, random, agent, dispatcher,
-      resumeBase, resumeMax, probeTimeout, diagnostic })
+      resumeBase, resumeMax, probeTimeout, versionSource, diagnostic })
     // Consecutive unavailable checks tolerated while the lease is still valid; renewal stops meanwhile,
     // so the fence expires (and collection stops) no later than one lease TTL after the last success.
     this.authGrace = Math.max(0, Math.floor(leaseTTL / authInterval) - 2)
@@ -103,6 +116,10 @@ export class Manager {
     this.resumeTimers = new Map()
     this.holder = randomUUID()
     this.closed = false
+    this.waVersion = null
+    this.versionFetch = null
+    this.versionFailedAt = -Infinity
+    this.versionForcedAt = -Infinity
     for (const account of store.accounts()) for (const session of store.entities(account.account_uid, 'bind')) {
       delete session.source_revision
       this.sessions.set(session.bind_session_uid, session)
@@ -116,6 +133,33 @@ export class Manager {
     if (expected && (auth.ark_user_id !== expected.ark_user_id || auth.session_generation !== expected.session_generation
       || auth.consent_version !== String(expected.consent_version))) throw error('authorization_changed', 403)
     return auth
+  }
+  // One shared lookup for all accounts: cached, single-flight, and a failed lookup keeps the last good revision.
+  resolveVersion({ force = false } = {}) {
+    if (!this.versionSource) return Promise.resolve({ version: null, source: 'baileys_default' })
+    if (this.versionFetch) return this.versionFetch
+    const now = Date.now()
+    const due = force ? now - this.versionForcedAt >= WA_VERSION_FORCE_COOLDOWN_MS
+      : now - this.versionFailedAt >= WA_VERSION_FAILURE_BACKOFF_MS && (!this.waVersion || now - this.waVersion.at >= WA_VERSION_TTL_MS)
+    if (!due) return Promise.resolve(this.cachedVersion())
+    if (force) this.versionForcedAt = now
+    this.versionFetch = this.fetchVersion().finally(() => { this.versionFetch = null })
+    return this.versionFetch
+  }
+  async fetchVersion() {
+    try {
+      const result = await this.versionSource()
+      if (result?.isLatest === true && validVersion(result.version)) {
+        this.waVersion = { version: [...result.version], at: Date.now() }
+        return { version: this.waVersion.version, source: 'live' }
+      }
+      console.warn('connector_wa_version_unavailable')
+    } catch (err) { console.warn(`connector_wa_version_fetch_failed:${err.code || err.name || 'unknown'}`) }
+    this.versionFailedAt = Date.now()
+    return this.cachedVersion()
+  }
+  cachedVersion() {
+    return this.waVersion ? { version: this.waVersion.version, source: 'cache' } : { version: null, source: 'baileys_default' }
   }
   exclusive(uid, fn) {
     if (this.pending.has(uid)) throw error('account_operation_busy')
@@ -247,17 +291,20 @@ export class Manager {
       await this.projector.refreshMetadata(entry.lease, () => this.authorized(entry.uid, this.store.account(entry.uid)))
     }
     if (entry.stopped) return
+    const wa = await this.resolveVersion()
+    if (entry.stopped) return
+    entry.waVersion = wa.version ? wa.version.join('.') : null
     const auth = authState(this.store, entry.lease, err => this.protect(entry, err.code || 'auth_store_failed'))
     entry.auth = auth.state
     this.recordSelfIdentity(entry, auth.state.creds.me)
     const pairing = () => ({ registered: auth.state.creds.registered === true, has_identity: Boolean(auth.state.creds.me) })
     let lastPairing = pairing()
-    this.diagnostic('socket_start', entry.uid, lastPairing)
+    this.diagnostic('socket_start', entry.uid, { ...lastPairing, wa_version: entry.waVersion, version_source: wa.source })
     let socket
     try {
       socket = this.socketFactory({ auth: auth.state, logger, agent: this.agent, fetchAgent: this.agent,
       options: { dispatcher: this.dispatcher },
-      markOnlineOnConnect: false, syncFullHistory: true,
+      ...(wa.version ? { version: wa.version } : {}), markOnlineOnConnect: false, syncFullHistory: true,
       shouldSyncHistoryMessage: () => true, emitOwnEvents: true, fireInitQueries: true,
       getMessage: async () => undefined, connectTimeoutMs: 20000, defaultQueryTimeoutMs: 20000 })
     } catch (err) {
@@ -349,6 +396,7 @@ export class Manager {
     }
     if (update.connection === 'open') {
       this.clearQR(entry)
+      entry.versionRetried = false
       entry.retries = 0 // Budget bounds consecutive failures, not the lifetime of a healthy session.
       this.cancelResume(entry.uid)
       const me = entry.socket.user || {}
@@ -368,10 +416,11 @@ export class Manager {
       registered: entry.auth?.creds.registered, has_identity: Boolean(entry.auth?.creds.me) })
     this.detachSocket(entry)
     this.clearQR(entry)
+    if (code === 405 && !entry.versionRetried && await this.retryWithNewerVersion(entry)) return
     if (['reauth_required', 'blocked', 'protected_pause'].includes(classification)) {
       if (classification === 'reauth_required') this.store.clearAuth(entry.lease)
-      if (entry.recoveringProtection && [405, 502, 504].includes(code)) { this.protectRecovery(entry, classification); return }
-      const shouldRetry = code === 405 && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
+      if (entry.recoveringProtection && PROTECTED_RETRY_CODES.includes(code)) { this.protectRecovery(entry, classification); return }
+      const shouldRetry = PROTECTED_RETRY_CODES.includes(code) && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
         && this.store.account(entry.uid).status === 'active'
       this.protect(entry, classification, classification === 'reauth_required' ? 'reconnect_required' : 'paused',
         shouldRetry ? Date.now() + PROTECTED_RETRY_DELAYS_MS[0] : null, 0)
@@ -392,6 +441,23 @@ export class Manager {
     }, delay)
   }
   clearQR(entry) { entry.qr = null; entry.qrRaw = null; clearTimeout(entry.qrTimer) }
+  // A 405 right after login usually means this client revision was retired. Reconnect once at once, but only
+  // when a newer revision is actually known; an unchanged revision points elsewhere (e.g. egress IP) and keeps
+  // the protective stop instead of hammering WhatsApp.
+  async retryWithNewerVersion(entry) {
+    const previous = entry.waVersion
+    const wa = await this.resolveVersion({ force: true })
+    if (entry.stopped || this.entries.get(entry.uid) !== entry) return true
+    const next = wa.version ? wa.version.join('.') : null
+    if (!next || next === previous) return false
+    entry.versionRetried = true
+    this.diagnostic('wa_version_refresh', entry.uid, { wa_version: next, version_source: wa.source })
+    if (!entry.recoveringProtection) this.store.patchAccount(entry.lease, { connection_state: 'reconnecting', sync_state: 'idle' })
+    entry.retryTimer = setTimeout(() => {
+      if (!entry.stopped) void this.openSocket(entry).catch(err => this.fail(entry, err.code || 'socket_start_failed'))
+    }, 100)
+    return true
+  }
   rotatePairingSecret(entry, socket, auth, node, epoch) {
     const creds = auth.state.creds
     if (creds.me || creds.registered) return

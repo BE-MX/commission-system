@@ -5,7 +5,7 @@ import express from 'express'
 import { authenticateWith, connectorConfig } from './auth.js'
 import { error } from './crypto.js'
 import { Store } from './store.js'
-import { Manager, backendAuthorizer } from './manager.js'
+import { Manager, backendAuthorizer, waWebVersionSource } from './manager.js'
 import { hash } from './projection.js'
 import { whatsappProxyAgent, whatsappProxyDispatcher } from './proxy.js'
 
@@ -74,7 +74,8 @@ export async function main(env = process.env) {
     encryptionKey: env.WHATSAPP_ENCRYPTION_KEY, keyVersion: env.WHATSAPP_KEY_VERSION || '1',
     maxBytes: Number(env.WHATSAPP_MAX_DISK_BYTES || 1024 ** 3), maxRows: Number(env.WHATSAPP_MAX_CHANGE_ROWS || 1000000),
   })
-  const manager = new Manager(store, { authorize: backendAuthorizer(env.ARK_API_BASE_URL, apiKey), agent, dispatcher })
+  const manager = new Manager(store, { authorize: backendAuthorizer(env.ARK_API_BASE_URL, apiKey), agent, dispatcher,
+    versionSource: waWebVersionSource(dispatcher) })
   const server = createApp(manager, apiKey).listen(Number(env.PORT || 8787), host, () => {
     console.log(`WhatsApp connector listening on ${host}:${env.PORT || 8787} (baileys, single host)`)
     if (env.WHATSAPP_RESTORE_ON_START !== 'false') void manager.restore()

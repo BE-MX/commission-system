@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
-import { Manager, backendAuthorizer, classifyDisconnect } from '../src/manager.js'
+import { Manager, backendAuthorizer, classifyDisconnect, waWebVersionSource } from '../src/manager.js'
 import { error } from '../src/crypto.js'
 import { encryptionKey, authorization, fakeManager, fixture, message, tick, sleep } from './fixtures.mjs'
 
@@ -518,6 +518,8 @@ test('disconnect classification, transient restart and timer cancellation are bo
   assert.equal(classifyDisconnect(515), 'restart')
   assert.equal(classifyDisconnect(408), 'transient')
   assert.equal(classifyDisconnect(500), 'protected_pause')
+  assert.equal(classifyDisconnect(502), 'transient')
+  assert.equal(classifyDisconnect(504), 'transient')
   const { manager, store, sockets } = fakeManager(t, { retryBase: 20, maxRetries: 1, random: () => 0 })
   const entry = await manager.start('account_a')
   sockets[0].ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 } } } })
@@ -811,4 +813,121 @@ test('refresh is ignored without an accepted child or once the session has an id
   await tick()
   assert.equal(creds.advSecretKey, original)
   assert.equal(entry.stopped, false)
+})
+
+const OLD = [2, 3000, 1043857760]
+const NEW = [2, 3000, 1058535688]
+function versionFeed(...answers) {
+  const calls = []
+  const source = async () => {
+    calls.push(Date.now())
+    const next = answers.length > 1 ? answers.shift() : answers[0]
+    if (next instanceof Error) throw next
+    return next
+  }
+  return { source, calls }
+}
+
+test('sockets log in with the live WhatsApp Web revision, shared and cached across accounts', async t => {
+  const feed = versionFeed({ version: NEW, isLatest: true })
+  const { manager, sockets } = fakeManager(t, { versionSource: feed.source })
+  const [first, second] = await Promise.all([manager.resolveVersion(), manager.resolveVersion()])
+  assert.deepEqual(first, { version: NEW, source: 'live' })
+  assert.equal(second, first)
+  await manager.start('account_a')
+  assert.deepEqual(sockets[0].config.version, NEW)
+  assert.equal(feed.calls.length, 1, 'one lookup serves concurrent callers and the next socket')
+})
+
+test('an unavailable lookup keeps the last good revision; without one Baileys keeps its default', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const feed = versionFeed({ version: NEW, isLatest: true }, { version: OLD, isLatest: false }, new Error('offline'))
+  const { manager } = fakeManager(t, { versionSource: feed.source })
+  assert.equal((await manager.resolveVersion()).source, 'live')
+  t.mock.timers.tick(7 * 3_600_000)
+  assert.deepEqual(await manager.resolveVersion(), { version: NEW, source: 'cache' })
+  assert.deepEqual(await manager.resolveVersion(), { version: NEW, source: 'cache' }, 'failure backoff avoids refetching')
+  assert.equal(feed.calls.length, 2)
+
+  const bare = fakeManager(t, { versionSource: versionFeed(new Error('offline')).source })
+  assert.deepEqual(await bare.manager.resolveVersion(), { version: null, source: 'baileys_default' })
+  await bare.manager.start('account_a')
+  assert.equal('version' in bare.sockets[0].config, false)
+})
+
+test('a 405 on a retired revision reconnects at once with the newer revision instead of pausing', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: OLD, isLatest: true }, { version: NEW, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  disconnect(sockets[0], 405)
+  await tick(); await tick()
+  assert.notEqual(store.account('account_a').connection_state, 'protected_pause')
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.deepEqual(sockets[1].config.version, NEW)
+  sockets[1].ev.emit('connection.update', { connection: 'open' })
+  assert.equal(store.account('account_a').connection_state, 'connected')
+})
+
+test('a 405 with an unchanged revision keeps the protective stop and its delayed retries', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: NEW, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await pauseLinkedAccountOn405(manager, sockets)
+  await tick()
+  assert.equal(sockets.length, 1)
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  assert.equal(feed.calls.length, 2, 'the 405 forced one fresh lookup')
+})
+
+test('a second 405 within one login does not refresh again; recovery probes use the newer revision', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: OLD, isLatest: true }, { version: NEW, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  disconnect(sockets[0], 405)
+  await tick(); await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  disconnect(sockets[1], 405)
+  await tick(); await tick()
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(3_600_000)
+  await tick(); await tick()
+  assert.equal(sockets.length, 3)
+  assert.deepEqual(sockets[2].config.version, NEW)
+})
+
+test('a proxy-reported 500 gets the delayed retries instead of a permanent stop', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t)
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  disconnect(sockets[0], 500)
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(3_600_000)
+  await tick()
+  assert.equal(sockets.length, 2)
+})
+
+test('the production version source asks web.whatsapp.com through the WhatsApp proxy dispatcher', async t => {
+  const dispatcher = { marker: 'proxy' }
+  let seen
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    seen = { url, options }
+    return new Response('self.__x={\\"client_revision\\":1058535688}', { status: 200 })
+  })
+  const result = await waWebVersionSource(dispatcher)()
+  assert.equal(seen.url, 'https://web.whatsapp.com/sw.js')
+  assert.equal(seen.options.dispatcher, dispatcher)
+  assert.ok(seen.options.signal instanceof AbortSignal)
+  assert.deepEqual(result, { version: NEW, isLatest: true })
 })
