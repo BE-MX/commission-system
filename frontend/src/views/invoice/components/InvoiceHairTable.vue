@@ -318,7 +318,7 @@
   </section>
 </template>
 
-<script setup>import { msgWarning } from '@/utils/feedback'
+<script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { confirmDanger, isFeedbackCancelled } from '@/utils/feedback'
 import { sortTableRows } from '@/utils/tableSort'
@@ -329,7 +329,7 @@ import { getInvoiceEditorInventory } from '@/api/invoice'
 
 import { ArrowDown, ArrowUp, Delete, DocumentCopy, Plus } from '@element-plus/icons-vue'
 import { CURL_OPTIONS } from '../composables/useInvoiceEditor'
-import { quoteSemifinished } from '@/api/semifinished'
+import { useInvoiceProductionMaterials } from '../composables/useInvoiceProductionMaterials'
 import InvoiceItemGroupTabs from './InvoiceItemGroupTabs.vue'
 import { ALL_ITEM_GROUPS } from '../composables/useInvoiceItemGroups.js'
 
@@ -487,40 +487,11 @@ watch([visibleItems, pageSize], () => {
   if (onlyShortage.value) clearSelection()
 })
 
-async function loadSemifinished(row) {
-  if (!row.product_id) {
-    row.semifinished_enabled = false
-    row.semifinished_plan = []
-    msgWarning('该产品尚未绑定 OKKI 产品，不能自动使用半成品')
-    return
-  }
-  row.semifinished_loading = true
-  try {
-    const quote = await quoteSemifinished({ product_id: row.product_id, finished_qty: Number(row.quantity || 1) })
-    row.semifinished_plan = (quote.items || []).map(item => ({
-      material_id: item.material_id,
-      material_code: item.material_code,
-      size: item.size,
-      color_code: item.color_code,
-      available_grams: Number(item.available_grams),
-      quantity_grams: Number(item.suggested_qty_grams),
-    }))
-  } catch (error) {
-    row.semifinished_enabled = false
-    row.semifinished_plan = []
-    msgWarning(error?.response?.data?.detail || error.message || '半成品计划计算失败')
-  } finally { row.semifinished_loading = false }
-}
-
-function onSemifinishedToggle(row, enabled) {
-  if (enabled) loadSemifinished(row)
-  else row.semifinished_plan = []
-}
-
-function onQuantityChange(row) {
-  props.updateLineTotal(row)
-  if (row.semifinished_enabled) loadSemifinished(row)
-}
+// 调用时才取共享半成品函数，每次读最新的 props.updateLineTotal（与抽取前行为一致）
+const materials = () => useInvoiceProductionMaterials(row => props.updateLineTotal(row))
+function loadSemifinished(row) { return materials().loadSemifinished(row) }
+function onSemifinishedToggle(row, enabled) { return materials().onSemifinishedToggle(row, enabled) }
+function onQuantityChange(row) { return materials().onQuantityChange(row) }
 
 const OPTION_GROUP_LABELS = { models: '全部型号', colors: '全部颜色', sizes: '全部长度', units: '全部克重' }
 // 级联候选（按行内其余维度过滤）置顶，全量差集垫底：整行复制后其余维度已满时，

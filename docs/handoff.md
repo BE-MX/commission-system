@@ -1,3 +1,10 @@
+## 2026-12-11 订单发票手机版（已合入 main 并推送，未部署）
+
+- `/invoice/manage` 在 `max-width: 640px` 切换卡片列表、全屏详情/编辑与明细底部面板；宽屏保留原模板。手机直接使用页面创建的列表与编辑器实例，沿用客户、结算、回款、同步及既有对话框。设计与决策见 `docs/requirements/2026-12-11-invoice-mobile-editor/design.md`，实现说明见同目录 `implementation.md`。
+- Excel 粘贴收进产品明细和顶栏更多菜单；办理路线仅在本地新单能力明确开启或订单为方舟独立时显示（仅手机端，Web 是否同样隐藏待亮哥确认）。没有手机旧版或截图下单入口。
+- Codex 实现（`31f64adf`），Claude 独立审查后修复（`14a71686`）：桌面生产单「重新计算」点击报错、手机样式全局泄漏到外汇结算页 `.mobile-section`、手机 Curl 触发重新取价、粘贴入口未随表单锁定等；Codex 复审后再修（`18b1ab68`）：出库菜单项 `v-permission` 挂在 Fragment 上失效、键盘可提交反向日期、配件勾选残留。
+- 坑：`el-dropdown-item` 渲染为 Fragment，`v-permission` 必须挂在包裹的 `div role="none"` 上；手机样式未 scoped、全局注入，选择器一律挂在 `.invoice-mobile*` 根类下（测试已守护）。
+- 验证：构建通过；手机测试 15/15；permissionMatrix 5/5；invoice 全量 507 项 479 通过，28 项失败与 main 基线逐条同名；规范检查（uv Python 3.12）无增量违规。浏览器 390×844 检查由 Codex 在修复前做过，修复后未重新目视；真实后端保存/同步/回款写入、上传、打印未联调。
 ## 2026-12-10 物流管理运费计算工具
 
 - 「物流管理 → 运费计算工具」保留 `tracking_calculator:read` 和「BY 晓珍」，在方舟页面内嵌入 `https://fee.leshine.cloud/`。iPhone 直接使用同一网址和主屏幕离线功能。网址免登录，方舟权限控制导航和页面，嵌入来源由网址的安全标头控制。

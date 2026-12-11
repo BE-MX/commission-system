@@ -358,6 +358,7 @@ export function useInvoiceManagePage() {
   })
   function handleTableSort({ prop, order }) { return listPage.handleSortChange({ sort_field: order ? prop : undefined, sort_order: order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : undefined }) }
   return {
+    appliedSearchForm, appliedSort: listPage.appliedSort,
     handleTableSort, actionText, bindIssueHandler, filters, formatDateTime, handleExport, invoices, loadInvoices,
     loading, money, openSyncLogs, page, pageSize, total, removeInvoice, statusText, statusType,
     listErrorMessage, hasLoaded, hasData, dataPage, hasPendingSearch,
