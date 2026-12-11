@@ -94,7 +94,8 @@
       ></el-button>
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item
+          <!-- el-dropdown-item 渲染为 Fragment，权限指令挂不上；与同菜单其他项一样用 div 包裹 -->
+          <div
             v-if="
               !row.delegate_read_only &&
               !row.delegate_portal_followup &&
@@ -102,6 +103,9 @@
               !invoiceIsLocal(row)
             "
             v-permission="'shipment:write'"
+            role="none"
+          >
+          <el-dropdown-item
             :disabled="
               !shipmentCapabilities.enabled ||
               row.sync_status !== 'synced' ||
@@ -111,6 +115,7 @@
             @click="$emit('shipment', row)"
             >生成出库单</el-dropdown-item
           >
+          </div>
 
           <div
             v-if="

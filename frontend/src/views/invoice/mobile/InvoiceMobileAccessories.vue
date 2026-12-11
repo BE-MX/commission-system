@@ -113,7 +113,7 @@
   </section>
 </template>
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { accessoryStandardPriceState } from '../composables/accessoryPricing'
 import {
   hiddenPricePrecision,
@@ -154,6 +154,12 @@ function commitPrice(row) {
 // 与桌面 InvoiceAccessoryTable 一致：勾选后删除所选、清空前二次确认
 const selecting = ref(false)
 const selected = ref(new Set())
+// 与桌面 useLineSelection 一致：配件行被单独移除或清空后，丢掉已不存在的勾选
+watch(() => [...e.accessoryItems], (rows) => {
+  const live = new Set(rows)
+  if ([...selected.value].some((row) => !live.has(row))) selected.value = new Set([...selected.value].filter((row) => live.has(row)))
+  if (!rows.length) selecting.value = false
+})
 function toggle(row) {
   const next = new Set(selected.value)
   next.has(row) ? next.delete(row) : next.add(row)

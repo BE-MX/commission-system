@@ -104,7 +104,7 @@ test('route row is hidden on mobile unless capability is explicitly true or invo
 })
 
 function listHarness(t) {
-  const page = { invoices: Vue.ref([{ id: 1 }]), dataPage: Vue.ref(1), page: Vue.ref(1), loading: Vue.ref(false), appliedSort: Vue.ref({}), appliedSearchForm: Vue.ref({ keyword: 'saved' }), filters: Vue.reactive({ keyword: 'unsubmitted' }) }
+  const page = { invoices: Vue.ref([{ id: 1 }]), dataPage: Vue.ref(1), page: Vue.ref(1), loading: Vue.ref(false), appliedSort: Vue.ref({}), appliedSearchForm: Vue.ref({ keyword: 'saved' }), summaryDateRange: Vue.ref(['2026-12-01', '2026-12-31']), filters: Vue.reactive({ keyword: 'unsubmitted' }) }
   page.handlePageChange = async value => { page.page.value = value; page.dataPage.value = value; page.invoices.value = [{ id: value }] }
   return { page, ...viewController(t, '../../src/views/invoice/mobile/InvoiceMobileList.vue', 'rows, loadMore, tags', { '@props': { page, editor: {}, shipmentCapabilities: {} } }).vm }
 }
@@ -158,21 +158,36 @@ test('shared desktop components bind every function their templates call', () =>
   assert.match(read('invoice/components/InvoiceHairTable.vue'), /@click="loadSemifinished\(row\)"/)
 })
 
-// 审查回归：手机样式全局注入，必须挂在手机根类下，不能污染其他页面同名类（如外汇结算页的 .mobile-section）
+// 审查回归：手机样式全局注入，每条规则的每个选择器分支都必须从手机根类起步，不能污染其他页面同名类（如外汇结算页的 .mobile-section）
 test('mobile stylesheets only target invoice mobile surfaces', () => {
+  const roots = /^(?::where\(\.invoice-mobile, \.invoice-mobile-editor, \.invoice-mobile-sheet, \.invoice-mobile-detail\)|\.invoice-mobile(?:-editor|-sheet|-detail|-overlays)?)(?![\w-])/
+  const splitTop = value => { const parts = []; let depth = 0, current = ''; for (const ch of value) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ',' && depth === 0) { parts.push(current.trim()); current = '' } else current += ch } parts.push(current.trim()); return parts }
+  let checked = 0
   for (const name of ['invoice-mobile.css', 'invoice-mobile-list.css']) {
     const css = mobile(name).replace(/\/\*[\s\S]*?\*\//g, '')
-    for (const match of css.matchAll(/(?:^|[{};])\s*([^{};@][^{};]*)\{/g)) {
-      const selectors = match[1].trim()
-      if (selectors.startsWith('@') || /^(from|to|\d+%)$/.test(selectors)) continue
-      let depth = 0, current = ''
-      for (const ch of `${selectors},`) {
-        if (ch === '(') depth++
-        if (ch === ')') depth--
-        if (ch === ',' && depth === 0) { assert.match(current, /invoice-mobile/, `${name}: ${current.trim()}`); current = '' } else current += ch
-      }
+    let prelude = ''
+    for (const ch of css) {
+      if (ch === '{') {
+        const selector = prelude.trim(); prelude = ''
+        if (!selector || selector.startsWith('@') || /^(from|to|\d+%)(\s*,\s*(from|to|\d+%))*$/.test(selector)) continue
+        for (const branch of splitTop(selector)) { assert.match(branch, roots, `${name}: ${branch}`); checked++ }
+      } else if (ch === '}' || ch === ';') prelude = ''
+      else prelude += ch
     }
   }
+  assert.ok(checked > 100, `expected to check every rule, got ${checked}`)
+})
+
+// 审查回归：el-dropdown-item 渲染为 Fragment，挂在它上面的 v-permission 不生效，必须由包裹元素承载
+test('permission directives never sit on fragment-rendered dropdown items', () => {
+  for (const name of readdirSync(new URL('../src/views/invoice/mobile/', import.meta.url)).filter(file => file.endsWith('.vue'))) {
+    walk(baseParse(parse(mobile(name)).descriptor.template.content), node => {
+      if (node.tag === 'el-dropdown-item') assert.ok(!directive(node, 'permission') && !directive(node, 'any-permission'), `${name}: el-dropdown-item carries a permission directive`)
+    })
+  }
+  const command = source => { const found = []; walk(baseParse(source), node => { const value = node.props?.find(prop => prop.type === 6 && prop.name === 'command')?.value?.content; if (value) found.push(`${value}:${directive(node, 'if')?.exp?.content || ''}`) }); return found.sort() }
+  const start = manage.indexOf('<div class="table-actions">')
+  assert.deepEqual(command(parse(mobile('InvoiceMobileOrderActions.vue')).descriptor.template.content), command(manage.slice(start, manage.indexOf('\n            </div>', start) + '\n            </div>'.length)))
 })
 
 // 审查回归：保存或同步任务进行中时，顶栏粘贴入口与表单一起禁用；Curl 只选不重新匹配
@@ -184,4 +199,29 @@ test('header paste entries follow the form lock and Curl does not rematch produc
   const sheet = mobile('InvoiceMobileLineSheet.vue')
   const curl = sheet.slice(sheet.indexOf('v-model="row.curl"'), sheet.indexOf('</el-select', sheet.indexOf('v-model="row.curl"')))
   assert.doesNotMatch(curl, /allow-create|@change/)
+})
+
+// 审查回归：键盘提交禁用日期格或清空输入时，共享范围不变、不触发刷新
+test('mobile date range only applies complete, ordered ranges', async t => {
+  let refreshed = 0
+  const page = { invoices: Vue.ref([]), dataPage: Vue.ref(1), page: Vue.ref(1), loading: Vue.ref(false), appliedSort: Vue.ref({}), appliedSearchForm: Vue.ref({}), filters: Vue.reactive({}),
+    summaryDateRange: Vue.ref(['2026-12-01', '2026-12-31']), handleDateRangeChange: () => { refreshed++ }, handlePageChange: async () => {} }
+  const { vm } = viewController(t, '../../src/views/invoice/mobile/InvoiceMobileList.vue', 'rangeDraft, applyRange', { '@props': { page, editor: {}, shipmentCapabilities: {} } })
+  vm.rangeDraft[0] = '2027-01-01'; vm.applyRange()
+  assert.deepEqual(page.summaryDateRange.value, ['2026-12-01', '2026-12-31']); assert.deepEqual([...vm.rangeDraft], ['2026-12-01', '2026-12-31']); assert.equal(refreshed, 0)
+  vm.rangeDraft[1] = null; vm.applyRange()
+  assert.deepEqual(page.summaryDateRange.value, ['2026-12-01', '2026-12-31']); assert.equal(refreshed, 0)
+  vm.rangeDraft[0] = '2026-12-05'; vm.applyRange()
+  assert.deepEqual(page.summaryDateRange.value, ['2026-12-05', '2026-12-31']); assert.equal(refreshed, 1)
+})
+
+// 审查回归：单独移除已勾选配件后，选择集合不保留失效行
+test('accessory selection drops rows removed outside batch mode', async t => {
+  const editor = Vue.reactive({ accessoryItems: [{ id: 1 }, { id: 2 }], accessoryOptions: [], removeAccessories(rows) { editor.accessoryItems = editor.accessoryItems.filter(row => !rows.includes(row)) } })
+  const { vm } = viewController(t, '../../src/views/invoice/mobile/InvoiceMobileAccessories.vue', 'selected, selecting, toggle', { '@props': { editor, money: String }, '@/utils/feedback': { confirmDanger: async () => {}, isFeedbackCancelled: () => false } })
+  vm.selecting.value = true; vm.toggle(editor.accessoryItems[0]); assert.equal(vm.selected.value.size, 1)
+  editor.accessoryItems.splice(0, 1); await Vue.nextTick()
+  assert.equal(vm.selected.value.size, 0)
+  editor.accessoryItems.splice(0, 1); await Vue.nextTick()
+  assert.equal(vm.selecting.value, false)
 })

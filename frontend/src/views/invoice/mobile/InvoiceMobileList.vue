@@ -37,22 +37,22 @@
       </div>
       <div class="mobile-date-range">
         <el-date-picker
-          v-model="p.summaryDateRange[0]"
+          v-model="rangeDraft[0]"
           type="date"
           value-format="YYYY-MM-DD"
           :clearable="false"
           aria-label="开始日期"
-          :disabled-date="(d) => p.summaryDateRange[1] && pickerDay(d) > p.summaryDateRange[1]"
-          @change="p.handleDateRangeChange"
+          :disabled-date="(d) => rangeDraft[1] && pickerDay(d) > rangeDraft[1]"
+          @change="applyRange"
         /><span>至</span
         ><el-date-picker
-          v-model="p.summaryDateRange[1]"
+          v-model="rangeDraft[1]"
           type="date"
           value-format="YYYY-MM-DD"
           :clearable="false"
           aria-label="结束日期"
-          :disabled-date="(d) => p.summaryDateRange[0] && pickerDay(d) < p.summaryDateRange[0]"
-          @change="p.handleDateRangeChange"
+          :disabled-date="(d) => rangeDraft[0] && pickerDay(d) < rangeDraft[0]"
+          @change="applyRange"
         />
       </div>
       <el-alert
@@ -317,6 +317,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { CopyDocument } from '@element-plus/icons-vue'
 import { formatCalendarDate } from '@/utils/datetime'
+import { msgWarning } from '@/utils/feedback'
 // 保证开始不晚于结束（桌面范围选择器自带此约束）；选择器格子是日历标签，与 value-format 同口径比较
 const pickerDay = (d) => formatCalendarDate(d)
 import ListPageStatus from '@/components/ListPageStatus.vue'
@@ -343,6 +344,19 @@ defineEmits([
   'lifecycle',
 ])
 const p = reactive(props.page)
+// 日期先写草稿，双端齐全且开始不晚于结束才写回共享范围并刷新；键盘提交禁用格或清空输入时回退（桌面范围选择器自带此约束）
+const rangeDraft = reactive([...p.summaryDateRange])
+watch(() => [...p.summaryDateRange], (range) => { rangeDraft.splice(0, 2, ...range) })
+function applyRange() {
+  const [start, end] = rangeDraft
+  if (!start || !end || start > end) {
+    rangeDraft.splice(0, 2, ...p.summaryDateRange)
+    msgWarning(!start || !end ? '请选择完整的开始和结束日期' : '开始日期不能晚于结束日期')
+    return
+  }
+  p.summaryDateRange.splice(0, 2, start, end)
+  p.handleDateRangeChange()
+}
 const collapsed = ref(false),
   filterOpen = ref(false),
   settingsOpen = ref(false)
