@@ -28,6 +28,7 @@ const WA_VERSION_FORCE_COOLDOWN_MS = 60 * 1000
 // verdict on the binding and keeps the permanent stop, otherwise it would reconnect every hour forever.
 const retryableLoginFailure = (code, err) => code === 405
   || (code === 500 && typeof err?.message === 'string' && err.message.startsWith('WebSocket Error'))
+const compareVersions = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0 }
 const validVersion = value => Array.isArray(value) && value.length === 3 && value.every(part => Number.isSafeInteger(part) && part >= 0)
 export const waWebVersionSource = dispatcher => () =>
   fetchLatestWaWebVersion({ dispatcher, signal: AbortSignal.timeout(10000) })
@@ -152,8 +153,11 @@ export class Manager {
     try {
       const result = await this.versionSource()
       if (result?.isLatest === true && validVersion(result.version)) {
-        this.waVersion = { version: [...result.version], at: Date.now() }
-        return { version: this.waVersion.version, source: 'live' }
+        // A stale CDN/edge answer must not roll the shared revision back.
+        const version = this.waVersion && compareVersions(result.version, this.waVersion.version) < 0
+          ? this.waVersion.version : [...result.version]
+        this.waVersion = { version, at: Date.now() }
+        return { version, source: 'live' }
       }
       console.warn('connector_wa_version_unavailable')
     } catch (err) { console.warn(`connector_wa_version_fetch_failed:${err.code || err.name || 'unknown'}`) }
@@ -329,9 +333,22 @@ export class Manager {
       try { this.rotatePairingSecret(entry, socket, auth, node, epoch) }
       catch (err) { this.protect(entry, err.code || 'auth_store_failed') }
     }
+    // Baileys re-emits ws 'unexpected-response', and ws only fails the handshake itself when nobody listens, so a
+    // proxy/gateway answering the upgrade with a plain HTTP status (500/502/504...) would hang the login forever.
+    // End it with that status so the normal disconnect classification applies.
+    const unexpected = (request, response) => {
+      if (entry.stopped || entry.socket !== socket) return
+      const statusCode = Number.isInteger(response?.statusCode) ? response.statusCode : 500
+      try { request?.destroy?.() } catch { console.warn('connector_unexpected_response_abort_failed') }
+      void socket.end(Object.assign(new Error(`WebSocket Error (Unexpected server response: ${statusCode})`),
+        { output: { statusCode } }))
+    }
+    entry.wsListeners = []
     if (socket.ws?.on && socket.ws?.off) {
-      socket.ws.on(refreshEvent, refresh)
-      entry.protocolListener = { socket: socket.ws, name: refreshEvent, handler: refresh }
+      for (const [name, handler] of [[refreshEvent, refresh], ['unexpected-response', unexpected]]) {
+        socket.ws.on(name, handler)
+        entry.wsListeners.push({ socket: socket.ws, name, handler })
+      }
     }
     const on = (name, handler) => { socket.ev.on(name, handler); entry.listeners.push([name, handler]) }
     on('creds.update', update => {
@@ -453,8 +470,9 @@ export class Manager {
     const previous = entry.waVersion
     const wa = await this.resolveVersion({ force: true })
     if (entry.stopped || this.entries.get(entry.uid) !== entry) return true
-    const next = wa.version ? wa.version.join('.') : null // null: nothing newer than Baileys' default is known
-    if (!next || next === previous) return false
+    // Only a strictly newer revision justifies an immediate reconnect; equal or older points elsewhere.
+    if (!wa.version || compareVersions(wa.version, previous.split('.').map(Number)) <= 0) return false
+    const next = wa.version.join('.')
     entry.versionRetried = true
     this.diagnostic('wa_version_refresh', entry.uid, { wa_version: next, version_source: wa.source })
     if (!entry.recoveringProtection) this.store.patchAccount(entry.lease, { connection_state: 'reconnecting', sync_state: 'idle' })
@@ -477,11 +495,8 @@ export class Manager {
   detachSocket(entry, close = true) {
     const socket = entry.socket
     if (!socket) return
-    if (entry.protocolListener) {
-      const listener = entry.protocolListener
-      listener.socket.off(listener.name, listener.handler)
-      entry.protocolListener = null
-    }
+    for (const listener of entry.wsListeners || []) listener.socket.off(listener.name, listener.handler)
+    entry.wsListeners = []
     entry.epoch++
     for (const [name, handler] of entry.listeners) socket.ev.off(name, handler)
     entry.listeners = []
@@ -512,6 +527,7 @@ export class Manager {
     const recovering = entry.recoveringProtection
     this.stop(entry.uid)
     if (saved && retryAt !== null) this.scheduleResume(entry.uid, retryAt)
+    else if (!saved && recovering && retryAt === null) this.settleLater(entry.uid, code)
     else if (!saved && recovering && retryAt !== null) {
       // The outcome could not be written; the attempt's booked time is still on disk, so keep a timer
       // behind the pending code Ark is reading instead of waiting for a restart.
@@ -520,6 +536,30 @@ export class Manager {
       catch (err) { console.warn(`connector_protection_readback_failed:${err.code || 'store_error'}`) }
       if (booked !== null) this.scheduleResume(entry.uid, booked)
     }
+  }
+  // A recovery probe ended for good but its final state could not be written: retry only that write, with backoff,
+  // so Ark does not keep reading the pending code of an attempt nobody will run.
+  settleLater(uid, code, attempt = 1) {
+    if (this.closed || attempt > 8) return
+    const timer = setTimeout(() => {
+      if (this.closed || this.entries.has(uid)) return
+      let lease
+      try {
+        lease = this.store.acquire(uid, this.holder, this.leaseTTL)
+        const account = this.store.fence(lease)
+        if (account.last_error_code !== PROTECTED_RETRY_PENDING) return
+        this.cancelResume(uid)
+        this.store.patchAccount(lease, { status: 'paused', connection_state: 'protected_pause', sync_state: 'paused',
+          last_error_code: code, protected_retry_at_ms: null, needs_user_action: true,
+          coverage: { ...account.coverage, gap_reason: code } })
+      } catch (err) {
+        console.warn(`connector_protection_settle_failed:${err.code || 'store_error'}`)
+        this.settleLater(uid, code, attempt + 1)
+      } finally {
+        if (lease) { try { this.store.release(lease) } catch { console.warn('connector_protection_settle_release_failed') } }
+      }
+    }, Math.min(this.resumeMax, this.resumeBase * 2 ** (attempt - 1)))
+    timer.unref?.()
   }
   // A failed recovery attempt schedules the next one until the attempts run out.
   protectRecovery(entry, code) {

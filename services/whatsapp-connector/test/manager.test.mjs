@@ -951,12 +951,17 @@ test('a socket on the Baileys default revision does not insta-retry when the loo
   const feed = versionFeed(new Error('offline'), { version: OLD, isLatest: true })
   const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
   t.mock.timers.tick(120_000)
-  await pauseLinkedAccountOn405(manager, sockets)
-  await tick()
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  sockets[0].ev.emit('connection.update', { connection: 'open' })
+  t.mock.timers.tick(60_000)
+  disconnect(sockets[0], 405)
+  await tick(); await tick()
   t.mock.timers.tick(100)
   await tick()
   assert.equal(sockets.length, 1)
   assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  assert.equal(feed.calls.length, 2, 'the cooldown had passed, so the 405 really looked the revision up again')
 })
 
 test('a 405 right after a failed lookup does not hit web.whatsapp.com again within the cooldown', async t => {
@@ -981,4 +986,76 @@ test('the production version source asks web.whatsapp.com through the WhatsApp p
   assert.equal(seen.options.dispatcher, dispatcher)
   assert.ok(seen.options.signal instanceof AbortSignal)
   assert.deepEqual(result, { version: NEW, isLatest: true })
+})
+
+function wsSocketFactory(manager) {
+  const original = manager.socketFactory
+  manager.socketFactory = config => {
+    const socket = original(config)
+    socket.ws = new EventEmitter()
+    socket.end = function (error) {
+      this.closed = true
+      this.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error } })
+    }
+    return socket
+  }
+}
+
+test('a proxy answering the WebSocket upgrade with HTTP 502/500 ends the login instead of hanging', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { retryBase: 1000, random: () => 0.5 })
+  wsSocketFactory(manager)
+  await manager.start('account_a')
+  sockets[0].ev.emit('creds.update', { registered: false, me: { id: sockets[0].user.id } })
+  let aborted = false
+  sockets[0].ws.emit('unexpected-response', { destroy() { aborted = true } }, { statusCode: 502 })
+  await tick()
+  assert.equal(aborted, true)
+  assert.equal(store.account('account_a').connection_state, 'reconnecting')
+  t.mock.timers.tick(1000)
+  await tick()
+  assert.equal(sockets.length, 2)
+  assert.equal(sockets[0].ws.listenerCount('unexpected-response'), 0, 'listeners leave with the old socket')
+  sockets[1].ev.emit('connection.update', { connection: 'open' })
+  sockets[1].ws.emit('unexpected-response', { destroy() {} }, { statusCode: 500 })
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+})
+
+test('an unwritable final state of a recovery probe is written later, not left pending', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { manager, store, sockets } = fakeManager(t, { resumeBase: 1000 })
+  await pauseLinkedAccountOn405(manager, sockets)
+  t.mock.timers.tick(HOUR)
+  await tick()
+  const patch = store.patchAccount.bind(store)
+  let failures = 1
+  store.patchAccount = (...args) => {
+    if (failures-- > 0) throw Object.assign(new Error('locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })
+    return patch(...args)
+  }
+  closeWith(sockets[1], 500, 'Stream Errored (bad-session)')
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
+  t.mock.timers.tick(1000)
+  await tick()
+  assert.equal(store.account('account_a').last_error_code, 'protected_pause')
+  assert.equal(manager.metadata(store.account('account_a')).last_error_code, 'protected_pause')
+  t.mock.timers.tick(48 * HOUR)
+  await tick()
+  assert.equal(sockets.length, 2)
+})
+
+test('an older revision never replaces a newer one or triggers an immediate reconnect', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const feed = versionFeed({ version: NEW, isLatest: true }, { version: OLD, isLatest: true })
+  const { manager, store, sockets } = fakeManager(t, { versionSource: feed.source })
+  await pauseLinkedAccountOn405(manager, sockets)
+  await tick()
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(sockets.length, 1)
+  assert.equal(feed.calls.length, 2)
+  assert.deepEqual(manager.cachedVersion().version, NEW)
+  assert.equal(store.account('account_a').last_error_code, 'connection_405_retry_pending')
 })

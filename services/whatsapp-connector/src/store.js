@@ -200,6 +200,8 @@ export class Store {
     // logical SQLite page before COMMIT; disabling cache_spill keeps an aborted batch off disk.
     // maxBytes is therefore the whole disk footprint, and stored data can reach only about half of it:
     // bulk deletes (secure_delete) and republish really can rewrite every page in one transaction.
+    // Account status, lease and revoke writes are not checked so a protective stop can always be recorded; once data
+    // writes stop here the database is about half the budget, which leaves them ample room (WAL autocheckpoints ~4 MiB).
     const pages = committing ? this.db.prepare('PRAGMA page_count').get().page_count : 0
     const pageSize = committing ? this.db.prepare('PRAGMA page_size').get().page_size : 0
     const checkpointGrowth = Math.max(0, pages * pageSize - databaseBytes)
