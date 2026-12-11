@@ -1,0 +1,208 @@
+{
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[0-detail]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[0-single]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[1-detail]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_inspection_requirement.py::test_print_flags_follow_actual_linked_order_independently[1-single]": {
+    "scope": "test_fixture",
+    "reason": "检验打印标志的隔离测试直接生成 Word，交易策略夹具事务仍打开。此告警的锁来自测试设置。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_invoice_module.py::test_mixed_invoice_exports_independent_accessory_table_and_full_summary": {
+    "scope": "test_fixture",
+    "reason": "员工发票导出夹具直接建票并在提交前渲染。正常下载入口使用独立事务，本项只对应测试。",
+    "calls": {
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_commerce_invoice_authorities|exclusive|commerce_transition.service:ensure_authority+2|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_commerce_transition_policy|exclusive|commerce_transition.service:_lock_policy+6|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_commerce_transition_policy|write|commerce_transition.service:_lock_policy+4|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+13|PIL.Image.tobytes": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+6|PIL.Image.new": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.Draw": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.export_service:_render_cjk_line+7|PIL.ImageDraw.text": {"hits": 2},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.pdf_font:load_configured_cjk_font+19|PIL.ImageFont.getmask": {"hits": 3},
+      "image|ark_invoices|write|invoice.service:create_invoice+106|invoice.pdf_font:load_configured_cjk_font+8|PIL.ImageFont.truetype": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_customer_grade.py::test_print_api_and_word_use_invoice_bridge_and_same_metadata": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_inspection.py::test_outbound_list_read_all_sees_everything": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_inspection.py::test_outbound_list_scoped_to_actual_order_salesperson": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_inspection.py::test_pc_print_data_contains_qr": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_local_order_scope.py::test_local_owner_can_list_print_and_read_inspection_without_order_mirror[record-link]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_media_recall.py::test_word_download_preserves_layout_qr_and_scope": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_order_scope.py::test_explicit_all_scope_and_super_admin_keep_access[record-link]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_order_scope.py::test_historical_customer_relation_cannot_list_print_or_read_other_sellers_outbound[record-link]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_order.py::test_print_api_and_word_share_order": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_owner.py::test_html_payload_and_word_show_same_owner": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_spec.py::test_print_and_word_use_product_model_when_outbound_spec_is_blank[   ]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_spec.py::test_print_and_word_use_product_model_when_outbound_spec_is_blank[None]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  },
+  "tests/test_shipping_print_spec.py::test_print_and_word_use_product_model_when_outbound_spec_is_blank[]": {
+    "scope": "production",
+    "reason": "既有生产发货打印或 Word 路由在同步状态行锁下进行图像转换。按实际请求、持锁位置及图像调用点限制。",
+    "calls": {
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+3|PIL.ImageDraw.<module>": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+5|qrcode.main.make_image": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.router:_qr_png_base64+7|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|PIL.Image.save": {"hits": 1},
+      "image|ark_shipping_operation_events|exclusive|shipping_inspection.outbound_sync_state:ensure_printable+1|shipping_inspection.word_service:build_outbound_word+40|qrcode.main.make_image": {"hits": 1}
+    }
+  }
+}

@@ -1,7 +1,7 @@
 <template>
-  <el-dialog v-model="visible" :title="order?.invoice_no || '订单发票详情'" :width="dialogWidth" :fullscreen="fullscreen" class="invoice-detail-dialog" top="3vh" destroy-on-close :close-on-click-modal="false" @closed="close">
+  <el-dialog v-model="visible" :title="order?.invoice_no || '订单发票详情'" :width="dialogWidth" :fullscreen="mobile || fullscreen" class="invoice-detail-dialog" :class="{ 'invoice-mobile-detail': mobile }" top="3vh" destroy-on-close :close-on-click-modal="false" @closed="close">
     <template #header>
-      <div class="detail-heading"><div><small>订单发票详情</small><div class="detail-title"><h2>{{ order?.invoice_no || '订单详情' }}</h2><InvoiceAnomalyBadge :anomalies="order?.anomalies || []" interactive @navigate="navigate" /></div></div><StatusBadge v-if="order" :type="detailStatus(order.sync_status).type">{{ detailStatus(order.sync_status).label }}</StatusBadge><el-button link :aria-label="fullscreen ? '退出宽屏' : '切换宽屏'" @click="fullscreen = !fullscreen"><el-icon><FullScreen /></el-icon></el-button></div>
+      <div class="detail-heading"><div><small>订单发票详情</small><div class="detail-title"><h2>{{ order?.invoice_no || '订单详情' }}</h2><InvoiceAnomalyBadge :anomalies="order?.anomalies || []" interactive @navigate="navigate" /></div></div><StatusBadge v-if="order" :type="detailStatus(order.sync_status).type">{{ detailStatus(order.sync_status).label }}</StatusBadge><el-button v-if="!mobile" link :aria-label="fullscreen ? '退出宽屏' : '切换宽屏'" @click="fullscreen = !fullscreen"><el-icon><FullScreen /></el-icon></el-button></div>
     </template>
     <div v-if="header.state === 'loading' && !order" class="detail-loading" role="status">正在加载订单快照与关联单据…</div>
     <div v-else-if="!order" class="detail-warning" role="alert">{{ header.message || '订单加载失败' }}<GlassButton @click="refresh">重试</GlassButton></div>
@@ -30,10 +30,25 @@
         </el-tab-pane>
       </el-tabs>
     </template>
-    <template #footer><div class="dialog-footer detail-footer"><small>订单 {{ stamp(header) }} · 回款 {{ stamp(receipts) }} · 出库 {{ stamp(outbounds) }}</small><GlassButton v-if="order?.xiaoman_order_id && !order.delegate_read_only && !order.delegate_portal_followup" v-permission="'sales_return:write'" :disabled="loading" @click="createReturn">退货退款</GlassButton><GlassButton :disabled="loading" @click="refresh">{{ loading && order ? '正在刷新' : '刷新核验' }}</GlassButton><GlassButton v-permission="'invoice:read'" :disabled="!order" @click="$emit('print', order)">打印订单预览</GlassButton><GlassButton @click="visible = false">关闭详情</GlassButton></div></template>
+    <template #footer>
+      <div v-if="mobile" class="mobile-detail-footer">
+        <small>订单 {{ stamp(header) }} · 回款 {{ stamp(receipts) }} · 出库 {{ stamp(outbounds) }}</small>
+        <div class="mobile-heading">
+          <GlassButton :disabled="loading" @click="refresh">刷新核验</GlassButton>
+          <GlassButton v-if="order && !order.delegate_read_only" v-permission="'invoice:write'" variant="primary" :disabled="loading || ['cancel_pending','cancelled'].includes(order.status) || (invoiceIsLocal(order) && order.commerce_status !== 'draft')" @click="editOrder">编辑订单</GlassButton>
+          <el-dropdown trigger="click"><el-button aria-label="详情更多操作">⋯</el-button><template #dropdown><el-dropdown-menu>
+            <div v-permission="'invoice:read'"><el-dropdown-item :disabled="!order" @click="$emit('print', order)">打印订单预览</el-dropdown-item></div>
+            <div v-if="order?.xiaoman_order_id && !order.delegate_read_only && !order.delegate_portal_followup" v-permission="'sales_return:write'"><el-dropdown-item :disabled="loading" @click="createReturn">退货退款</el-dropdown-item></div>
+            <el-dropdown-item @click="visible = false">关闭详情</el-dropdown-item>
+          </el-dropdown-menu></template></el-dropdown>
+        </div>
+      </div>
+<div v-else class="dialog-footer detail-footer"><small>订单 {{ stamp(header) }} · 回款 {{ stamp(receipts) }} · 出库 {{ stamp(outbounds) }}</small><GlassButton v-if="order?.xiaoman_order_id && !order.delegate_read_only && !order.delegate_portal_followup" v-permission="'sales_return:write'" :disabled="loading" @click="createReturn">退货退款</GlassButton><GlassButton :disabled="loading" @click="refresh">{{ loading && order ? '正在刷新' : '刷新核验' }}</GlassButton><GlassButton v-permission="'invoice:read'" :disabled="!order" @click="$emit('print', order)">打印订单预览</GlassButton><GlassButton @click="visible = false">关闭详情</GlassButton></div>
+    </template>
   </el-dialog>
 </template>
 <script setup>
+import { invoiceIsLocal } from '@/views/commerce-transition/routeState'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { FullScreen } from '@element-plus/icons-vue'
@@ -48,7 +63,9 @@ import { progressValue, detailProgressLabel } from '../composables/invoiceDetail
 import { useInvoiceDetail } from '../composables/useInvoiceDetail'
 import { formatInvoiceDateTime } from '../composables/invoiceDateTime'
 import { formatMoney } from '@/utils/money'
-defineEmits(['print'])
+const props = defineProps({ mobile: Boolean })
+const emit = defineEmits(['print', 'edit'])
+function editOrder() { const id = order.value?.id; visible.value = false; emit('edit', id) }
 const { visible, order, activeTab, fullscreen, header, receipts, outbounds, loading, open, close, refresh } = useInvoiceDetail()
 const router = useRouter()
 function createReturn() { if (order.value?.delegate_read_only || order.value?.delegate_portal_followup) return; const orderId = order.value?.xiaoman_order_id; if (orderId) { visible.value = false; router.push({ path: '/invoice/sales-returns', query: { order_id: orderId } }) } }

@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta
 from app.core.time import beijing_now
 
-from sqlalchemy import func, literal, text
+from sqlalchemy import func, insert, literal, text
 from sqlalchemy.orm import Session
 
 from app.auth.models import (
@@ -332,6 +332,7 @@ def seed_role_permissions(db: Session):
         ("tracking:write",        "tracking", "write",        "上传与编辑物流运单"),
         ("tracking:delete",       "tracking", "delete",       "删除物流运单"),
         ("tracking:daily_report", "tracking", "daily_report", "查看物流日报"),
+        ("tracking_calculator:read", "tracking_calculator", "read", "查看运费计算工具"),
         # 设计预约（2026-07-12 甘特图/我的预约/设计统计拆独立页面码；
         # design:read 保留为数据读取码，提交预约=write、审批队列=audit、设计管理=manage 不变）
         ("design:read",    "design", "read",     "查看设计预约数据"),
@@ -669,6 +670,7 @@ def seed_role_permissions(db: Session):
     receipt_read_created = "receipt:read" not in existing_map
     customer_media_portal_read_created = "customer_media_portal:read" not in existing_map
     module_counter: dict = {}
+    missing: dict = {}
     for entry in [(s, 0) for s in seeds] + [(s, 1) for s in LEGACY_SEEDS]:
         (code, module, action, label), legacy = entry
         module_counter[module] = module_counter.get(module, 0) + 1
@@ -683,10 +685,17 @@ def seed_role_permissions(db: Session):
             for k, v in meta.items():
                 setattr(perm, k, v)
         else:
-            perm = ArkPermission(code=code, **meta)
-            existing_map[code] = perm
-            db.add(perm)
+            missing[code] = dict(code=code, **meta)
     db.flush()
+    if missing:
+        # This transaction holds the shared portal authority lock. One batched
+        # insert plus one reload keeps first startup from adding a round trip
+        # per new permission (the ORM fetches each new id separately on MySQL).
+        db.execute(insert(ArkPermission), list(missing.values()))
+        existing_map.update(
+            (perm.code, perm)
+            for perm in db.query(ArkPermission).filter(ArkPermission.code.in_(missing))
+        )
 
     # Existing invoice sync roles can inspect automatically generated receipts,
     # within the same invoice ownership boundary. Manual writes remain explicit.

@@ -1,2 +1,6 @@
 # Git hook shims run under sh on every OS; CRLF breaks the shebang.
 .githooks/* text eol=lf
+
+# The frontend build regenerates these tracked backend files with LF.
+/backend/app/system/navigation_access_manifest.json text eol=lf
+/backend/app/system/navigation_config_catalog.json text eol=lf

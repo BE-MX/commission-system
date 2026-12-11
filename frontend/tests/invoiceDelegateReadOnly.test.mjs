@@ -19,7 +19,8 @@ function controls(file) {
   return { text, found }
 }
 const list = controls('InvoiceManage.vue')
-const visible = (control, row) => control.conditions.every(condition => Function('row', 'column', 'invoiceIsLocal', 'usesRelatedInvoiceDeletion', `return (${condition})`)(row, { key: 'invoice_no' }, value => value.local, () => false))
+const visible = (control, row) => control.conditions.every(condition => Function('row', 'column', 'invoiceIsLocal', 'usesRelatedInvoiceDeletion', 'isMobile', `return (${condition})`)(row, { key: 'invoice_no' }, value => value.local, () => false, false))
+// 宽屏分支（isMobile=false）承载桌面操作列；手机「⋯」菜单的同等条件由 invoiceMobile.test.mjs 逐项比对
 
 for (const [action, pattern, row] of [
   ['edit', /^openEdit\(row.id\)$/, {}],
@@ -40,9 +41,9 @@ for (const [action, pattern, row] of [
 
 test('delegate-only rows retain invoice details, logs and all export actions', () => {
   for (const pattern of [/invoiceDetailRef.open/, /openSyncLogs/, /handleExport\('excel'/, /handleExport\('pdf'/, /handleExport\('print'/]) {
-    const target = list.found.find(control => pattern.test(control.events))
-    assert.ok(target, pattern.toString())
-    assert.ok(visible(target, { delegate_read_only: true }))
+    const targets = list.found.filter(control => pattern.test(control.events))
+    assert.ok(targets.length, pattern.toString())
+    assert.ok(targets.some(target => visible(target, { delegate_read_only: true })))
   }
 })
 

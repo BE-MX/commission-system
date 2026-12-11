@@ -20,7 +20,8 @@ export function accessibleNavigationSections(entries, groups, auth, context = {}
   const decoration = (source, override = {}) => ({
     title: override.label ?? source.title,
     icon: typeof override.icon === 'string' ? (icons[override.icon] || source.icon) : source.icon,
-    textBadge: override.badge ?? '', badgePlace: override.badgePlace || 'label', badgeTone: override.badgeTone || 'gold',
+    textBadge: override.badge ?? source.textBadge ?? '', badgePlace: override.badgePlace ?? source.badgePlace ?? 'text',
+    badgeTone: override.badgeTone || 'gold',
   })
   const groupNodes = new Map(Object.entries(groups).map(([key, group], order) => {
     const override = overrides.get(key) || {}
@@ -46,7 +47,7 @@ export function accessibleNavigationSections(entries, groups, auth, context = {}
     const override = overrides.get(entry.name || entry.path) || {}
     const parent = Object.hasOwn(override, 'parent') ? override.parent : entry.menu.group || null
     if (override.visible === false || !visibleParent(parent)) continue
-    const item = { path: entry.path, name: entry.name, ...decoration({ title: entry.menu.title ?? entry.title, icon: entry.menu.icon }, override),
+    const item = { path: entry.path, name: entry.name, ...decoration({ ...entry.menu, title: entry.menu.title ?? entry.title }, override),
       external: entry.external === true, badge: entry.menu.badge, anomalyDomain: entry.menu.anomalyDomain, order: override.order ?? entry.menu.order ?? 999 }
     if (parent) groupNodes.get(parent).items.push(item)
     else topLevelItems.push(item)

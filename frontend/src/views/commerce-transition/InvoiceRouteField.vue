@@ -1,5 +1,5 @@
 <template>
-  <section>
+  <section v-show="!mobile || resource.data.value?.capabilities?.local_new_orders === true || invoiceIsLocal(form)">
     <InvoiceRouteStatus :invoice="form" />
     <el-form-item v-if="!form.id" label="正式办理路线">
       <el-select v-model="form.transaction_route" aria-label="正式办理路线" :disabled="resource.loading.value || !!resource.error.value">
@@ -22,9 +22,9 @@ import { onDeactivated, ref, watch } from 'vue'
 import { getTransitionStatus, setInvoiceRoute } from '@/api/commerceTransition'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { useNativeCommand } from '@/views/finance/native/useNativeCommand'
-import { routeEditable } from './routeState'
+import { invoiceIsLocal, routeEditable } from './routeState'
 import InvoiceRouteStatus from './InvoiceRouteStatus.vue'
-const props = defineProps({ form: Object, dirty: Boolean })
+const props = defineProps({ form: Object, dirty: Boolean, mobile: Boolean })
 const emit = defineEmits(['changed', 'default-applied'])
 const resource = useAsyncResource(async (_, { signal }) => (await getTransitionStatus({ signal, suppressToast: true })).data)
 const changeOpen = ref(false), nextRoute = ref('legacy'), evidence = ref(''), command = useNativeCommand()

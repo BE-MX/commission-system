@@ -492,7 +492,7 @@
   --qr-pill:          #e8ecf2;
   --qr-ink:           #141820;
   --qr-ink-2:         #475262;
-  --qr-ink-3:         #6d7787;
+  --qr-ink-3:         #596475;
   --qr-border:        rgba(15, 23, 42, 0.09);
   --qr-border-strong: rgba(15, 23, 42, 0.16);
   --qr-shadow-sm:     0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
@@ -514,17 +514,22 @@
   --qr-primary-glow:  rgba(224, 165, 11, 0.25);
 
   --qr-ok:            var(--button-success);
+  --qr-ok-banner-bg:  #0C645B;
+  --qr-ok-banner-text: var(--qr-white);
   --qr-ok-soft:       var(--button-success-soft);
   --qr-ok-line:       var(--button-success-border);
   --qr-ok-text:       var(--button-success-text);
   --qr-ok-glow:       rgba(15, 132, 121, 0.28);
 
-  --qr-warn:          var(--tag-warning-solid);
+  --qr-warn-banner-bg: #874509;
+  --qr-warn-banner-text: var(--qr-white);
   --qr-warn-soft:     var(--tag-warning-bg);
   --qr-warn-line:     var(--tag-warning-border);
   --qr-warn-text:     var(--tag-warning-text);
 
   --qr-bad:           var(--button-danger);
+  --qr-bad-banner-bg: #A82731;
+  --qr-bad-banner-text: var(--qr-white);
   --qr-bad-soft:      var(--button-danger-soft);
   --qr-bad-line:      var(--button-danger-border);
   --qr-bad-text:      var(--button-danger-text);
@@ -541,7 +546,7 @@
   --qr-pill:          #1e2533;
   --qr-ink:           #f1f4f9;
   --qr-ink-2:         #b0bac9;
-  --qr-ink-3:         #7c889b;
+  --qr-ink-3:         #9AA6B8;
   --qr-border:        rgba(255, 255, 255, 0.09);
   --qr-border-strong: rgba(255, 255, 255, 0.16);
   --qr-shadow-sm:     0 1px 2px rgba(0, 0, 0, 0.35);
@@ -555,16 +560,21 @@
   --qr-primary-line:  rgba(240, 185, 41, 0.32);
 
   --qr-ok:            #14B8A6;
+  --qr-ok-banner-bg:  #14B8A6;
+  --qr-ok-banner-text: var(--qr-bg);
   --qr-ok-soft:       rgba(20, 184, 166, 0.15);
   --qr-ok-line:       rgba(20, 184, 166, 0.34);
   --qr-ok-text:       #5EEAD4;
 
-  --qr-warn:          #F59E0B;
+  --qr-warn-banner-bg: #F59E0B;
+  --qr-warn-banner-text: var(--qr-bg);
   --qr-warn-soft:     rgba(245, 158, 11, 0.15);
   --qr-warn-line:     rgba(245, 158, 11, 0.34);
   --qr-warn-text:     #FCD34D;
 
   --qr-bad:           #EF4444;
+  --qr-bad-banner-bg: #EF4444;
+  --qr-bad-banner-text: var(--qr-bg);
   --qr-bad-soft:      rgba(239, 68, 68, 0.16);
   --qr-bad-line:      rgba(239, 68, 68, 0.36);
   --qr-bad-text:      #FCA5A5;

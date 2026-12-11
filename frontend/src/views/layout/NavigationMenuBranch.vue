@@ -3,7 +3,7 @@
     :data-nav-group-trigger="group.key" @keydown.enter.self.prevent.stop="activateGroup" @keydown.space.self.prevent.stop="activateGroup" @keydown.esc.prevent.stop="closeGroup">
     <template #title>
       <el-icon class="nav-group-icon" :class="{ 'is-kubai': groupKubai }"><KubaiIcon v-if="groupKubai" :name="groupKubai" /><component :is="group.icon" v-else /><NavigationTextBadge v-if="group.iconBadge" :item="{ textBadge: group.iconBadge, badgePlace: 'icon', badgeTone: 'gold' }" icon /><NavigationTextBadge :item="group" icon /></el-icon>
-      <span class="nav-title" :title="group.title">{{ group.title }}</span><NavigationTextBadge :item="group" />
+      <span class="navigation-label-with-badge"><span class="nav-title" :title="group.title">{{ group.title }}</span><NavigationTextBadge :item="group" /></span>
     </template>
     <template v-for="item in group.items" :key="item.key || item.path">
       <NavigationMenuBranch v-if="item.items" nested :group="item" :collapsed="collapsed" :pending-reviews="pendingReviews"
@@ -11,14 +11,16 @@
         @quick-add="(event, entry) => emit('quick-add', event, entry)" @outbound-problems="emit('outbound-problems')" />
       <a v-else-if="item.external" class="el-menu-item external-item" :data-nav-group="group.key" :href="item.path" target="_blank" rel="noopener noreferrer" :aria-label="item.title">
         <el-icon class="nav-group-icon"><component :is="item.icon" /><NavigationTextBadge :item="item" icon /></el-icon>
-        <span class="nav-title" :title="item.title">{{ item.title }}</span><NavigationTextBadge :item="item" /><el-icon><TopRight /></el-icon>
+        <span class="navigation-label-with-badge"><span class="nav-title" :title="item.title">{{ item.title }}</span><NavigationTextBadge :item="item" /></span><el-icon><TopRight /></el-icon>
       </a>
       <el-menu-item v-else :index="item.path" :data-nav-group="group.key" :aria-label="item.title" tabindex="0" @keydown.enter.prevent.stop="activateItem" @keydown.space.prevent.stop="activateItem">
         <el-icon class="nav-group-icon"><component :is="item.icon" /><NavigationTextBadge :item="item" icon :suppressed="hasBusinessBadge(item)" /></el-icon>
         <template #title>
-          <el-badge v-if="item.badge === 'domesticReviews'" :value="pendingReviews ?? 0" :max="Number.MAX_SAFE_INTEGER" :hidden="pendingReviews == null || pendingReviews === 0" class="nav-review-badge" :aria-label="pendingReviews == null ? `${item.title}，待审核数量暂未获取` : `${item.title}，${pendingReviews}笔待审核`"><span class="nav-title" :title="item.title">{{ item.title }}</span></el-badge>
-          <span v-else class="nav-document-label" :title="documentBadgeTitle(item)"><span class="nav-title" :title="item.title">{{ item.title }}</span><template v-if="documentAnomalies[item.anomalyDomain]?.has_anomaly"><button v-if="item.anomalyDomain === 'outbound'" type="button" class="nav-document-anomaly" :aria-label="documentBadgeTitle(item)" @click.stop.prevent="emit('outbound-problems')" @keydown.enter.stop @keydown.space.stop>!</button><span v-else class="nav-document-anomaly" :aria-label="documentBadgeTitle(item)">!</span></template></span>
-          <NavigationTextBadge :item="item" :suppressed="hasBusinessBadge(item)" />
+          <span class="navigation-label-with-badge">
+            <el-badge v-if="item.badge === 'domesticReviews'" :value="pendingReviews ?? 0" :max="Number.MAX_SAFE_INTEGER" :hidden="pendingReviews == null || pendingReviews === 0" class="nav-review-badge" :aria-label="pendingReviews == null ? `${item.title}，待审核数量暂未获取` : `${item.title}，${pendingReviews}笔待审核`"><span class="nav-title" :title="item.title">{{ item.title }}</span></el-badge>
+            <span v-else class="nav-document-label" :title="documentBadgeTitle(item)"><span class="nav-title" :title="item.title">{{ item.title }}</span><template v-if="documentAnomalies[item.anomalyDomain]?.has_anomaly"><button v-if="item.anomalyDomain === 'outbound'" type="button" class="nav-document-anomaly" :aria-label="documentBadgeTitle(item)" @click.stop.prevent="emit('outbound-problems')" @keydown.enter.stop @keydown.space.stop>!</button><span v-else class="nav-document-anomaly" :aria-label="documentBadgeTitle(item)">!</span></template></span>
+            <NavigationTextBadge :item="item" :suppressed="hasBusinessBadge(item)" />
+          </span>
           <button v-if="!collapsed && item.name" v-permission="'task:write'" type="button" class="nav-add" data-quick-task-trigger :aria-label="`为「${item.title}」记任务`" :title="`为「${item.title}」记任务`" @click.stop.prevent="emit('quick-add', $event, item)">+</button>
         </template>
       </el-menu-item>

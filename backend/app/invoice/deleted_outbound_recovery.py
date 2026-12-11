@@ -170,21 +170,56 @@ def capture(db, invoice_id, user, linked_id, linked_token, body):
     return invoice, actor, task, record, event, chain, binding
 
 
-def evidence(db, record, order_id, customer_id):
+def historical_association(record, chain, order_id, customer_id):
+    """Empty deleted rows need accepted original plans, never mirror inference alone.
+
+    capture() validates the immutable chain and binds it with the strict current
+    mirror. Keep this proof in the deletion audit and recheck that binding before
+    retirement; historical line counts need not match a later updated order.
+    """
+    if not chain:
+        reject('已删除出库明细为空且缺少已接受的原发送关联，不能自动重建')
+    proof = []
+    for attempt in chain:
+        original = attempt.data['record']
+        before = attempt.data['plan']['before']
+        order = attempt.data['plan']['order']
+        rows = before.get('record_list')
+        if (str(original.get('outbound_invoice_id')) != str(record['outbound_invoice_id'])
+                or str(original.get('outbound_record_id')) != str(record['outbound_record_id'])
+                or str(original.get('order_id')) != order_id
+                or str(original.get('company_id')) != customer_id
+                or str(before.get('outbound_invoice_id')) != str(record['outbound_invoice_id'])
+                or type(before.get('status')) is not int or before['status'] != 1
+                or str((before.get('company_info') or {}).get('id')) != customer_id
+                or not isinstance(rows, list) or not rows
+                or any(not isinstance(row, dict) or str(row.get('order_id')) != order_id for row in rows)
+                or str(order.get('order_id')) != order_id or str(order.get('company_id')) != customer_id):
+            reject('原出库发送计划的状态、客户或订单关联不一致，不能自动重建')
+        plans.index(rows, 'outbound_record_id')
+        plans.index(rows, 'order_record_id')
+        proof.append({'nonce': attempt.nonce, 'start_fingerprint': plans.digest(attempt.data)})
+    return proof
+
+
+def evidence(db, record, order_id, customer_id, chain):
     token = okki_client.ensure_access_token(db)
     db.commit()  # Credential cache only, never a transaction spanning HTTP.
     observation = outbound_delete_client.observe(token, str(record['outbound_invoice_id']))
     if observation['active']:
         return None
     detail = observation['detail']
+    historical = None
     if detail is not None:
         rows = detail.get('record_list')
         if (str(detail.get('outbound_invoice_id')) != str(record['outbound_invoice_id'])
                 or type(detail.get('status')) is not int or detail['status'] != 1
                 or str((detail.get('company_info') or {}).get('id')) != customer_id
-                or not isinstance(rows, list) or not rows
+                or not isinstance(rows, list)
                 or any(not isinstance(r, dict) or str(r.get('order_id')) != order_id for r in rows)):
             reject('已删除出库的状态、客户或订单关联发生变化，不能自动重建')
+        if not rows:
+            historical = historical_association(record, chain, order_id, customer_id)
     order = remote.read(db, '/v1/invoices/order/info', {'order_id': order_id})
     if str(order.get('order_id')) != order_id or str(order.get('company_id')) != customer_id:
         reject('小满订单身份已变化，不能自动重建')
@@ -200,6 +235,7 @@ def evidence(db, record, order_id, customer_id):
     return {'outbound_invoice_id': str(record['outbound_invoice_id']), 'order_id': order_id,
             'deleted_detail_fingerprint': plans.digest(detail),
             'order_fingerprint': plans.digest(order), 'no_related_outbounds': True,
+            **({'historical_association': historical} if historical is not None else {}),
             'observed_at': beijing_now().isoformat()}
 
 
@@ -245,11 +281,11 @@ def before_sync(db, invoice_id, user, *, linked_id=None, linked_token=None, body
         if first is None:
             clear(db)
             return None
-        invoice, _, _, record, _, _, baseline = first
+        invoice, _, _, record, _, chain, baseline = first
         order_id, customer_id = str(invoice.xiaoman_order_id), str(invoice.customer_id)
         db.commit()
         try:
-            observed = evidence(db, record, order_id, customer_id)
+            observed = evidence(db, record, order_id, customer_id, chain)
         finally:
             clear(db)
         if observed is None:

@@ -50,7 +50,7 @@
       >
         <el-icon class="nav-group-icon" :class="{ 'is-kubai': kubaiTopLevelIcon(item.name, item.icon) }"><KubaiIcon v-if="kubaiTopLevelIcon(item.name, item.icon)" :name="kubaiTopLevelIcon(item.name, item.icon)" /><component :is="item.icon" v-else /><NavigationTextBadge :item="item" icon /></el-icon>
         <template #title>
-          <span :title="item.title">{{ item.title }}</span><NavigationTextBadge :item="item" />
+          <span class="navigation-label-with-badge"><span :title="item.title">{{ item.title }}</span><NavigationTextBadge :item="item" /></span>
           <button
             v-if="!collapsed && item.name"
             v-permission="'task:write'"

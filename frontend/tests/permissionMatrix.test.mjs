@@ -15,7 +15,7 @@ import {
 const authServicePy = readFileSync(
   new URL('../../backend/app/auth/service.py', import.meta.url),
   'utf8',
-)
+).replace(/\r\n/g, '\n')
 
 function extractActiveBackendSeeds() {
   const start = authServicePy.indexOf('seeds = [')

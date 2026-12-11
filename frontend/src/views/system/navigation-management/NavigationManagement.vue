@@ -32,7 +32,7 @@ import { useCommercePhase } from '@/views/layout/useCommercePhase'
 import { confirmAction, isFeedbackCancelled, msgError } from '@/utils/feedback'
 import NavigationProperties from './NavigationProperties.vue'
 import NavigationPreviewBranch from './NavigationPreviewBranch.vue'
-import { childrenOf, reorderNode } from './navigationEditor'
+import { childrenOf, navigationDiffValue, reorderNode } from './navigationEditor'
 import { useNavigationEditor } from './useNavigationEditor'
 import './navigation-management.css'
 defineOptions({ name: 'NavigationManagement' })
@@ -56,12 +56,7 @@ const previewItems = computed(() => {
 })
 const hiddenChanges = computed(() => changes.value.filter(item => item.field === '显示' && item.after === 'false'))
 watch(selectedId, async id => { await nextTick(); treeRef.value?.setCurrentKey(id); document.querySelector(`[data-navigation-preview="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }) })
-function diffValue(row, side) {
-  const value = row[side]
-  if (row.field === '归属分类') return !value || value === '—' ? '主导航' : nodes.value.find(node => node.id === value)?.label || value
-  if (['显示', '同步标题'].includes(row.field)) return value === 'true' ? '开启' : '关闭'
-  return ({ text: '名称右侧', icon: '图标右上角', gold: '品牌金', blue: '信息蓝', neutral: '中性灰' })[value] || value || '—'
-}
+const diffValue = (row, side) => navigationDiffValue(row, side, nodes.value)
 function allowDrop(source, target, type) { return type !== 'inner' && source.data.parent === target.data.parent && !filtered.value && !unavailable.value }
 function drop(source, target, type) {
   if (!allowDrop(source, target, type)) return
