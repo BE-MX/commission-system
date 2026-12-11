@@ -84,7 +84,7 @@ account 包含 provider、session_generation、consent_version、status、connec
 
 临时断线和 restartRequired 采用有抖动的有界重连；loggedOut 清除无效凭据并要求 rebind；connectionReplaced 进入 blocked；未知原因、auth/CAS 失败保护暂停。正常重启加载已有注册凭据，不强迫重新扫码。暂停/撤销/关闭会取消重连和授权 timers，移除旧 socket listeners。
 
-已关联账号因 WhatsApp 405 断线进入保护性暂停后，连接器在一小时后用现有凭据自动尝试重连一次。到期时间保存在加密账户状态中，服务重启后沿用原时间。执行前重新核验持有人、授权版本和接入代次。未成功连通、已撤销授权或需要重新扫码时停止自动尝试。首次扫码、其他保护原因以及没有到期记录的旧暂停不纳入此规则。持有人仍可提前手动恢复。等待期间账户元数据返回 `last_error_code=connection_405_retry_pending`，方舟只核对状态，确认连接恢复后继续按原游标同步并保留缺口记录。
+已关联账号因 WhatsApp 405 断线进入保护性暂停后，连接器用现有凭据分别在 1、2、4、8 小时后自动重连，共 4 次。到期时间和已用次数（`protected_retry_count`）保存在加密账户状态中，服务重启后沿用。每次执行前重新核验持有人、授权版本和接入代次。单次尝试再遇 405、临时断线、重连耗尽或方舟授权接口暂时不可达时转入下一次；`restartRequired` 按正常登录流程立即重开，不消耗次数。次数用完、授权被拒绝或变化、需要重新扫码、被其他设备顶替时停止自动尝试。连接成功后次数清零。首次扫码、其他保护原因以及没有到期记录的旧暂停不纳入此规则。持有人仍可提前手动恢复。等待期间账户元数据返回 `last_error_code=connection_405_retry_pending`，方舟只核对状态，确认连接恢复后继续按原游标同步并保留缺口记录。
 
 本应用不调用发送业务消息、readMessages、chatModify 或主动 presence API。配置 `markOnlineOnConnect:false`。**已核对 rc14 源码：上游仍会在连接打开时发送协议级 `unavailable` presence，并进行连接/密钥/历史同步等协议请求；不能宣称网络上完全没有 presence 或写报文。** 应用日志只记录安全错误码，不记录正文、二维码、JID、凭据或原始事件。
 

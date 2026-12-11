@@ -10,7 +10,9 @@ import { diagnostic as defaultDiagnostic } from './diagnostics.js'
 const INGEST_EVENTS = ['messages.upsert', 'messages.update', 'messages.delete', 'messaging-history.set',
   'messaging-history.status', 'chats.upsert', 'chats.update', 'chats.delete', 'contacts.upsert', 'contacts.update', 'lid-mapping.update']
 const HISTORY_COLLECTIONS = ['lidPnMappings', 'contacts', 'chats', 'messages']
-const PROTECTED_RETRY_DELAY_MS = 60 * 60 * 1000
+// Widening gaps after a 405: retries stay sparse enough not to look like a reconnect loop,
+// yet cover an overnight outage. protected_retry_count is the number of attempts consumed.
+const PROTECTED_RETRY_DELAYS_MS = [1, 2, 4, 8].map(hours => hours * 60 * 60 * 1000)
 const PROTECTED_RETRY_PENDING = 'connection_405_retry_pending'
 const logger = pino({ level: 'silent' }) // Upstream debug records can contain keys/bodies/QR; never enable them here.
 
@@ -157,6 +159,7 @@ export class Manager {
     const safe = { ...account, connector_status: account.connection_state, last_error: account.last_error_code || null }
     delete safe.self_jid
     delete safe.protected_retry_at_ms
+    delete safe.protected_retry_count
     if (account.last_error_code === PROTECTED_RETRY_PENDING && !account.protected_retry_at_ms
       && !this.pending.has(account.account_uid) && !this.entries.get(account.account_uid)?.recoveringProtection) {
       // A restart after claiming the attempt must neither retry nor leave Ark waiting for it.
@@ -208,7 +211,7 @@ export class Manager {
     try {
       if (!protectedLease) this.store.patchAccount(lease, { status: freshBind ? 'binding' : account.status,
         connection_state: 'connecting', sync_state: 'collecting', needs_user_action: false, last_error_code: null,
-        protected_retry_at_ms: null })
+        protected_retry_at_ms: null, protected_retry_count: 0 })
       if (session) this.store.transaction(() => {
         this.store.fence(lease)
         this.store.putEntity(lease, 'bind', session.bind_session_uid, session, {}, true)
@@ -329,7 +332,7 @@ export class Manager {
       this.cancelResume(entry.uid)
       const me = entry.socket.user || {}
       this.store.patchAccount(entry.lease, { status: 'active', connection_state: 'connected', sync_state: 'collecting',
-        needs_user_action: false, last_error_code: null, self_jid: me.id || null,
+        needs_user_action: false, last_error_code: null, protected_retry_count: 0, self_jid: me.id || null,
         phone_number: phone(me.id), display_name: me.name || null })
       entry.recoveringProtection = false
       entry.collecting = true
@@ -345,15 +348,20 @@ export class Manager {
     this.clearQR(entry)
     if (['reauth_required', 'blocked', 'protected_pause'].includes(classification)) {
       if (classification === 'reauth_required') this.store.clearAuth(entry.lease)
+      if (entry.recoveringProtection && code === 405) { this.protectRecovery(entry, classification); return }
       const shouldRetry = code === 405 && !entry.recoveringProtection && hasLinkedCredentials(entry.auth?.creds)
         && this.store.account(entry.uid).status === 'active'
       this.protect(entry, classification, classification === 'reauth_required' ? 'reconnect_required' : 'paused',
-        shouldRetry ? Date.now() + PROTECTED_RETRY_DELAY_MS : null)
+        shouldRetry ? Date.now() + PROTECTED_RETRY_DELAYS_MS[0] : null, 0)
       return
     }
-    if (entry.recoveringProtection) { this.protect(entry, 'protected_pause'); return }
-    if (++entry.retries > this.maxRetries) { this.suspend(entry, 'reconnect_exhausted'); return }
-    this.store.patchAccount(entry.lease, { connection_state: 'reconnecting', sync_state: 'idle', last_error_code: classification })
+    // A recovery probe is not a reconnect loop: a dropped probe waits for the next scheduled attempt.
+    // restartRequired is part of a normal login and reopens immediately below.
+    if (entry.recoveringProtection && classification !== 'restart') { this.protectRecovery(entry, 'protected_pause'); return }
+    if (++entry.retries > this.maxRetries) { this.fail(entry, 'reconnect_exhausted'); return }
+    // Ark keeps polling a recovering account only while it reports the pending code.
+    this.store.patchAccount(entry.lease, { connection_state: 'reconnecting', sync_state: 'idle',
+      last_error_code: entry.recoveringProtection ? PROTECTED_RETRY_PENDING : classification })
     const delay = classification === 'restart' ? 100 : Math.min(30000, this.retryBase * 2 ** (entry.retries - 1)) * (0.75 + this.random() * 0.5)
     entry.retryTimer = setTimeout(() => {
       if (!entry.stopped) void this.openSocket(entry).catch(err => this.fail(entry, err.code || 'socket_start_failed'))
@@ -395,7 +403,7 @@ export class Manager {
     if (!preserveSocket) this.store.release(entry.lease)
     return entry
   }
-  protect(entry, code, status = 'paused', retryAt = null) {
+  protect(entry, code, status = 'paused', retryAt = null, retryCount = 0) {
     if (!entry || entry.stopped) return
     this.diagnostic('protected_pause', entry.uid, { reason: code })
     let saved
@@ -403,11 +411,17 @@ export class Manager {
       const account = this.store.fence(entry.lease)
       saved = this.store.patchAccount(entry.lease, { status, connection_state: code === 'reauth_required' ? 'reauth_required' : 'protected_pause',
         sync_state: 'paused', last_error_code: retryAt === null ? code : PROTECTED_RETRY_PENDING,
-        protected_retry_at_ms: retryAt, needs_user_action: true,
-        coverage: { ...account.coverage, gap_reason: code } })
+        protected_retry_at_ms: retryAt, ...(retryAt === null ? {} : { protected_retry_count: retryCount }),
+        needs_user_action: true, coverage: { ...account.coverage, gap_reason: code } })
     } catch (err) { console.warn(`connector_protection_failed:${err.code || 'store_error'}`) }
     this.stop(entry.uid)
     if (saved && retryAt !== null) this.scheduleResume(entry.uid, retryAt)
+  }
+  // A failed recovery attempt schedules the next one until the attempts run out.
+  protectRecovery(entry, code) {
+    const count = this.store.account(entry.uid)?.protected_retry_count || 0
+    const retryAt = count < PROTECTED_RETRY_DELAYS_MS.length ? Date.now() + PROTECTED_RETRY_DELAYS_MS[count] : null
+    this.protect(entry, code, 'paused', retryAt, count)
   }
   protectOffline(uid, code) {
     if (!this.store.account(uid)) return
@@ -423,7 +437,9 @@ export class Manager {
   // Transient failures (Ark unreachable, network flapping) keep status/consent untouched so Ark does not
   // read them back as a withdrawal; collection stops and a bounded backoff restart is scheduled.
   fail(entry, code) {
-    if (!entry.recoveringProtection && ['authorization_unavailable', 'reconnect_exhausted'].includes(code)) this.suspend(entry, code)
+    const transient = ['authorization_unavailable', 'reconnect_exhausted'].includes(code)
+    if (!entry.recoveringProtection && transient) this.suspend(entry, code)
+    else if (entry.recoveringProtection && (transient || code === 'socket_start_failed')) this.protectRecovery(entry, code)
     else this.protect(entry, code)
   }
   suspend(entry, code) {
@@ -508,9 +524,20 @@ export class Manager {
     try {
       const account = this.store.fence(lease)
       if (this.protectedRetryAt(account) !== retryAt) return
-      // Consume the one attempt durably before authorizing or opening a socket.
-      this.store.patchAccount(lease, { protected_retry_at_ms: null })
-      const auth = await this.authorized(uid, account)
+      // Consume this attempt durably before authorizing or opening a socket.
+      const count = (account.protected_retry_count || 0) + 1
+      this.store.patchAccount(lease, { protected_retry_at_ms: null, protected_retry_count: count })
+      let auth
+      try { auth = await this.authorized(uid, account) }
+      catch (err) {
+        // Ark being briefly unreachable is not a verdict on the account; denial or a changed grant still stops here.
+        if (err.code === 'authorization_unavailable' && count < PROTECTED_RETRY_DELAYS_MS.length && !this.closed) {
+          const next = Date.now() + PROTECTED_RETRY_DELAYS_MS[count]
+          this.store.patchAccount(lease, { protected_retry_at_ms: next })
+          this.scheduleResume(uid, next)
+        }
+        throw err
+      }
       if (this.closed) return
       const credentials = this.store.authGet(lease, 'creds', ['current']).current?.value
       if (!hasLinkedCredentials(credentials)) {
