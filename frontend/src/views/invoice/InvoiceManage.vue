@@ -1,5 +1,11 @@
 <template>
   <div class="invoice-page">
+    <InvoiceMobilePage v-if="isMobile" :page="listPage" :editor="editor" :shipment-capabilities="shipmentCapabilities"
+      :can-paste-import="canPasteImport" :paste-import-disabled-reason="pasteImportDisabledReason" :linked-task-active="linkedTaskActive"
+      @detail="row => invoiceDetailRef.open(row)" @copy="copyInvoiceNo" @stock-monthly="stockMonthlyVisible = true"
+      @paste="pasteImportVisible = true" @whole-paste="wholeOrderPasteVisible = true"
+      @shipment="shipmentInvoice = $event" @reconcile="customerReconcileId = $event" @lifecycle="openLifecycle" />
+    <template v-else>
     <!-- 金色极光背景（纯装饰；与工作台同源 styles/liquid-glass.css） -->
     <div class="invoice-aurora lg-aurora" aria-hidden="true">
       <div class="lg-aurora__blob lg-aurora__blob--gold" />
@@ -25,7 +31,6 @@
       @toggle-metric="toggleSummaryMetric"
       @open-stock-monthly="stockMonthlyVisible = true"
     />
-    <StockMonthlyDrawer v-model="stockMonthlyVisible" @open-invoice="id => invoiceDetailRef.open({ id })" />
 
     <section ref="panelRef" class="table-card invoice-panel">
       <FilterBar label="发票筛选" :loading="loading" :pending="hasPendingSearch" @search="handleSearch" @reset="resetFilters">
@@ -423,6 +428,9 @@
       </template>
     </el-drawer>
 
+    </template>
+
+    <StockMonthlyDrawer v-model="stockMonthlyVisible" @open-invoice="id => invoiceDetailRef.open({ id })" />
     <InvoicePasteImport
       v-model="pasteImportVisible"
       :customer-id="form.customer_id"
@@ -463,7 +471,7 @@
 
     <InvoiceLifecycle v-if="lifecycleInvoiceId !== null" :key="lifecycleInvoiceId" ref="lifecycleRef" :invoice-id="lifecycleInvoiceId" @changed="refreshUpdate" />
 
-    <InvoiceDetailDialog ref="invoiceDetailRef" @print="row => handleExport('print', row)" />
+    <InvoiceDetailDialog :mobile="isMobile" @edit="openEdit" ref="invoiceDetailRef" @print="row => handleExport('print', row)" />
     <InvoiceCustomerReconcileDialog v-if="customerReconcileId" :invoice-id="customerReconcileId" @close="customerReconcileId = null" @saved="refreshUpdate" />
     <InvoiceSyncLogsDialog
       v-model="syncLogsVisible"
@@ -477,6 +485,8 @@
 </template>
 
 <script setup>
+import InvoiceMobilePage from './mobile/InvoiceMobilePage.vue'
+import { useInvoiceMobile } from './composables/useInvoiceMobile'
 import { onBeforeRouteLeave } from 'vue-router'
 import InvoiceSyncCompletion from './components/InvoiceSyncCompletion.vue'
 import InvoiceCustomerReconcileDialog from './components/InvoiceCustomerReconcileDialog.vue'
@@ -522,6 +532,7 @@ import ListPageStatus from '@/components/ListPageStatus.vue'
 
 const { shipmentInvoice, shipmentCapabilities } = useInvoiceShipments()
 const listPage = useInvoiceManagePage()
+const isMobile = useInvoiceMobile()
 const invoiceDetailRef = ref(null)
 const customerReconcileId = ref(null)
 const stockMonthlyVisible = ref(false)

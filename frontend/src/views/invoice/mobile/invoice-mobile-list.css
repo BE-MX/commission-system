@@ -1,0 +1,203 @@
+/* Every override is anchored to an invoice mobile surface, including teleported dialogs. */
+.invoice-mobile,
+.invoice-mobile-editor,
+.invoice-mobile-sheet,
+.invoice-mobile-detail {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  --el-component-size: 44px;
+}
+.invoice-mobile {
+  min-width: 0;
+}
+.invoice-mobile *,
+.invoice-mobile-editor *,
+.invoice-mobile-sheet * {
+  box-sizing: border-box;
+}
+.mobile-list {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 24px;
+  min-width: 0;
+}
+.mobile-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.mobile-heading h2,
+.mobile-heading h3 {
+  margin: 0;
+  font-size: 19px;
+}
+.mobile-heading h3 {
+  font-size: 16px;
+}
+.mobile-heading small,
+.mobile-list small,
+.mobile-line-card small {
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.mobile-card,
+.mobile-section {
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 14px;
+  min-width: 0;
+}
+.mobile-overview {
+  display: grid;
+  gap: 12px;
+}
+.mobile-overview p {
+  font-size: 12px;
+  margin: 0;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.mobile-date-range {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.mobile-date-range .el-date-editor {
+  width: 0;
+  flex: 1;
+  min-width: 0;
+}
+.mobile-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.mobile-metrics > * {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  text-align: left;
+  font: inherit;
+}
+.mobile-metrics strong {
+  font-size: 16px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.mobile-metrics [aria-pressed='true'] {
+  outline: 2px solid var(--color-primary);
+  background: var(--color-primary-light);
+}
+.mobile-search,
+.mobile-inline {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  align-items: center;
+}
+.mobile-inline .el-select {
+  width: 135px;
+}
+.mobile-search .el-input {
+  min-width: 0;
+}
+.mobile-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mobile-tags:empty {
+  display: none;
+}
+.mobile-tags .el-tag {
+  height: 44px;
+  white-space: normal;
+}
+.mobile-tags .el-tag__close {
+  width: 32px;
+  height: 44px;
+}
+.mobile-order {
+  padding: 12px 14px;
+}
+.mobile-order-number,
+.mobile-order-body,
+.mobile-line-title,
+.mobile-line-spec {
+  display: block;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  min-height: 44px;
+  padding: 4px 0;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.mobile-order-number {
+  font-weight: 700;
+  color: var(--color-primary-text);
+}
+.mobile-order-body {
+  width: 100%;
+}
+.mobile-order-body > small {
+  display: block;
+  margin: 4px 0 10px;
+}
+.mobile-order-money {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.mobile-order-money b {
+  display: block;
+  margin-top: 5px;
+  font-size: 14px;
+}
+.mobile-order-money .received-partial {
+  color: var(--tag-warning-text);
+}
+.mobile-sync-label {
+  font-size: 12px;
+  margin-left: 6px;
+  color: var(--text-secondary);
+}
+.mobile-order-actions {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-color);
+  margin-top: 8px;
+  padding-top: 4px;
+  align-items: center;
+}
+.mobile-order-actions .el-dropdown {
+  margin-left: auto;
+}
+.mobile-order-actions .el-button {
+  margin-left: 0;
+  min-height: 44px;
+}
+.mobile-load-more {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.mobile-order-error { color: var(--tag-danger-text); font-size: 12px; line-height: 1.6; margin: 4px 0; }
