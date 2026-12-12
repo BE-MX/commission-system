@@ -1,11 +1,13 @@
-## 2026-12-12 main 3cec7750 发布办公室和北京：应用与迁移已上线，出库轮询器收尾受阻（Claude）
+## 2026-12-12 main 3cec7750 发布办公室和北京：已全局发布完成（出库轮询器 15:25 经受审接续收尾，Claude）
 
 - 发布前实读：办公室和北京都运行 `280a4104`（12-10 已全局发布，本文件此前缺这条记录），共享库 `299_invoice_delegate_receipt`。本次上线订单发票手机版、WhatsApp 保护性暂停修复、内贸跟进选同事加协作人（迁移 300）、内贸明细导出订单金额四项；运费计算器等其余项已在 `280a4104` 上线。12-08 遗留的仅准备计划任务此前已移除。办公室 WhatsApp 连接器 `.env` 与服务环境都没写 `WHATSAPP_MAX_DISK_BYTES`，新代码默认 2 GiB 直接生效，未改配置。
 - 迁移账号：首次准备时 `ark_migrator` 被 RDS 拒绝，原因是办公室公网出口 IP 已从 `39.65.78.146` 变为 `112.255.100.180`（联通青岛）。经亮哥批准，调度方在数据库把该账号允许主机改为新地址（密码和权限不变），之后从办公室登录正常。办公室出口再变时，迁移会同样被拦。
 - 已上线（受管发布 release_id `a7cb0f4ba7064f128b36c7e04cdde7d6`，不含新加坡）：办公室与北京后端均运行 `3cec7750`，`/health` 正常；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中；北京主站、客户媒体、客户订单三个静态站已切换；共享库 `299` → `300_dom_fu_scope_source`，`ark_dom_followup_scopes.grant_source` 已读回。
-- **受阻**：最后一步北京 OKKI 出库轮询器激活失败（`Outbound mode control cannot be confirmed at ready`），发布状态为 `failed`，`schema-writers.json` 停在 `upgraded`。出库轮询器处于 `installed_paused`：`ark-okki-outbound-poller.timer` 已停用（发布前为启用并运行），脚本摘要未变；邮件 Worker 原本就停用，保持不变。按 README 用同一目录、同一 revision 重试一次，被部署器以「上次迁移需要核查」拒绝（迁移记录未收尾即阻断，现无通用续跑入口；`recover_release_completion.py` 只针对 186 那次事故写死）。
-- 只读诊断：北京到数据库连接正常（35 ms），模式读取正常（legacy、指纹一致）。部署器激活时要拿数据库锁 `ark-okki-outbound-poller`（0 秒等待，30 秒内反复重试），而该锁一直被办公室后端（`root@112.255.100.180`）的连接占着，持有连接每几秒更换一次——即办公室调度器每 30 秒运行的门户出库任务 `portal_outbound`（`app/invoice/outbound_worker.run_once`，逐张发票反复拿同一把锁）。12-10 发布同一步能过，推测是碰巧抢到空隙。
-- 待定：需亮哥决定恢复方式（例如短暂暂停办公室门户出库调度后，由受审恢复把轮询器激活并让迁移记录收尾），并为「迁移已完成、仅出库激活失败」补一个受审接续入口，或在激活时先让办公室执行器让出锁。证据在办公室 `.deploy_state/main-3cec7750-20261212/`（`attempt1-*` 为首次准备/激活留证，`activate2.*` 为重试）；临时计划任务已移除。本机 main 另有 `c14ee5e9`（登录页动画）不在本次发布内。
+- **13:53 首次收尾受阻**：最后一步北京 OKKI 出库轮询器激活失败（`Outbound mode control cannot be confirmed at ready`），发布状态 `failed`、迁移记录停在 `upgraded`、出库停在 `installed_paused`（计时器停用）。按 README 同目录重试一次，被「上次迁移需要核查」拒绝。
+- 原因：部署器激活时以 0 秒等待抢数据库锁 `ark-okki-outbound-poller`（30 秒内反复重试），办公室后端的库存执行围栏（订单同步执行、发货、订单查询补查每 60 秒、关联同步每 15 秒及同步队列）同样 0 秒等待拿锁、释放后立即重取，部署器碰不到空档。**更正**：此前写的「门户出库任务 `portal_outbound`」不对，办公室未开门户，该任务没有注册。12-10 能过是碰巧抢到空隙。
+- **15:25 已收尾**（经亮哥批准）：修复在分支 `claude/outbound-activation-resume`（`eb750ebc`，未推送、**未合并回 main**）：部署器围栏改为排队等锁最多 20 秒、总截止 60 秒，业务侧零等待与互斥不变，出库工件摘要不变；`--recover-outbound-activation` 增加本次检查点（固定 3cec7750 / a7cb0f4b…、不含新加坡）。只读核对时发现北京 `shipment-tracking-mcp` 已于 12-12 14:03 被北京 OpenClaw 智能体 `pm2 start` + `pm2 save` 拉起（发布前本就运行），检查点改为接受它保持运行。以 `eb750ebc` 作受管控制候选，先 `--prepare-only` 通过、再正式执行，均退出码 0。
+- 收尾后核对：办公室与北京均 `3cec7750`、`/health` 正常，`CommissionSystem`、`WhatsAppConnector` 运行；北京出库计时器 active + enabled，15:25 首轮执行成功、此后每分钟运行；`shipment-tracking-mcp` 运行；邮件 Worker `ark-mail-outreach` 保持停止停用（原基线）；`publish-current` succeeded、`publish-success` 为 3cec7750 / schema 300、`schema-writers` completed，接续回执 succeeded。`ark_okki_outbound_tasks` 只读查看：13:50 以后没有新建或更新的任务，也没有待处理/执行中/失败的任务（最近一条 12:32 创建、12:33 已处理），所以停用期间没有积压。
+- 遗留：分支 `claude/outbound-activation-resume` 待亮哥决定是否合并回 main（合并时本条与分支里同一条 handoff 改动会冲突，以本条为准）；`maintenance-pending` 留有旧静态与候选清理待办。证据在办公室 `.deploy_state/main-3cec7750-20261212/`（首次与重试）和 `.deploy_state/outbound-resume-eb750ebc-20261212/`（接续计划、两阶段日志与结果）。本机 main 另有 `c14ee5e9`（登录页动画）不在本次发布内。
 
 ## 2026-12-12 内贸跟进：负责人直接选同事加协作人（Claude，本地分支 `claude/followup-collaborator-picker`，未推送、未合并、未部署）
 
