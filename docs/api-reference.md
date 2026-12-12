@@ -3110,7 +3110,7 @@ AI 新增 `domestic_followup_strategy` preset；整理输出增加多条下一�
 | POST | `/customers/prospect` | 扩展原快速建档。店名必填，联系方式、省市和明确未成交确认可选。同事务建立客户和跟进责任。 |
 | GET | `/customers/{id}/timeline` | 以 `offset`、`event_type=all/followup/shipment` 分页读取授权历史，返回 `has_more`、`next_offset`。新增协作权限与发货读取分别判断。 |
 | GET | `/collaboration/{id}`、`/collaboration/{id}/events` | 当前责任、版本、动作和交接包，以及分页审计事件。 |
-| GET | `/collaboration/{id}/candidates`、`/collaboration/{id}/tasks` | 候选人按 `purpose` 区分：默认 `handoff` 只返回该客户协作范围内、有读写权限的交接接收人或重派对象；`collaborator` 返回全部在职且有读写权限的同事（不含本人、当前负责人和已有协作人），添加时同事务补客户级授权。另返回按任务类型裁剪的交接预览。 |
+| GET | `/collaboration/{id}/candidates`、`/collaboration/{id}/tasks` | 候选人按 `purpose` 区分：默认 `handoff` 只返回该客户协作范围内、有读写权限的交接接收人或重派对象；`collaborator` 仅负责人可调，返回全部在职且有读写权限的同事（不含本人、当前负责人和已有协作人），添加时同事务补客户级授权。另返回按任务类型裁剪的交接预览。 |
 | POST | `/collaboration/{id}/actions` | `action`、责任 `version`、`idempotency_key` 必填。待接收单另带交接 ID/版本。接手与已选任务同事务处理，版本或任务漂移返回 409。 |
 | GET/POST | `/collaboration/initialize` | 协调员在授权范围内生成初始化预览，提交选中客户及预览 token 逐条复核。 |
 | GET | `/collaboration/coordination` | 按协调员范围列出待处理、逾期及人员资格异常。 |

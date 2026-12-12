@@ -219,8 +219,11 @@ def candidates(db, user, customer, purpose="handoff"):
     responsibility = access.responsibility_for(db, customer.id)
     actor = access.user_id(user)
     owner_id = responsibility.owner_user_id if responsibility else None
-    if not (access.can_coordinate(db, user, customer) or
-            (owner_id == actor and access.eligible_actor(db, user, customer))):
+    is_owner = owner_id == actor and access.eligible_actor(db, user, customer)
+    if purpose == "collaborator" and not is_owner:
+        # Same people who may add_collaborator; the list spans every qualified colleague.
+        raise PermissionError("仅负责人可以添加协作人")
+    if not (is_owner or access.can_coordinate(db, user, customer)):
         raise PermissionError("仅负责人或该客户协调员可以查看候选人")
     filters = [ArkUser.id != actor]
     if purpose == "collaborator":

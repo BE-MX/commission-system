@@ -151,3 +151,23 @@ def test_pending_handoff_recipient_keeps_grant_until_handoff_is_settled(db, team
     _act(db, owner, customer, "withdraw_handoff", handoff_id=offered["handoff"]["id"], handoff_version=1)
     _act(db, owner, customer, "remove_collaborator", collaborator_user_id=colleague.id)
     assert _scopes(db, colleague, customer) == []
+
+
+def test_only_owner_lists_collaborator_candidates(db, team):
+    manager_claims, customer = team["manager"], team["customer"]
+    admin.add_scope(db, manager_claims, ScopeIn(user_id=int(manager_claims["sub"]), customer_id=customer.id))
+    assert access.can_coordinate(db, manager_claims, customer)
+    handoff = {row["user_id"] for row in views.candidates(db, manager_claims, customer, "handoff")}
+    assert handoff == {team["owner"].id}
+    with pytest.raises(PermissionError):
+        views.candidates(db, manager_claims, customer, "collaborator")
+
+
+def test_release_keeps_automatic_grant_pending_product_decision(db, team):
+    """Release still only clears collaborator rows (no new side effect); the grant stays marked."""
+    owner, colleague, customer = team["owner"], team["colleague"], team["customer"]
+    _act(db, owner, customer, "add_collaborator", collaborator_user_id=colleague.id)
+    _act(db, owner, customer, "release", reason="不再跟进")
+    assert db.scalar(select(FollowupCollaborator)) is None
+    scope, = _scopes(db, colleague, customer)
+    assert scope.grant_source == access.COLLABORATOR_GRANT
