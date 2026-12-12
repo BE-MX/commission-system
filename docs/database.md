@@ -1089,7 +1089,7 @@ JSON状态：pending/sending/sent/failed/uncertain；先提交sending再外发�
 | 表 | 约束与用途 |
 | --- | --- |
 | `ark_dom_followup_responsibilities` | 客户 ID 主键。保存唯一主要跟进人、协作状态、阶段、责任版本、有效推进和计划日期。 |
-| `ark_dom_followup_scopes` | 用户和范围键唯一。授权指定客户，或指定省及可选城市。`grant_source=collaborator` 表示添加协作人时自动补的客户级授权，移除协作人时撤回；空为管理员配置或负责人接手（300 迁移）。 |
+| `ark_dom_followup_scopes` | 用户和范围键唯一。授权指定客户，或指定省及可选城市。`grant_source=collaborator` 表示添加协作人时自动补的客户级授权，移除协作人或释放客户时撤回；空为管理员配置或负责人接手（300 迁移）。 |
 | `ark_dom_followup_collaborators` | 客户 ID 和用户 ID 组合主键。记录明确授予的协作关系。 |
 | `ark_dom_followup_handoffs` | `(customer_id,pending_marker)` 唯一，只有待接收单使用非空标记。保留双方、版本、原因、交接内容和待办核对快照。 |
 | `ark_dom_followup_collab_events` | `(customer_id,actor_user_id,idempotency_key)` 唯一。保存责任变更、原人及新人、原因、版本、任务结果和核实事件。 |

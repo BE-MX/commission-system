@@ -163,11 +163,56 @@ def test_only_owner_lists_collaborator_candidates(db, team):
         views.candidates(db, manager_claims, customer, "collaborator")
 
 
-def test_release_keeps_automatic_grant_pending_product_decision(db, team):
-    """Release still only clears collaborator rows (no new side effect); the grant stays marked."""
-    owner, colleague, customer = team["owner"], team["colleague"], team["customer"]
-    _act(db, owner, customer, "add_collaborator", collaborator_user_id=colleague.id)
+def test_release_withdraws_automatic_grants_but_keeps_permanent_ones(db, team):
+    owner, colleague, configured, customer = team["owner"], team["colleague"], team["configured"], team["customer"]
+    admin.add_scope(db, team["manager"], ScopeIn(user_id=configured.id, customer_id=customer.id))
+    for member in (colleague, configured):
+        _act(db, owner, customer, "add_collaborator", collaborator_user_id=member.id)
     _act(db, owner, customer, "release", reason="不再跟进")
     assert db.scalar(select(FollowupCollaborator)) is None
-    scope, = _scopes(db, colleague, customer)
-    assert scope.grant_source == access.COLLABORATOR_GRANT
+    assert _scopes(db, colleague, customer) == []
+    assert not access.has_summary_access(db, _claims(colleague), customer)
+    assert len(_scopes(db, configured, customer)) == 1
+    assert len(_scopes(db, owner, customer)) == 1
+
+
+def test_follow_release_to_public_sea_withdraws_automatic_grants(db, team):
+    from app.domestic_followup.public_sea_hooks import end_for_follow_release
+
+    owner, colleague, configured, customer = team["owner"], team["colleague"], team["configured"], team["customer"]
+    _act(db, owner, customer, "add_collaborator", collaborator_user_id=colleague.id)
+    _act(db, owner, customer, "add_collaborator", collaborator_user_id=configured.id)
+    admin.add_scope(db, team["manager"], ScopeIn(user_id=configured.id, customer_id=customer.id))
+    other = make_customer(db, owner, "另一个客户")
+    create_initial_responsibility(db, other.id, owner.id)
+    _act(db, owner, other, "add_collaborator", collaborator_user_id=colleague.id)
+    end_for_follow_release(db, [customer.id])
+    db.flush()
+    assert _scopes(db, colleague, customer) == []
+    assert len(_scopes(db, configured, customer)) == 1
+    # Collaboration on a customer that was not released is untouched.
+    assert len(_scopes(db, colleague, other)) == 1
+    assert db.get(FollowupCollaborator, (other.id, colleague.id)) is not None
+
+
+def test_removed_collaborator_still_handles_assigned_service_tasks(db, team):
+    """Assigned action/maintenance tasks are handled by assignee identity, not by customer scope."""
+    from datetime import date
+
+    from app.domestic_followup import task_service
+    from app.domestic_followup.task_service import upsert_task
+
+    owner, colleague, customer = team["owner"], team["colleague"], team["customer"]
+    _act(db, owner, customer, "add_collaborator", collaborator_user_id=colleague.id)
+    action, _ = upsert_task(db, source_key=f"action-{customer.id}", customer_id=customer.id, task_type="action",
+                            assignee_user_id=colleague.id, due_date=date(2026, 12, 20), title="寄样")
+    upkeep, _ = upsert_task(db, source_key=f"upkeep-{customer.id}", customer_id=customer.id, task_type="plan",
+                            assignee_user_id=colleague.id, due_date=date(2026, 12, 21), title="回访",
+                            purpose="maintenance")
+    _act(db, owner, customer, "remove_collaborator", collaborator_user_id=colleague.id)
+    claims = _claims(colleague)
+    assert _scopes(db, colleague, customer) == []
+    assert views.may_view(db, claims, customer)
+    assert task_service.is_task_actor(db, claims, upkeep, lock=True)
+    task_service.snooze(db, claims, upkeep.id, days=1)
+    assert task_service.complete_action(db, claims, action.id, "已寄出").status == "done"

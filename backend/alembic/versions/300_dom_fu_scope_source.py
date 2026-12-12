@@ -12,7 +12,7 @@ depends_on = None
 def upgrade():
     op.add_column("ark_dom_followup_scopes", sa.Column(
         "grant_source", sa.String(16), nullable=True,
-        comment="授权来源：collaborator=添加协作人时自动补，移除协作人时撤回；空=管理员配置或负责人接手"))
+        comment="授权来源：collaborator=添加协作人时自动补，移除协作人或释放时撤回；空=管理员配置或负责人接手"))
 
 
 def downgrade():

@@ -230,8 +230,9 @@ def _remaining_transition(db, customer, user, responsibility, handoff, payload):
         responsibility.status = "unassigned"
         responsibility.next_plan_date = None
         for member in db.scalars(select(FollowupCollaborator).where(
-                FollowupCollaborator.customer_id == customer.id)):
+                FollowupCollaborator.customer_id == customer.id)).all():
             db.delete(member)
+            access.revoke_collaborator_scope(db, member.user_id, customer.id)
     elif action == "stop":
         if payload.allow_future_contact is None:
             raise ValueError("请说明客户是否允许未来联系")
