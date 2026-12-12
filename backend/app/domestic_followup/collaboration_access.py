@@ -11,6 +11,7 @@ READ = "domestic_followup:read"
 WRITE = "domestic_followup:write"
 COORDINATE = "domestic_followup:coordinate"
 ADMIN = "domestic_followup:admin"
+COLLABORATOR_GRANT = "collaborator"
 
 
 def _holds(db, user_id, code, *, lock=False):
@@ -144,6 +145,49 @@ def eligible_member_ids(customer_id):
     return (select(FollowupScope.user_id).join(DomesticCustomer, _scope_matches())
             .where(DomesticCustomer.id == customer_id, FollowupScope.user_id.in_(holder_ids(READ)),
                    FollowupScope.user_id.in_(holder_ids(WRITE))).distinct())
+
+
+def collaborator_candidate_ids():
+    """Collaborators need no prior scope: adding one grants this customer (2026-12-12)."""
+    from app.domestic_followup.visibility import holder_ids
+
+    return holder_ids(READ).where(ArkUser.id.in_(holder_ids(WRITE)))
+
+
+def can_join_as_collaborator(db, member_id, *, lock=False):
+    return all(_holds(db, member_id, code, lock=lock) for code in (READ, WRITE))
+
+
+def _customer_scope(db, member_id, customer_id):
+    return db.scalar(select(FollowupScope).where(
+        FollowupScope.user_id == member_id, FollowupScope.scope_key == f"c:{customer_id}",
+    ).with_for_update().execution_options(populate_existing=True))
+
+
+def grant_collaborator_scope(db, member_id, customer_id, actor_id):
+    """Caller holds the customer lock; an existing grant of any origin is reused untouched."""
+    if _customer_scope(db, member_id, customer_id) is None:
+        db.add(FollowupScope(user_id=member_id, customer_id=customer_id, scope_key=f"c:{customer_id}",
+                             added_by_user_id=actor_id, grant_source=COLLABORATOR_GRANT))
+
+
+def has_collaborator_grant(db, member_id, customer_id):
+    scope = _customer_scope(db, member_id, customer_id)
+    return scope is not None and scope.grant_source == COLLABORATOR_GRANT
+
+
+def revoke_collaborator_scope(db, member_id, customer_id):
+    """Only the grant made by adding the collaborator is withdrawn; configured or owner grants stay."""
+    scope = _customer_scope(db, member_id, customer_id)
+    if scope is not None and scope.grant_source == COLLABORATOR_GRANT:
+        db.delete(scope)
+
+
+def keep_customer_scope(db, member_id, customer_id):
+    """A collaborator grant becomes permanent once the member owns the customer or an admin configures it."""
+    scope = _customer_scope(db, member_id, customer_id)
+    if scope is not None and scope.grant_source == COLLABORATOR_GRANT:
+        scope.grant_source = None
 
 
 def can_coordinate(db, user, customer, *, lock=False):

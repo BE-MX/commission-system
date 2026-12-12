@@ -1,6 +1,6 @@
 """公海释放 / 认领对跟进责任的联动（2026-11-13 Q5、Q6）。由 app.domestic.customer_service 在同一事务内调用。
 
-- 因「1 个月未跟进」释放：责任回到待分配、清协作人、作废待处理交接、取消约定跟进与收货回访。
+- 因「1 个月未跟进」释放：责任回到待分配、清协作人并撤回其因添加协作人自动补的客户级范围、作废待处理交接、取消约定跟进与收货回访。
   系统任务没有操作人，协作事件表要求操作人非空，所以这一步不写协作事件；归属变化由分析事件表记录。
 - 认领：责任没人在跟（无负责人，或状态不是跟进中 / 交接中，如已停止开发）时交给认领人并补客户级协作范围，
   否则认领人记不了跟进、一个月后又会被释放。仍有人在跟（11-09 D07「公海 · 某某跟进中」）时不动，由协作流程交接。
@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import beijing_now
+from app.domestic_followup import collaboration_access
 from app.domestic_followup.collaboration_models import (
     FollowupCollaborationEvent, FollowupCollaborator, FollowupHandoff, FollowupResponsibility, FollowupScope,
 )
@@ -34,8 +35,11 @@ def end_for_follow_release(db: Session, customer_ids: list[int]) -> None:
             responsibility.status = "unassigned"
             responsibility.next_plan_date = None
             responsibility.version += 1
-        for member in db.scalars(select(FollowupCollaborator).where(FollowupCollaborator.customer_id.in_(customer_ids))):
+        for member in db.scalars(select(FollowupCollaborator).where(
+                FollowupCollaborator.customer_id.in_(customer_ids))).all():
             db.delete(member)
+            # 与移除协作人同一规则：只撤回添加协作人时自动补的客户级范围，已转常驻的保留
+            collaboration_access.revoke_collaborator_scope(db, member.user_id, member.customer_id)
         for handoff in db.scalars(select(FollowupHandoff).where(
                 FollowupHandoff.customer_id.in_(customer_ids), FollowupHandoff.status == "pending").with_for_update()):
             handoff.status = "invalidated"
@@ -66,9 +70,11 @@ def adopt_on_claim(db: Session, customer_id: int, user_id: int) -> None:
     responsibility.allow_future_contact = None
     responsibility.version += 1
     scope_key = f"c:{customer_id}"
-    if db.scalar(select(FollowupScope.id).where(FollowupScope.user_id == user_id,
-                                                 FollowupScope.scope_key == scope_key)) is None:
+    scope = db.scalar(select(FollowupScope).where(FollowupScope.user_id == user_id, FollowupScope.scope_key == scope_key))
+    if scope is None:
         db.add(FollowupScope(user_id=user_id, customer_id=customer_id, scope_key=scope_key, added_by_user_id=user_id))
+    else:
+        scope.grant_source = None  # 认领后成为负责人，协作人自动补的范围转为常驻，移除协作人时不再撤回
     db.add(FollowupCollaborationEvent(
         customer_id=customer_id, actor_user_id=user_id, action="claim", from_user_id=previous, to_user_id=user_id,
         reason="从公海认领客户", responsibility_version=responsibility.version,
