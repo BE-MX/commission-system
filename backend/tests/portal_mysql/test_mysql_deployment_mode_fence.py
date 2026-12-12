@@ -66,8 +66,8 @@ def native(boot,node_runtime,request,monkeypatch):
     state={'fault':'','gate':'','children':[]}
     actual_popen=subprocess.Popen
     def popen(command,**kwargs):
-        assert command[0]==str(node) and command[-2]==(ROOT/'deploy/okki_outbound_mode.mjs').as_uri()
-        assert command[-1]=='hold' and kwargs['cwd']==runtime
+        assert command[0]==str(node) and command[-3]==(ROOT/'deploy/okki_outbound_mode.mjs').as_uri()
+        assert command[-2]=='hold' and 0<int(command[-1])<=remote.FENCE_LOCK_WAIT_SECONDS and kwargs['cwd']==runtime
         env=dict(os.environ)
         # Owned random password is passed only in the child environment, never CLI/logs.
         env.update(ARK_DB_HOST='127.0.0.1',ARK_DB_PORT=str(boot.engine.url.port),ARK_DB_USER='root',
@@ -78,8 +78,8 @@ def native(boot,node_runtime,request,monkeypatch):
         state['children'].append(child)
         return child
     monkeypatch.setattr(remote,'ROOT',runtime)
-    monkeypatch.setattr(remote,'mode_command',lambda stage,config,operation:[str(node),'--input-type=module','-e',
-                        GUARD+remote.MODE_CONTROL_PROBE,(ROOT/'deploy/okki_outbound_mode.mjs').as_uri(),operation])
+    monkeypatch.setattr(remote,'mode_command',lambda stage,config,operation,wait=0:[str(node),'--input-type=module','-e',
+                        GUARD+remote.MODE_CONTROL_PROBE,(ROOT/'deploy/okki_outbound_mode.mjs').as_uri(),operation,str(wait)])
     monkeypatch.setattr(remote.subprocess,'Popen',popen)
     state['fence']=lambda:remote.ModeFence(ROOT/'deploy',Path('unused-owned-config'))
     yield state
