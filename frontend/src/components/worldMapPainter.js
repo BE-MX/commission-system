@@ -1,5 +1,6 @@
 // Paints the still world map of the login page: land, market coasts, routes, nodes and labels.
 // Plain canvas work with no component state; WorldMapCanvas.vue animates on top of what this returns.
+import { skyRandom } from './loginSky.js'
 
 // Natural Earth 1:110m land, public domain; source and processing in DESIGN.md.
 // Market regions are rough lon/lat hulls; their edges get feathered, so precision is not needed.
@@ -25,6 +26,22 @@ const DESTINATIONS = [
 const ORIGIN = { name: '青岛', lon: 120.383, lat: 36.067 }
 
 let grainTile = null
+
+// Sample only while the land path is current. Stable candidates keep the sky in place on resize.
+function placeStars(ctx, width, height, dpr, blocks) {
+  const stars = []
+  const count = Math.min(68, Math.round(width * height / 13000))
+  const random = skyRandom(137)
+  for (let i = 0; i < count * 6 && stars.length < count; i++) {
+    const x = 14 + random() * (width - 28), y = 14 + random() * (height - 28)
+    const depth = random(), phase = random() * Math.PI * 2, period = 6500 + random() * 6500
+    if (blocks.some(b => x > b.left - 14 && x < b.right + 14 && y > b.top - 14 && y < b.bottom + 14)) continue
+    if (stars.some(s => Math.hypot(s.x - x, s.y - y) < 48)) continue
+    if (ctx.isPointInPath(x * dpr, y * dpr)) continue
+    stars.push({ x, y, depth, phase, period })
+  }
+  return stars
+}
 
 // `blocks` are rectangles of copy lying over the map: labels stay out of them and the map is quieted behind them.
 // `glowCtx` receives every coast's glow at CSS-pixel size.
@@ -123,6 +140,7 @@ export function paintWorldMap(ctx, { land, width, height, dpr, gold, light, bloc
   const unit = point({ lon: 1, lat: 0 }).x - point({ lon: 0, lat: 0 }).x
   // Land body: lit tint, inner rim, contour rings and grain, then light pooled around the markets.
   tracePolygons(ctx, land)
+  const stars = placeStars(ctx, width, height, dpr, blocks)
   ctx.save()
   ctx.clip()
   // Key light from the upper left keeps the tint from reading as one flat slab.
@@ -253,6 +271,7 @@ export function paintWorldMap(ctx, { land, width, height, dpr, gold, light, bloc
     ctx.quadraticCurveTo(route.control.x, route.control.y, route.end.x, route.end.y)
     ctx.stroke()
   }
+  const markers = []
   for (const location of [...DESTINATIONS, ORIGIN]) {
     const { x, y } = point(location)
     const isOrigin = location === ORIGIN
@@ -277,6 +296,7 @@ export function paintWorldMap(ctx, { land, width, height, dpr, gold, light, bloc
     dot(ctx, x, y, isOrigin ? 4.5 : 2)
     ctx.font = isOrigin ? '600 12px "Microsoft YaHei", sans-serif' : '11px "Microsoft YaHei", sans-serif'
     const spot = place(x, y, ctx.measureText(location.name).width, isOrigin ? 32 : 19, blocks)
+    markers.push({ x, y }, spot)
     if (spot.lead) {
       ctx.strokeStyle = light
       ctx.lineWidth = 0.6
@@ -308,5 +328,5 @@ export function paintWorldMap(ctx, { land, width, height, dpr, gold, light, bloc
     ctx.fill()
     ctx.restore()
   }
-  return { unit, origin, reach, routes }
+  return { unit, origin, reach, routes, stars: stars.filter(s => markers.every(m => Math.hypot(s.x - m.x, s.y - m.y) > 42)) }
 }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { paintWorldMap } from '../src/components/worldMapPainter.js'
+import { meteorAt } from '../src/components/loginSky.js'
 
 const source = readFileSync(new URL('../src/components/WorldMapCanvas.vue', import.meta.url), 'utf8')
 const landContours = JSON.parse(readFileSync(new URL('../src/assets/world-land.json', import.meta.url), 'utf8'))
@@ -10,13 +11,13 @@ const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^i
 
 // A 2D context that accepts every canvas call and remembers the ones the tests read back.
 function fakeContext() {
-  const seen = { clears: 0, arcs: [], texts: [], rects: [], sources: [] }
+  const seen = { clears: 0, arcs: [], texts: [], rects: [], sources: [], images: [] }
   const api = {
-    clearRect() { seen.clears++; seen.arcs = [] },
+    clearRect() { seen.clears++; seen.arcs = []; seen.images = [] },
     arc(...args) { seen.arcs.push(args) },
     fillText(...args) { seen.texts.push(args) },
     rect(...args) { seen.rects.push(args) },
-    drawImage(image) { seen.sources.push(image) },
+    drawImage(image, x, y) { seen.sources.push(image); seen.images.push({ image, x, y, alpha: this.globalAlpha }) },
     createRadialGradient: () => ({ addColorStop() {} }),
     createLinearGradient: () => ({ addColorStop() {} }),
     createPattern: () => ({}),
@@ -59,7 +60,7 @@ function mountMap({ reduced = false, compact = false, hidden = false, fine = tru
   let refIndex = 0, nextId = 0, mounted, unmounted, resize, disconnected = false
   const frames = new Map()
   vm.runInNewContext(script, {
-    landContours, paintWorldMap,
+    landContours, paintWorldMap, meteorAt,
     ref: () => ({ value: surfaces[refIndex++] }),
     defineProps: () => ({ avoid }),
     onMounted: cb => { mounted = cb }, onUnmounted: cb => { unmounted = cb },
@@ -78,8 +79,8 @@ function mountMap({ reduced = false, compact = false, hidden = false, fine = tru
   let clock = 0
   const tick = time => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(cb => cb(time)) }
   return { contexts: surfaces.map(surface => surface.context), surfaces, root, frames, reducedMedia, compactMedia, document, window, bounds, resize, tick,
-    // The component's own off-screen canvases, in creation order: coast glow, light scratch, glow sprite.
-    scratch: created[1],
+    // The component's own off-screen canvases, in creation order: coast glow, light scratch, glow and star sprites.
+    scratch: created[1], star: created[3],
     // Advance the clock in display frames of `each` ms up to `time`.
     runTo(time, each = 10) { for (; clock <= time; clock += each) tick(clock) },
     veil() {
@@ -101,6 +102,82 @@ test('the still map is painted once while everything on top of it animates; DPR 
   assert.equal(scene.contexts[0].clears, paints)
   assert.ok(scene.contexts[1].clears > 100)
   assert.equal(scene.surfaces[0].width, 1440)
+  scene.unmount()
+})
+
+test('stars stay sparse on open water, away from copy and market labels at high DPR', () => {
+  const ctx = fakeContext()
+  ctx.isPointInPath = x => x < 400
+  const blocks = [{ left: 300, right: 560, top: 180, bottom: 360 }]
+  const { stars } = paintWorldMap(ctx, { land: landContours, width: 950, height: 612, dpr: 2, gold: '#d4af6e', light: '#f2dfb0', blocks })
+  assert.ok(stars.length > 10 && stars.length <= 45)
+  stars.forEach(({ x, y }, i) => {
+    assert.ok(x >= 200, 'land hit tests use device coordinates')
+    assert.ok(x < 300 || x > 560 || y < 180 || y > 360)
+    assert.ok(ctx.texts.every(([, tx, ty]) => Math.hypot(x - tx, y - ty) > 40))
+    assert.ok(stars.slice(0, i).every(s => Math.hypot(s.x - x, s.y - y) >= 48))
+  })
+})
+
+test('stars vary in brightness without drifting, and their cores survive reduced motion', () => {
+  const scene = mountMap()
+  const points = layer => scene.contexts[layer].images.filter(item => item.image === scene.star)
+  const cores = points(0)
+  assert.ok(cores.length > 0)
+  scene.runTo(4000)
+  const first = points(1)
+  scene.runTo(5200)
+  const next = points(1)
+  assert.deepEqual(next.map(p => [p.x, p.y]), cores.map(p => [p.x, p.y]))
+  assert.ok(next.some((p, i) => p.alpha > first[i].alpha))
+  assert.ok(next.some((p, i) => p.alpha < first[i].alpha))
+  scene.reducedMedia.change(true)
+  assert.equal(points(1).length, 0)
+  assert.deepEqual(points(0), cores)
+  scene.unmount()
+})
+
+test('single meteors fade in and out on different tracks with long quiet intervals across the loop', () => {
+  const passes = []
+  let previous = null
+  for (let time = 0; time < 85000; time += 10) {
+    const point = meteorAt(time, 950, 612)
+    if (point) {
+      if (!previous) passes.push({ time, points: [] })
+      else assert.ok(point.x < previous.x && point.y > previous.y)
+      passes.at(-1).points.push(point)
+    }
+    previous = point
+  }
+  assert.equal(passes.length, 4)
+  assert.ok(passes[0].time > 3200)
+  assert.equal(new Set(passes.map(pass => pass.points[0].y)).size, 3)
+  passes.forEach(({ time, points }, i) => {
+    if (i) assert.ok(time - passes[i - 1].time >= 20000)
+    assert.ok(points[0].alpha < 0.05 && points.at(-1).alpha < 0.05)
+    assert.ok(points[Math.floor(points.length / 2)].alpha > 0.9)
+  })
+})
+
+test('on a 1024px desktop the last meteor stops short of the capability list and keeps its fade', () => {
+  const line = { left: 133, top: 297, right: 457, bottom: 335 }
+  const open = meteorAt(56900, 534, 408)
+  assert.ok(open.x < line.right && open.y > line.top)
+  for (let time = 55500; time < 57050; time += 10) {
+    const point = meteorAt(time, 534, 408, [line])
+    assert.ok(point.y < line.top - 8)
+    assert.equal(point.alpha, meteorAt(time, 534, 408).alpha)
+  }
+})
+
+test('reduced motion clears the shooting star immediately, even during a pass', () => {
+  const scene = mountMap()
+  const heads = () => scene.contexts[1].arcs.filter(([x, y, r]) => x === 0 && y === 0 && r === 1.5)
+  scene.runTo(5200)
+  assert.equal(heads().length, 1)
+  scene.reducedMedia.change(true)
+  assert.equal(heads().length, 0)
+  assert.equal(scene.frames.size, 0)
   scene.unmount()
 })
 
@@ -205,6 +282,9 @@ test('a machine that cannot keep up skips the rest of the opening and stays on t
   const scene = mountMap()
   scene.runTo(1000, 60)
   assert.equal(scene.veil(), null, 'the map is shown at once instead of crawling open')
+  const highlights = scene.contexts[1].images.filter(item => item.image === scene.star)
+  const cores = scene.contexts[0].images.filter(item => item.image === scene.star)
+  assert.ok(highlights.length > 0 && highlights.length < cores.length, 'a few stars still twinkle on slower devices')
   scene.window.emit('pointermove', { clientX: 300, clientY: 150, pointerType: 'mouse' })
   const before = scene.contexts[1].clears
   scene.runTo(2000, 10)

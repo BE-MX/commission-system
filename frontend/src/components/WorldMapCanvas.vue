@@ -9,6 +9,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import landContours from '@/assets/world-land.json'
 import { paintWorldMap } from './worldMapPainter'
+import { meteorAt } from './loginSky'
 
 // `avoid` returns the element whose children (the brand copy) must stay readable over the map.
 const props = defineProps({ avoid: { type: Function, default: null } })
@@ -41,13 +42,14 @@ onMounted(() => {
   const gold = palette.getPropertyValue('--login-gold').trim()
   const light = palette.getPropertyValue('--login-gold-light').trim()
   let width = 0, height = 0, dpr = 1, frame = 0, previous = null, elapsed = 0
-  let routes = []
+  let routes = [], stars = [], blocks = []
   let resizeTimer = 0
   let origin = { x: 0, y: 0 }
   // Coast glow at CSS-pixel resolution: every moving light is this one bitmap seen through a mask.
   const coast = document.createElement('canvas'), scratch = document.createElement('canvas')
   const coastCtx = coast.getContext('2d'), mask = scratch.getContext('2d')
   const spark = sprite()
+  const star = sprite(true)
   let unit = 1, reach = 1, veiled = false, hot = true
   // `lite` is the cheap path a slow machine falls back to: no opening, no pointer effects, 30fps.
   let sized = false, lite = false, probed = 0, probeTime = 0, slowFrames = 0
@@ -57,14 +59,20 @@ onMounted(() => {
   const shift = { x: 0, y: 0 }
 
   // Soft round glow reused for comet heads and flares, so a frame allocates no gradients for them.
-  function sprite() {
+  function sprite(stellar = false) {
     const surface = document.createElement('canvas')
     surface.width = surface.height = 64
     const context = surface.getContext('2d')
     const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32)
     gradient.addColorStop(0, light)
-    gradient.addColorStop(0.16, tint(gold, 0.7))
-    gradient.addColorStop(0.5, tint(gold, 0.16))
+    if (stellar) {
+      gradient.addColorStop(0.12, light)
+      gradient.addColorStop(0.21, tint(gold, 0.26))
+      gradient.addColorStop(0.48, tint(gold, 0.08))
+    } else {
+      gradient.addColorStop(0.16, tint(gold, 0.7))
+      gradient.addColorStop(0.5, tint(gold, 0.16))
+    }
     gradient.addColorStop(1, tint(gold, 0))
     context.fillStyle = gradient
     context.fillRect(0, 0, 64, 64)
@@ -168,8 +176,60 @@ onMounted(() => {
     fx.stroke()
   }
 
+  function pinpoint(context, { x, y, depth }, alpha) {
+    const size = 7 + 7 * depth
+    context.globalAlpha = alpha
+    context.drawImage(star, x - size / 2, y - size / 2, size, size)
+  }
+
+  // Each star has a permanent core on the map. On slow machines only the nearer ones twinkle.
+  function twinkle() {
+    const fade = Math.min(1, elapsed / INTRO)
+    for (const point of stars) {
+      const { x, y, depth, phase, period } = point
+      if (lite && depth < 0.75) continue
+      const pulse = 0.5 + 0.5 * Math.sin(phase + elapsed * Math.PI * 2 / period)
+      pinpoint(fx, point, fade * (0.16 + 0.56 * depth) * pulse ** 2)
+      if (depth > 0.84) {
+        fx.globalAlpha *= 0.48 * pulse ** 3
+        fx.drawImage(spark, x - 7, y - 1, 14, 2)
+        fx.drawImage(spark, x - 1, y - 6, 2, 12)
+      }
+    }
+    fx.globalAlpha = 1
+  }
+
+  // A straight, tapered streak with no destination flare, distinct from the four curved routes.
+  function drawMeteor() {
+    const pass = meteorAt(elapsed, width, height, blocks)
+    if (!pass || !pass.length) return
+    const { x, y, angle, length, alpha } = pass
+    fx.save()
+    fx.translate(x, y)
+    fx.rotate(angle)
+    fx.globalAlpha = alpha * 0.48
+    fx.drawImage(spark, -length, -3, length * 1.25, 6)
+    fx.drawImage(spark, -12, -12, 24, 24)
+    const tail = fx.createLinearGradient(-length, 0, 0, 0)
+    tail.addColorStop(0, tint(gold, 0))
+    tail.addColorStop(0.72, tint(gold, 0.54))
+    tail.addColorStop(1, light)
+    fx.fillStyle = tail
+    fx.globalAlpha = alpha * 0.93
+    fx.beginPath()
+    fx.moveTo(-length, 0)
+    fx.lineTo(0, -0.95)
+    fx.lineTo(0, 0.95)
+    fx.fill()
+    fx.fillStyle = light
+    dot(fx, 0, 0, 1.5)
+    fx.restore()
+  }
+
   function drawMotion() {
     fx.clearRect(0, 0, width, height)
+    twinkle()
+    drawMeteor()
     fx.fillStyle = light
     fx.strokeStyle = light
     // Lights are [x, y, inner radius, outer radius, peak position, strength]; coasts glow where they fall.
@@ -353,10 +413,12 @@ onMounted(() => {
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
     }
     if (width > 40 && height > 48) {
-      const blocks = keepClear()
+      blocks = keepClear()
       coast.width = scratch.width = Math.round(width)
       coast.height = scratch.height = Math.round(height)
-      ;({ unit, origin, reach, routes } = paintWorldMap(ctx, { land: landContours, width, height, dpr, gold, light, blocks, glowCtx: coastCtx }))
+      ;({ unit, origin, reach, routes, stars } = paintWorldMap(ctx, { land: landContours, width, height, dpr, gold, light, blocks, glowCtx: coastCtx }))
+      for (const point of stars) pinpoint(ctx, point, 0.18 + 0.26 * point.depth)
+      ctx.globalAlpha = 1
     }
     syncMotion()
   }
