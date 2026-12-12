@@ -33,6 +33,8 @@ IMPORT_PROBE = 'for (const url of process.argv.slice(1)) await import(url);'
 FENCE_ACQUIRE_SQL = 'SELECT GET_LOCK(?,0) AS acquired'
 FENCE_LOCK_WAIT_SECONDS = 20
 FENCE_DEADLINE_SECONDS = 60
+# Connection and identity reads after the queued wait must still finish before the deadline.
+FENCE_READY_MARGIN_SECONDS = 5
 MODE_CONTROL_PROBE = """import mysql from 'mysql2/promise';
 const {serveDeploymentFence}=await import(process.argv[1]);
 let c;
@@ -94,8 +96,8 @@ def confirm_legacy_receipt(previous, observation):
         raise RuntimeError('Legacy outbound artifact digest mismatch')
 
 
-def mode_command(stage, config, operation):
-    wait = FENCE_LOCK_WAIT_SECONDS if operation == 'hold' else 0
+def mode_command(stage, config, operation, wait=0):
+    if operation != 'hold': wait = 0
     return [NODE, '--env-file=' + str(config), '--input-type=module', '-e', MODE_CONTROL_PROBE,
             (stage / 'okki_outbound_mode.mjs').resolve().as_uri(), operation, str(wait)]
 
@@ -129,7 +131,7 @@ class ModeFence:
     """Keep a dedicated Node/MySQL connection live through the scheduling/journal window."""
     def __init__(self, stage, config):
         require_bounded_fence(stage)
-        self.command = mode_command(stage, config, 'hold')
+        self.stage, self.config = stage, config
         self.child = None
         self.observation = None
 
@@ -179,8 +181,13 @@ class ModeFence:
         while True:
             if time.monotonic() >= deadline:
                 raise ModeFenceError('Outbound mode control ready: acquisition deadline expired')
+            # Never queue past the overall deadline: a late grant must surface as
+            # busy, not as an unconfirmed ready phase.
+            wait = min(FENCE_LOCK_WAIT_SECONDS, int(deadline - time.monotonic()) - FENCE_READY_MARGIN_SECONDS)
+            if wait < 1:
+                raise ModeFenceError('Outbound mode control ready: executor remained busy')
             try:
-                self.child = subprocess.Popen(self.command, cwd=ROOT, stdin=subprocess.PIPE,
+                self.child = subprocess.Popen(mode_command(self.stage, self.config, 'hold', wait), cwd=ROOT, stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:

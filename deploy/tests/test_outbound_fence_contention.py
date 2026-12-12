@@ -108,9 +108,9 @@ def test_bounded_wait_fence_acquires_and_releases_under_office_retake(fake_runti
 
 
 def test_deployment_hold_requests_the_bounded_wait_and_observe_does_not():
-    hold = remote.mode_command(Path('/stage'), Path('/cfg'), 'hold')
-    observe = remote.mode_command(Path('/stage'), Path('/cfg'), 'observe')
-    assert hold[-2:] == ['hold', str(remote.FENCE_LOCK_WAIT_SECONDS)]
+    hold = remote.mode_command(Path('/stage'), Path('/cfg'), 'hold', 7)
+    observe = remote.mode_command(Path('/stage'), Path('/cfg'), 'observe', 7)
+    assert hold[-2:] == ['hold', '7']
     assert observe[-2:] == ['observe', '0']
     assert 0 < remote.FENCE_LOCK_WAIT_SECONDS < remote.FENCE_DEADLINE_SECONDS
     assert remote.FENCE_ACQUIRE_SQL in remote.MODE_CONTROL_PROBE
@@ -136,3 +136,27 @@ def test_fence_refuses_to_start_on_an_unrecognized_worker_statement(tmp_path, mo
     monkeypatch.setattr(remote.subprocess, 'Popen', lambda *a, **k: launch('must not connect'))
     with pytest.raises(RuntimeError, match='not recognized'):
         remote.ModeFence(tmp_path, tmp_path / '.ark-outbound.env')
+
+
+def test_each_queued_wait_is_capped_by_the_remaining_deadline(monkeypatch, tmp_path):
+    shutil.copy(MODE_MODULE, tmp_path / 'okki_outbound_mode.mjs')
+    fence = remote.ModeFence(tmp_path, tmp_path / '.ark-outbound.env')
+    now = [0.0]
+    monkeypatch.setattr(remote.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(remote.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + seconds))
+    waits = []
+    def launch(command, **kwargs):
+        waits.append(int(command[-1])); return object()
+    monkeypatch.setattr(remote.subprocess, 'Popen', launch)
+    monkeypatch.setattr(fence, '_abort', lambda: None)
+    def busy(phase, *, timeout):
+        # The queued request timed out; the ready read always had room for it.
+        assert timeout >= waits[-1] + remote.FENCE_READY_MARGIN_SECONDS - 1
+        now[0] += waits[-1] + 1
+        raise remote.ModeFenceBusy('busy')
+    monkeypatch.setattr(fence, '_read', busy)
+    with pytest.raises(remote.ModeFenceError, match='remained busy'):
+        fence.__enter__()
+    assert waits[0] == remote.FENCE_LOCK_WAIT_SECONDS
+    assert all(0 < wait <= remote.FENCE_LOCK_WAIT_SECONDS for wait in waits)
+    assert sum(wait + 1 for wait in waits) + remote.FENCE_READY_MARGIN_SECONDS <= remote.FENCE_DEADLINE_SECONDS + 1
