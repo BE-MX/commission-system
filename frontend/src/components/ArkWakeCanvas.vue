@@ -11,9 +11,9 @@ const props = defineProps({ anchor: { type: Object, default: null }, limit: { ty
 const canvasRef = ref(null)
 
 const SHIP_SPEED = 90 // px/s the scene flows past the ark
-const EMIT_RATE = 70 // wake particles per second: fine dust inside the light tail, not the headline
+const EMIT_RATE = 36 // wake particles per second
 const TRACK_SECONDS = 4.5
-const DUST_COUNT = 26
+const DUST_COUNT = 9
 const AHEAD = 220
 // Nozzle rails as fractions of the glyph height: most particles ride one, which reads as filament streams.
 const NOZZLES = [-0.26, -0.1, 0.04, 0.18, 0.3] // course line drawn ahead of the title
@@ -203,7 +203,7 @@ function start(anchor, canvas, limit) {
     ctx.scale(2.6, 1)
     const radius = e.h * 0.55
     const core = ctx.createRadialGradient(0, 0, 0, 0, 0, radius)
-    core.addColorStop(0, color(0, 0.34 + Math.sin(clock * 9) * 0.03))
+    core.addColorStop(0, color(0, 0.26 + Math.sin(clock * 1.2) * 0.02))
     core.addColorStop(0.4, color(0.6, 0.12))
     core.addColorStop(1, color(1, 0))
     ctx.fillStyle = core
