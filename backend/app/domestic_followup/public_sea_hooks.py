@@ -66,9 +66,11 @@ def adopt_on_claim(db: Session, customer_id: int, user_id: int) -> None:
     responsibility.allow_future_contact = None
     responsibility.version += 1
     scope_key = f"c:{customer_id}"
-    if db.scalar(select(FollowupScope.id).where(FollowupScope.user_id == user_id,
-                                                 FollowupScope.scope_key == scope_key)) is None:
+    scope = db.scalar(select(FollowupScope).where(FollowupScope.user_id == user_id, FollowupScope.scope_key == scope_key))
+    if scope is None:
         db.add(FollowupScope(user_id=user_id, customer_id=customer_id, scope_key=scope_key, added_by_user_id=user_id))
+    else:
+        scope.grant_source = None  # 认领后成为负责人，协作人自动补的范围转为常驻，移除协作人时不再撤回
     db.add(FollowupCollaborationEvent(
         customer_id=customer_id, actor_user_id=user_id, action="claim", from_user_id=previous, to_user_id=user_id,
         reason="从公海认领客户", responsibility_version=responsibility.version,

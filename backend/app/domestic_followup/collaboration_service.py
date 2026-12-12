@@ -77,6 +77,7 @@ def _change_owner(db, responsibility, recipient):
     collaborator = db.get(FollowupCollaborator, (responsibility.customer_id, recipient))
     if collaborator:
         db.delete(collaborator)
+    access.keep_customer_scope(db, recipient, responsibility.customer_id)
     from app.domestic_followup import prep_service
     prep_service.expire_for_owner_change(db, [responsibility.customer_id])
 
@@ -155,7 +156,7 @@ def _handle_handoff(db, customer, user, responsibility, handoff, payload):
     return plan
 
 
-def _change_collaborator(db, customer, actor, owner, payload):
+def _change_collaborator(db, customer, actor, owner, handoff, payload):
     member = payload.collaborator_user_id
     if member is None:
         raise ValueError("请选择协作人")
@@ -166,12 +167,22 @@ def _change_collaborator(db, customer, actor, owner, payload):
         if any(task.assignee_user_id == member and task.task_type == "plan" and task.purpose == "development"
                for task in active_tasks(db, customer.id, lock=True)):
             raise ConflictError("该协作人仍有未完成的开发计划，请先处理相关待办")
+        revoking = access.has_collaborator_grant(db, member, customer.id)
+        if revoking and handoff is not None and member in (handoff.recipient_user_id, handoff.requester_user_id):
+            # Withdrawing the grant would leave the pending handoff with an unqualified recipient.
+            raise ConflictError("该协作人有待处理的交接，请先处理交接")
         db.delete(existing)
+        if revoking:
+            access.revoke_collaborator_scope(db, member, customer.id)
     else:
-        _receiver(db, customer, member, owner)
+        if member == owner:
+            raise ValueError("请选择当前负责人以外的同事")
         if existing:
             raise ConflictError("该协作人已存在，请刷新")
+        if not access.can_join_as_collaborator(db, member, lock=True):
+            raise PermissionError("该同事已离职或缺少内贸跟进读写权限")
         db.add(FollowupCollaborator(customer_id=customer.id, user_id=member, added_by_user_id=actor))
+        access.grant_collaborator_scope(db, member, customer.id, actor)
     return {"collaborator_user_id": member}
 
 
@@ -270,7 +281,7 @@ def apply_action(db, user, customer_id, payload):
     elif payload.action in ("accept_handoff", "reject_handoff", "withdraw_handoff"):
         details = _handle_handoff(db, customer, user, responsibility, handoff, payload)
     elif payload.action in ("add_collaborator", "remove_collaborator"):
-        details = _change_collaborator(db, customer, actor, previous_owner, payload)
+        details = _change_collaborator(db, customer, actor, previous_owner, handoff, payload)
     else:
         details = _remaining_transition(db, customer, user, responsibility, handoff, payload)
     if responsibility.status in ("following", "handoff"):

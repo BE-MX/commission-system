@@ -213,17 +213,26 @@ def project(db, user, customer, *, include_coordination=True):
     }
 
 
-def candidates(db, user, customer):
+def candidates(db, user, customer, purpose="handoff"):
+    """handoff: receivers for handoff/reassign must already be in the customer's scope.
+    collaborator: any active colleague holding read+write; adding one grants this customer."""
     responsibility = access.responsibility_for(db, customer.id)
     actor = access.user_id(user)
+    owner_id = responsibility.owner_user_id if responsibility else None
     if not (access.can_coordinate(db, user, customer) or
-            (responsibility and responsibility.owner_user_id == actor
-             and access.eligible_actor(db, user, customer))):
+            (owner_id == actor and access.eligible_actor(db, user, customer))):
         raise PermissionError("仅负责人或该客户协调员可以查看候选人")
-    members = db.execute(select(ArkUser.id, ArkUser.real_name).where(
-        ArkUser.id.in_(access.eligible_member_ids(customer.id)),
-        ArkUser.id != actor,
-    ).order_by(ArkUser.real_name, ArkUser.id)).all()
+    filters = [ArkUser.id != actor]
+    if purpose == "collaborator":
+        filters += [ArkUser.id.in_(access.collaborator_candidate_ids()),
+                    ArkUser.id.not_in(select(FollowupCollaborator.user_id).where(
+                        FollowupCollaborator.customer_id == customer.id))]
+        if owner_id is not None:
+            filters.append(ArkUser.id != owner_id)
+    else:
+        filters.append(ArkUser.id.in_(access.eligible_member_ids(customer.id)))
+    members = db.execute(select(ArkUser.id, ArkUser.real_name).where(*filters)
+                         .order_by(ArkUser.real_name, ArkUser.id)).all()
     return [{"user_id": member, "name": name} for member, name in members]
 
 
