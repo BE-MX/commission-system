@@ -38,7 +38,10 @@ REVIEWED_CHECKPOINTS = {
     ('3cec7750759cd6379aa17d058d4f54c6d4ee3990', 'a7cb0f4ba7064f128b36c7e04cdde7d6'): {
         'schema': '300_dom_fu_scope_source', 'database': '299_invoice_delegate_receipt',
         'pending': ['300_dom_fu_scope_source'], 'include_singapore': False,
-        'completed': COMPLETED_WITHOUT_SINGAPORE},
+        'completed': COMPLETED_WITHOUT_SINGAPORE,
+        # The Beijing OpenClaw agent restarted the originally running tracking
+        # worker at 14:03 (pm2 start + save); keep that baseline, never stop it.
+        'tracking_resumed': True},
 }
 # One inspected failure before timer activation; immutable bytes are archived before retry.
 REVIEWED_RETRIES = {
@@ -219,7 +222,8 @@ def execute(plan_path, prepare_only=False):
         if [row['writer'] for row in migration['writers']] != inventory['migration_writers']:
             raise RuntimeError('Migration writer inventory changed')
         for row in migration['writers']:
-            expected = expected_writer_state(row, reviewed_retry=previous_digest is not None)
+            expected = expected_writer_state(
+                row, reviewed_retry=previous_digest is not None or checkpoint.get('tracking_resumed', False))
             if schema.writer_state(row['writer'], nssm) != expected:
                 raise RuntimeError('Actual writer differs from the paused checkpoint')
         if outbound_release.artifact(Path(__file__).parent) != outbound_release.artifact(source / 'deploy'):

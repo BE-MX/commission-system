@@ -337,3 +337,12 @@ def test_office_beijing_static_verification_skips_singapore_targets(monkeypatch,
     planned.clear()
     recovery.verify_static(p, inventory, static, tmp_path, include_singapore=True)
     assert planned == ['ubuntu@154.8.205.162', 'root@119.28.107.92']
+
+
+def test_only_the_office_beijing_checkpoint_accepts_the_resumed_tracking_worker():
+    flags = {key: value.get('tracking_resumed', False) for key, value in recovery.REVIEWED_CHECKPOINTS.items()}
+    assert flags == {key: key == (SCOPE_REVISION, SCOPE_RELEASE_ID) for key in recovery.REVIEWED_CHECKPOINTS}
+    row = {'writer': {'kind': 'pm2', 'service': 'shipment-tracking-mcp'}, 'before': 'running'}
+    assert recovery.expected_writer_state(row, reviewed_retry=True) == 'running'
+    timer = {'writer': {'kind': 'systemd_timer', 'service': 'ark-okki-outbound-poller'}, 'before': 'stopped'}
+    assert recovery.expected_writer_state(timer, reviewed_retry=True) == 'stopped'
