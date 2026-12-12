@@ -1,9 +1,11 @@
-## 2026-12-12 main 3cec7750 发布办公室和北京：准备阶段受阻，未部署（Claude）
+## 2026-12-12 main 3cec7750 发布办公室和北京：应用与迁移已上线，出库轮询器收尾受阻（Claude）
 
-- 发布前实读：办公室和北京都运行 `280a4104`（12-10 已全局发布，本文件此前缺这条记录），共享库 `299_invoice_delegate_receipt`，办公室服务与两地 `/health` 正常。本次只差订单发票手机版、WhatsApp 保护性暂停修复、内贸跟进选同事加协作人（迁移 300）、内贸明细导出订单金额四项；运费计算器等其余项已在 `280a4104` 上线。12-08 遗留的仅准备计划任务此前已移除，无锁、无未完成迁移记录。
-- 办公室 WhatsApp 连接器 `.env` 与服务环境都没写 `WHATSAPP_MAX_DISK_BYTES`，新代码默认 2 GiB 直接生效，无需改配置（当前数据约 118 MB）。普通发布会因连接器文件变动自动安装、检查并重启连接器，不需要专项入口。
-- 候选 `3cec7750` 已导入办公室（引用 `claude/release-20261212-3cec7750`，受管候选 `.deploy_state/sources/3cec7750…`，脚本在 `.deploy_state/main-3cec7750-20261212/`）。仅准备阶段在迁移预检失败：迁移专用数据库账号 `ark_migrator` 从办公室公网 IP 登录被 RDS 拒绝（1045 Access denied）。凭据文件自 10-10 未改、12-09 迁移 299 时可用，判断是 RDS 侧该账号的密码或允许来源被改。失败发生在任何服务停止之前，生产版本、数据库、服务均未变化，临时计划任务已移除。
-- 恢复：在腾讯云 RDS 核对 `ark_migrator`（密码、允许主机），使凭据文件可登录后，用同一目录的 `manage-phase.ps1 -Phase prepare` 重新准备（需先改名或移走旧的 `prepare-result.json` 等日志作为证据），成功再 `-Phase activate`。本机 main 已多出 `c14ee5e9`（登录页动画），不在本次授权内。
+- 发布前实读：办公室和北京都运行 `280a4104`（12-10 已全局发布，本文件此前缺这条记录），共享库 `299_invoice_delegate_receipt`。本次上线订单发票手机版、WhatsApp 保护性暂停修复、内贸跟进选同事加协作人（迁移 300）、内贸明细导出订单金额四项；运费计算器等其余项已在 `280a4104` 上线。12-08 遗留的仅准备计划任务此前已移除。办公室 WhatsApp 连接器 `.env` 与服务环境都没写 `WHATSAPP_MAX_DISK_BYTES`，新代码默认 2 GiB 直接生效，未改配置。
+- 迁移账号：首次准备时 `ark_migrator` 被 RDS 拒绝，原因是办公室公网出口 IP 已从 `39.65.78.146` 变为 `112.255.100.180`（联通青岛）。经亮哥批准，调度方在数据库把该账号允许主机改为新地址（密码和权限不变），之后从办公室登录正常。办公室出口再变时，迁移会同样被拦。
+- 已上线（受管发布 release_id `a7cb0f4ba7064f128b36c7e04cdde7d6`，不含新加坡）：办公室与北京后端均运行 `3cec7750`，`/health` 正常；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中；北京主站、客户媒体、客户订单三个静态站已切换；共享库 `299` → `300_dom_fu_scope_source`，`ark_dom_followup_scopes.grant_source` 已读回。
+- **受阻**：最后一步北京 OKKI 出库轮询器激活失败（`Outbound mode control cannot be confirmed at ready`），发布状态为 `failed`，`schema-writers.json` 停在 `upgraded`。出库轮询器处于 `installed_paused`：`ark-okki-outbound-poller.timer` 已停用（发布前为启用并运行），脚本摘要未变；邮件 Worker 原本就停用，保持不变。按 README 用同一目录、同一 revision 重试一次，被部署器以「上次迁移需要核查」拒绝（迁移记录未收尾即阻断，现无通用续跑入口；`recover_release_completion.py` 只针对 186 那次事故写死）。
+- 只读诊断：北京到数据库连接正常（35 ms），模式读取正常（legacy、指纹一致）。部署器激活时要拿数据库锁 `ark-okki-outbound-poller`（0 秒等待，30 秒内反复重试），而该锁一直被办公室后端（`root@112.255.100.180`）的连接占着，持有连接每几秒更换一次——即办公室调度器每 30 秒运行的门户出库任务 `portal_outbound`（`app/invoice/outbound_worker.run_once`，逐张发票反复拿同一把锁）。12-10 发布同一步能过，推测是碰巧抢到空隙。
+- 待定：需亮哥决定恢复方式（例如短暂暂停办公室门户出库调度后，由受审恢复把轮询器激活并让迁移记录收尾），并为「迁移已完成、仅出库激活失败」补一个受审接续入口，或在激活时先让办公室执行器让出锁。证据在办公室 `.deploy_state/main-3cec7750-20261212/`（`attempt1-*` 为首次准备/激活留证，`activate2.*` 为重试）；临时计划任务已移除。本机 main 另有 `c14ee5e9`（登录页动画）不在本次发布内。
 
 ## 2026-12-12 内贸跟进：负责人直接选同事加协作人（Claude，本地分支 `claude/followup-collaborator-picker`，未推送、未合并、未部署）
 
