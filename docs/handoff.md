@@ -4,8 +4,8 @@
 - 迁移账号：首次准备时 `ark_migrator` 被 RDS 拒绝，原因是办公室公网出口 IP 已从 `39.65.78.146` 变为 `112.255.100.180`（联通青岛）。经亮哥批准，调度方在数据库把该账号允许主机改为新地址（密码和权限不变），之后从办公室登录正常。办公室出口再变时，迁移会同样被拦。
 - 已上线（受管发布 release_id `a7cb0f4ba7064f128b36c7e04cdde7d6`，不含新加坡）：办公室与北京后端均运行 `3cec7750`，`/health` 正常；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中；北京主站、客户媒体、客户订单三个静态站已切换；共享库 `299` → `300_dom_fu_scope_source`，`ark_dom_followup_scopes.grant_source` 已读回。
 - **受阻**：最后一步北京 OKKI 出库轮询器激活失败（`Outbound mode control cannot be confirmed at ready`），发布状态为 `failed`，`schema-writers.json` 停在 `upgraded`。出库轮询器处于 `installed_paused`：`ark-okki-outbound-poller.timer` 已停用（发布前为启用并运行），脚本摘要未变；邮件 Worker 原本就停用，保持不变。按 README 用同一目录、同一 revision 重试一次，被部署器以「上次迁移需要核查」拒绝（迁移记录未收尾即阻断，现无通用续跑入口；`recover_release_completion.py` 只针对 186 那次事故写死）。
-- 只读诊断：北京到数据库连接正常（35 ms），模式读取正常（legacy、指纹一致）。部署器激活时要拿数据库锁 `ark-okki-outbound-poller`（0 秒等待，30 秒内反复重试），而该锁一直被办公室后端（`root@112.255.100.180`）的连接占着，持有连接每几秒更换一次——即办公室调度器每 30 秒运行的门户出库任务 `portal_outbound`（`app/invoice/outbound_worker.run_once`，逐张发票反复拿同一把锁）。12-10 发布同一步能过，推测是碰巧抢到空隙。
-- 待定：需亮哥决定恢复方式（例如短暂暂停办公室门户出库调度后，由受审恢复把轮询器激活并让迁移记录收尾），并为「迁移已完成、仅出库激活失败」补一个受审接续入口，或在激活时先让办公室执行器让出锁。证据在办公室 `.deploy_state/main-3cec7750-20261212/`（`attempt1-*` 为首次准备/激活留证，`activate2.*` 为重试）；临时计划任务已移除。本机 main 另有 `c14ee5e9`（登录页动画）不在本次发布内。
+- 只读诊断：北京到数据库连接正常（35 ms），模式读取正常（legacy、指纹一致）。部署器激活时要拿数据库锁 `ark-okki-outbound-poller`（0 秒等待，30 秒内反复重试），而该锁一直被办公室后端（`root@112.255.100.180`）的连接占着，持有连接每几秒更换一次。**更正**：此前写的「门户出库任务 `portal_outbound`」不对——办公室 `.env` 未开门户，该任务根本没注册。真正的持有者是办公室库存执行围栏（订单同步执行、发货、订单查询补查每 60 秒、关联同步每 15 秒及同步队列），它们同样零等待拿锁、释放后立即重取，部署器零等待永远碰不到空档。12-10 能过是碰巧抢到空隙。
+- 处理（本地分支 `claude/outbound-activation-resume`，未推送、未合并、未执行）：部署器围栏改为排队等锁最多 20 秒、总截止 60 秒，业务侧零等待和互斥不变，办公室无需暂停；改动只在部署器控制端，出库工件摘要不变。`--recover-outbound-activation` 增加本次检查点（固定 3cec7750 / a7cb0f4b…、不含新加坡），接续出库激活、恢复北京 `shipment-tracking-mcp`（现为停止）、邮件 Worker 按原停止基线、维护任务并关闭迁移记录。生产执行等亮哥批准。证据在办公室 `.deploy_state/main-3cec7750-20261212/`（`attempt1-*` 为首次准备/激活留证，`activate2.*` 为重试）；临时计划任务已移除。本机 main 另有 `c14ee5e9`（登录页动画）不在本次发布内。
 
 ## 2026-12-12 内贸跟进：负责人直接选同事加协作人（Claude，本地分支 `claude/followup-collaborator-picker`，未推送、未合并、未部署）
 
