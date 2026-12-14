@@ -173,20 +173,22 @@ def test_old_null_filled_baseline_remains_recheck(case):
     assert preview(case).json()['data']['photos']['mode'] == 'recheck'
 
 
-def mirror_round_trip(case, *, missing=False):
+def mirror_round_trip(case, *, missing=False, withdrawn=True):
     db = case.db
     inspection = db.get(ShippingInspection, case.inspection_id)
     links = mirror.inspection_item_links(db, 'OB-A')
     if missing:
         for row in links: row.pop('product_model')
+    state = db.query(ShippingOperationEvent).filter_by(scope='outbound-invoice-sync').one()
+    invoice = db.get(Invoice, case.invoice_id)
     fixture = {
         'inspection': {key: photos.stamp(getattr(inspection, key)) for key in photos.INSPECTION_FIELDS},
-        'event': {'id': 1, 'action': 'sync_idle', 'result': {}},
+        'event': {'id': state.id, 'action': state.action, 'result': state.result},
         'outbound': case.fake.outbound,
         'photos': [{**scope.row_state(p), 'created_at': photos.stamp(p.created_at)}
                    for p in db.query(ShippingInspectionPhoto).order_by(ShippingInspectionPhoto.id)],
-        'invoice': {'id': case.invoice_id, 'inspection_requirement': 'detail', 'packaging_quantity': 5, 'remark': 'pack carefully'},
-        'previous': {'id': 'OB-A', **scope.header(db, 'OB-A')},
+        'invoice': {'id': case.invoice_id, 'inspection_requirement': invoice.inspection_requirement, 'packaging_quantity': invoice.packaging_quantity, 'remark': 'pack carefully'},
+        'previous': {'id': 'OB-A', 'company_id': invoice.customer_id, **scope.header(db, 'OB-A')},
         'existing': [{**row, 'id': row['local_item_id']} for row in links],
     }
     script = """
@@ -198,22 +200,25 @@ process.stdout.write(JSON.stringify(await mirrorRoundTrip(JSON.parse(readFileSyn
         cwd=Path(__file__).resolve().parents[2], input=json.dumps(fixture, default=str),
         text=True, encoding='utf-8', capture_output=True, check=True)
     result = json.loads(run.stdout)
-    assert result['inspection']['status'] == 'draft'
+    assert result['inspection']['status'] == ('draft' if withdrawn else 'submitted')
     audit = result['audits'][-1]
+    assert audit['action'] == ('mirror_recheck' if withdrawn else 'mirror_link')
     proof = audit['payload']['customer_reconcile_baseline']
     assert proof['header']['warehouse_id'] == '5'
     assert ('product_model' in proof['record_list'][0]) is not missing
     # Carry the actual Node transaction output into the isolated API database.
-    inspection.status = 'draft'; inspection.edit_version += 1
-    inspection.recalled_by = 0; inspection.updated_by = 0
-    state = db.query(ShippingOperationEvent).filter_by(scope='outbound-invoice-sync').one()
-    state.result = result['event']['result']; state.action = 'sync_done'
-    db.add(ShippingOperationEvent(scope='mirror-sync', source='mirror_sync', action='mirror_recheck',
+    if withdrawn:
+        inspection.status = 'draft'; inspection.edit_version += 1
+        inspection.recalled_by = 0; inspection.updated_by = 0
+    for photo in result['photos']:
+        db.get(ShippingInspectionPhoto, photo['id']).item_id = photo['item_id']
+    state.result = result['event']['result']; state.action = result['event']['action']
+    db.add(ShippingOperationEvent(scope='mirror-sync', source='mirror_sync', action=audit['action'],
         login_user_id=0, operator_user_id=0, operator_name='Mirror', login_name='Mirror',
         outbound_record_id='OB-A', inspection_id=inspection.id, edit_version=inspection.edit_version,
         payload=audit['payload'], result=audit['result']))
-    db.execute(text('UPDATE lsordertest.okki_outbound_records SET warehouse_id=:warehouse,update_time=:updated WHERE id=\'OB-A\''),
-        {'warehouse': result['previous']['warehouse_id'], 'updated': result['previous']['update_time']})
+    db.execute(text('UPDATE lsordertest.okki_outbound_records SET company_id=:company,warehouse_id=:warehouse,update_time=:updated WHERE id=\'OB-A\''),
+        {'company': result['previous']['company_id'], 'warehouse': result['previous']['warehouse_id'], 'updated': result['previous']['update_time']})
     db.execute(text('DELETE FROM lsordertest.okki_outbound_record_items'))
     columns = mirror._table_columns(db, mirror.ITEMS_TABLE)
     for row in result['existing']:

@@ -9,6 +9,7 @@ import subprocess
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 from sqlalchemy import event, text
 
@@ -123,6 +124,8 @@ def case(db, monkeypatch):
         raise AssertionError(f'Unexpected GET {path}')
     def forbidden(*args, **kwargs):
         raise AssertionError('No supplier writes or cached receipt index allowed')
+    monkeypatch.setattr(evidence, 'httpx', SimpleNamespace(
+        Client=lambda: httpx.Client(transport=httpx.MockTransport(forbidden))))
     monkeypatch.setattr(evidence.remote, 'read', read)
     monkeypatch.setattr(evidence.remote, 'order_active', lambda *args: fake.active)
     monkeypatch.setattr(evidence.remote, '_window_order_receipts', lambda *args, **kwargs: [deepcopy(fake.cash)] * (2 if fake.extra_receipt else 1))
@@ -317,6 +320,14 @@ def test_photo_risk_keeps_recheck_but_customer_alignment_succeeds(case, kind):
     assert db.get(Invoice, case.invoice_id).customer_id == '82002'
 
 
+def apply_mirror_ids(case):
+    case.db.execute(text("UPDATE lsordertest.okki_outbound_records SET company_id='82002', update_time=:version"),
+                    {'version': case.fake.outbound['update_time']})
+    for row in case.fake.outbound['record_list']:
+        case.db.execute(text("""UPDATE lsordertest.okki_outbound_record_items SET outbound_record_id=:outbound_record_id
+                             WHERE order_record_id=:order_record_id"""), row)
+
+
 def withdraw_with_baseline(case):
     db = case.db
     inspection = db.get(ShippingInspection, case.inspection_id)
@@ -324,6 +335,7 @@ def withdraw_with_baseline(case):
     media = db.query(ShippingInspectionPhoto).order_by(ShippingInspectionPhoto.id).all()
     proof = photos.baseline(db.get(Invoice, case.invoice_id), scope.header(db, 'OB-A'),
                             mirror.inspection_item_links(db, 'OB-A'), inspection, media, state)
+    apply_mirror_ids(case)
     state.result = {'stale_media_ids':[p.id for p in media], 'required_recheck_ids':['__whole__']}
     state.action='sync_done'
     inspection.status='draft'; inspection.edit_version+=1; inspection.recalled_by=0; inspection.updated_by=0
@@ -331,7 +343,9 @@ def withdraw_with_baseline(case):
     db.add(ShippingOperationEvent(scope='mirror-sync', source='mirror_sync', action='mirror_recheck',
         login_user_id=0,operator_user_id=0,operator_name='Mirror',login_name='Mirror',outbound_record_id='OB-A',
         inspection_id=inspection.id,edit_version=inspection.edit_version,
-        payload={'customer_reconcile_baseline':proof},result=deepcopy(state.result)))
+        payload={'customer_reconcile_baseline': proof, 'previous_company_id': '82001', 'company_id': '82002',
+                 'outbound_invoice_id': '93001', 'update_time': case.fake.outbound['update_time'],
+                 'material_changed': True, 'whole_changed': False}, result=deepcopy(state.result)))
     db.commit()
     return proof
 
@@ -429,7 +443,7 @@ def test_node_mirror_baseline_is_consumable_by_python_restoration(case):
         'inspection': original, 'outbound': case.fake.outbound,
         'photos': [{**scope.row_state(p), 'created_at': photos.stamp(p.created_at)} for p in media],
         'invoice': {'id': case.invoice_id, 'inspection_requirement': 'detail', 'packaging_quantity': 5, 'remark': 'pack carefully'},
-        'previous': scope.header(db, 'OB-A'),
+        'previous': {**scope.header(db, 'OB-A'), 'company_id': '82001'},
         'existing': [{**row, 'id': row['local_item_id']} for row in links],
     }
     script = '''
@@ -458,6 +472,7 @@ process.stdout.write(JSON.stringify(audit));
         text=True, encoding='utf-8', capture_output=True, check=True)
     audit = json.loads(run.stdout)
     assert audit['payload']['customer_reconcile_baseline']['media'] == photos.media_snapshot(media)
+    apply_mirror_ids(case)
     inspection.status = 'draft'; inspection.edit_version += 1
     inspection.recalled_by = 0; inspection.updated_by = 0
     state = db.query(ShippingOperationEvent).filter_by(scope='outbound-invoice-sync').one()

@@ -196,6 +196,7 @@ def capture(db, identity, user):
     history = db.query(ShippingOperationEvent).filter(
         ShippingOperationEvent.outbound_record_id == record_id,
         ShippingOperationEvent.scope != outbound_sync_state.SCOPE,
+        ShippingOperationEvent.action != 'scan',  # Viewing an inspection never changes its evidence.
     ).order_by(ShippingOperationEvent.id.desc()).populate_existing().with_for_update().first()
     order_no = original_order_number(db, invoice)
     state = {'order_no': order_no, 'receipt_attempts': attempts,
