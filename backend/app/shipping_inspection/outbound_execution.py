@@ -460,6 +460,8 @@ def synchronize(db,record,user,version,*,check_only=False,confirm_recheck=False,
             return _synchronize(db,record,user,version,check_only=check_only,confirm_recheck=confirm_recheck,
                 desired_serial_id=desired_serial_id,expected_serial_id=expected_serial_id,number_only=number_only,
                 repair=repair,auto_recall=auto_recall,source=source,warehouse=warehouse)
+    except InventoryBusy:
+        raise
     except HTTPException as error:
         clear(db);prepare.reject(error.status_code,error.detail)
     except (ValueError,KeyError,TypeError):

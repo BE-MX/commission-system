@@ -31,6 +31,8 @@ def _capture(db, record, user, warehouse):
     if event is None or event.action != 'sync_uncertain' or (event.payload or {}).get('protocol') != 1:
         return None
     attempt = facts.load(db, event)
+    if attempt.data['warehouse'] and not warehouse:
+        prepare.reject(409, '原仓库出库任务已变化，请重新读取')
     current = bindings.fingerprint(business, bindings.version(attempt.data['plan']))
     if current == attempt.data['binding_fingerprint'] or bindings.version(attempt.data['plan']) != 2:
         return None
@@ -126,6 +128,11 @@ def verified_additions(db, record, user, warehouse):
         record_id = record['outbound_record_id'] if isinstance(record, dict) else record
         prior = facts.get(db, state.SCOPE, str(record_id))
         eligible = prior is not None and prior.action == 'sync_uncertain' and (prior.payload or {}).get('protocol') == 1
+        if eligible and not warehouse:
+            # The unlocked hint may only strengthen access. Both locked captures verify the actual attempt.
+            nonce = prior.payload.get('send_nonce')
+            start = facts.get(db, facts.START, nonce) if isinstance(nonce, str) else None
+            warehouse = bool(start and (start.payload or {}).get('warehouse'))
         db.rollback(); db.expire_all()
         if not eligible:
             yield

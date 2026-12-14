@@ -304,3 +304,41 @@ def test_only_full_seven_row_readback_finishes_original_chain_without_another_po
     event = db.query(ShippingOperationEvent).filter_by(scope=state.SCOPE, request_id='OB001').one()
     assert len(event.result['verified']['items']) == 7
     assert all(facts.get(db, facts.FINISH, item.nonce) is not None for item in facts.chain(db, attempt))
+
+
+def test_existing_outbound_inventory_busy_keeps_automatic_followup_pending(db, sync_case, monkeypatch):
+    from contextlib import nullcontext
+    from app.invoice import outbound_followup_service, stock_reservations
+
+    user, invoice, _, fake = sync_case
+    monkeypatch.setattr(stock_reservations, 'inventory_fence', lambda session: nullcontext(False))
+    result = outbound_followup_service.safely_run(
+        db, invoice, {'sub': str(user.id), 'permissions': PERMS, 'roles': []})
+
+    assert result['status'] == 'pending' and result['category'] == 'inventory_busy'
+    assert fake['posts'] == []
+
+
+def test_invoice_recovery_inherits_warehouse_permission_before_receipt_reads_or_audit(db, sync_case, monkeypatch):
+    from functools import partial
+    from app.auth.models import ArkPermission, ArkRolePermission
+    from app.receipt import remote
+
+    with monkeypatch.context() as origin:
+        origin.setattr(sync, 'synchronize', partial(sync.synchronize, warehouse=True))
+        _, fake, record, actor = _partial_additions(db, sync_case, monkeypatch)
+    settled_manual_receipt(db, sync_case[1], monkeypatch)
+    permission = db.query(ArkPermission).filter_by(code='shipping_inspection:write').one()
+    assert db.query(ArkRolePermission).filter_by(permission_id=permission.id).delete() > 0
+    db.commit()
+
+    def unexpected_read(*args, **kwargs):
+        pytest.fail('Warehouse authority must be checked before reading receipt evidence')
+
+    monkeypatch.setattr(remote, 'order_receipts', unexpected_read)
+    monkeypatch.setattr(remote, 'receipt_info', unexpected_read)
+    with pytest.raises(HTTPException) as denied:
+        _synchronize(db, record, actor, None, repair=True, warehouse=False)
+    assert denied.value.status_code == 403
+    assert db.query(ShippingOperationEvent).filter_by(scope='outbound-sync-receipt-review').count() == 0
+    assert len(fake['posts']) == 1
