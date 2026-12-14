@@ -66,7 +66,7 @@ def _participants(db, invoice, body):
         .with_for_update().execution_options(populate_existing=True))
     if (intent and intent.eligible and intent.status in {"draft", "armed", "ready"}
             and set(body.attachment_ids).intersection(intent.attachment_ids)):
-        raise ValueError("该截图已用于库存单的自动回款，请上传本次回款凭证")
+        raise ValueError("该截图已用于订单的自动回款，请上传本次回款凭证")
 
 
 def _binding(invoice):

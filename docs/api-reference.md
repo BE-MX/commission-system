@@ -264,9 +264,9 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - 当前具体分组是新增、复制和 Excel/整单粘贴的目标；“全部明细”用于整单核对与跨组移动，不作为隐式新增目标。分组切换只过滤可见行，批量校验、整单合计和出库选择仍基于完整订单。
 - `GET /api/invoice/invoices/{invoice_id}/editor-inventory` 的每行另含 `outbound_quantity`（当前有效已生成及已发货出库单关联数量合计）和 `outbounds`（单号、generated/shipped、数量、日期）。`shipped_quantity` 仍仅表示实际已发数量；权限不足、映射缺失或进度未核验时这些数量均为 null，不能据此显示未出库。
 
-## 库存单回款草稿保存校验（2026-10-20）
+## 库存单和生产单的回款草稿校验
 
-订单发票新增、普通编辑及关联保存沿用原端点与权限；保存时以服务端重新计价的订单总额校验未提交的 `receipt_draft.amount`，超额返回具体金额与币种的校验错误，整次保存回滚。编辑请求省略 `receipt_draft` 时仍校验已有草稿。零金额、预售首款和已生成回款沿用原语义，不新增端点或权限。详见 [订单关联同步](invoice-linked-sync.md#库存单回款草稿保存前校验2026-10-20)。
+订单发票新增、普通编辑及关联保存沿用原端点与权限；保存时以服务端重新计价的订单总额校验未提交的 `receipt_draft.amount`，超额返回具体金额与币种的校验错误，整次保存回滚。编辑请求省略 `receipt_draft` 时仍校验已有草稿。零金额、预售首款和已生成回款沿用原语义，不新增端点或权限。详见 [订单关联同步](invoice-linked-sync.md#库存单和生产单的开单回款)。
 
 ## 订单发票与回款备注编辑（2026-10-10）
 
@@ -586,11 +586,11 @@ poster-config增加 `send_weekdays/push_start_date/poster_kinds`，奖项周一�
 | POST `/{id}/reconcile` | 读取小满结果，不创建；返回候选或已核验单 | receipt:write/admin |
 | POST `/{id}/resolve` | resolution=bind_receipt/confirm_not_created、reason、可选 xiaoman_receipt_id；已知远端 ID 不允许换绑或确认未创建 | receipt:admin |
 
-回款字段：amount（>0，最多2位小数）、collection_date、payment_type、attachment_ids（1–5个不重复ID）、bank_charge（默认0，留空/null/空串均按0处理，且≤amount）、remark（≤500字）。币种、客户和远端订单 ID 由关联发票冻结，不接收客户端指定。request_key 为16–64位字母数字下划线/连字符；balance_version 为余额响应中的64位摘要。相同幂等键不同内容拒绝，余额变更返回409并要求刷新；参数错误422、资源/权限404或403、存储入口不可用503。代理上传超过限制413。
+回款字段：amount（>0，最多2位小数）、collection_date、payment_type、attachment_ids（0–5个不重复ID）、bank_charge（默认0，留空/null/空串均按0处理，且≤amount）、remark（≤500字）。币种、客户和远端订单 ID 由关联发票冻结，不接收客户端指定。request_key 为16–64位字母数字下划线/连字符；balance_version 为余额响应中的64位摘要。相同幂等键不同内容拒绝，余额变更返回409并要求刷新；参数错误422、资源/权限404或403、存储入口不可用503。代理上传超过限制413。
 
-库存发票 create/update 新增 `receipt_draft`（amount、collection_date、payment_type、remark、attachment_ids），detail 返回生成状态；converted 时展示、冻结校验均使用实际 Receipt 当前值，并增加 receipt_status/receipt_sync_status/receipt_version。生成意图保持 converted，不退回草稿；同步成功增加 receipt_generation_status/receipt_id。保存草稿可缺项，同步库存单前必须有截图；符合自动资格的新单还须完整回款字段。`pending/syncing/synced/failed/uncertain` 是传输状态，`collect_status=0/1/null` 是小满财务状态，二者不得混用。
+同步小满的库存单和生产单在 create/update 可提交 `receipt_draft`（amount、collection_date、payment_type、remark、attachment_ids），detail 返回生成状态；converted 时展示、冻结校验均使用实际 Receipt 当前值，并增加 receipt_status/receipt_sync_status/receipt_version。生成意图保持 converted，不退回草稿；同步成功增加 receipt_generation_status/receipt_id。保存时允许缺项。新单填写正数金额后，同步前须有日期和方式，截图选填。完整同步后只生成一次普通回款。金额为零或留空时不生成回款。历史生产单不自动补建，后续到账走补登记。`pending/syncing/synced/failed/uncertain` 是传输状态，`collect_status=0/1/null` 是小满财务状态，二者不得混用。
 订单编辑页提供独立修正、重试、补登记及管理员小满变更核对入口；订单有未保存修改、未同步、关联任务活动或余额未核验时阻止普通资金写入。已同步或结果待核对的回款金额不能直接修正；预售定金与批次回款继续走原结算流程。发票保存不夹带回款改单，预付款只表示订单约定金额。详见[改单回款规则](invoice-linked-sync.md#改单后的回款处理2026-10-08)。
-有 `receipt:write` 的归属用户仍可在有效自动回款截图区移除、重传并单独保存凭证变更；资金操作期间暂停截图编辑，回款版本变化后重新加载。至少保留一张当前凭证；移除的旧文件和绑定关系保留供审计，但旧 ID 不再可经凭证读取接口访问，也不可直接重新绑定；不会重新发送小满回款。
+有 `receipt:write` 的归属用户仍可在有效自动回款截图区移除、重传并单独保存凭证变更；资金操作期间暂停截图编辑，回款版本变化后重新加载。可清空当前凭证。移除的旧文件和绑定关系保留供审计，但旧 ID 不再可经凭证读取接口访问，也不可直接重新绑定；不会重新发送小满回款。
 
 ## 站点 AI 网关（2026-09-12，迁移 146 后可用）
 

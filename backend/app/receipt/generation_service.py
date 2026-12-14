@@ -165,7 +165,7 @@ def generate(db,invoice_id,actor):
     request_key,_=_keys(invoice.id)
     row=service._make_row(db,invoice,fields,original_actor,request_key,request_key,source='auto')
     attachments.bind_verified(db,row.attachment_ids,original_actor,invoice.id,row.id,proofs)
-    service.log(db,row,'created','库存单完整同步后自动创建',original_actor)
+    service.log(db,row,'created','订单完整同步后自动创建',original_actor)
     intent.status,intent.receipt_id='converted',row.id
     intent.last_error=None
     db.flush()  # Caller commit includes the receipt, intent, proof links and exactly one log.

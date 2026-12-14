@@ -29,12 +29,13 @@ def test_receipt_edits_require_explicit_attachment_choice(schema):
     ("payment_type", "   ", "回款方式"),
     ("collection_date", None, "回款日期"),
 ])
-def test_incomplete_draft_has_actionable_error(monkeypatch, field, value, label):
+@pytest.mark.parametrize("order_type", ["stock", "production"])
+def test_incomplete_draft_has_actionable_error(monkeypatch, field, value, label, order_type):
     row = SimpleNamespace(attachment_ids=["proof"], receipt_id=None, status="draft", eligible=1,
         currency="USD", customer_id="101", amount=Decimal("100"),
         collection_date=date(2026, 9, 21), payment_type="T/T", remark="", attempt_token=None)
     setattr(row, field, value)
-    invoice = SimpleNamespace(id=1, order_type="stock", currency="USD", customer_id="101",
+    invoice = SimpleNamespace(id=1, order_type=order_type, currency="USD", customer_id="101",
         total_amount=Decimal("100"), sync_status="not_synced")
     monkeypatch.setattr(invoice_link, "get_intent", lambda *args: row)
     monkeypatch.setattr(invoice_link.attachments, "bind", lambda *args: None)
@@ -45,7 +46,7 @@ def test_incomplete_draft_has_actionable_error(monkeypatch, field, value, label)
     assert row.attempt_token is None
 
 
-@pytest.mark.parametrize("order_type", ["stock", "presale"])
+@pytest.mark.parametrize("order_type", ["stock", "production", "presale"])
 def test_positive_receipt_without_proof_can_arm(monkeypatch, order_type):
     row = SimpleNamespace(status="draft", amount=Decimal("2939.48"), attachment_ids=[],
         attempt_token=None, receipt_id=None, eligible=1, currency="USD", customer_id="101",
