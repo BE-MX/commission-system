@@ -1,6 +1,6 @@
 <template>
-  <section v-if="['stock', 'presale'].includes(form.order_type) || form.id" class="receipt-card">
-    <template v-if="['stock', 'presale'].includes(form.order_type)">
+  <section v-if="showOpeningReceipt || form.id" class="receipt-card">
+    <template v-if="showOpeningReceipt">
     <div class="card-title">{{ form.order_type === 'presale' ? '首次收款' : '本次回款' }} <StatusBadge effect="plain" type="warning" size="small">{{ intentLabel }}</StatusBadge></div>
     <p class="receipt-hint">{{ intentHint }}</p>
     <!-- 小满回款方式在其接口中非必填，且口径与内部付款方式不同；自动回款单统一按 Other 提交 -->
@@ -32,11 +32,12 @@ import { computed, watch } from 'vue'
 import ReceiptFields from '@/views/receipt/ReceiptFields.vue'
 import InvoiceConvertedProofs from './InvoiceConvertedProofs.vue'
 import InvoiceReceiptActions from './InvoiceReceiptActions.vue'
-import { applySubmittedReceipt } from '../composables/invoiceReceiptState'
+import { applySubmittedReceipt, supportsOpeningReceipt } from '../composables/invoiceReceiptState'
 import { useAuthStore } from '@/stores/auth'
 import { currentBeijingDate } from '@/utils/datetime'
 const props = defineProps({ form: { type: Object, required: true }, total: { type: Number, required: true }, locked: Boolean })
 defineEmits(['sync'])
+const showOpeningReceipt = computed(() => supportsOpeningReceipt(props.form))
 const noAutoReceipt = computed(() => props.form.receipt_draft?.eligible === false && !Number(props.form.receipt_draft?.amount || 0))
 const frozen = computed(() => noAutoReceipt.value || (props.form.receipt_draft?.status && props.form.receipt_draft.status !== 'draft'))
 const intentLabel = computed(() => ({ armed: '订单同步中', ready: '等待生成回款', converted: '原回款已生成' })[props.form.receipt_draft?.status] || '选填')
@@ -51,8 +52,8 @@ const intentHint = computed(() => {
   }[props.form.receipt_draft?.status]
   if (statusHint) return statusHint
   return props.form.receipt_scope_blocked
-    ? '回款金额默认为 0。有实际首次回款时，请填写金额、日期并上传到账截图。'
-    : '回款金额默认 0，可留空；为 0 时不生成回款单，后续可补登记回款。有实际回款时请填写金额、日期并上传到账截图。'
+    ? '回款金额默认为 0。有实际首次回款时，请填写金额、日期，到账截图选填。'
+    : '回款金额默认 0，可留空；为 0 时不生成回款单，后续可补登记回款。有实际回款时请填写金额、日期，到账截图选填。'
 })
 const auth = useAuthStore()
 const canEditProofs = computed(() => !limitedReceiptScope.value && !props.form.delegate_read_only && !props.form.delegate_portal_followup && props.form.receipt_draft?.status === 'converted' &&
@@ -60,8 +61,8 @@ const canEditProofs = computed(() => !limitedReceiptScope.value && !props.form.d
 const limitedReceiptScope = computed(() => props.form.receipt_scope_blocked || props.form.receipt_registration_only)
 const hideReceiptProofs = computed(() => canEditProofs.value ||
   (limitedReceiptScope.value && props.form.receipt_draft?.status === 'converted'))
-watch(() => props.form.receipt_draft, value => {
-  if (!value) props.form.receipt_draft = { amount: 0,
+watch([showOpeningReceipt, () => props.form.receipt_draft], ([show, value]) => {
+  if (show && !value) props.form.receipt_draft = { amount: 0,
     collection_date: currentBeijingDate(), payment_type: 'Other',
     purpose: props.form.order_type === 'presale' ? 'presale_advance' : 'ordinary',
     bank_charge: 0, attachment_ids: [], remark: '', status: 'draft' }

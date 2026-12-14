@@ -14,7 +14,7 @@ export const statusTone = value => ({ synced: 'success', failed: 'danger', uncer
 export const money = value => formatMoney(value)
 export const financeLabel = value => value === 1 ? '已生效' : value === 0 ? '未生效' : '未取得'
 export const isLocalReturnReceipt = row => row?.source === 'sales_return' || String(row?.id || '').startsWith('return:')
-export const sourceLabel = value => ({ auto: '库存单自动', manual: '手工登记', sales_return: '退货退款' })[value] || value || '—'
+export const sourceLabel = value => ({ auto: '开单自动生成', manual: '手工登记', sales_return: '退货退款' })[value] || value || '—'
 
 export function useReceipts() {
   const route = useRoute()

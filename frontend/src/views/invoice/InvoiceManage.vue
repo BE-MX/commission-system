@@ -411,7 +411,7 @@
                 :on-total-discount-change="applyTotalDiscount"
               />
 
-              <InvoiceReceiptFields v-if="!invoiceIsLocal(form) && !form.delegate_portal_followup" class="form-card" :form="form" :total="formTotal" :locked="editor.receiptLocked.value" @sync="saveAndSync" />
+              <InvoiceReceiptFields v-if="drawerVisible && !invoiceIsLocal(form) && !form.delegate_portal_followup" class="form-card" :form="form" :total="formTotal" :locked="editor.receiptLocked.value" @sync="saveAndSync" />
             </aside>
           </div>
         </el-form>

@@ -269,7 +269,7 @@ def new_row(db, invoice, fields, actor, request_key, request_hash, *, source="ma
         fields = fields.model_copy(update={"bank_charge": fees.allocate(db, invoice, fields.amount)})
     row = _make_row(db, invoice, fields, actor, request_key, request_hash, source=source)
     attachments.bind(db, row.attachment_ids, actor, invoice.id, row.id)
-    log(db, row, "created", "库存单完整同步后自动创建" if source == "auto" else "手工登记回款", actor)
+    log(db, row, "created", "订单完整同步后自动创建" if source == "auto" else "手工登记回款", actor)
     return row
 
 

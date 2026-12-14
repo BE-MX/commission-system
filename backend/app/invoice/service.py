@@ -745,7 +745,7 @@ def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: 
         raise ValueError("订单金额不能低于已登记回款及待处理金额")
     if order_only_delegate:
         intent = invoice_link.get_intent(db, invoice.id)
-        if (invoice.order_type == "stock" and intent is not None and intent.status == "draft"
+        if (invoice.order_type in invoice_link.ORDINARY_ORDER_TYPES and intent is not None and intent.status == "draft"
                 and intent.amount is not None and intent.amount > invoice.total_amount):
             raise ValueError("订单总额不能低于已有回款草稿，请由原权限人员核对后编辑")
     else:
