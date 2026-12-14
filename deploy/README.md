@@ -84,6 +84,14 @@ $record.steps | Sort-Object elapsed_ms -Descending | Select-Object key,status,el
 
 2026-10-17 的日志证据、重复开销及优化顺序见 [部署耗时检查](../docs/reports/2026-10-17-deployment-mechanism-audit.md)。代码实现与本地测试不代表服务器已安装。
 
+## 2026-12-12 出库激活等待共享锁超时接续
+
+3cec7750（release_id a7cb0f4ba7064f128b36c7e04cdde7d6，办公室+北京，未发新加坡）的迁移300、两地应用、路由和三个北京静态目标都已完成，只在激活出库轮询器时失败：部署器的出库围栏以零等待抢 `ark-okki-outbound-poller` 命名锁，而办公室库存执行围栏（订单同步执行、发货、补查等）同样零等待「释放后立即重取」，部署器在30秒截止前始终碰不到空档。出库仍是 installed_paused，计时器停用，`schema-writers` 停在 upgraded，北京 `shipment-tracking-mcp` 保持停止。
+
+根因修复在部署器控制端 `okki_outbound_remote.py`：部署围栏改为排队等待命名锁最多20秒（MySQL 在持有者释放时按等待顺序交给排队者，持有者下一次零等待重取会失败），整体截止60秒。业务侧的零等待语义、锁名和互斥范围都不变：围栏持锁期间，办公室库存入口照旧得到「忙」并延后，和旧轮询器运行时一样。改动只在控制端，出库工件摘要不变，所以原候选可以原样接续。若将来工件里的围栏语句变了，控制端在建立连接前拒绝执行，不会退回零等待。
+
+`deploy.bat --recover-outbound-activation PLAN_JSON --prepare-only` 现增加这一检查点。计划只含 `revision`、`release_id` 和当前 `publish-current.json` 的 SHA256；检查点固定 `include_singapore=false` 与上述六项已完成目标，不能接受含新加坡的回执，也不能加 `--include-singapore`。从受管控制候选启动，用 `--live-root D:/commission-system --revision <控制候选完整SHA> --no-pull`；去掉 `--prepare-only` 才激活出库、恢复原停止的关联写入服务、按原基线恢复邮件 Worker（原为停止，仍保持停止）与维护任务、关闭迁移记录并写成功回执。不重跑 DDL、不切换应用、不改静态站。失败时计时器保持暂停，回执与 `outbound-activation-recovery-<release_id>.json` 保留，须重新核验现场后再审查，不能直接重试。
+
 ## 2026-10-12 办公室启动等待中断接续
 
 `deploy.bat --recover-office-activation PLAN --include-singapore --prepare-only` 仅核验已审查的 c797c45e 候选、schema186、原 release_id b68389384a5e4e8b8f69bf4223f0ee8e、全部停止 writer 和 installed_paused 出库回执。计划固定包含 revision 与 release_id；去掉 prepare-only 接续同次发布及原目标范围，不重跑 DDL、不回退旧代码、不生成新的发布身份。
@@ -566,7 +574,7 @@ Windows journal replacement retries only transient WinError 5/32/33 on the same 
 
 ## 仅办公室 WhatsApp 连接器专项发布
 
-联系人元数据或同步恢复专项修复可用此窄入口。从已导入并核验的 `.deploy_state/sources/<候选完整SHA>/deploy/deploy.bat` 执行：
+联系人元数据、同步恢复、WhatsApp 版本号跟随与连接器磁盘上限的专项修复可用此窄入口（白名单含 `src/store.js`、`src/server.js`、`.env.example`，不含依赖与迁移）。生产 `.env` 的 `WHATSAPP_MAX_DISK_BYTES` 不随代码更新，调整上限须在发布时另行修改并经授权。从已导入并核验的 `.deploy_state/sources/<候选完整SHA>/deploy/deploy.bat` 执行：
 
 ```powershell
 deploy.bat --whatsapp-connector-only <线上基线完整SHA> --live-root D:/commission-system --revision <候选完整SHA> --no-pull --prepare-only

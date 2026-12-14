@@ -63,6 +63,9 @@ def add_scope(db, user, payload):
             scope = db.scalar(query.with_for_update())
             if scope is None:
                 raise exc
+    if scope.grant_source == access.COLLABORATOR_GRANT:
+        scope.grant_source = None  # Configured by an admin now: removing the collaborator must keep it.
+        db.flush()
     return _scope_row(scope, member.real_name)
 
 

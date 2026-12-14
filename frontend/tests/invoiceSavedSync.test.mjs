@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { invoiceReceiptSyncGuidance } from '../src/views/invoice/composables/invoiceReceiptState.js'
+import { invoiceReceiptSyncGuidance, supportsOpeningReceipt } from '../src/views/invoice/composables/invoiceReceiptState.js'
 import { emptyInvoiceForm } from '../src/views/invoice/composables/invoiceEditorState.js'
 
 // Execute the actual editor handler with isolated API/UI dependencies.
 const source = readFileSync(new URL('../src/views/invoice/composables/useInvoiceEditor.js', import.meta.url), 'utf8')
 const productsReady = source.slice(source.indexOf('  function productsReadyToSave() {'), source.indexOf('  async function saveDraft('))
+const receiptScope = source.slice(source.indexOf('  function updateReceiptScope('), source.indexOf('  function resetForm('))
 const handler = source.slice(source.indexOf('  async function saveAndSync() {'), source.indexOf('  function showIssues('))
 const outcomes = { SUCCESS: 'success', FAILED: 'failed', DUPLICATE: 'duplicate', CANCELLED: 'cancelled' }
 function fixture({ dirty = false, groups = false, outcome = 'success', remoteStatus = 'synced', readFails = false } = {}) {
@@ -14,7 +15,7 @@ function fixture({ dirty = false, groups = false, outcome = 'success', remoteSta
   const form = { id: 1916, order_type: 'stock', sync_status: 'not_synced', xiaoman_order_id: 'existing',
     items: [], receipt_draft: { eligible: false, amount: 0, status: 'draft' } }
   const hasUnsavedChanges = { value: dirty }, submitting = { value: false }
-  const dependencies = { form, invoiceIsLocal: () => false, msgWarning: message => warnings.push(message),
+  const dependencies = { form, supportsOpeningReceipt, invoiceIsLocal: () => false, msgWarning: message => warnings.push(message),
     validateRequiredFields: () => true,
     saveAndSyncSubmitting: submitting, hasOnlyGroupChanges: () => groups, hasUnsavedChanges,
     confirmAction: async () => calls.push('confirm'), isFeedbackCancelled: error => error === 'cancel',
@@ -32,7 +33,7 @@ function fixture({ dirty = false, groups = false, outcome = 'success', remoteSta
       calls.push('read'); if (readFails) throw new Error('Read failed')
       return { ...form, sync_status: remoteStatus }
     }, resetForm: current => Object.assign(form, current), drawerVisible: { value: true }, legacyVisible: { value: false } }
-  const run = () => new Function(...Object.keys(dependencies), `let pendingLinkedCompletion; ${productsReady}${handler}; return saveAndSync()`)(...Object.values(dependencies))
+  const run = () => new Function(...Object.keys(dependencies), `let pendingLinkedCompletion; ${productsReady}${receiptScope}${handler}; return saveAndSync()`)(...Object.values(dependencies))
   return { form, calls, warnings, dependencies, run }
 }
 

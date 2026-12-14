@@ -23,13 +23,33 @@ SERVICE = 'ark-okki-outbound-poller.service'
 MODULES = ('okki_outbound_poller.js', 'okki_outbound_creator.mjs', 'okki_outbound_mode.mjs', 'okki_outbound_stock.mjs')
 IMPORT_PROBE = 'for (const url of process.argv.slice(1)) await import(url);'
 
+# Office stock executors take the same named lock with GET_LOCK(...,0), release it
+# and immediately retake it for the next item, so a zero-wait deployment attempt
+# almost never finds it free (2026-12-12 3cec7750 incident). The deployment fence
+# instead queues on the lock for a bounded time: MySQL grants a waiting request
+# when the holder releases, before that holder's next zero-wait attempt. Mutual
+# exclusion is unchanged; only the deployer's own acquisition waits. The wait is
+# applied here in the controller, so installed worker artifacts keep their digest.
+FENCE_ACQUIRE_SQL = 'SELECT GET_LOCK(?,0) AS acquired'
+FENCE_LOCK_WAIT_SECONDS = 20
+FENCE_DEADLINE_SECONDS = 60
+# Connection and identity reads after the queued wait must still finish before the deadline.
+FENCE_READY_MARGIN_SECONDS = 5
 MODE_CONTROL_PROBE = """import mysql from 'mysql2/promise';
 const {serveDeploymentFence}=await import(process.argv[1]);
 let c;
 try {
+  const wait=Number(process.argv[3]||0);
+  if(!Number.isInteger(wait)||wait<0||wait>30)throw Error('Invalid fence wait');
   c=await mysql.createConnection({host:process.env.ARK_DB_HOST,port:Number(process.env.ARK_DB_PORT||3306),user:process.env.ARK_DB_USER,password:process.env.ARK_DB_PASSWORD,database:process.env.ARK_DB_NAME,connectTimeout:5000});
   await c.query('SET SESSION autocommit=1');
-  await serveDeploymentFence(c,process.argv[2]);
+  let acquisitions=0;
+  const fenced={query:(sql,params)=>{
+    if(sql!=='SELECT GET_LOCK(?,0) AS acquired')return c.query(sql,params);
+    if(acquisitions++||!Array.isArray(params)||params.length!==1)throw Error('Unexpected fence acquisition');
+    return c.query('SELECT GET_LOCK(?,?) AS acquired',[params[0],wait]);
+  }};
+  await serveDeploymentFence(fenced,process.argv[2]);
   await c.end();c=null;
 } catch (error) {
   const code=error?.message==='Another outbound executor owns the fence'?'lock_busy':'unavailable';
@@ -76,9 +96,10 @@ def confirm_legacy_receipt(previous, observation):
         raise RuntimeError('Legacy outbound artifact digest mismatch')
 
 
-def mode_command(stage, config, operation):
+def mode_command(stage, config, operation, wait=0):
+    if operation != 'hold': wait = 0
     return [NODE, '--env-file=' + str(config), '--input-type=module', '-e', MODE_CONTROL_PROBE,
-            (stage / 'okki_outbound_mode.mjs').resolve().as_uri(), operation]
+            (stage / 'okki_outbound_mode.mjs').resolve().as_uri(), operation, str(wait)]
 
 
 def parse_observation(line, phase):
@@ -109,7 +130,8 @@ class ModeFenceBusy(ModeFenceError):
 class ModeFence:
     """Keep a dedicated Node/MySQL connection live through the scheduling/journal window."""
     def __init__(self, stage, config):
-        self.command = mode_command(stage, config, 'hold')
+        require_bounded_fence(stage)
+        self.stage, self.config = stage, config
         self.child = None
         self.observation = None
 
@@ -155,12 +177,17 @@ class ModeFence:
                     pass
 
     def __enter__(self):
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + FENCE_DEADLINE_SECONDS
         while True:
             if time.monotonic() >= deadline:
                 raise ModeFenceError('Outbound mode control ready: acquisition deadline expired')
+            # Never queue past the overall deadline: a late grant must surface as
+            # busy, not as an unconfirmed ready phase.
+            wait = min(FENCE_LOCK_WAIT_SECONDS, int(deadline - time.monotonic()) - FENCE_READY_MARGIN_SECONDS)
+            if wait < 1:
+                raise ModeFenceError('Outbound mode control ready: executor remained busy')
             try:
-                self.child = subprocess.Popen(self.command, cwd=ROOT, stdin=subprocess.PIPE,
+                self.child = subprocess.Popen(mode_command(self.stage, self.config, 'hold', wait), cwd=ROOT, stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8')
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -296,6 +323,16 @@ def disable_local_timer(mode):
 def run(args, **kwargs):
     result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=300, **kwargs)
     return result.stdout.strip()
+
+def require_bounded_fence(stage):
+    # The controller's bounded wait rewrites exactly this statement. If a future
+    # worker artifact changes it, fail before connecting or holding anything instead of
+    # silently falling back to a zero-wait race.
+    text = (stage / 'okki_outbound_mode.mjs').read_text(encoding='utf-8')
+    body = text.partition('export async function serveDeploymentFence')[2]
+    if body.count("conn.query('" + FENCE_ACQUIRE_SQL + "',[WORKER_LOCK])") != 1:
+        raise RuntimeError('Outbound deployment fence acquisition is not recognized; inspect the worker artifact')
+
 
 def verify_modules(stage):
     # Load only candidate modules in staging, without protected runtime config.

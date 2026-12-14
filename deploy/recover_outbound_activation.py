@@ -11,21 +11,6 @@ import shutil
 REVISION = 'd6e56d82e6eef2d76744069c22b3a76dcdb26f45'
 RELEASE_ID = 'a173e5bbeaf34c54939f59d733ded0bc'
 SCHEMA = '204_portal_delivery_profile'
-REVIEWED_CHECKPOINTS = {
-    (REVISION, RELEASE_ID): {
-        'schema': SCHEMA, 'database': '202_presale_order_revision',
-        'pending': ['203_perf_goals', SCHEMA]},
-    ('b817650a69a6865886c9f4d7a0c61bc1ec9ec807', '6d6683095e704b818c90d3db43b1c57d'): {
-        'schema': '247_sales_return_freight', 'database': '246_domestic_followup',
-        'pending': ['247_sales_return_freight']},
-}
-# One inspected failure before timer activation; immutable bytes are archived before retry.
-REVIEWED_RETRIES = {
-    ('78a9c76db020bedb03c40b51901f6c06feb747fb86144d869a35e4c43eaa098d',
-     'ef0db01dd8fe25afe533c395ff8d8eab13a9da2b74d09ae294a3f4745738f9b9'),
-    ('b7db2d80e052a0676f6dc5eb2b2b1ab2c7dca4026004692ea0fd248b530c197f',
-     '74b17012960bbfae6d1343a5f37b89acced0af2fd36da83443efc4dcbe66c206'),
-}
 COMPLETED = [
     'office', 'beijing-backend', 'colorwork-routing:cloud', 'colorwork-routing:office',
     'root@119.28.107.92:/var/www/ark/dist',
@@ -34,6 +19,37 @@ COMPLETED = [
     'ubuntu@154.8.205.162:/var/www/ark-static/customer-media',
     'ubuntu@154.8.205.162:/var/www/ark-static/customer-orders',
 ]
+# Office and Beijing only (Singapore skipped by default since 1711b7a8).
+COMPLETED_WITHOUT_SINGAPORE = [
+    'office', 'beijing-backend', 'colorwork-routing:cloud',
+    'ubuntu@154.8.205.162:/var/www/ark-dist',
+    'ubuntu@154.8.205.162:/var/www/ark-static/customer-media',
+    'ubuntu@154.8.205.162:/var/www/ark-static/customer-orders',
+]
+REVIEWED_CHECKPOINTS = {
+    (REVISION, RELEASE_ID): {
+        'schema': SCHEMA, 'database': '202_presale_order_revision',
+        'pending': ['203_perf_goals', SCHEMA], 'include_singapore': True, 'completed': COMPLETED},
+    ('b817650a69a6865886c9f4d7a0c61bc1ec9ec807', '6d6683095e704b818c90d3db43b1c57d'): {
+        'schema': '247_sales_return_freight', 'database': '246_domestic_followup',
+        'pending': ['247_sales_return_freight'], 'include_singapore': True, 'completed': COMPLETED},
+    # 2026-12-12: migration 300 and both applications verified; the activation
+    # fence starved on the office stock executor's lock (see okki_outbound_remote).
+    ('3cec7750759cd6379aa17d058d4f54c6d4ee3990', 'a7cb0f4ba7064f128b36c7e04cdde7d6'): {
+        'schema': '300_dom_fu_scope_source', 'database': '299_invoice_delegate_receipt',
+        'pending': ['300_dom_fu_scope_source'], 'include_singapore': False,
+        'completed': COMPLETED_WITHOUT_SINGAPORE,
+        # The Beijing OpenClaw agent restarted the originally running tracking
+        # worker at 14:03 (pm2 start + save); keep that baseline, never stop it.
+        'tracking_resumed': True},
+}
+# One inspected failure before timer activation; immutable bytes are archived before retry.
+REVIEWED_RETRIES = {
+    ('78a9c76db020bedb03c40b51901f6c06feb747fb86144d869a35e4c43eaa098d',
+     'ef0db01dd8fe25afe533c395ff8d8eab13a9da2b74d09ae294a3f4745738f9b9'),
+    ('b7db2d80e052a0676f6dc5eb2b2b1ab2c7dca4026004692ea0fd248b530c197f',
+     '74b17012960bbfae6d1343a5f37b89acced0af2fd36da83443efc4dcbe66c206'),
+}
 
 
 def validate(plan, raw, migration):
@@ -45,7 +61,9 @@ def validate(plan, raw, migration):
     outbound = journal.get('outbound', {})
     if (journal.get('status') != 'failed' or journal.get('revision') != plan['revision']
             or journal.get('release_id') != plan['release_id'] or journal.get('scope') != 'office-and-cloud'
-            or journal.get('completed') != COMPLETED
+            or journal.get('completed') != checkpoint['completed']
+            # Journals written before the scope flag existed always included Singapore.
+            or journal.get('include_singapore', True) is not checkpoint['include_singapore']
             or migration.get('status') != 'upgraded' or migration.get('schema') != checkpoint['schema']
             or migration.get('database') != checkpoint['database']
             or migration.get('pending') != checkpoint['pending']
@@ -128,7 +146,8 @@ print(json.dumps({'revision':subprocess.check_output(['git','rev-parse','HEAD'],
     return value
 
 
-def verify_static(p, inventory, static, live):
+def verify_static(p, inventory, static, live, include_singapore=True):
+    from release_scope import targets_for_scope
     outputs = {}
     for name in ('frontend', 'frontend-pm', 'frontend-portal'):
         record = p.marker('build-' + name)
@@ -136,7 +155,9 @@ def verify_static(p, inventory, static, live):
         if static.manifest(outputs[name]) != record['files']:
             raise RuntimeError('Original cached static artifact changed')
     outputs['customer-media'] = outputs['frontend'] / 'customer-media'
-    for target in inventory['static_targets']:
+    targets = targets_for_scope(inventory['static_targets'], include_singapore, '静态站',
+                                config=inventory, log=False)
+    for target in targets:
         value = static.remote(target['host'], {'action': 'plan', 'root': target['root'],
             'host': target['domain'], 'manifest': static.manifest(outputs[target['component']])})
         if value['missing'] or not value['initialized'] or value['active_artifact'] != value['artifact']:
@@ -166,6 +187,7 @@ def execute(plan_path, prepare_only=False):
         raw = (state / 'publish-current.json').read_bytes()
         migration = p.marker('schema-writers')
         journal = validate(plan, raw, migration)
+        checkpoint = REVIEWED_CHECKPOINTS[(journal['revision'], journal['release_id'])]
         revision, release_id = journal['revision'], journal['release_id']
         target_schema = migration['schema']
         source = state / 'sources' / revision
@@ -200,7 +222,8 @@ def execute(plan_path, prepare_only=False):
         if [row['writer'] for row in migration['writers']] != inventory['migration_writers']:
             raise RuntimeError('Migration writer inventory changed')
         for row in migration['writers']:
-            expected = expected_writer_state(row, reviewed_retry=previous_digest is not None)
+            expected = expected_writer_state(
+                row, reviewed_retry=previous_digest is not None or checkpoint.get('tracking_resumed', False))
             if schema.writer_state(row['writer'], nssm) != expected:
                 raise RuntimeError('Actual writer differs from the paused checkpoint')
         if outbound_release.artifact(Path(__file__).parent) != outbound_release.artifact(source / 'deploy'):
@@ -212,7 +235,7 @@ def execute(plan_path, prepare_only=False):
         # Use the reviewed controller's diagnostics; installed worker artifacts
         # above must still equal the original application candidate exactly.
         context['root'] = Path(__file__).parent
-        verify_static(p, inventory, static, live)
+        verify_static(p, inventory, static, live, checkpoint['include_singapore'])
         if prepare_only:
             return {'status': 'prepared', 'revision': revision, 'release_id': release_id}
         if previous_digest:
@@ -241,6 +264,7 @@ def execute(plan_path, prepare_only=False):
         journal['outbound'] = outbound_release.verify_completion(context, journal)
         schema.complete(prepared)
         summary = {'revision': revision, 'scope': 'office-and-cloud', 'schema': target_schema,
+            'include_singapore': checkpoint['include_singapore'],
             'transfer_bytes': 0, 'deferred': [], 'outbound': journal['outbound'],
             'mail_worker': journal['mail_worker'], 'static_retention': {'status': 'deferred'},
             'candidate_retention': {'status': 'deferred'}}

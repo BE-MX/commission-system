@@ -1,4 +1,16 @@
 import { toMoneyCents } from './invoiceSettlement.js'
+import { invoiceIsLocal } from '../../commerce-transition/routeState.js'
+
+export function supportsOpeningReceipt(form) {
+  if (invoiceIsLocal(form) || form.delegate_portal_followup || form.delegate_read_only) return false
+  // Older production invoices have no receipt intent. Only supplemental registration is available.
+  if (form.order_type === 'production') {
+    const draft = form.receipt_draft
+    if (draft?.eligible === false && !Number(draft.amount)) return false
+    return !form.id || Boolean(draft)
+  }
+  return form.order_type === 'stock' || form.order_type === 'presale'
+}
 
 export function invoiceReceiptSyncGuidance(form) {
   if (form.receipt_scope_blocked) return null

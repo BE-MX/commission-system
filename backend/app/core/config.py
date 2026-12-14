@@ -155,6 +155,17 @@ class Settings(BaseSettings):
     FEDEX_CLIENT_SECRET: str = ""
     FEDEX_SANDBOX: str = "false"
 
+    # Carrier creation uses a separate FedEx project from tracking.
+    SHIPPING_SANDBOX: bool = True
+    SHIPPING_FEDEX_CLIENT_ID: str = Field(default="", repr=False)
+    SHIPPING_FEDEX_CLIENT_SECRET: str = Field(default="", repr=False)
+    SHIPPING_FEDEX_ACCOUNT: str = Field(default="", repr=False)
+    SHIPPING_DHL_ACCOUNT: str = Field(default="", repr=False)
+    SHIPPING_SHIPPER: dict[str, str] = Field(default_factory=dict, repr=False)
+    PRINT_SERVER_KEY: str = Field(default="", repr=False)
+    PRINT_DHL_KEY: str = Field(default="", repr=False)
+    PRINT_FEDEX_KEY: str = Field(default="", repr=False)
+
     # ── 顺丰丰桥 API（路由查询，OAuth2）─────────────────
     SF_PARTNER_ID: str = ""   # 顾客编码
     SF_CHECKWORD: str = ""    # 校验码（沙箱与生产不同）

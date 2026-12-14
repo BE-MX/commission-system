@@ -17,6 +17,15 @@ from app.domestic.order_query_service import filtered_order_query
 
 
 _TEMPLATE = Path(__file__).resolve().parents[2] / 'assets/domestic/order_details_template.xlsx'
+_AMOUNT_COL = 7  # 订单金额（元），紧跟客户店名，位于订单信息列与产品列之间
+_MONEY_FORMAT = '#,##0.00;[Red]-#,##0.00;0.00'  # 与领货单导出的金额列一致
+
+
+def order_amount(row):
+    """整单金额，与订单详情「订单总金额」同字段；生产单详情不显示金额，导出也留空。"""
+    if row.order_kind == 'production':
+        return None
+    return float(row.total_amount or 0)
 
 
 def sheet_title(name: str, used: set[str]) -> str:
@@ -36,6 +45,7 @@ def export_order_details(db: Session, **filters) -> BytesIO:
     query = filtered_order_query(db, **filters)
     rows = query.with_entities(
         DomesticOrder.status, DomesticOrder.order_date, DomesticOrder.order_no,
+        DomesticOrder.order_kind, DomesticOrder.total_amount,
         DomesticCustomer.owner_user_id, ArkUser.real_name.label('owner_name'),
         DomesticCustomer.shop_name, DomesticOrderItem.attrs_snapshot, DomesticOrderItem.order_qty,
         DomesticOrderItem.status.label("item_status"),
@@ -53,7 +63,8 @@ def export_order_details(db: Session, **filters) -> BytesIO:
         cap = attrs.get('product_type') == 'cap'
         data = (
             ("明细已终止" if row.item_status == C.ITEM_TERMINATED else C.ORDER_STATUS_LABELS.get(row.status, str(row.status))), row.order_date, owner_name,
-            row.order_no, row.shop_name, C.PRODUCT_TYPES.get(attrs.get('product_type'), attrs.get('product_type')),
+            row.order_no, row.shop_name, order_amount(row),
+            C.PRODUCT_TYPES.get(attrs.get('product_type'), attrs.get('product_type')),
             attrs.get('length'), attrs.get('density') if cap else None, attrs.get('craft'),
             attrs.get('hair_style_series') if cap else None, attrs.get('size') if cap else None,
             attrs.get('net_color') if cap else None, row.order_qty,
@@ -82,10 +93,12 @@ def export_order_details(db: Session, **filters) -> BytesIO:
                     cell.data_type = 's'
                 if col == 3:
                     cell.number_format = 'yyyy/mm/dd'
+                elif col == _AMOUNT_COL:
+                    cell.number_format = _MONEY_FORMAT
         ws.freeze_panes = 'A2'
-        ws.auto_filter.ref = f'A1:N{ws.max_row}'
+        ws.auto_filter.ref = f'A1:O{ws.max_row}'
         ws.print_title_rows = '1:1'
-        ws.print_area = f'A1:N{ws.max_row}'
+        ws.print_area = f'A1:O{ws.max_row}'
         return ws
 
     if len(groups) != 1:

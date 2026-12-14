@@ -1,5 +1,12 @@
 # 莱莎方舟 数据库表参考
 
+## 订单发票物流面单（302_invoice_shipping）
+
+- `ark_invoice_shipments` 关联 `ark_invoices.id`，保存申请人、客户标识、订单版本、渠道、参考号、寄递信息、运单号、PDF、页数和结果。状态依次为 creating 及 created、failed 或 uncertain 之一。唯一键 `(invoice_id, sandbox, previous_id)` 约束同一次确认只能提交一次，首票的 previous_id 为 0。按运单号、环境索引，验货关联会检查客户。PDF 按需加载，面单及收寄资料按订单权限保护。
+- `ark_invoice_shipment_print_jobs` 记录正式票首次打印及每次人工重印，外键指向物流单。按状态与编号取任务，按物流单和编号取最近状态。状态为 pending、printing、sent、failed 或 cancelled。保存订单版本、执行设备和回执摘要，数据库不保存原始回执。sent 表示队列接受，不能据此断言实物已出纸。
+- `ark_invoice_print_channels` 以渠道为主键，迁移初始化 DHL、FEDEX，记录暂停标志、接单设备及管理端操作时间和设备。`ark_invoice_print_devices` 按角色和设备标识登记最近心跳、版本、本机打印机、暂停和错误。各表业务时间均为北京时间。
+- 面单和首次打印任务一起提交，随后单独登记 `ark_waybills` 和 `shipment_tracking`。测试票不登记、不打印。此功能不创建出库或验货记录。
+
 ## 二维码库存配码与待处理事项（294_qr_label_allocations_issues）
 
 | 表 / 改造 | 数据与约束 |
@@ -1089,7 +1096,7 @@ JSON状态：pending/sending/sent/failed/uncertain；先提交sending再外发�
 | 表 | 约束与用途 |
 | --- | --- |
 | `ark_dom_followup_responsibilities` | 客户 ID 主键。保存唯一主要跟进人、协作状态、阶段、责任版本、有效推进和计划日期。 |
-| `ark_dom_followup_scopes` | 用户和范围键唯一。授权指定客户，或指定省及可选城市。 |
+| `ark_dom_followup_scopes` | 用户和范围键唯一。授权指定客户，或指定省及可选城市。`grant_source=collaborator` 表示添加协作人时自动补的客户级授权，移除协作人或释放客户时撤回；空为管理员配置或负责人接手（300 迁移）。 |
 | `ark_dom_followup_collaborators` | 客户 ID 和用户 ID 组合主键。记录明确授予的协作关系。 |
 | `ark_dom_followup_handoffs` | `(customer_id,pending_marker)` 唯一，只有待接收单使用非空标记。保留双方、版本、原因、交接内容和待办核对快照。 |
 | `ark_dom_followup_collab_events` | `(customer_id,actor_user_id,idempotency_key)` 唯一。保存责任变更、原人及新人、原因、版本、任务结果和核实事件。 |

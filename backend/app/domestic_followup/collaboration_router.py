@@ -1,5 +1,6 @@
 """Customer followup collaboration endpoints."""
 from contextlib import contextmanager
+from typing import Literal
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -141,10 +142,11 @@ def act(customer_id: int, payload: CollaborationActionIn, db: Session = Depends(
 
 
 @router.get("/{customer_id}/candidates")
-def candidates(customer_id: int, db: Session = Depends(get_db), user=Depends(_require_read)):
+def candidates(customer_id: int, purpose: Literal["handoff", "collaborator"] = Query("handoff"),
+               db: Session = Depends(get_db), user=Depends(_require_read)):
     with _errors(db):
         customer = views.read_customer(db, user, customer_id)
-        result = views.candidates(db, user, customer)
+        result = views.candidates(db, user, customer, purpose)
     return ok(result)
 
 

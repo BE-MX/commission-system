@@ -127,7 +127,7 @@ def _checked_rows(db, ids, actor, invoice_id, receipt_id=None, *, current=False)
             intent = db.query(ReceiptIntent).filter(ReceiptIntent.invoice_id == invoice_id).first()
         if receipt and receipt.source == "manual" and intent and intent.eligible and intent.status in {"draft", "armed", "ready"}:
             if set(ids).intersection(intent.attachment_ids):
-                raise ValueError("该截图已用于库存单的自动回款，请上传本次回款凭证")
+                raise ValueError("该截图已用于订单的自动回款，请上传本次回款凭证")
     for row in rows:
         # Unbound uploads belong only to their uploader. Once invoice-bound,
         # caller must already have passed invoice visibility/write checks.

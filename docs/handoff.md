@@ -15,6 +15,31 @@
 - 故障前测试以同一409失败；修复后资金、商品、并发变化及原防重复/重验保护均有针对性回归。较宽后台212项通过，最后定向27项通过，新增前端5项通过。约定检查代码增量无违规（本地缺设计检查依赖，本轮无界面修改）；git_sweep --no-fetch已跑，仅本地快照。原无关invoiceSavedSync测试存在1条缺模拟依赖的基线失败，未修改。
 - 分支codex/invoice-completion-outbound-sync，基点本地main b59e019c；本工作区独立完成，实际gpt-6.1-sol/high，无生产/小满访问，无提交、合并、推送或发布。具体入口、停止条件、拟批准写入范围、尹德魁回复草稿及命令证据交调度者；此交付不能标记生产已恢复。
 
+## 2026-12-14 订单发票物流面单（codex/invoice-carrier-labels，本地开发，未部署）
+
+- 订单发票桌面和手机版操作菜单新增「物流面单」。直接从发票获取收件信息和商品，支持 FedEx / DHL 建单、历史面单预览、正式票登记跟踪、按渠道排队打印及补打，不生成出库、验货或独立申报记录。见[操作与配置](invoice-shipping.md)。
+- 隔离库模拟生产订单通过方舟接口连接两家测试环境。DHL 中国至美国两页、FedEx 中国至英国四页均可逐页预览，测试票未写跟踪或打印任务。FedEx 至美国样例返回 503。正式项目认证可用，之前 FedEx 校验接口返回 403，须核实 Ship 权限。已在本地核对新增的九位发件账号及两家共用地址，联系人按发票归属业务员带入。DHL 正式制单权限及两台设备实物出纸仍待确认。
+- [方舟打印助手](../services/ark-print/README.md)使用同一个 x64 安装包。办公室服务器管理队列，两台 USB 工作站主动领取 DHL 和 FedEx 面单，已移除后端直接向共享打印机发送任务的方式。已做隔离库与 Windows 客户端协议联调、内存渲染、安装包解包校验；未在现场安装。发布前须授权配置管理及两渠道独立密钥，核实 HTTPS、打印机和实际纸型。
+- 未改线上配置或权限。发布前复核迁移 302 的前驱和其他分支 301 的合并顺序。默认测试模式，需按授权配置两端建单环境和办公室打印服务。
+
+## 2026-12-12 main 3cec7750 发布办公室和北京：已全局发布完成（出库轮询器 15:25 经受审接续收尾，Claude）
+
+- 发布前实读：办公室和北京都运行 `280a4104`（12-10 已全局发布，本文件此前缺这条记录），共享库 `299_invoice_delegate_receipt`。本次上线订单发票手机版、WhatsApp 保护性暂停修复、内贸跟进选同事加协作人（迁移 300）、内贸明细导出订单金额四项；运费计算器等其余项已在 `280a4104` 上线。12-08 遗留的仅准备计划任务此前已移除。办公室 WhatsApp 连接器 `.env` 与服务环境都没写 `WHATSAPP_MAX_DISK_BYTES`，新代码默认 2 GiB 直接生效，未改配置。
+- 迁移账号：首次准备时 `ark_migrator` 被 RDS 拒绝，原因是办公室公网出口 IP 已从 `39.65.78.146` 变为 `112.255.100.180`（联通青岛）。经亮哥批准，调度方在数据库把该账号允许主机改为新地址（密码和权限不变），之后从办公室登录正常。办公室出口再变时，迁移会同样被拦。
+- 已上线（受管发布 release_id `a7cb0f4ba7064f128b36c7e04cdde7d6`，不含新加坡）：办公室与北京后端均运行 `3cec7750`，`/health` 正常；办公室 `CommissionSystem`、`WhatsAppConnector` 运行中；北京主站、客户媒体、客户订单三个静态站已切换；共享库 `299` → `300_dom_fu_scope_source`，`ark_dom_followup_scopes.grant_source` 已读回。
+- **13:53 首次收尾受阻**：最后一步北京 OKKI 出库轮询器激活失败（`Outbound mode control cannot be confirmed at ready`），发布状态 `failed`、迁移记录停在 `upgraded`、出库停在 `installed_paused`（计时器停用）。按 README 同目录重试一次，被「上次迁移需要核查」拒绝。
+- 原因：部署器激活时以 0 秒等待抢数据库锁 `ark-okki-outbound-poller`（30 秒内反复重试），办公室后端的库存执行围栏（订单同步执行、发货、订单查询补查每 60 秒、关联同步每 15 秒及同步队列）同样 0 秒等待拿锁、释放后立即重取，部署器碰不到空档。**更正**：此前写的「门户出库任务 `portal_outbound`」不对，办公室未开门户，该任务没有注册。12-10 能过是碰巧抢到空隙。
+- **15:25 已收尾**（经亮哥批准）：修复在分支 `claude/outbound-activation-resume`（`eb750ebc`，12-12 经亮哥批准已合并回本机 main，未推送）：部署器围栏改为排队等锁最多 20 秒、总截止 60 秒，业务侧零等待与互斥不变，出库工件摘要不变；`--recover-outbound-activation` 增加本次检查点（固定 3cec7750 / a7cb0f4b…、不含新加坡）。只读核对时发现北京 `shipment-tracking-mcp` 已于 12-12 14:03 被北京 OpenClaw 智能体 `pm2 start` + `pm2 save` 拉起（发布前本就运行），检查点改为接受它保持运行。以 `eb750ebc` 作受管控制候选，先 `--prepare-only` 通过、再正式执行，均退出码 0。
+- 收尾后核对：办公室与北京均 `3cec7750`、`/health` 正常，`CommissionSystem`、`WhatsAppConnector` 运行；北京出库计时器 active + enabled，15:25 首轮执行成功、此后每分钟运行；`shipment-tracking-mcp` 运行；邮件 Worker `ark-mail-outreach` 保持停止停用（原基线）；`publish-current` succeeded、`publish-success` 为 3cec7750 / schema 300、`schema-writers` completed，接续回执 succeeded。`ark_okki_outbound_tasks` 只读查看：13:50 以后没有新建或更新的任务，也没有待处理/执行中/失败的任务（最近一条 12:32 创建、12:33 已处理），所以停用期间没有积压。
+- 遗留：`maintenance-pending` 留有旧静态与候选清理待办。证据在办公室 `.deploy_state/main-3cec7750-20261212/`（首次与重试）和 `.deploy_state/outbound-resume-eb750ebc-20261212/`（接续计划、两阶段日志与结果）。本机 main 另有 `c14ee5e9`（登录页动画）不在本次发布内。
+
+## 2026-12-12 内贸跟进：负责人直接选同事加协作人（Claude，本地分支 `claude/followup-collaborator-picker`，未推送、未合并、未部署）
+
+- 现象：生产所有客户都加不了协作人（候选只取客户协作范围内的人，而范围只有负责人本人）。新规则：负责人可从全部在职、有内贸跟进读写权限的同事里选协作人，添加时同事务补该客户的客户级授权（`grant_source=collaborator`）；移除协作人或释放客户（手动释放、1 个月未跟进自动释放）时只撤回这条，转为常驻的（成为过负责人或管理员配置过）保留。交接接收人、重派仍须在协作范围内。规则见[需求定稿](requirements/2026-11-09-domestic-followup-collaboration.md) 5.1 节。
+- 被移除的协作人仍可处理分给他的行动、维护待办（按承办人身份判定，不依赖范围），所以移除不因这类待办而拦截；只拦未完成的开发计划和待处理交接。
+- 含迁移 `300_dom_fu_scope_source`（加可空列，随部署执行）。生产现有范围该列均为空，不会被撤回。
+- 验证：内贸跟进/公海/客户相关后端 515 项 514 通过，1 项 `test_insight_to_task_requires_customer_write_and_is_idempotent` 在基线提交同样失败；前端跟进测试 70/70、构建通过；独立对抗审查三轮，无未决重要问题。
+
 ## 2026-12-11 订单发票手机版（已合入 main 并推送，未部署）
 
 - `/invoice/manage` 在 `max-width: 640px` 切换卡片列表、全屏详情/编辑与明细底部面板；宽屏保留原模板。手机直接使用页面创建的列表与编辑器实例，沿用客户、结算、回款、同步及既有对话框。设计与决策见 `docs/requirements/2026-12-11-invoice-mobile-editor/design.md`，实现说明见同目录 `implementation.md`。
@@ -22,6 +47,20 @@
 - Codex 实现（`31f64adf`），Claude 独立审查后修复（`14a71686`）：桌面生产单「重新计算」点击报错、手机样式全局泄漏到外汇结算页 `.mobile-section`、手机 Curl 触发重新取价、粘贴入口未随表单锁定等；Codex 复审后再修（`18b1ab68`）：出库菜单项 `v-permission` 挂在 Fragment 上失效、键盘可提交反向日期、配件勾选残留。
 - 坑：`el-dropdown-item` 渲染为 Fragment，`v-permission` 必须挂在包裹的 `div role="none"` 上；手机样式未 scoped、全局注入，选择器一律挂在 `.invoice-mobile*` 根类下（测试已守护）。
 - 验证：构建通过；手机测试 15/15；permissionMatrix 5/5；invoice 全量 507 项 479 通过，28 项失败与 main 基线逐条同名；规范检查（uv Python 3.12）无增量违规。浏览器 390×844 检查由 Codex 在修复前做过，修复后未重新目视；真实后端保存/同步/回款写入、上传、打印未联调。
+## 2026-12-11 WhatsApp 保护性暂停根因修复：版本号跟随、分次重连、磁盘上限（Claude，已合入 main 并推送，未部署）
+
+- 现象：张心茹、凯丽、毕晓珍等号保护性暂停，手动「恢复采集」后很快再次暂停。Claude 与 Gemini 独立分析一致：Baileys rc14 固定 WhatsApp Web 版本号 `1043857760`，当前 `web.whatsapp.com` 为 `1058535688`，被淘汰版本登录即收 405。**生产日志未核对**，断开码是否为 405 待上线后看 `socket_start.wa_version` / `wa_version_refresh` 确认。
+- 分支 `claude/whatsapp-405-retries`（worktree `commission-system-claude-wa405`），仅连接器、发布白名单与文档；无依赖升级、无迁移。
+  - 版本号：连接前经 WhatsApp 代理读 `sw.js`，全账号共享缓存 6 小时，失败沿用上次成功值；405 时强制重读一次，版本确实变化才立即重连，否则按保护规则。
+  - 分次重连：405 与 `WebSocket Error` 类 500 在 1/2/4/8 小时共 4 次；每次先预约下一次（重启接续）、单次 2 分钟截止、锁竞争退避、其他存储故障 `protected_retry_failed` 终止。协议层 bad-session 500、授权变化、需重扫、被顶替仍永久暂停。502/504 按临时断线。
+  - 磁盘上限：提交前为每页预留 WAL 的算法保留（批量删除/重新发布确实可能改写全部页，审查证实收紧估算会超限），上限语义明确为总占用，默认改 2 GiB（约存 1 GiB 数据）。**生产 `.env` 若写死 `WHATSAPP_MAX_DISK_BYTES=1073741824` 不会随代码变化，需发布时另改。**
+  - 诊断日志补 `retention_capacity` 等原因及版本号字段；`--whatsapp-connector-only` 白名单加入 `src/store.js`、`src/server.js`、`.env.example`。
+- 代理对 WebSocket 升级回 HTTP 500/502/504 时 rc14 会无限挂起（Baileys 转发 `unexpected-response` 后 ws 不再自行报错），已按状态码结束登录。
+- 握手 HTTP 状态来自代理：401/440 不清凭据、不算被顶替，按临时断线或延迟重试处理。
+- 验证：连接器 120 项、发布白名单 19 项测试通过，约定检查无增量违规；新增用例逐项在旧实现上确认失败。Codex 五轮对抗审查（28 项），除下条与「状态写入绕过容量检查」外均已修：后者只在远小于 WAL 自动整理量（约 4 MiB）的上限下复现，实际配置下数据写入停在约半个上限，状态写入余量充足，故不改。
+- 未修（预先存在）：持有人暂停/撤销恰逢重试或版本读取进行中返回 `account_operation_busy`；建连前授权复查与 10 秒心跳兜底，撤销可能需再点一次。
+- 上线：`deploy.bat --whatsapp-connector-only`，视磁盘情况同步改生产 `.env` 上限；上线后三号持有人各点一次「恢复采集」。亮哥 12-11 授权合并推送；发布与生产 `.env` 调整仍待授权。
+
 ## 2026-12-10 物流管理运费计算工具
 
 - 「物流管理 → 运费计算工具」保留 `tracking_calculator:read` 和「BY 晓珍」，在方舟页面内嵌入 `https://fee.leshine.cloud/`。iPhone 直接使用同一网址和主屏幕离线功能。网址免登录，方舟权限控制导航和页面，嵌入来源由网址的安全标头控制。

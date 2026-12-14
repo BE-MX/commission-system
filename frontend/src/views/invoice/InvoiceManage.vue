@@ -4,7 +4,7 @@
       :can-paste-import="canPasteImport" :paste-import-disabled-reason="pasteImportDisabledReason" :linked-task-active="linkedTaskActive"
       @detail="row => invoiceDetailRef.open(row)" @copy="copyInvoiceNo" @stock-monthly="stockMonthlyVisible = true"
       @paste="pasteImportVisible = true" @whole-paste="wholeOrderPasteVisible = true"
-      @shipment="shipmentInvoice = $event" @reconcile="customerReconcileId = $event" @lifecycle="openLifecycle" />
+      @shipment="shipmentInvoice = $event" @waybill="waybillInvoice = $event" @reconcile="customerReconcileId = $event" @lifecycle="openLifecycle" />
     <template v-else>
     <!-- 金色极光背景（纯装饰；与工作台同源 styles/liquid-glass.css） -->
     <div class="invoice-aurora lg-aurora" aria-hidden="true">
@@ -187,6 +187,11 @@
                 <el-button link>更多<el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
+                    <div v-if="hasWaybillEntry(row)" v-permission="'invoice:write'" role="none">
+                      <div v-permission="'invoice_shipping:write'" role="none">
+                        <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="waybillInvoice = row">物流面单</el-dropdown-item>
+                      </div>
+                    </div>
                     <div v-if="!row.delegate_read_only && !row.delegate_portal_followup && !invoiceIsLocal(row) && row.order_type === 'stock' && row.xiaoman_order_id && ['manual', 'okki_screenshot', 'external_api'].includes(row.source_type)" v-permission="'invoice:write'" role="none">
                       <div v-permission="'receipt:admin'" role="none"><div v-permission="'shipping_inspection:admin'" role="none">
                         <el-dropdown-item :disabled="isInvoiceSyncing(row.id) || isInvoiceDeleting(row.id)" @click="customerReconcileId = row.id">从小满同步客户</el-dropdown-item>
@@ -406,7 +411,7 @@
                 :on-total-discount-change="applyTotalDiscount"
               />
 
-              <InvoiceReceiptFields v-if="!invoiceIsLocal(form) && !form.delegate_portal_followup" class="form-card" :form="form" :total="formTotal" :locked="editor.receiptLocked.value" @sync="saveAndSync" />
+              <InvoiceReceiptFields v-if="drawerVisible && !invoiceIsLocal(form) && !form.delegate_portal_followup" class="form-card" :form="form" :total="formTotal" :locked="editor.receiptLocked.value" @sync="saveAndSync" />
             </aside>
           </div>
         </el-form>
@@ -443,6 +448,7 @@
     />
 
     <ShipmentSettlementDialog v-if="shipmentInvoice" :invoice="shipmentInvoice" @close="shipmentInvoice = null" @saved="refreshUpdate" />
+    <InvoiceWaybillDialog v-if="waybillInvoice" :key="waybillInvoice.id" :invoice="waybillInvoice" @close="waybillInvoice = null" />
     <InvoiceScreenshotImport
       :presale-enabled="shipmentCapabilities.enabled"
       v-model="screenshotImportVisible"
@@ -491,6 +497,8 @@ import { onBeforeRouteLeave } from 'vue-router'
 import InvoiceSyncCompletion from './components/InvoiceSyncCompletion.vue'
 import InvoiceCustomerReconcileDialog from './components/InvoiceCustomerReconcileDialog.vue'
 import ShipmentSettlementDialog from './components/ShipmentSettlementDialog.vue'
+import InvoiceWaybillDialog from './components/InvoiceWaybillDialog.vue'
+import { hasWaybillEntry } from './composables/invoiceWaybill'
 import InvoiceDetailDialog from './components/InvoiceDetailDialog.vue'
 import InvoiceAnomalyBadge from './components/InvoiceAnomalyBadge.vue'
 import { useInvoiceShipments, orderTypeLabel } from './composables/useInvoiceShipments'
@@ -535,6 +543,8 @@ const listPage = useInvoiceManagePage()
 const isMobile = useInvoiceMobile()
 const invoiceDetailRef = ref(null)
 const customerReconcileId = ref(null)
+const { waybillInvoice } = listPage
+onDeactivated(() => { waybillInvoice.value = null })
 const stockMonthlyVisible = ref(false)
 // 结算栏收起状态按用户记忆：明细列多的人长期要宽表格，不必每次手动收
 const SIDE_COLLAPSE_KEY = 'invoice-drawer-side-collapsed'

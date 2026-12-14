@@ -32,11 +32,12 @@ function snapshotMatches(result, inv, records) {
     && verified.items.every(row => verifiedMaterialEqual(row, records.find(current => row.item_id === 'okki:' + String(current.outbound_record_id))));
 }
 
+const VERIFIED_FIELDS = { product_id: 'product_id', product_name: 'product_name', sku: 'sku_code',
+  unit: 'product_unit', spec: 'product_model', sku_id: 'sku_id', order_id: 'order_id',
+  order_record_id: 'order_record_id', product_cn_name: 'product_cn_name' };
+
 function verifiedMaterialEqual(before, after) {
-  const fields = { product_id: 'product_id', product_name: 'product_name', sku: 'sku_code',
-    unit: 'product_unit', spec: 'product_model', sku_id: 'sku_id', order_id: 'order_id',
-    order_record_id: 'order_record_id', product_cn_name: 'product_cn_name' };
-  return Object.entries(fields).every(([key, remote]) => !(key in before)
+  return Object.entries(VERIFIED_FIELDS).every(([key, remote]) => !(key in before)
     || String(before[key] || '') === String(after[remote] || ''))
     && Number(before.qty) === Number(after.outbound_count);
 }
@@ -45,13 +46,66 @@ const hashText = value => createHash('sha256').update(String(value || '').trim()
 const BASELINE_FIELDS = ['outbound_record_id', 'order_id', 'order_record_id', 'product_id', 'sku_id',
   'sku_code', 'product_name', 'product_cn_name', 'product_model', 'product_unit', 'outbound_count'];
 
+function validId(value) {
+  return (typeof value === 'string' || Number.isSafeInteger(value)) && /^[1-9]\d{0,63}$/.test(value);
+}
+
+function description(key, value) {
+  const text = String(value ?? '').trim();
+  if (key !== 'unit') return text;
+  return !text || text === '件' ? 'piece' : text.toLowerCase();
+}
+
+function quantity(value) {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(String(value));
+  if (!match || !(Number(value) > 0) || !Number.isFinite(Number(value))) return null;
+  return match[1].replace(/^0+(?=\d)/, '') + '.' + (match[2] || '').replace(/0+$/, '');
+}
+
+// Unlike ordinary mirror catch-up, carrying inspection evidence requires every
+// persisted identity and description, including explicit null descriptions.
+function verifiedMatchesPrevious(verified, header, rows) {
+  if (!validId(header.outbound_invoice_id) || verified.update_time !== header.update_time || !header.serial_id || verified.serial_id !== header.serial_id
+      || !validId(header.warehouse_id) || !validId(verified.warehouse_id)
+      || String(verified.warehouse_id) !== String(header.warehouse_id)
+      || verified.remark === undefined || header.remark === undefined || hashText(verified.remark) !== hashText(header.remark)
+      || !Array.isArray(verified.items) || verified.items.length !== rows.length) return false;
+  const items = new Map(verified.items.map(item => [item.item_id, item]));
+  if (items.size !== rows.length) return false;
+  const local = new Set(), lines = new Set();
+  for (const row of rows) {
+    const key = 'okki:' + row.outbound_record_id;
+    const item = items.get(key);
+    // Local photo keys can be opaque strings. The okki: prefix is reserved for remote keys.
+    const localId = typeof row.id === 'string' ? row.id.trim() : validId(row.id) ? String(row.id) : '';
+    if (!item || !localId || localId.startsWith('okki:') || !validId(row.outbound_record_id)
+        || String(row.outbound_invoice_id) !== String(header.outbound_invoice_id)
+        || local.has(localId) || lines.has(String(row.order_record_id))
+        || !quantity(item.qty) || quantity(item.qty) !== quantity(row.outbound_count)) return false;
+    items.delete(key);
+    local.add(localId);
+    lines.add(String(row.order_record_id));
+    for (const [field, column] of Object.entries(VERIFIED_FIELDS)) {
+      if (field.endsWith('_id')) {
+        if (!validId(item[field]) || !validId(row[column]) || String(item[field]) !== String(row[column])) return false;
+      } else if (item[field] === undefined || row[column] === undefined
+          || description(field, item[field]) !== description(field, row[column])) return false;
+    }
+  }
+  return true;
+}
+
 async function customerBaseline(conn, state, changes, photos) {
   const old = changes.existing;
   const prior = state.result;
-  if (state.inspection.status !== 'submitted' || prior.verified || prior.stale_media_ids?.length
+  if (state.inspection.status !== 'submitted' || prior.stale_media_ids?.length
       || prior.required_recheck_ids?.length || !changes.previous || !old?.length) return null;
-  if (!changes.previous.update_time || !state.inspection.submitted_at
-      || String(changes.previous.update_time).slice(0, 19) >= String(state.inspection.submitted_at).slice(0, 19)) return null;
+  if (!changes.previous.update_time || !state.inspection.submitted_at) return null;
+  // Python checks the previous confirmation digest against the full submission
+  // before accepting a later mirror version. Never alter the original submit date.
+  if (String(changes.previous.update_time).slice(0, 19) >= String(state.inspection.submitted_at).slice(0, 19)
+      && !(prior.verified && prior.reconciled_submission)) return null;
+  if (prior.verified && !verifiedMatchesPrevious(prior.verified, changes.previous, old)) return null;
   const orderIds = [...new Set(old.map(row => String(row.order_id || '')))];
   if (orderIds.length !== 1 || !/^[1-9][0-9]*$/.test(orderIds[0])) return null;
   // No invoice lock: mirror uses event -> inspection -> mirror, while employee
@@ -128,9 +182,19 @@ export async function invalidateInspection(conn, state, inv, records, materialCh
       || state.result.verified.serial_id !== inv.serial_id
       || String(state.result.verified.warehouse_id || '') !== String(inv.invoice_warehouse_info?.id || '');
   }
-  if (!materialChanged && !wholeChanged && !state.result.verified) return;
+  const from = changes.previous?.company_id, to = inv.company_info?.id;
+  const customerChanged = validId(from) && validId(to) && String(from) !== String(to);
+  const recheck = materialChanged || wholeChanged;
+  if (!recheck && !state.result.verified && !(customerChanged && inspection.status === 'submitted')) return;
   const [photos] = await conn.query(`SELECT id,item_id,file_path,media_type,sort,created_by,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s.%f') AS created_at FROM \`${schema}\`.ark_shipping_inspection_photos WHERE inspection_id=? ORDER BY id FOR UPDATE`, [inspection.id]);
-  const baseline = materialChanged || wholeChanged ? await customerBaseline(conn, state, changes, photos) : null;
+  const baseline = recheck || customerChanged ? await customerBaseline(conn, state, changes, photos) : null;
+  const customer = customerChanged ? { previous_company_id: String(from), company_id: String(to) } : {};
+  // A customer-only mirror update needs an audit, but must not touch the
+  // employee event, inspection or evidence when there is no overlay to retire.
+  if (!recheck && !state.result.verified) {
+    if (baseline) await auditMirror([], [], []);
+    return;
+  }
   const stale = new Set(state.result.stale_media_ids || []);
   const required = new Set(state.result.required_recheck_ids || []);
   for (const key of changes.removedItemIds) required.delete(key);
@@ -170,5 +234,12 @@ export async function invalidateInspection(conn, state, inv, records, materialCh
   // IDs 0 explicitly identify maintenance, never an authenticated human operator.
   if (materialChanged || wholeChanged) await conn.query(`UPDATE \`${schema}\`.ark_shipping_inspections SET recalled_at=CASE WHEN status='submitted' THEN NOW() ELSE recalled_at END,recalled_by=CASE WHEN status='submitted' THEN 0 ELSE recalled_by END,status='draft',edit_version=edit_version+1,outbound_no=?,updated_at=NOW(),updated_by=0 WHERE id=?`, [inv.serial_id || null, inspection.id]);
   await conn.query(`UPDATE \`${schema}\`.ark_shipping_operation_events SET action='sync_done',result=? WHERE id=?`, [JSON.stringify(result), event.id]);
-  await conn.query(`INSERT INTO \`${schema}\`.ark_shipping_operation_events (scope,source,action,login_user_id,operator_user_id,operator_name,login_name,outbound_record_id,inspection_id,edit_version,payload,result,created_at) VALUES ('mirror-sync','mirror_sync','${materialChanged || wholeChanged ? 'mirror_recheck' : 'mirror_link'}',0,0,'OKKI mirror synchronization','No interactive login',?,?,?,?,?,NOW())`, [state.recordId, inspection.id, inspection.edit_version + Number(materialChanged || wholeChanged), JSON.stringify({ outbound_invoice_id: String(inv.outbound_invoice_id), update_time: inv.update_time, material_changed: materialChanged, whole_changed: wholeChanged, mappings, previous_verified: state.result.verified, customer_reconcile_baseline: baseline }), JSON.stringify({ stale_media_ids: [...stale], required_recheck_ids: [...required] })]);
+  await auditMirror(mappings, [...stale], [...required]);
+
+  async function auditMirror(mappings, stale_media_ids, required_recheck_ids) {
+    const payload = { outbound_invoice_id: String(inv.outbound_invoice_id), update_time: inv.update_time,
+      material_changed: materialChanged, whole_changed: wholeChanged, mappings, ...customer,
+      previous_verified: state.result.verified, customer_reconcile_baseline: baseline };
+    await conn.query(`INSERT INTO \`${schema}\`.ark_shipping_operation_events (scope,source,action,login_user_id,operator_user_id,operator_name,login_name,outbound_record_id,inspection_id,edit_version,payload,result,created_at) VALUES ('mirror-sync','mirror_sync','${recheck ? 'mirror_recheck' : 'mirror_link'}',0,0,'OKKI mirror synchronization','No interactive login',?,?,?,?,?,NOW())`, [state.recordId, inspection.id, inspection.edit_version + Number(recheck), JSON.stringify(payload), JSON.stringify({ stale_media_ids, required_recheck_ids })]);
+  }
 }

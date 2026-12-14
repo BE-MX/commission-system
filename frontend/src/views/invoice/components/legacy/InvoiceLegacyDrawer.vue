@@ -157,7 +157,7 @@
           :on-recalculate-handling-fee="editor.recalculateHandlingFee"
         />
 
-        <InvoiceLegacyReceiptFields :form="form" :total="formTotal" :locked="editor.receiptLocked.value" @sync="saveAndSync" />
+        <InvoiceLegacyReceiptFields v-if="legacyVisible" :form="form" :total="formTotal" :locked="editor.receiptLocked.value" @sync="saveAndSync" />
 
         <InvoiceHairTable
           :invoice-id="form.id"

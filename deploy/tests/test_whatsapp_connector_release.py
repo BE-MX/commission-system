@@ -40,6 +40,8 @@ def test_reject_unrelated_runtime_or_dependency_changes(path):
 
 def test_only_reviewed_connector_and_release_support_are_allowed():
     validate_args(args())
+    validate_changes(['services/whatsapp-connector/src/store.js', 'services/whatsapp-connector/src/server.js',
+                      'services/whatsapp-connector/test/store.test.mjs'])
     validate_changes(['services/whatsapp-connector/src/projection.js', 'deploy/whatsapp_connector_release.py',
                       'docs/reports/2026-11-14-whatsapp-contact-metadata.md'])
     with pytest.raises(RuntimeError, match='no connector'):

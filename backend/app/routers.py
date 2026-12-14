@@ -38,6 +38,8 @@ from app.task.router import router as task_router
 from app.inkboard.router import router as inkboard_router
 from app.whatsapp.router import router as whatsapp_router
 from app.invoice.router import router as invoice_router
+from app.invoice_shipping.router import router as invoice_shipping_router
+from app.invoice_shipping.print_hub_router import router as print_assistant_router
 from app.invoice.customer_reconcile_router import router as invoice_customer_reconcile_router
 from app.invoice.commerce_router import router as invoice_commerce_router
 from app.receipt.router import router as receipt_router
@@ -155,6 +157,8 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(settlement_router, prefix="/api", tags=["发货结算"])
     app.include_router(receipt_router, prefix="/api/receipts", tags=["回款单"])
     app.include_router(invoice_router, prefix="/api/invoice", tags=["Order Invoice"])
+    app.include_router(print_assistant_router, prefix="/api/print-assistant", tags=["方舟打印助手"])
+    app.include_router(invoice_shipping_router, prefix="/api/invoice-shipping", tags=["订单物流单"])
     app.include_router(invoice_customer_reconcile_router)
     app.include_router(invoice_commerce_router, prefix="/api/invoice/local", tags=["本地交易订单"])
     app.include_router(expo_router, prefix="/api/expo", tags=["展会 AI 试戴"])

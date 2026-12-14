@@ -83,10 +83,7 @@ async function harness(request = async () => defaults('上单备注'), createReq
           return operation.value
         } }
     } },
-    './invoiceReceiptState': {
-      invoiceOrderSignature: receiptState.invoiceOrderSignature,
-      invoiceBusinessSignature: receiptState.invoiceBusinessSignature,
-    },
+    './invoiceReceiptState': receiptState,
     './invoiceSyncFlow': { INVOICE_SYNC_OUTCOME: { SUCCESS: 'success' }, validateThenSync: async id => { synced.push(id); return options.outcome || 'success' } },
     './invoiceSettlement': settlement,
     './accessoryPricing': pricing,
@@ -108,7 +105,7 @@ async function harness(request = async () => defaults('上单备注'), createReq
       createItemGroup: async () => null, renameItemGroup: async () => false,
       deleteItemGroup: async () => false, moveRowsToGroup: () => true,
     }) },
-    './useInvoiceHairItems': { useInvoiceHairItems: () => ({ refreshLinePrice: async () => {}, addBlankLine() {} }) },
+    './useInvoiceHairItems': { useInvoiceHairItems: () => ({ refreshLinePrice: async () => {}, addBlankLine() {}, loadEntryOptions() {} }) },
   }
   const context = vm.createContext(options.window ? { window: options.window } : {})
   const module = new vm.SourceTextModule(source, { context })
@@ -533,10 +530,12 @@ test('positive receipt and draft-only save do not prompt for zero payment', asyn
   const h = await harness()
   try {
     await h.editor.onCustomerChange(customer('C1'))
-    Object.assign(h.editor.form, { express_channel: 'FEDEX', shipping_fee: 1, receipt_draft: { amount: 1, status: 'draft' } })
-    await h.editor.saveAndSync()
-    h.editor.form.receipt_draft.amount = 0
+    Object.assign(h.editor.form, { express_channel: 'FEDEX', shipping_fee: 1, receipt_draft: { amount: 0, status: 'draft' } })
     await h.editor.saveDraft()
+    assert.equal(h.saved[0].receipt_draft.amount, '0')
+    h.editor.form.receipt_draft.amount = 1
+    await h.editor.saveAndSync()
+    assert.equal(h.saved[1].receipt_draft.amount, '1')
     assert.equal(h.confirmations.length, 0)
     assert.equal(h.saved.length, 2)
     assert.equal(h.synced.length, 1)
@@ -544,10 +543,10 @@ test('positive receipt and draft-only save do not prompt for zero payment', asyn
 })
 
 for (const action of ['saveDraft', 'saveAndSync']) {
-  for (const id of [null, 1226]) {
-    test(`${action} blocks excess receipt before ${id ? 'update' : 'create'} request`, () => run(async h => {
+  for (const order_type of ['stock', 'production']) for (const id of [null, 1226]) {
+    test(`${action} blocks excess ${order_type} receipt before ${id ? 'update' : 'create'} request`, () => run(async h => {
       await h.editor.onCustomerChange(customer('C1'))
-      Object.assign(h.editor.form, { id, order_type: 'stock', express_channel: 'FEDEX', shipping_fee: 5082.14,
+      Object.assign(h.editor.form, { id, order_type, express_channel: 'FEDEX', shipping_fee: 5082.14,
         receipt_draft: { amount: 5377.30, status: 'draft' } })
       await h.editor[action]()
       assert.equal(h.saved.length, 0)
@@ -1088,4 +1087,90 @@ for (const edited of [false, true]) {
       assert.equal(h.editor.hasUnsavedChanges.value, edited)
     } finally { h.stop() }
   })
+}
+
+test('production opening receipt survives a draft save and edits as an ordinary receipt', () => run(async h => {
+  await h.editor.onCustomerChange(customer('C1'))
+  Object.assign(h.editor.form, { order_type: 'production', express_channel: 'FEDEX', shipping_fee: 100,
+    receipt_draft: { amount: 50.25, collection_date: '2026-11-01', payment_type: 'Other', attachment_ids: [], remark: 'deposit', status: 'draft' } })
+  await h.editor.saveDraft()
+  assert.equal(h.saved[0].receipt_draft.purpose, 'ordinary')
+  assert.equal(h.editor.form.receipt_draft.amount, 50.25)
+  h.editor.form.receipt_draft.amount = 70.12
+  await h.editor.saveAndSync()
+  assert.equal(h.saved[1].receipt_draft.amount, '70.12')
+  assert.equal(h.saved[1].receipt_draft.remark, 'deposit')
+  assert.equal(h.confirmations.length, 0)
+  assert.equal(h.synced.length, 1)
+}))
+
+for (const mode of ['create', 'reopen', 'historical']) {
+  test(`production zero receipt confirmation on ${mode}`, async t => {
+    const data = { order_type: 'production', express_channel: 'FEDEX', sync_status: 'not_synced',
+      receipt_draft: mode === 'historical' ? null : { status: 'draft', amount: '0.00' } }
+    const h = await harness(undefined, undefined, data, async () => { throw 'cancel' })
+    t.after(h.stop)
+    if (mode === 'create') {
+      await h.editor.onCustomerChange(customer('C1'))
+      Object.assign(h.editor.form, data)
+    } else await h.editor.openEdit(12)
+    await h.editor.saveAndSync()
+    assert.equal(h.saved.length, 0)
+    assert.equal(h.synced.length, mode === 'historical' ? 1 : 0)
+    assert.equal(h.confirmations.length, mode === 'historical' ? 0 : 1)
+  })
+}
+
+test('editing a production invoice after skipping the first receipt does not prompt for zero again', async t => {
+  const h = await harness(undefined, undefined, { order_type: 'production', express_channel: 'FEDEX',
+    sync_status: 'not_synced', receipt_draft: { eligible: false, amount: '0.00', status: 'draft' } })
+  t.after(h.stop)
+  await h.editor.openEdit(12)
+  h.editor.form.remark = 'updated'
+  await h.editor.saveAndSync()
+  assert.equal(h.confirmations.length, 0)
+  assert.equal(h.saved.length, 1)
+  assert.equal(h.synced.length, 1)
+})
+
+for (const order_type of ['stock', 'production']) {
+  for (const action of ['saveDraft', 'saveAndSync']) {
+    test(`${order_type} receipt defaults the hidden payment method on ${action} after reopening`, async t => {
+      const h = await harness(undefined, undefined, { order_type, express_channel: 'FEDEX', shipping_fee: 100,
+        receipt_draft: { eligible: true, status: 'draft', amount: '0.00', collection_date: '2026-11-01', payment_type: null, remark: 'from legacy' } })
+      t.after(h.stop)
+      await h.editor.openEdit(12)
+      assert.equal(h.editor.hasUnsavedChanges.value, false)
+      h.editor.form.receipt_draft.amount = 25
+      await h.editor[action]()
+      assert.equal(h.saved[0].receipt_draft.payment_type, 'Other')
+      assert.equal(h.saved[0].receipt_draft.remark, 'from legacy')
+      assert.equal(h.synced.length, action === 'saveAndSync' ? 1 : 0)
+    })
+  }
+}
+
+test('production sync persists a missing hidden receipt method even when the saved amount was already positive', async t => {
+  const h = await harness(undefined, undefined, { order_type: 'production', express_channel: 'FEDEX', shipping_fee: 100,
+    sync_status: 'not_synced', receipt_draft: { eligible: true, status: 'draft', amount: '25.00', payment_type: '  ' } })
+  t.after(h.stop)
+  await h.editor.openEdit(12)
+  assert.equal(h.editor.hasUnsavedChanges.value, false)
+  await h.editor.saveAndSync()
+  assert.equal(h.saved[0].receipt_draft.payment_type, 'Other')
+  assert.deepEqual(h.synced, [12])
+})
+
+for (const [mode, patch] of [
+  ['legacy', {}], ['selected', { payment_type: 'Wire' }], ['skipped', { eligible: false }],
+  ...['armed', 'ready', 'converted'].map(status => [status, { status }]),
+]) {
+  test(`production receipt preserves the payment method for ${mode}`, () => run(async h => {
+    await h.editor.onCustomerChange(customer('C1'))
+    h.editor.legacyVisible.value = mode === 'legacy'
+    Object.assign(h.editor.form, { order_type: 'production', express_channel: 'FEDEX', shipping_fee: 100,
+      receipt_draft: { eligible: true, status: 'draft', amount: 25, payment_type: null, ...patch } })
+    await h.editor.saveDraft()
+    assert.equal(h.saved[0].receipt_draft.payment_type, patch.payment_type || null)
+  }))
 }

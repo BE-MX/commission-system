@@ -470,6 +470,7 @@ def seed_role_permissions(db: Session):
         ("sales_return_receiving:write", "sales_return", "write", "退货收货检验与入库核验"),
         ("invoice:read",          "invoice", "read",          "查看订单发票（本人/代办）"),
         ("invoice:write",         "invoice", "write",         "创建与编辑订单发票"),
+        ("invoice_shipping:write", "invoice_shipping", "write", "创建并打印订单物流单"),
         ("invoice:delete",        "invoice", "delete",        "删除订单发票及关联单据"),
         ("invoice:sync",          "invoice", "sync",          "同步订单发票到小满"),
         # 数据范围码（2026-07-13）：默认可看本人及有效代办授权业务员名下的发票，持有此码放开为全部
@@ -752,7 +753,7 @@ def seed_role_permissions(db: Session):
         "battle_report:read_all",
         "design_customer:read_all",
         "customer_media:read_all", "customer_media_portal:read_all", "customer_media_account:read_all",
-        "invoice:delete", "receipt:delete",
+        "invoice:delete", "receipt:delete", "invoice_shipping:write",
         "domestic_decision:read", "domestic_decision:read_all", "domestic_decision:admin",
         "domestic_decision_finance:read", "domestic_decision_action:write", "domestic_decision_report:write",
         "mini_export:write", "mini_domestic:write", "mini_lookup:read", "mini_shipping:write",

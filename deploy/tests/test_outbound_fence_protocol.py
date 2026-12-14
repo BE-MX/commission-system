@@ -10,6 +10,12 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import okki_outbound_remote as remote
 
 
+@pytest.fixture(autouse=True)
+def recognized_worker_fence(monkeypatch):
+    # These tests drive the pipe protocol; the artifact statement check has its own tests.
+    monkeypatch.setattr(remote, 'require_bounded_fence', lambda stage: None)
+
+
 def fence_with_line(line):
     fence = remote.ModeFence(Path('/owned'), Path('/protected'))
     fence.child = SimpleNamespace(stdout=io.StringIO(line))
@@ -52,19 +58,20 @@ def test_busy_connection_is_closed_before_fresh_success(monkeypatch):
 
 def test_persistent_busy_fails_with_all_connections_closed(monkeypatch):
     fence = remote.ModeFence(Path('/owned'), Path('/protected'))
-    launch = Mock(side_effect=[object(), object()])
+    attempts = -(-remote.FENCE_DEADLINE_SECONDS // (remote.FENCE_LOCK_WAIT_SECONDS + 1))
+    launch = Mock(side_effect=[object() for _ in range(attempts)])
     monkeypatch.setattr(remote.subprocess, 'Popen', launch)
     now = [0]
     monkeypatch.setattr(remote.time, 'monotonic', lambda: now[0])
     monkeypatch.setattr(remote.time, 'sleep', Mock())
     abort = Mock(); monkeypatch.setattr(fence, '_abort', abort)
     def busy(*args, **kwargs):
-        now[0] += 16
+        now[0] += remote.FENCE_LOCK_WAIT_SECONDS + 1  # a queued wait that timed out
         raise remote.ModeFenceBusy('busy')
     monkeypatch.setattr(fence, '_read', busy)
     with pytest.raises(remote.ModeFenceError, match='remained busy'):
         fence.__enter__()
-    assert launch.call_count == abort.call_count == 2
+    assert launch.call_count == abort.call_count == attempts == 3
 
 
 def test_unknown_ready_failure_never_retries(monkeypatch):
@@ -92,16 +99,16 @@ def test_acquisition_never_succeeds_or_restarts_past_deadline(monkeypatch, case)
     monkeypatch.setattr(remote.time, 'monotonic', lambda: now[0])
     monkeypatch.setattr(remote.time, 'sleep', lambda seconds: now.__setitem__(0, now[0]+seconds))
     def spawn(*args, **kwargs):
-        if case == 'slow_spawn': now[0] = 31
+        if case == 'slow_spawn': now[0] = remote.FENCE_DEADLINE_SECONDS + 1
         return object()
     launch = Mock(side_effect=spawn);monkeypatch.setattr(remote.subprocess, 'Popen', launch)
     abort = Mock();monkeypatch.setattr(fence, '_abort', abort)
     def ready(phase, *, timeout):
-        assert 0 < timeout <= 30
+        assert 0 < timeout <= remote.FENCE_DEADLINE_SECONDS
         if case == 'late_ready':
-            now[0] = 31
+            now[0] = remote.FENCE_DEADLINE_SECONDS + 1
             return {'mode':'legacy','database_fingerprint':'e'*64}
-        now[0] = 29.9
+        now[0] = remote.FENCE_DEADLINE_SECONDS - 0.1
         raise remote.ModeFenceBusy('busy')
     read = Mock(side_effect=ready);monkeypatch.setattr(fence, '_read', read)
     with pytest.raises(remote.ModeFenceError, match='deadline'):

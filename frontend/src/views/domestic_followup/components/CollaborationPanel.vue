@@ -160,7 +160,7 @@ async function open(key) {
   loading.value = true
   try {
     const [people, taskSet] = await Promise.all([
-      needsCandidate.value ? followupApi.collaborationCandidates(props.details.customer_id) : [],
+      needsCandidate.value ? followupApi.collaborationCandidates(props.details.customer_id, key === 'add_collaborator' ? 'collaborator' : 'handoff') : [],
       needsTasks.value ? followupApi.collaborationTasks(props.details.customer_id, key) : { items: [] },
     ])
     if (run !== generation || !visible.value) return
@@ -170,7 +170,7 @@ async function open(key) {
       if (task.decision === 'transfer' && !closingResponsibility.value) form.taskChoices[task.id] = 'transfer'
       if (task.decision === 'optional') form.taskChoices[task.id] = 'keep'
     }
-    if (needsCandidate.value && !candidates.value.length) error.value = '没有符合该客户协作范围的人员'
+    if (needsCandidate.value && !candidates.value.length) error.value = key === 'add_collaborator' ? '没有其他有内贸跟进权限的同事' : '没有符合该客户协作范围的人员'
   } catch (failure) {
     if (run === generation) {
       loadFailed.value = true

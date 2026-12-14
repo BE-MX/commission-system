@@ -56,10 +56,14 @@ const rows = entries.map(([invoice_no, customer_name, order_type, status, sync_s
 const overviewOrders = rows.filter(row => row.sync_status === 'synced' && row.status !== 'cancelled')
 const overviewMetrics = { new_sign: [rows[0], rows[1]], first_return: [rows[2]] }
 const state = window.invoiceDensityTest = { requests: [], writes: [] }
+const waybill = new URLSearchParams(location.search).get('waybill') === '1'
+  ? (await import('./waybill.js')).mockWaybill(rows, state)
+  : null
 for (const client of Object.values(clients)) {
   if (!client?.defaults) continue
   client.defaults.adapter = async request => {
     state.requests.push({ url: request.url, method: request.method, params: request.params })
+    if (waybill && client === clients.invoiceShippingClient) return waybill(request)
     if (request.method !== 'get') {
       state.writes.push({ url: request.url, method: request.method })
       throw new Error(`Fixture rejects writes: ${request.method} ${request.url}`)

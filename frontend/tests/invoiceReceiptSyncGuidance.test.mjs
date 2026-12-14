@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { invoiceReceiptSyncGuidance } from '../src/views/invoice/composables/invoiceReceiptState.js'
+import { invoiceReceiptSyncGuidance, supportsOpeningReceipt } from '../src/views/invoice/composables/invoiceReceiptState.js'
 
 const saved = { id: 1916, order_type: 'stock', sync_status: 'not_synced', xiaoman_order_id: 'existing-order',
   receipt_draft: { eligible: false, status: 'draft', amount: 0 } }
@@ -46,9 +46,26 @@ test('an order outside the receipt scope does not offer sync as a path to regist
 test('both editor variants forward the receipt action to the existing save-and-sync flow', () => {
   const read = path => readFileSync(new URL('../src/views/invoice/' + path, import.meta.url), 'utf8')
   for (const file of ['components/InvoiceReceiptFields.vue', 'components/legacy/InvoiceLegacyReceiptFields.vue']) {
+    assert.match(read(file), /<section v-if="showOpeningReceipt \|\| form.id"/)
+    assert.match(read(file), /supportsOpeningReceipt\(props.form\)/)
+    assert.match(read(file), /if \(show && !value\) props.form.receipt_draft/)
     assert.match(read(file), /<InvoiceReceiptActions[^>]*:locked="locked"[^>]*@sync="\$emit\('sync'\)"/)
   }
   assert.match(read('InvoiceManage.vue'), /<InvoiceReceiptFields[^>]*@sync="saveAndSync"/)
   assert.match(read('components/legacy/InvoiceLegacyDrawer.vue'), /<InvoiceLegacyReceiptFields[^>]*@sync="saveAndSync"/)
-  assert.match(read('components/legacy/InvoiceLegacyReceiptFields.vue'), /<section v-if="form.order_type === 'stock' \|\| form.id"/)
+})
+
+test('production opening receipt requires a new order or an existing intent', () => {
+  const form = { order_type: 'production', receipt_draft: null }
+  assert.equal(supportsOpeningReceipt(form), true)
+  assert.equal(supportsOpeningReceipt({ ...form, id: 12 }), false)
+  assert.equal(supportsOpeningReceipt({ ...form, id: 12, receipt_draft: { eligible: false, amount: '0.00' } }), false)
+  assert.equal(supportsOpeningReceipt({ ...form, id: 12, receipt_draft: { eligible: false, status: 'converted', amount: '25.00' } }), true)
+  for (const status of ['draft', 'armed', 'ready', 'converted']) {
+    assert.equal(supportsOpeningReceipt({ ...form, id: 12, receipt_draft: { status } }), true)
+  }
+  for (const patch of [{ transaction_route: 'local' }, { transaction_mode: 'local' }, { delegate_portal_followup: true }, { delegate_read_only: true }]) {
+    assert.equal(supportsOpeningReceipt({ ...form, ...patch }), false)
+  }
+  for (const order_type of ['stock', 'presale']) assert.equal(supportsOpeningReceipt({ ...form, id: 12, order_type }), true)
 })

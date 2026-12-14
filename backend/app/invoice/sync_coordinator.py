@@ -33,7 +33,7 @@ def synchronize(db, invoice, operator_id, *, linked_id=None, linked_token=None):
     try:
         receipt_token = invoice_link.arm(db, invoice, operator_id)
         if receipt_token:
-            db.commit()  # stock-only claim survives the order service's intermediate commits
+            db.commit()  # receipt claim survives the order service's intermediate commits
             invoice = service.get_invoice(db, invoice_id, for_update=True)
         ensure_running(db, invoice, linked_id, linked_token)
         operation_key = semifinished_invoice_service.prepare_invoice_sync(db, invoice, operator_id)

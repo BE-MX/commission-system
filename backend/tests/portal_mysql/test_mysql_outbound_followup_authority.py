@@ -82,8 +82,13 @@ def setup_followup(e,monkeypatch,tmp_path):
         raise AssertionError('Unexpected isolated supplier endpoint')
     c.supplier_read=read;c.actual_read=actual_read;c.actual_get_json=actual_get_json
     monkeypatch.setattr(followup.remote,'read',read)
-    monkeypatch.setattr(okki_client, '_get_json',
-        lambda path, token, *, context, params=None, **kwargs: read(None, path, params))
+    def get_json(path, token, *, context, params=None, **kwargs):
+        # setup_push supplies the complete synthetic POST readback, including
+        # fees and exchange rates. Inject faults only into the subsequent checks.
+        if context == '已受理订单金额核对':
+            return actual_get_json(path, token, context=context, params=params, **kwargs)
+        return read(None, path, params)
+    monkeypatch.setattr(okki_client, '_get_json', get_json)
     return c
 
 

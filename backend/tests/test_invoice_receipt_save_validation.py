@@ -12,13 +12,13 @@ from app.receipt.models import ReceiptIntent
 from app.receipt.schemas import ReceiptDraft
 
 
-@pytest.fixture
-def body(monkeypatch):
+@pytest.fixture(params=["stock", "production"])
+def body(monkeypatch, request):
     monkeypatch.setattr(product_service, "valid_okki_product_skus", lambda db, pairs: pairs)
     monkeypatch.setattr(settlement_policy, "require_enabled", lambda: None)
     return InvoiceCreate(
-        invoice_no="RECEIPT-SAVE", order_type="stock", customer_id="101", customer_name="Test",
-        invoice_date="2026-10-20", currency="USD", shipping_fee="0",
+        invoice_no="RECEIPT-SAVE", order_type=request.param, customer_id="101", customer_name="Test",
+        invoice_date="2026-10-20", currency="USD", shipping_fee="0", inspection_requirement="single",
         receipt_draft=ReceiptDraft(amount="100"),
         items=[InvoiceItemPayload(product_id=1, sku_id=9001, product_name="Hair",
             product_display="Hair", color="#1", quantity=2, price_per_piece="50")],
@@ -51,7 +51,9 @@ def test_create_allows_zero_partial_and_exact_payment(db, body, amount):
     invoice = service.create_invoice(db, body, 1)
     db.commit()
     assert invoice.total_amount == Decimal("100")
-    assert invoice_link.get_intent(db, invoice.id).amount == body.receipt_draft.amount
+    intent = invoice_link.get_intent(db, invoice.id)
+    assert intent.eligible and intent.status == "draft" and intent.purpose == "ordinary"
+    assert intent.amount == body.receipt_draft.amount
 
 
 @pytest.mark.parametrize("include_draft", [True, False])
@@ -92,8 +94,8 @@ def test_existing_excess_draft_can_be_corrected_without_changing_order(db, body)
     assert invoice.total_amount == Decimal("100")
 
 
+@pytest.mark.parametrize("body", ["presale"], indirect=True)
 def test_presale_draft_keeps_existing_advance_rules(db, body):
-    body.order_type = "presale"
     body.receipt_draft = ReceiptDraft(amount="200", purpose="presale_advance")
     invoice = service.create_invoice(db, body, 1)
     db.commit()
