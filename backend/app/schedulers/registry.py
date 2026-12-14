@@ -249,6 +249,11 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
         scheduler.add_job(generate_announcement_weekly, 'interval', minutes=1, id='announcement_weekly',
                           max_instances=1, coalesce=True, misfire_grace_time=120)
 
+    if not settings.SHIPPING_SANDBOX:
+        from app.invoice_shipping.print_queue import expire_unconfirmed
+        scheduler.add_job(expire_unconfirmed, trigger="interval", minutes=1,
+                          id="invoice_shipping_print_timeout", replace_existing=True, max_instances=1, coalesce=True)
+
     async def _scan_staging_job():
         with SessionLocal() as db:
             await scan_staging(db)

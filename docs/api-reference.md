@@ -1,5 +1,32 @@
 # 莱莎方舟 API 参考
 
+## 方舟打印助手
+
+前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。请求均携带 role（SERVER / DHL / FEDEX）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务已变化，503 表示配置或渠道未初始化。
+
+| 路径 | 角色 | 行为 |
+| --- | --- | --- |
+| /status | 全部 | 只读。返回 sandbox、devices（含 assigned 和 online）、paused、jobs。管理端查看全部，打印端仅本渠道。包含未完成任务及最近 50 条历史。 |
+| /heartbeat | 全部 | 登记设备与状态，维护可接单设备和超时结果。 |
+| /claim | 打印端 | 只有当前接单设备可领任务。job 为空或包含 id、pdf（Base64）和本次领取的 receipt。测试环境不发正式票。 |
+| /finish | 打印端 | 携带 id、receipt、sent、message。要求原设备和打印机一致。同结果回传幂等，超时或冲突须人工核对。 |
+| /pause | 管理端 | 传 carrier 和布尔 hold，暂停或恢复指定渠道后续领取。 |
+| /cancel | 管理端 | 传 id，仅取消 pending 的排队任务，保留运单。 |
+
+## 订单发票物流面单
+
+统一前缀 `/api/invoice-shipping/{invoice_id}`。同时要求 `invoice:write`、`invoice_shipping:write` 和当前可操作的订单范围，服务端复查实时权限。成功返回私有、不可缓存的响应。详见[面单操作与配置](invoice-shipping.md)。
+
+| 方法 | 相对路径 | 说明 |
+| --- | --- | --- |
+| GET | 根路径 | 返回当前环境、承运商、订单号、原始地址、寄递草稿、阻止原因、打印机、版本 revision、最新运单 shipment 和历史 shipments。 |
+| POST | 根路径 | 提交核对后的草稿、revision、previous_id（首票为 null）。包含收寄人、日期、服务、厘米尺寸、公斤毛重、币种、商品行。渠道按发票决定。返回最新详情，须核对 shipment.status。 |
+| GET | /preview/{page}?shipment_id=… | 从第 1 页起读取 PNG 面单。 |
+| GET | /label?shipment_id=… | 下载这票的完整 PDF。 |
+| POST | /reprint?shipment_id=…&print_job_id=… | 按最近一次打印记录追加补打任务，返回最新详情。不再调用承运商。 |
+
+订单变更、重复确认、上一票仍在创建或结果待核实时返回 409。承运商明确拒绝为 failed，结果未知为 uncertain，不能自动重试。测试与正式运单按服务器环境隔离。
+
 ## 方舟开发动态
 
 主站入口为 `/system/devlog`，下表路径均以 `/api/devlog` 为前缀。成功响应沿用方舟的 `data` 信封。

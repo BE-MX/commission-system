@@ -27,6 +27,13 @@ def existing_check(db, inspection, waybill_no, user_id, roles, permissions, *, l
     row = rows[0] if rows else None
     result = dict(exists=bool(row), blocked=False, carrier=row.carrier if row else None,
                   linked_inspections=0, outside_tracking_scope=False)
+    from app.invoice_shipping.models import Shipment
+    issued = db.query(Shipment.customer_id).filter(
+        Shipment.tracking_no == waybill_no, Shipment.sandbox.is_(False), Shipment.status == "created")
+    customers = (issued.with_for_update() if lock else issued).all()
+    if customers and {key for key, in customers} != {scope.customer_id(db, inspection)}:
+        return row, dict(exists=bool(row), blocked=True, carrier=None, linked_inspections=0,
+                         outside_tracking_scope=True)
     if not row:
         # The upload flow can restore a soft-deleted record. Reject cross-customer
         # history before that restoration makes it visible again to the portal.

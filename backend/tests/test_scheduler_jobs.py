@@ -109,6 +109,24 @@ def test_okki_private_sync_propagates_failure(monkeypatch):
 
 
 class TestSchedulerRegistration:
+    @pytest.mark.parametrize("sandbox", [True, False])
+    def test_only_production_schedules_label_receipt_timeout(self, monkeypatch, sandbox):
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+        from app.core.config import get_settings
+        from app.invoice_shipping.print_queue import expire_unconfirmed
+        from app.schedulers.registry import _register_jobs
+
+        monkeypatch.setattr(get_settings(), "SHIPPING_SANDBOX", sandbox)
+        scheduler = AsyncIOScheduler()
+        _register_jobs(scheduler, outbound_mode="legacy")
+        timeout = scheduler.get_job("invoice_shipping_print_timeout")
+        assert scheduler.get_job("invoice_shipping_print") is None
+        if sandbox:
+            assert timeout is None
+        else:
+            assert timeout.func is expire_unconfirmed
+            assert timeout.trigger.interval.total_seconds() == 60
+
     def test_domestic_public_sea_runs_daily_at_beijing_0010(self):
         from datetime import timedelta, timezone
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -138,6 +156,7 @@ class TestSchedulerRegistration:
 
         # 强制开启 scheduler
         real_settings = get_settings()
+        monkeypatch.setattr(real_settings, "SHIPPING_SANDBOX", True)
         monkeypatch.setattr(real_settings, "SCHEDULER_ENABLED", True)
         monkeypatch.setattr(real_settings, "SCHEDULER_TIMEZONE", "Asia/Shanghai")
         monkeypatch.setattr(real_settings, "WHATSAPP_AUTO_SYNC_ENABLED", True)
