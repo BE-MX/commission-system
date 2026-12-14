@@ -5,13 +5,15 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from app.core.time import beijing_now
+from app.invoice.screenshot_source import normalize_order_name
 from app.invoice import edit_authority, detail_access, order_sync_queue, order_push_facts, outbound_create_facts
 from app.invoice import customer_reconcile_photos as photo_policy
 from app.invoice.models import Invoice, InvoiceItem, InvoiceLinkedSync, OkkiOutboundTask
 from app.invoice.lifecycle_guard import ensure_mutable
 from app.commerce_transition.models import SendingClaim
 from app.receipt import access, deletion_service
-from app.receipt.models import Receipt, ReceiptIntent, ReceiptAttachment
+from app.receipt.models import Receipt, ReceiptIntent, ReceiptAttachment, ReceiptAttempt
 from app.shipping_inspection import outbound_service as mirror, outbound_sync_state, outbound_facts
 from app.shipping_inspection.models import ShippingInspection, ShippingInspectionPhoto, ShippingOperationEvent
 from app.shipping_inspection.waybill_scope_service import require_scope
@@ -26,6 +28,44 @@ def row_state(row):
 
 def rows(db, model, **filters):
     return db.query(model).filter_by(**filters).order_by(model.id).populate_existing().with_for_update().all()
+
+
+def original_order_number(db, invoice):
+    if invoice.xiaoman_order_no:
+        return invoice.xiaoman_order_no
+    # Regular pushes may persist only the remote ID. The mirror can still show
+    # the former customer, so use it solely to corroborate the original number.
+    identity = canonical_identity(invoice.xiaoman_order_id)
+    if not {'order_id', 'order_no', 'name'} <= mirror._table_columns(db, 'okki_orders'):
+        raise ValueError('小满订单编号暂未同步，请稍后重新预览')
+    table = f"`{mirror._schema()}`.`okki_orders`"
+    matches = db.execute(text(f"SELECT order_id, order_no, name FROM {table} WHERE order_id=:id LIMIT 2"),
+                         {'id': identity}).mappings().all()
+    if len(matches) != 1 or str(matches[0]['order_id']) != identity:
+        raise ValueError('未能唯一找到小满原订单，请核对后重新预览')
+    number = str(matches[0]['order_no'] or '').strip()
+    if not number or normalize_order_name(matches[0]['name']) != normalize_order_name(invoice.invoice_no):
+        raise ValueError('小满原订单编号缺失或名称不一致，请核对后重新预览')
+    ids = db.execute(text(f"SELECT order_id FROM {table} WHERE order_no=:number LIMIT 2"),
+                     {'number': number}).scalars().all()
+    if len(ids) != 1 or str(ids[0]) != identity or db.query(Invoice.id).filter(
+            Invoice.id != invoice.id, Invoice.xiaoman_order_no == number).first():
+        raise ValueError('小满订单编号对应多笔订单，请先核对原单')
+    return number
+
+
+def check_receipt_delivery(db, receipt):
+    if receipt.lease_until and receipt.lease_until > beijing_now():
+        raise ValueError('原回款仍在处理中，请稍后重新预览')
+    if (receipt.send_phase not in (None, 'verified') or receipt.recovery_kind or receipt.next_attempt_at
+            or receipt.last_error or (receipt.lease_until and receipt.send_phase != 'verified')):
+        raise ValueError('原回款尚未完成核对，请先检查回款状态')
+    attempts = db.query(ReceiptAttempt).filter_by(receipt_id=receipt.id).order_by(
+        ReceiptAttempt.token).populate_existing().with_for_update().all()
+    if any(a.remote_id is not None and (a.remote_id != receipt.xiaoman_receipt_id or not a.handled_at
+            or a.remote_no and a.remote_no != receipt.xiaoman_receipt_no) for a in attempts):
+        raise ValueError('原回款的发送结果不一致或尚未处理，请先核对回款')
+    return [row_state(a) for a in attempts]
 
 
 def locate(db, invoice):
@@ -102,14 +142,16 @@ def capture(db, identity, user):
     receipts = rows(db, Receipt, invoice_id=invoice.id)
     if not receipts:
         raise ValueError('未找到已确认原回款')
+    attempts = []
     for row in receipts:
         if (row.status != 'active' or row.sync_status != 'synced' or row.collect_status != 1
                 or row.batch_id is not None or row.receivable_id is not None or row.purpose != 'ordinary'
                 or row.customer_id != invoice.customer_id or row.currency != invoice.currency
                 or row.xiaoman_order_id != invoice.xiaoman_order_id or not row.xiaoman_receipt_id
-                or not row.xiaoman_receipt_no or row.lease_until or row.reversed_amount or row.reversed_bank_charge
+                or not row.xiaoman_receipt_no or row.reversed_amount or row.reversed_bank_charge
                 or deletion_service.pending(db, row)):
             raise ValueError('原回款存在批次、未生效或待核对状态')
+        attempts.extend(check_receipt_delivery(db, row))
     intents = rows(db, ReceiptIntent, invoice_id=invoice.id)
     for intent in intents:
         if (intent.status != 'converted' or intent.receipt_id not in {row.id for row in receipts}
@@ -155,21 +197,22 @@ def capture(db, identity, user):
         ShippingOperationEvent.outbound_record_id == record_id,
         ShippingOperationEvent.scope != outbound_sync_state.SCOPE,
     ).order_by(ShippingOperationEvent.id.desc()).populate_existing().with_for_update().first()
-    state = {'invoice': row_state(invoice), 'items': [row_state(row) for row in items],
+    order_no = original_order_number(db, invoice)
+    state = {'order_no': order_no, 'receipt_attempts': attempts,
+             'invoice': row_state(invoice), 'items': [row_state(row) for row in items],
              'receipts': [row_state(row) for row in receipts], 'intents': [row_state(row) for row in intents],
              'attachments': [row_state(row) for row in attachments], 'tasks': [row_state(row) for row in tasks],
              'linked': [row_state(row) for row in linked], 'claims': [row_state(row) for row in claims],
              'record': record, 'header': raw_header, 'links': links, 'event': row_state(event),
              'inspection': row_state(inspection), 'photos': [row_state(row) for row in photos], 'history': row_state(history)}
     fields = ('xiaoman_receipt_id', 'xiaoman_receipt_no', 'xiaoman_order_id', 'currency', 'amount', 'bank_charge', 'payment_type')
-    local = {'order_id': str(invoice.xiaoman_order_id), 'order_no': str(invoice.xiaoman_order_no or ''),
+    local = {'order_id': str(invoice.xiaoman_order_id), 'order_no': order_no,
+             'expected_name': None if invoice.xiaoman_order_no else invoice.invoice_no,
              'customer_id': invoice.customer_id, 'currency': invoice.currency,
              'total': str(invoice.total_amount), 'surcharge': str(invoice.surcharge_amount or 0),
              'outbound_id': str(record['outbound_invoice_id']), 'outbound_no': record['outbound_no'],
              'receipts': [{**{field: str(getattr(row, field)) for field in fields},
                            'collection_date': row.collection_date.isoformat()} for row in receipts]}
-    if not local['order_no']:
-        raise ValueError('原小满订单编号缺失')
     return Capture(invoice, actor, receipts, intents, record, raw_header, links, event, inspection, photos,
                    history, digest(state), local)
 

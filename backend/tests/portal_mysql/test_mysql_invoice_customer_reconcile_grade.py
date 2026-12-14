@@ -135,6 +135,26 @@ def preview_token(case):
     return response.json()['data']['confirmation']
 
 
+def test_verified_stock_receipt_without_local_order_number(grade_case):
+    from tests.test_invoice_customer_reconcile_stock import original_order, verified_receipt
+    from app.receipt.models import Receipt, ReceiptIntent
+
+    case = grade_case
+    original_order(case)
+    verified_receipt(case)
+    response, _, _ = request(case)
+    assert response.status_code == 200, response.text
+    proposal = response.json()['data']
+    assert proposal['order_no'] == 'ORDER-A'
+    result, _, _ = request(case, proposal['confirmation'])
+    assert result.status_code == 200, result.text
+    with Session(case.engine) as db:
+        invoice = db.get(Invoice, case.invoice_id)
+        assert invoice.xiaoman_order_no is None
+        assert invoice.customer_id == db.get(Receipt, case.receipt_id).customer_id == '82002'
+        assert db.query(ReceiptIntent).one().customer_id == '82002'
+
+
 def write_grade(case, expected=None, identifiers=None):
     with case.engine.connect() as connection:
         identity = connection.exec_driver_sql('SELECT CONNECTION_ID()').scalar_one()

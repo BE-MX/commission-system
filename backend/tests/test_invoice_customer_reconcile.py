@@ -108,7 +108,7 @@ def case(db, monkeypatch):
                                                      for i, row in enumerate(lines)])
     cash = dict(cash_collection_id='92001', cash_collection_no='CASH-A', company_id='82002', order_id='91001',
         currency='USD', amount='500', real_amount='500', bank_charge='0', bank_charge_rmb='0', bank_charge_usd='0',
-        collect_status=1, payment_type='T/T', collection_date='2026-12-07', update_time='2026-12-08 09:00:00')
+        collect_status=1, type='T/T', collection_date='2026-12-07', update_time='2026-12-08 09:00:00')
     company = dict(company_id='82002', name='New customer', customers=[dict(customer_id='84002', company_id='82002',
         name='New contact', email='new@example.test', tel_list=[])])
     fake = SimpleNamespace(order=order, outbound=outbound, cash=cash, company=company,
@@ -125,7 +125,7 @@ def case(db, monkeypatch):
         raise AssertionError('No supplier writes or cached receipt index allowed')
     monkeypatch.setattr(evidence.remote, 'read', read)
     monkeypatch.setattr(evidence.remote, 'order_active', lambda *args: fake.active)
-    monkeypatch.setattr(evidence.remote, '_window_order_receipts', lambda *args: [deepcopy(fake.cash)] * (2 if fake.extra_receipt else 1))
+    monkeypatch.setattr(evidence.remote, '_window_order_receipts', lambda *args, **kwargs: [deepcopy(fake.cash)] * (2 if fake.extra_receipt else 1))
     monkeypatch.setattr(evidence.remote, 'order_receipts', forbidden)
     monkeypatch.setattr(evidence.okki_client, 'get_company_info', lambda *args: deepcopy(fake.company))
     monkeypatch.setattr(evidence.okki_client, '_post_json', forbidden)

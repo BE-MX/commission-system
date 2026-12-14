@@ -45,21 +45,25 @@ def order_receipts(db, order_id):
     return [row for row in verified_rows(db) if str(row["order_id"]) == str(order_id)]
 
 
-def _window_order_receipts(db, order_id, *, include_watermark=False, heartbeat=None):
+def _window_order_receipts(
+    db, order_id, *, include_watermark=False, heartbeat=None,
+    page_size: int = 100, client: httpx.Client | None = None,
+):
     """Walk descending update-time windows, replacing each tied boundary in full."""
+    transport = {"client": client} if client is not None else {}
     upper = beijing_now().replace(microsecond=0)
     lower = "1970-01-01 00:00:00"
     def fetch(start=None, end=None):
         if heartbeat:
             heartbeat()
-        params = {"start_index": 1, "count": 100, "removed": "0"}
+        params = {"start_index": 1, "count": page_size, "removed": "0"}
         if start is not None:
             params.update(start_time=start, end_time=end)
-        data = read(db, "/v1/invoices/receipt/list", params)
+        data = read(db, "/v1/invoices/receipt/list", params, **transport)
         rows, total = data.get("list"), data.get("totalItem")
         if not isinstance(rows, list) or not str(total).isdigit():
             raise ValueError("回款时间窗口不完整")
-        if len(rows) != min(100, int(total)):
+        if len(rows) != min(page_size, int(total)):
             raise ValueError("回款时间窗口条数不完整")
         return rows, int(total)
     end = upper.strftime("%Y-%m-%d %H:%M:%S")
@@ -80,14 +84,14 @@ def _window_order_receipts(db, order_id, *, include_watermark=False, heartbeat=N
         if total != remaining:
             raise ValueError("回款时间窗口数量发生变化")
         validate(rows, lower, end)
-        if total > 100:
+        if total > page_size:
             stamps = [row["update_time"] for row in rows]
             if stamps != sorted(stamps, reverse=True):
                 raise ValueError("回款时间排序不稳定")
             boundary = min(stamps)
             tied, tied_total = fetch(boundary, boundary)
             validate(tied, boundary, boundary)
-            if tied_total > 100 or not tied_total:
+            if tied_total > page_size or not tied_total:
                 raise ValueError("同秒回款过多，无法完整核验")
             rows = [row for row in rows if row["update_time"] > boundary] + tied
             end = (datetime.strptime(boundary, "%Y-%m-%d %H:%M:%S") - timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
@@ -117,7 +121,7 @@ def _window_order_receipts(db, order_id, *, include_watermark=False, heartbeat=N
                     rows, total = fetch(start, finish)
                     calls += 1
                     validate(rows, start, finish)
-                    if total > 100:
+                    if total > page_size:
                         if start == finish:
                             raise ValueError("同秒回款过多，无法完整核验")
                         a, b = (datetime.strptime(s, "%Y-%m-%d %H:%M:%S") for s in (start, finish))
@@ -147,7 +151,12 @@ def _window_order_receipts(db, order_id, *, include_watermark=False, heartbeat=N
             # A same-count edit after delta_end is not covered by either delta read.
             # The latest page must still be inside the verified watermark.
             validate(latest, lower, delta_end)
-            if current_total != len(seen):
+            # An edit in the watermark second can keep both the timestamp and count.
+            recent = {str(row["cash_collection_id"]): row for row in confirmed}
+            if current_total != len(seen) or any(
+                recent.get(str(row["cash_collection_id"])) != row
+                for row in latest if row["update_time"] >= delta_start
+            ):
                 raise ValueError("回款扫描期间发生变化，请刷新后重试")
             result = list(matching.values())
             return (result, delta_end) if include_watermark else result

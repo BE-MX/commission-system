@@ -6,7 +6,7 @@
     <template v-if="preview">
       <p class="reconcile-documents">订单 {{ preview.order_no }} · 回款 {{ preview.receipt_nos.join('、') }} · 出库 {{ preview.outbound_no }}</p>
       <el-table v-sticky-scrollbar :data="preview.fields" border class="list-table reconcile-fields">
-        <el-table-column prop="label" label="资料" min-width="100" :sortable="false" />
+        <el-table-column prop="label" label="资料" min-width="84" :sortable="false" />
         <el-table-column label="当前"><template #default="{ row }">{{ row.before || '未填写' }}</template></el-table-column>
         <el-table-column label="更新后"><template #default="{ row }"><strong v-if="row.cleared">清空</strong><span v-else>{{ row.after || '未填写' }}</span></template></el-table-column>
       </el-table>
@@ -76,6 +76,12 @@ onMounted(load)
 <style scoped>
 .reconcile-documents { overflow-wrap: anywhere; }
 .reconcile-fields { margin-block: 16px; }
-.reconcile-fields :deep(.cell) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reconcile-fields.list-table :deep(.cell) {
+  white-space: pre-wrap !important;
+  word-break: normal !important;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  padding-inline: 0;
+}
 p { line-height: 1.6; }
 </style>

@@ -40,7 +40,7 @@ def test_final_association_and_business_readback_blocks_interleaving(case, monke
         if calls == 1:
             if kind == 'receipt_added': case.fake.extra_receipt = True
             if kind == 'receipt_removed':
-                monkeypatch.setattr(evidence.remote, '_window_order_receipts', lambda *_: [])
+                monkeypatch.setattr(evidence.remote, '_window_order_receipts', lambda *args, **kwargs: [])
             if kind == 'outbound_added': case.fake.extra_outbound = True
             if kind == 'outbound_relinked': case.fake.outbound['record_list'][0]['order_id'] = '91002'
             if kind == 'outbound_warehouse': case.fake.outbound['invoice_warehouse_info']['id'] = 6
