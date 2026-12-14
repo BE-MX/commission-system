@@ -135,6 +135,7 @@ def read_task(db, invoice_id, identity, user):
 
 
 def accept(db, invoice_id, user, *, with_created=False):
+    from app.invoice import outbound_task_service
     def accepted(task, created=False):
         return (task, created) if with_created else task
     from app.invoice import order_sync_execution as orders
@@ -168,10 +169,22 @@ def accept(db, invoice_id, user, *, with_created=False):
     version = linked.edit_version(invoice)
     command_binding = _binding(db, invoice)
     completed = db.scalar(select(Task).where(Task.invoice_id == invoice_id).order_by(*newest_order()).limit(1))
+    resume_outbound = False
     if completed and completed.status == 'done' and not completed.superseded and completed.version == version and completed.command_binding == command_binding:
-        result = _describe_for(completed, actor['id'], order_only=edit_authority.portal_delegate_only(invoice, actor)); db.commit(); return accepted(result)
+        resume_outbound = (completed.outcome_binding == command_binding and (completed.result or {}).get('ok')
+                           and outbound_task_service.needs_delegate_handoff(db, invoice, actor))
+        if not resume_outbound:
+            result = _describe_for(completed, actor['id'], order_only=edit_authority.portal_delegate_only(invoice, actor))
+            db.commit()
+            return accepted(result)
     row = Task(id=uuid4().hex, invoice_id=invoice_id, active_invoice_id=invoice_id,
                version=version, command_binding=command_binding, created_by=int(actor['id']), status='pending')
+    if resume_outbound:
+        # Reuse only the verified order outcome. Keep the original requester,
+        # send identity and private result on the original task.
+        row.outcome_binding = completed.outcome_binding
+        row.result = {'ok': True, 'message': '订单已同步，正在核对出库单',
+                      'xiaoman_order_id': invoice.xiaoman_order_id, 'issues': []}
     db.add(row)
     db.commit()
     return accepted(describe(row), True)
@@ -286,6 +299,7 @@ def execute(db, identity, *, propagate_errors=False):
         row.send_history = _history(db, invoice_id)
         token = row.run_token
         previous = dict(row.result or {})
+        handoff = (identity, token) if previous.get('ok') and not row.attempt_key else None
         db.commit()
         try:
             if previous.get('ok'):
@@ -295,8 +309,13 @@ def execute(db, identity, *, propagate_errors=False):
                 invoice, actor = edit_authority.prepare_recovery(db, invoice_id, {'sub':str(actor_id)}, 'invoice:sync', allow_portal_delegate=True)
                 delegate = edit_authority.portal_delegate_only(invoice, actor)
                 db.commit()
-                followup = {'status':'manual','message':'代办订单由原权限人员核对后续单据'} if delegate else outbound_followup_service.safely_run(db, SimpleNamespace(id=invoice_id), actor, force_authority=True)
-                result = {**previous, 'outbound_sync':followup}
+                if delegate:
+                    followup = {'status':'manual','message':'代办订单由原权限人员核对后续单据'}
+                else:
+                    followup = outbound_followup_service.safely_run(
+                        db, SimpleNamespace(id=invoice_id), actor, force_authority=True,
+                        handoff=handoff)
+                result = {**previous, 'message': '已同步到小满', 'outbound_sync':followup}
             else:
                 result = orders.run(db, invoice_id, {'sub': str(actor_id)}, queue_id=identity, queue_token=token, follow_outbound=True)
             db.rollback(); db.expire_all()
@@ -341,6 +360,15 @@ def execute(db, identity, *, propagate_errors=False):
             if isinstance(error, InventoryBusy) and row.status == 'running' and _history(db, invoice_id) == row.send_history and not row.attempt_key:
                 row.status, row.run_token, row.lease_until = 'pending', None, None
                 db.commit(); return describe(row)
+            if not row.attempt_key and row.outcome_binding and (row.result or {}).get('ok'):
+                # Losing follow-up authority cannot turn a completed order into
+                # a failed send or authorize a new order POST on the next click.
+                _finish(row, 'done', {**row.result, 'message': '已同步到小满', 'outbound_sync': {
+                    'status': 'manual', 'message': '出库核对未完成，请由有权限的人员重新同步'}})
+                db.commit()
+                if propagate_errors and isinstance(error, HTTPException):
+                    raise
+                return describe(row)
             invoice = db.get(Invoice, invoice_id)
             uncertain = (row.status == 'running' and _history(db, invoice_id) != row.send_history
                          or invoice is not None and (invoice.sync_status == 'sync_uncertain' or orders.facts.unresolved(db, invoice)))

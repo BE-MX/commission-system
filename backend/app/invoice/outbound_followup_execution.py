@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.invoice import legacy_sending, edit_authority, linked_sync_service as linked, order_push_facts as facts
 from app.invoice import order_sync_execution as push, outbound_followup_service as legacy
@@ -195,11 +196,23 @@ def evidence(db, dto, rows, info):
         db.expire_all()
 
 
-def queue(db, invoice, task, info, shortages, actor):
+def queue(db, invoice, task, info, shortages, actor, *, enroll_delegate_order):
     status, reason, latest_id = info["status"], info["reason"] or "", info["latest_id"]
     result = {"status": "manual", "message": "缺少已核实删除的原出库单，请人工核对后处理"}
     changed = False
-    if status is None:
+    if status is None and enroll_delegate_order:
+        if info["custom_missing"]:
+            return {"status": "manual", "message": "非标产品尚未补齐真实产品与SKU，不能自动生成出库单"}
+        # Only internal enrollment changed. Preserve the successful order's
+        # updated_at binding so another click cannot resend the same order.
+        invoice.outbound_auto_requested = 1
+        flag_modified(invoice, "updated_at")
+        task = tasks.enqueue_outbound_task(db, invoice)
+        if not task or task.invoice_id != invoice.id or task.status != "pending":
+            reject(409, "出库任务已变化，请刷新后核对原任务")
+        changed = True
+        result = {"status": "pending", "message": "已核实小满暂无关联出库单，已安排自动出库"}
+    elif status is None:
         result = {'status': 'manual', 'message': '自动出库任务尚未登记，请在取消 / 恢复中核对漏建任务'}
     elif status == "pending":
         if reason.startswith("regenerate:") and latest_id and reason != f"regenerate:{latest_id}":
@@ -239,7 +252,7 @@ def queue(db, invoice, task, info, shortages, actor):
     return result
 
 
-def run(db, invoice_id, user):
+def run(db, invoice_id, user, *, handoff=None):
     try:
         invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, "invoice:sync")
         if invoice.order_type == "presale":
@@ -258,14 +271,26 @@ def run(db, invoice_id, user):
                 current, _, _, info, task = capture(db, invoice)
                 if current != expected:
                     reject(409, "出库取证期间原订单、任务或财务资料已变化")
+                enroll = task is None and tasks.needs_delegate_handoff(db, invoice, actor)
+                if handoff:
+                    from app.invoice import order_sync_queue
+                    order_sync_queue.validate_execution(db, invoice, *handoff)
+                    if not enroll:
+                        reject(409, "订单的出库状态已变化，请刷新后核对")
                 if related:
+                    if enroll:
+                        audit(db, invoice, "outbound_seen", actor["id"], {
+                            "order_id": invoice.xiaoman_order_id,
+                            "outbound_ids": [str(row["outbound_invoice_id"]) for row in related]})
                     invoice_dto = SimpleNamespace(id=invoice.id, invoice_no=invoice.invoice_no)
                 else:
-                    result = queue(db, invoice, task, info, shortages, actor)
+                    result = queue(db, invoice, task, info, shortages, actor, enroll_delegate_order=enroll)
                 db.commit()
             finally:
                 db.rollback()
         if related:
+            if handoff:
+                return {"status": "manual", "message": "小满已有出库单，请核对原单，无需重复生成"}
             if len(related) != 1:
                 return {"status": "manual", "message": "订单关联多张出库单，请分别核对"}
             # This existing outbound edit executor has its own protocol audit; queue tests do not prove it.
