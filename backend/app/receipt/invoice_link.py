@@ -11,6 +11,10 @@ from app.receipt.models import Receipt, ReceiptIntent
 from app.receipt.schemas import ReceiptFields
 
 
+ORDINARY_ORDER_TYPES = frozenset({"stock", "production"})
+OPENING_RECEIPT_TYPES = ORDINARY_ORDER_TYPES | {"presale"}
+
+
 class ReceiptSyncBlocked(ValueError):
     """An explicit receipt sync guard whose message is safe for the operator."""
 
@@ -30,13 +34,17 @@ def submitted_record(db, intent):
 
 
 def save_draft(db, invoice, draft, actor, *, new=False):
-    if invoice.order_type not in {"stock", "presale"}:
+    if invoice.order_type not in OPENING_RECEIPT_TYPES:
         return
     row = get_intent(db, invoice.id)
-    existing_intent = row is not None
+    if draft and draft.amount and (
+        (row is None and not new and invoice.order_type == "production")
+        or (row is not None and row.status == "draft" and not row.eligible and not row.amount)
+    ):
+        raise ValueError("本单不再自动生成首次回款，请使用补登记回款登记实际到账")
     # Validate against the freshly calculated order total before binding proofs
     # or changing the intent. An omitted draft retains its saved amount.
-    if invoice.order_type == "stock" and (row is None or row.status == "draft"):
+    if invoice.order_type in ORDINARY_ORDER_TYPES and (row is None or row.status == "draft"):
         amount = draft.amount if draft is not None else getattr(row, "amount", None)
         if amount is not None and amount > invoice.total_amount:
             raise ValueError(
@@ -65,8 +73,6 @@ def save_draft(db, invoice, draft, actor, *, new=False):
                 or draft.bank_charge is not None and draft.bank_charge != getattr(current, "bank_charge", None)):
             raise ValueError("本次回款已提交，不能随订单修改，请在回款单中处理")
         return
-    if existing_intent and not row.eligible and not row.amount and draft.amount and draft.amount > 0:
-        raise ValueError("本单不再自动生成首次回款，请使用补登记回款登记实际到账")
     if draft.attachment_ids:
         attachments.bind(db, draft.attachment_ids, actor, invoice.id)
     for key in ("amount", "collection_date", "payment_type", "remark", "attachment_ids"):
@@ -80,7 +86,7 @@ def save_draft(db, invoice, draft, actor, *, new=False):
 
 
 def preflight(db, invoice, actor):
-    if invoice.order_type not in {"stock", "presale"}:
+    if invoice.order_type not in OPENING_RECEIPT_TYPES:
         return
     row = get_intent(db, invoice.id)
     # No actual payment: keep the draft editable and do not enroll a receipt.
@@ -116,7 +122,7 @@ def preflight(db, invoice, actor):
 
 
 def arm(db, invoice, actor):
-    if invoice.order_type not in {"stock", "presale"}:
+    if invoice.order_type not in OPENING_RECEIPT_TYPES:
         return None
     preflight(db, invoice, actor)
     row = get_intent(db, invoice.id)
@@ -125,7 +131,7 @@ def arm(db, invoice, actor):
         db.flush()
         row = get_intent(db, invoice.id)
     if row.attempt_token:
-        raise ReceiptSyncBlocked("库存单正在同步或上次任务待恢复，请勿重复提交")
+        raise ReceiptSyncBlocked("订单正在同步或上次任务待恢复，请勿重复提交")
     if invoice.sync_status == "sync_uncertain":
         raise ReceiptSyncBlocked("上次小满建单结果待核对，请管理员先处理")
     if row and row.eligible and row.status == "draft" and row.amount and row.amount > 0:
@@ -148,7 +154,7 @@ def ensure_attempt(db, invoice, token):
         row = get_intent(db, invoice.id)
         db.refresh(row)
         if row.attempt_token != token or not row.lease_until or row.lease_until <= beijing_now():
-            raise ValueError("库存单同步任务已失效，请核对后重新操作")
+            raise ValueError("订单同步任务已失效，请核对后重新操作")
 
 
 def recover_expired(db):
@@ -160,7 +166,7 @@ def recover_expired(db):
         db.refresh(row, with_for_update=True)
         if row.attempt_token and row.lease_until < beijing_now():
             row.attempt_token, row.lease_until = None, None
-            row.last_error = "库存单同步中断，请核对小满订单后重新同步"
+            row.last_error = "订单同步中断，请核对小满订单后重新同步"
             if not invoice.xiaoman_order_id:
                 invoice.sync_status = "sync_uncertain"
                 invoice.status = "sync_uncertain"

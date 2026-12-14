@@ -3,7 +3,7 @@ import { newRequestKey } from '@/utils/requestKey'
 import { formatMoney } from '@/utils/money'
 import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useLinkedInvoiceSync } from './useLinkedInvoiceSync'
-import { invoiceBusinessSignature, invoiceOrderSignature } from './invoiceReceiptState'
+import { invoiceBusinessSignature, invoiceOrderSignature, supportsOpeningReceipt } from './invoiceReceiptState'
 import { useInvoiceItemGroups } from './useInvoiceItemGroups'
 
 import {
@@ -855,6 +855,15 @@ export function useInvoiceEditor({ onSaved } = {}) {
     return false
   }
 
+  // Modern editors hide the payment selector. Fill missing legacy/imported values
+  // only on submission, before deciding whether a saved order needs an update.
+  function defaultReceiptPaymentType() {
+    const draft = form.receipt_draft
+    if (legacyVisible.value || !supportsOpeningReceipt(form) || !draft || draft.eligible === false ||
+        draft.status !== 'draft' || !(Number(draft.amount) > 0) || draft.payment_type?.trim()) return
+    draft.payment_type = 'Other'
+  }
+
   async function saveDraft(options = {}) {
     if (orderSaving.value) return null
     if (['pending', 'running', 'uncertain'].includes(form.sync_task?.status)) {
@@ -876,6 +885,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
     if (form.receipt_remark_editing || form.receipt_remark_saving) { msgWarning('请先保存或取消回款备注编辑'); return null }
     if (form.receipt_action_open || form.receipt_action_busy) { msgWarning('请先完成或关闭当前回款操作'); return null }
 
+    defaultReceiptPaymentType()
     const groupOnly = hasOnlyGroupChanges()
     lastSaveType.value = groupOnly ? 'groups' : 'business'
     if (groupOnly) {
@@ -911,7 +921,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
       return null
     }
     const receipt = form.receipt_draft
-    if (!form.delegate_portal_followup && form.order_type === 'stock' && (!receipt?.status || receipt.status === 'draft') &&
+    if (supportsOpeningReceipt(form) && form.order_type !== 'presale' && (!receipt?.status || receipt.status === 'draft') &&
         toMoneyCents(receipt?.amount) > toMoneyCents(formTotal.value)) {
       msgWarning(`本次回款金额 ${formatMoney(receipt.amount)} 不能超过订单总额 ${formatMoney(formTotal.value)} ${form.currency}，请核对后保存`)
       return null
@@ -929,7 +939,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
       msgWarning(quantityIssue.message)
       return null
     }
-    if (!form.delegate_portal_followup && options.confirmZeroReceipt && ['stock', 'presale'].includes(form.order_type) && Number(form.receipt_draft?.amount || 0) === 0) {
+    if (options.confirmZeroReceipt && supportsOpeningReceipt(form) && Number(form.receipt_draft?.amount || 0) === 0) {
       try {
         await confirmAction('当前回款金额为0，是否确认提交？', '提交确认', {
           type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消',
@@ -1027,6 +1037,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
 
     saveAndSyncSubmitting.value = true
     try {
+      defaultReceiptPaymentType()
       const groupOnly = hasOnlyGroupChanges()
       const needsSave = !form.id || hasUnsavedChanges.value
       if (!needsSave && !validateRequiredFields('alibaba_order_no', 'paypal_invoice_no')) return
@@ -1034,7 +1045,7 @@ export function useInvoiceEditor({ onSaved } = {}) {
         msgSuccessText(form.delegate_portal_followup || form.receipt_scope_blocked ? '订单已同步且没有未保存修改' : '订单已同步且没有未保存修改，可直接补登记回款')
         return
       }
-      if (!form.delegate_portal_followup && !needsSave && ['stock', 'presale'].includes(form.order_type) && form.receipt_draft?.eligible !== false && !Number(form.receipt_draft?.amount || 0)) {
+      if (!needsSave && supportsOpeningReceipt(form) && form.receipt_draft?.eligible !== false && !Number(form.receipt_draft?.amount || 0)) {
         try {
           await confirmAction('当前回款金额为0，是否确认提交？', '提交确认', {
             type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消',
