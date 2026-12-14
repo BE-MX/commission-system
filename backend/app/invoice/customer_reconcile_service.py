@@ -151,7 +151,9 @@ def confirm(db, identity, user, token):
     result = {'invoice_id': identity, 'message': '客户资料已校准', 'photos': photo_result['message'], 'replayed': False}
     audit = {'source': 'okki_live_get', 'old_customer': before,
              'new_customer': {'id': invoice.customer_id, 'name': invoice.customer_name},
-             'order_id': state.local['order_id'], 'receipt_ids': [row.id for row in state.receipts],
+             'order_id': state.local['order_id'], 'order_no': state.local['order_no'],
+             'order_no_source': 'invoice' if invoice.xiaoman_order_no else 'mirror',
+             'receipt_ids': [row.id for row in state.receipts],
              'outbound_id': state.local['outbound_id'], 'inspection_id': state.inspection.id if state.inspection else None,
              'changed_fields': list(live['fields']), 'photo_mode': photo_result['mode'], 'result': result}
     db.add(InvoiceCommerceEvent(invoice_id=identity, request_key='customer-apply:' + token,
