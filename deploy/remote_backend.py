@@ -248,17 +248,24 @@ def wait_ready(timeout=300):
             time.sleep(min(2, remaining))
 
 
-def activate(revision):
+def activate(revision, *, post_ddl=False):
     info = json.loads((STATE / ("backend-prepared-" + revision + ".json")).read_text())
     source = STATE / "checkouts" / revision
     python = Path(info["environment"]) / "bin/python" if info["environment"] else ROOT / "backend/.venv/bin/python"
     with database_lock(source, python):
+        if post_ddl:
+            return activate_locked(revision, post_ddl=True)
         return activate_locked(revision)
 
 
-def activate_locked(revision):
+def activate_locked(revision, *, post_ddl=False):
     record = STATE / ("backend-prepared-" + revision + ".json")
     info = json.loads(record.read_text())
+    if post_ddl:
+        if (info['revision'] != revision or info['schema'] != '302_invoice_shipping'
+                or info['previous'] != 'cd95eaaa56482e3f170f31daa0fdcb8fc69e3505'):
+            raise RuntimeError('Unexpected post-DDL application checkpoint')
+        info['schema_changed'] = True
     if run(["git", "rev-parse", "HEAD"], capture=True) not in {info["previous"], revision}:
         raise RuntimeError("Beijing code changed after preparation")
     source = STATE / "checkouts" / revision
@@ -397,6 +404,8 @@ def main():
         result = prepare(revision, request.get("allow_pending", False), request.get("recover_149", False), request.get("recover_151", False), request.get("recover_168", False), **options)
     elif request["action"] == "activate":
         result = activate(revision)
+    elif request["action"] == "activate-after-302":
+        result = activate(revision, post_ddl=True)
     else:
         raise ValueError("Unknown backend action")
     print(json.dumps(result))

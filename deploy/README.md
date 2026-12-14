@@ -1,5 +1,9 @@
 # 统一部署入口
 
+## 2026-12-14 客户核对审计导致启动中断
+
+仅适用于发布 `95128f8741ee435ebdd0db50366321d5` 已完成 302 迁移、两地应用停用的原始检查点。在固定修复候选的受管源码目录运行 `deploy\deploy.bat --live-root D:/commission-system --revision <修复提交完整SHA> --no-pull --recover-legacy-audit --prepare-only`。核对原发布及迁移记录、停服状态、静态制品、邮件和出库基线后，去掉 `--prepare-only` 接续。保留原发布编号，两地后端使用修复提交，未变化的前端、路由和独立任务仍绑定原制品。跳过新加坡，不重跑迁移，不回退旧程序。激活开始后如再次中断，按 `startup-recovery-<发布编号>.json`、当前阶段和实际状态重新核验，禁止删除记录或盲目重试。
+
 ## 内贸跟进录音上传
 
 录音上传端点 `POST /api/domestic-followup/recordings` 业务上限 200 MiB，代理放宽到 201m 留 multipart 开销。北京 `ark-cloud.conf` 两个主域 server 直接转发本机 `127.0.0.1:8001`，录音写共享 COS；办公室 `.work`（frp 隧道入口）对该端点直接回 413，避免大文件压垮共享隧道（见 runbook Q9）。内网用户经 `lan.leshine.cloud`（Caddy 未设请求体上限）直达办公室 8001。仅精确匹配上传端点，`/recordings/{id}`、`transcript.txt` 等读取接口仍走通用 `/api/` 规则。取得路由变更授权后，用 `deploy.bat --followup-recording-routing-only --prepare-only` 核对北京候选，加 `--include-singapore` 才纳入 `.work`；激活去掉 `--prepare-only`。

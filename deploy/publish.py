@@ -484,6 +484,7 @@ if __name__ == "__main__":
     parser.add_argument('--recover-colorwork-start-order', metavar='PLAN_JSON', help='Recover the inspected schema-160 dependency-order interruption')
     parser.add_argument('--finalize-release', metavar='PLAN_JSON', help='Complete the inspected post-DDL activated release without repeating migrations')
     parser.add_argument('--recover-office-readiness', metavar='PLAN_JSON', help='Restore an inspected no-DDL rollback and resume its original release')
+    parser.add_argument('--recover-legacy-audit', action='store_true', help='Resume the inspected schema-302 application startup interruption')
     parser.add_argument('--recover-office-activation', metavar='PLAN_JSON', help='Resume the inspected schema-186 office readiness interruption')
     parser.add_argument('--recover-routing-activation', metavar='PLAN_JSON', help='Resume the inspected schema-262 routing interruption without DDL or application restart')
     parser.add_argument('--recover-outbound-activation', metavar='PLAN_JSON', help='Resume the inspected post-static outbound activation interruption')
@@ -523,6 +524,13 @@ if __name__ == "__main__":
     parser.add_argument("--migration-credentials", help="Override protected DBA user/password file; defaults to .deploy_state/credentials/migration.env when DDL is pending")
     try:
         args = parser.parse_args()
+        if args.recover_legacy_audit:
+            if (not args.live_root or not args.no_pull or not args.revision or any(value for key, value in vars(args).items()
+                    if key not in {'recover_legacy_audit', 'prepare_only', 'live_root', 'revision', 'no_pull'})):
+                raise RuntimeError('Recovery requires the pinned managed controller and original two-host scope')
+            from recover_legacy_audit import execute
+            print(json.dumps(execute(args.revision, args.prepare_only)), flush=True)
+            sys.exit(0)
         if getattr(args, 'teamrouter_chat_route', None):
             from teamrouter_chat_routing import validate_args, execute
             validate_args(args)
@@ -759,6 +767,9 @@ if __name__ == "__main__":
             publish(args)
     except Exception as error:
         from source_release import ProductionSourceUnresolved
+        if getattr(locals().get('args'), 'recover_legacy_audit', False):
+            print('RECOVERY FAILED: ' + str(error), file=sys.stderr, flush=True)
+            sys.exit(1)
         if isinstance(error, (ScopeSelectionError, ProductionSourceUnresolved)):
             print(str(error), file=sys.stderr, flush=True)
             sys.exit(1)

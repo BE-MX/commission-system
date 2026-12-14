@@ -6,6 +6,20 @@ from sqlalchemy import inspect, text
 JOURNALS = ('ark_stock_ledger', 'ark_finance_events', 'ark_invoice_commerce_events', 'ark_production_events')
 
 
+def _has_invoice_facts(connection, inspector, present):
+    # Older schemas without a verifiable invoice link must still fail closed.
+    if ('ark_invoices' not in present
+            or not {'action', 'invoice_id'} <= {c['name'] for c in inspector.get_columns('ark_invoice_commerce_events')}
+            or not {'id', 'transaction_mode'} <= {c['name'] for c in inspector.get_columns('ark_invoices')}):
+        return bool(connection.scalar(text('SELECT 1 FROM ark_invoice_commerce_events LIMIT 1')))
+    # Compare exact values independently of the database's case-insensitive collation.
+    with connection.execute(text(
+            'SELECT e.action, i.transaction_mode FROM ark_invoice_commerce_events e '
+            'LEFT JOIN ark_invoices i ON i.id = e.invoice_id').execution_options(stream_results=True)) as rows:
+        return any(mode != 'legacy' or action not in ('customer_preview', 'customer_reconcile')
+                   for action, mode in rows)
+
+
 def verify_transaction_authority(engine, mode, expected_phase=None):
     if mode not in {'legacy', 'local'}:
         raise RuntimeError('交易主系统模式无效')
@@ -38,7 +52,9 @@ def verify_transaction_authority(engine, mode, expected_phase=None):
             raise RuntimeError('交易办理权迁移尚未安装')
         native_facts = {}
         for table in JOURNALS:
-            if table in present:
+            if table == 'ark_invoice_commerce_events' and table in present:
+                native_facts[table] = _has_invoice_facts(connection, inspector, present)
+            elif table in present:
                 native_facts[table] = bool(connection.scalar(text(f'SELECT 1 FROM `{table}` LIMIT 1')))
         for table, label in [('ark_invoices', 'local_orders'), ('ark_production_orders', 'local_production_orders')]:
             if table not in present:
