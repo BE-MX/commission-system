@@ -26,7 +26,15 @@ COMPLETED_WITHOUT_SINGAPORE = [
     'ubuntu@154.8.205.162:/var/www/ark-static/customer-media',
     'ubuntu@154.8.205.162:/var/www/ark-static/customer-orders',
 ]
+STARTUP_FIX = 'f215e4a4bacd8001a9dcc9f85d80048b7a273edf'
+ORIGINAL_ARTIFACT = 'aaa5fcebb28b8eb3b4476ae46af1707043f9eb91'
+STARTUP_RELEASE = '95128f8741ee435ebdd0db50366321d5'
+STARTUP_JOURNAL = 'ec016efeef454b2335e51d37c7ff522ed62ffe52420b4da6429ee8cc98cd2a2a'
 REVIEWED_CHECKPOINTS = {
+    (STARTUP_FIX, STARTUP_RELEASE): {
+        'schema': '302_invoice_shipping', 'database': '300_dom_fu_scope_source',
+        'pending': ['302_invoice_shipping'], 'include_singapore': False,
+        'completed': COMPLETED_WITHOUT_SINGAPORE, 'artifact': ORIGINAL_ARTIFACT},
     (REVISION, RELEASE_ID): {
         'schema': SCHEMA, 'database': '202_presale_order_revision',
         'pending': ['203_perf_goals', SCHEMA], 'include_singapore': True, 'completed': COMPLETED},
@@ -59,6 +67,12 @@ def validate(plan, raw, migration):
         raise ValueError('Recovery does not match the reviewed original release')
     journal = json.loads(raw)
     outbound = journal.get('outbound', {})
+    if 'artifact' in checkpoint and (plan['journal_sha256'] != STARTUP_JOURNAL
+            or journal.get('outbound_artifact_revision') != ORIGINAL_ARTIFACT
+            or journal.get('pending_sources') != ['singapore-outbound']
+            or journal.get('mail_worker', {}).get('revision') != ORIGINAL_ARTIFACT
+            or journal.get('recovery', {}).get('phase') != 'singapore-outbound'):
+        raise RuntimeError('Startup recovery checkpoint changed')
     if (journal.get('status') != 'failed' or journal.get('revision') != plan['revision']
             or journal.get('release_id') != plan['release_id'] or journal.get('scope') != 'office-and-cloud'
             or journal.get('completed') != checkpoint['completed']
@@ -68,7 +82,8 @@ def validate(plan, raw, migration):
             or migration.get('database') != checkpoint['database']
             or migration.get('pending') != checkpoint['pending']
             or outbound.get('status') != 'installed_paused'
-            or outbound.get('revision') != plan['revision'] or outbound.get('release_id') != plan['release_id']
+            or outbound.get('revision') != checkpoint.get('artifact', plan['revision'])
+            or outbound.get('release_id') != plan['release_id']
             or outbound.get('release_confirmed') is not False
             or outbound.get('target_schedule') != {'active': False, 'enabled': False}):
         raise RuntimeError('Release is not at the inspected paused activation checkpoint')
@@ -77,7 +92,7 @@ def validate(plan, raw, migration):
 
 def inspect_previous_attempt(raw, receipt_raw, journal, migration):
     if receipt_raw is None:
-        if journal.get('recovery') is not None:
+        if journal.get('recovery') is not None and hashlib.sha256(raw).hexdigest() != STARTUP_JOURNAL:
             raise RuntimeError('Recovery receipt is missing')
         return None
     pair = (hashlib.sha256(raw).hexdigest(), hashlib.sha256(receipt_raw).hexdigest())
@@ -189,6 +204,16 @@ def execute(plan_path, prepare_only=False):
         journal = validate(plan, raw, migration)
         checkpoint = REVIEWED_CHECKPOINTS[(journal['revision'], journal['release_id'])]
         revision, release_id = journal['revision'], journal['release_id']
+        artifact = checkpoint.get('artifact', revision)
+        if artifact != revision:
+            from recover_legacy_audit import MIGRATION
+            from recover_routing_activation import verify_mail_baseline
+            from source_release import record_target
+            if (hashlib.sha256((state / 'schema-writers.json').read_bytes()).hexdigest() != MIGRATION
+                    or hashlib.sha256((state / ('startup-recovery-' + release_id + '.json')).read_bytes()).hexdigest()
+                    != '9a20b44c895e91476da875d6b2f04a142a2527688a566d368c35d8a2843a5a4e'):
+                raise RuntimeError('Original startup or migration evidence changed')
+            verify_mail_baseline(p, static.SSH_OPTIONS, journal['mail_worker'])
         target_schema = migration['schema']
         source = state / 'sources' / revision
         receipt = state / ('outbound-activation-recovery-' + release_id + '.json')
@@ -207,7 +232,7 @@ def execute(plan_path, prepare_only=False):
         if (Path(python).name.lower() != 'python.exe' or Path(directory).resolve() != (live / 'backend').resolve()
                 or parameters != '-m uvicorn app.main:app --host 0.0.0.0 --port 8001'):
             raise RuntimeError('Original office runtime changed')
-        if schema.schema_check(source, python) != {'schema': target_schema, 'database': target_schema, 'pending': []}:
+        if schema.schema_check(live if artifact != revision else source, python) != {'schema': target_schema, 'database': target_schema, 'pending': []}:
             raise RuntimeError('Actual schema changed')
         success = p.marker('office-success')
         if success.get('revision') != revision or success.get('schema') != target_schema:
@@ -228,7 +253,13 @@ def execute(plan_path, prepare_only=False):
                 raise RuntimeError('Actual writer differs from the paused checkpoint')
         if outbound_release.artifact(Path(__file__).parent) != outbound_release.artifact(source / 'deploy'):
             raise RuntimeError('Recovery controller changed an original outbound artifact')
-        context = outbound_release.prepare(source, revision, release_id)
+        worker_source = state / 'sources' / artifact
+        if artifact != revision:
+            from source_release import clean_revision
+            if (clean_revision(worker_source) != artifact or mail_release.artifact(worker_source) != mail_release.artifact(source)
+                    or outbound_release.artifact(worker_source / 'deploy') != outbound_release.artifact(source / 'deploy')):
+                raise RuntimeError('Original worker artifacts changed')
+        context = outbound_release.prepare(worker_source, artifact, release_id)
         if any(context['receipt'][key] != original[key] for key in ('digest', 'mode', 'database_fingerprint')):
             raise RuntimeError('Actual outbound target or mode changed')
         context['_baseline'], context['_mode_floor'] = dict(original['baseline']), original['mode']
@@ -253,12 +284,21 @@ def execute(plan_path, prepare_only=False):
         schema.resume_external(migration['stopped'], prepared, outbound=context, journal=journal)
         journal['outbound'] = outbound_release.verify_completion(context, journal)
         journal['completed'].append('singapore-outbound')
+        if artifact != revision:
+            record_target(state, 'singapore-outbound', artifact)
+            journal['source_revisions']['singapore-outbound'] = artifact
+            journal['pending_sources'] = ['beijing-mail-worker']
+            record_target(state, 'beijing-mail-worker', None)
         phase('mail-worker')
-        mail = mail_release.prepare(source, revision, release_id)
+        mail = mail_release.prepare(worker_source, artifact, release_id)
         for action in ('activate', 'verify'):
             journal['mail_worker'] = mail_release.invoke(mail, action)
             p.atomic_json(state / 'publish-current.json', journal)
         journal['completed'].append('beijing-mail-worker')
+        if artifact != revision:
+            record_target(state, 'beijing-mail-worker', artifact)
+            journal['source_revisions']['beijing-mail-worker'] = artifact
+            journal['pending_sources'].remove('beijing-mail-worker')
         phase('maintenance-resume')
         schema.resume_maintenance(prepared)
         journal['outbound'] = outbound_release.verify_completion(context, journal)
@@ -268,6 +308,15 @@ def execute(plan_path, prepare_only=False):
             'transfer_bytes': 0, 'deferred': [], 'outbound': journal['outbound'],
             'mail_worker': journal['mail_worker'], 'static_retention': {'status': 'deferred'},
             'candidate_retention': {'status': 'deferred'}}
+        if artifact != revision:
+            from candidate_retention import record_success
+            from recover_legacy_audit import PREVIOUS
+            record_success(state, revision, PREVIOUS)
+            summary.update(release_id=release_id, source_revisions=journal['source_revisions'],
+                           source_confirmations=journal['source_confirmations'], deferred=journal['deferred'],
+                           unmanaged_services=[dict(name=i['name'], status='not_deployed')
+                               for i in inventory['external_services']
+                               if i['name'] not in {'ark-okki-outbound-poller', 'ark-mail-outreach'}])
         journal['status'] = 'succeeded'
         journal['recovery'].update(status='succeeded', phase='completed')
         p.atomic_json(state / 'publish-success.json', summary)

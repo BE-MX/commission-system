@@ -271,6 +271,38 @@ def validate_scope(journal, migration, patch=None):
     return recovery.validate(plan, raw, migration)
 
 
+@pytest.mark.parametrize('drift', [None, 'hash', 'outbound', 'mail', 'pending', 'phase', 'scope'])
+def test_startup_fix_keeps_original_artifacts_only_at_inspected_checkpoint(monkeypatch, drift):
+    journal, migration = office_beijing_checkpoint()
+    journal.update(revision=recovery.STARTUP_FIX, release_id=recovery.STARTUP_RELEASE,
+                   pending_sources=['singapore-outbound'], recovery={'phase': 'singapore-outbound'},
+                   outbound_artifact_revision=recovery.ORIGINAL_ARTIFACT,
+                   mail_worker={'revision': recovery.ORIGINAL_ARTIFACT})
+    journal['outbound'].update(revision=recovery.ORIGINAL_ARTIFACT, release_id=recovery.STARTUP_RELEASE)
+    migration.update(schema='302_invoice_shipping', database='300_dom_fu_scope_source', pending=['302_invoice_shipping'])
+    if drift == 'outbound':
+        journal['outbound']['revision'] = recovery.STARTUP_FIX
+    if drift == 'mail':
+        journal['mail_worker']['revision'] = recovery.STARTUP_FIX
+    if drift == 'pending':
+        journal['pending_sources'] = []
+    if drift == 'phase':
+        journal['recovery']['phase'] = 'writers-resume'
+    if drift == 'scope':
+        journal['include_singapore'] = True
+    raw = json.dumps(journal).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    plan = dict(revision=recovery.STARTUP_FIX, release_id=recovery.STARTUP_RELEASE, journal_sha256=digest)
+    if drift != 'hash':
+        monkeypatch.setattr(recovery, 'STARTUP_JOURNAL', digest)
+    if drift:
+        with pytest.raises(RuntimeError):
+            recovery.validate(plan, raw, migration)
+    else:
+        assert recovery.validate(plan, raw, migration) == journal
+        assert recovery.inspect_previous_attempt(raw, None, journal, migration) is None
+
+
 def test_office_beijing_checkpoint_is_accepted_exactly():
     journal, migration = office_beijing_checkpoint()
     before = copy.deepcopy((journal, migration))
