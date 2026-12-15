@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from sqlalchemy import select, update
 
+from app.commerce_transition.service import digest as send_digest
 from app.core.time import beijing_now
 from app.core.queue_scan import take
 from app.invoice import okki_client, legacy_sending
@@ -222,7 +223,11 @@ def deliver(db, receipt_id):
             current_summary = balance.calculate(db, invoice, snapshot, exclude_receipt=row.id, current=True)
             if "return_reduction_amount" in current_summary:
                 balance.ensure_available(current_summary, row.amount)
-        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        # Both ledgers must identify the same payload even when the note contains Unicode.
+        if row.source == 'auto' and row.auto_key == f'invoice:{invoice.id}:initial':
+            digest = send_digest(payload)
+        else:
+            digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         attempt = db.get(ReceiptAttempt, token)
         if attempt.payload_hash and attempt.payload_hash != digest:
             raise ValueError("发送内容已变化，停止发送")

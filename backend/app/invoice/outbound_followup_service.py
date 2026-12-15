@@ -236,14 +236,14 @@ def _follow_existing(db, invoice, user, related, *, force_authority=False):
     return {'status': 'manual', 'message': result.get('message') or '出库同步结果待核对，请在出库单查看'}
 
 
-def safely_run(db, invoice, user, *, force_authority=False, handoff=None):
+def safely_run(db, invoice, user, *, force_authority=False, handoff=None, continuation=None):
     """The remote order is already committed; report downstream failure separately."""
     from fastapi import HTTPException
     invoice_id = invoice.id
     try:
         if force_authority:
             from app.invoice import outbound_followup_execution
-            return outbound_followup_execution.run(db, invoice_id, user, handoff=handoff)
+            return outbound_followup_execution.run(db, invoice_id, user, handoff=handoff, continuation=continuation)
         return run(db, invoice, user)
     except InventoryBusy:
         db.rollback(); db.expire_all()
