@@ -69,16 +69,21 @@ def test_migration_upgrade_backfills_company_visibility_and_downgrades_cleanly()
         vis = dict(conn.execute(sa.text("SELECT id, visibility FROM ark_knowledge_libraries")).fetchall())
         assert vis == {1: "all_readers", 2: "members", 3: "members"}
 
-        idx_row = conn.execute(sa.text("SELECT id, generation FROM ark_knowledge_index_states")).fetchone()
-        assert idx_row == (1, 1)
+        idx_row = conn.execute(
+            sa.text(
+                "SELECT id, generation, is_disclosures_imported, disclosures_version "
+                "FROM ark_knowledge_index_states"
+            )
+        ).fetchone()
+        assert idx_row == (1, 1, 0, 1)
 
         reflected = sa.MetaData()
         reflected.reflect(conn)
         expected_tables = {
             "ark_knowledge_sections": KnowledgeSection,
             "ark_knowledge_index_states": KnowledgeIndexState,
-            "ark_knowledge_revision_meta": KnowledgeRevisionMeta,
-            "ark_knowledge_section_meta": KnowledgeSectionMeta,
+            "ark_knowledge_revision_metas": KnowledgeRevisionMeta,
+            "ark_knowledge_section_metas": KnowledgeSectionMeta,
             "ark_knowledge_disclosures": KnowledgeDisclosure,
             "ark_knowledge_revision_flags": KnowledgeRevisionFlag,
         }
@@ -116,7 +121,9 @@ def test_mysql_ddl_and_revision_metadata():
     assert "INTEGER UNSIGNED" in ddl
     assert "ark_knowledge_sections" in ddl
     assert "ark_knowledge_index_states" in ddl
-    assert "ark_knowledge_revision_meta" in ddl
-    assert "ark_knowledge_section_meta" in ddl
+    assert "is_disclosures_imported" in ddl
+    assert "disclosures_version" in ddl
+    assert "ark_knowledge_revision_metas" in ddl
+    assert "ark_knowledge_section_metas" in ddl
     assert "ark_knowledge_disclosures" in ddl
     assert "ark_knowledge_revision_flags" in ddl

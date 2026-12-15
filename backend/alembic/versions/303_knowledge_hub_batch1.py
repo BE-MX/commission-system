@@ -71,6 +71,20 @@ def upgrade():
         "ark_knowledge_index_states",
         sa.Column("id", sa.Integer(), autoincrement=False, nullable=False, comment="单行固定主键1"),
         sa.Column("generation", sa.BigInteger(), nullable=False, server_default=sa.text("1"), comment="全局检索索引代次"),
+        sa.Column(
+            "is_disclosures_imported",
+            BOOL_FLAG,
+            nullable=False,
+            server_default=sa.text("0"),
+            comment="是否已完成对客口径历史配置导入切换",
+        ),
+        sa.Column(
+            "disclosures_version",
+            sa.BigInteger(),
+            nullable=False,
+            server_default=sa.text("1"),
+            comment="对客授权口径配置版本号",
+        ),
         sa.Column("updated_at", sa.DateTime(), nullable=False, comment="最后更新北京时间"),
         sa.CheckConstraint("id = 1", name="chk_ark_kn_idx_state_singleton"),
         sa.PrimaryKeyConstraint("id"),
@@ -80,12 +94,25 @@ def upgrade():
         "ark_knowledge_index_states",
         sa.column("id", sa.Integer),
         sa.column("generation", sa.BigInteger),
+        sa.column("is_disclosures_imported", sa.Boolean),
+        sa.column("disclosures_version", sa.BigInteger),
         sa.column("updated_at", sa.DateTime),
     )
-    op.bulk_insert(idx_state_tbl, [{"id": 1, "generation": 1, "updated_at": beijing_now()}])
+    op.bulk_insert(
+        idx_state_tbl,
+        [
+            {
+                "id": 1,
+                "generation": 1,
+                "is_disclosures_imported": False,
+                "disclosures_version": 1,
+                "updated_at": beijing_now(),
+            }
+        ],
+    )
 
     op.create_table(
-        "ark_knowledge_revision_meta",
+        "ark_knowledge_revision_metas",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False, comment="主键"),
         sa.Column("revision_id", sa.BigInteger(), nullable=False, comment="所属修订ID"),
         sa.Column(
@@ -120,13 +147,13 @@ def upgrade():
         sa.Column("updated_at", sa.DateTime(), nullable=False, comment="更新北京时间"),
         sa.ForeignKeyConstraint(["revision_id"], ["ark_knowledge_revisions.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("revision_id", name="uq_kn_rev_meta_revision"),
+        sa.UniqueConstraint("revision_id", name="uq_kn_rev_metas_revision"),
         comment="知识修订级结构化元数据表",
     )
-    op.create_index("ix_kn_rev_meta_type_active", "ark_knowledge_revision_meta", ["knowledge_type", "is_active"])
+    op.create_index("ix_kn_rev_metas_type_active", "ark_knowledge_revision_metas", ["knowledge_type", "is_active"])
 
     op.create_table(
-        "ark_knowledge_section_meta",
+        "ark_knowledge_section_metas",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False, comment="主键"),
         sa.Column("revision_id", sa.BigInteger(), nullable=False, comment="所属修订ID"),
         sa.Column("section_index", sa.Integer(), nullable=False, comment="段序号"),
@@ -154,10 +181,10 @@ def upgrade():
         sa.Column("updated_at", sa.DateTime(), nullable=False, comment="更新北京时间"),
         sa.ForeignKeyConstraint(["revision_id"], ["ark_knowledge_revisions.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("revision_id", "section_index", name="uq_kn_sec_meta_rev_idx"),
+        sa.UniqueConstraint("revision_id", "section_index", name="uq_kn_sec_metas_rev_idx"),
         comment="知识段落级元数据与受众标签表",
     )
-    op.create_index("ix_kn_sec_meta_hash", "ark_knowledge_section_meta", ["revision_id", "content_hash"])
+    op.create_index("ix_kn_sec_metas_hash", "ark_knowledge_section_metas", ["revision_id", "content_hash"])
 
     op.create_table(
         "ark_knowledge_disclosures",
@@ -243,10 +270,10 @@ def downgrade():
     op.drop_index("ix_kn_disc_rev_sec", table_name="ark_knowledge_disclosures")
     op.drop_index("ix_kn_disc_doc_status", table_name="ark_knowledge_disclosures")
     op.drop_table("ark_knowledge_disclosures")
-    op.drop_index("ix_kn_sec_meta_hash", table_name="ark_knowledge_section_meta")
-    op.drop_table("ark_knowledge_section_meta")
-    op.drop_index("ix_kn_rev_meta_type_active", table_name="ark_knowledge_revision_meta")
-    op.drop_table("ark_knowledge_revision_meta")
+    op.drop_index("ix_kn_sec_metas_hash", table_name="ark_knowledge_section_metas")
+    op.drop_table("ark_knowledge_section_metas")
+    op.drop_index("ix_kn_rev_metas_type_active", table_name="ark_knowledge_revision_metas")
+    op.drop_table("ark_knowledge_revision_metas")
     op.drop_table("ark_knowledge_index_states")
     op.drop_index("ix_kn_sec_hash", table_name="ark_knowledge_sections")
     op.drop_index("ix_kn_sec_lib", table_name="ark_knowledge_sections")

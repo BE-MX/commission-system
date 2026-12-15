@@ -364,6 +364,20 @@ class KnowledgeIndexState(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=False, default=1, comment="单行固定主键1")
     generation = Column(BigInteger, nullable=False, default=1, server_default="1", comment="全局检索索引代次")
+    is_disclosures_imported = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否已完成对客口径历史配置导入切换",
+    )
+    disclosures_version = Column(
+        BigInteger,
+        nullable=False,
+        default=1,
+        server_default="1",
+        comment="对客授权口径配置版本号",
+    )
     updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="最后更新北京时间")
 
     __table_args__ = (
@@ -373,7 +387,7 @@ class KnowledgeIndexState(Base):
 
 
 class KnowledgeRevisionMeta(Base):
-    __tablename__ = "ark_knowledge_revision_meta"
+    __tablename__ = "ark_knowledge_revision_metas"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
     revision_id = Column(
@@ -408,14 +422,14 @@ class KnowledgeRevisionMeta(Base):
     updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="更新北京时间")
 
     __table_args__ = (
-        UniqueConstraint("revision_id", name="uq_kn_rev_meta_revision"),
-        Index("ix_kn_rev_meta_type_active", "knowledge_type", "is_active"),
+        UniqueConstraint("revision_id", name="uq_kn_rev_metas_revision"),
+        Index("ix_kn_rev_metas_type_active", "knowledge_type", "is_active"),
         {"comment": "知识修订级结构化元数据表"},
     )
 
 
 class KnowledgeSectionMeta(Base):
-    __tablename__ = "ark_knowledge_section_meta"
+    __tablename__ = "ark_knowledge_section_metas"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
     revision_id = Column(
@@ -449,8 +463,8 @@ class KnowledgeSectionMeta(Base):
     updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="更新北京时间")
 
     __table_args__ = (
-        UniqueConstraint("revision_id", "section_index", name="uq_kn_sec_meta_rev_idx"),
-        Index("ix_kn_sec_meta_hash", "revision_id", "content_hash"),
+        UniqueConstraint("revision_id", "section_index", name="uq_kn_sec_metas_rev_idx"),
+        Index("ix_kn_sec_metas_hash", "revision_id", "content_hash"),
         {"comment": "知识段落级元数据与受众标签表"},
     )
 

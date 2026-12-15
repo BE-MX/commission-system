@@ -829,9 +829,9 @@ T1 = 当前公海且有历史订单；T2 = 无历史订单但有企业邮箱、�
 ## 企业知识中枢 Batch 1（迁移 `303_knowledge_hub_batch1`，前置 `299_invoice_delegate_receipt`）
 
 - `ark_knowledge_sections`：已发布段落及超过 1200 字子块索引；与现行 `reply_sources.sections()` 切分边界一致，`(revision_id, section_index, chunk_no)` 唯一，`body_text`/`section_text` MySQL 使用 `MEDIUMTEXT`。
-- `ark_knowledge_index_states`：单行全局索引代次表（`id=1` 检查约束，`generation` 每次影响索引/权限/停用词字典的事务提交前 +1）。
-- `ark_knowledge_revision_meta`：修订级元数据 1:1 表（12 类骨架、unit_kind、applicability JSON、authority_level、source_occurred_at/review_due_at/valid_from/valid_until、owner_user_id）。
-- `ark_knowledge_section_meta`：段落级元数据表，`(revision_id, section_index)` 唯一，`content_hash` 作为修订保存时的继承锚点，`audience` 为 internal/customer_request/redline，正文哈希变化时重置 `is_en_verified=false`。
+- `ark_knowledge_index_states`：单行全局索引代次表（`id=1` 检查约束，`generation` 每次影响索引/权限/停用词字典的事务提交前 +1；`is_disclosures_imported` 记录是否已完成对客口径历史 JSON 配置导入切换；`disclosures_version` 为对客授权口径版本号）。
+- `ark_knowledge_revision_metas`：修订级元数据 1:1 表（12 类骨架、unit_kind、applicability JSON、authority_level、source_occurred_at/review_due_at/valid_from/valid_until、owner_user_id）。
+- `ark_knowledge_section_metas`：段落级元数据表，`(revision_id, section_index)` 唯一，`content_hash` 作为修订保存时的继承锚点，`audience` 为 internal/customer_request/redline，正文哈希变化时重置 `is_en_verified=false`。
 - `ark_knowledge_disclosures`：对客知识口径授权单一真相源（`active`/`needs_review`/`retired`/`returned`/`blocked`），含 `is_mandatory`/`is_shareable`/`has_price_authority`、继承指针 `inherited_from_id` 与审批追溯列。
 - `ark_knowledge_revision_flags`：修订下架与污染标记（`(revision_id, flag)` 唯一，值为 withdrawn/tainted）。
 
