@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from app.core.time import beijing_now
+from app.core.time import beijing_now, to_beijing_naive
 from app.knowledge import access, sections
 from app.knowledge.models import (
     KnowledgeApprovalRequest,
@@ -183,11 +183,11 @@ def activate_revision_meta(
 def get_revision_meta(db, identity: dict, revision_id: int) -> dict[str, Any]:
     from app.knowledge import service
 
-    service._require_platform(identity, "knowledge:read")
+    service._require_platform(identity, "knowledge:write")
     revision = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == revision_id).first()
     if not revision:
         raise service.NotFoundError("knowledge revision not found")
-    document = service._document(db, identity, revision.document_id, "read")
+    document = service._document(db, identity, revision.document_id, "write")
 
     rev_meta = db.query(KnowledgeRevisionMeta).filter(
         KnowledgeRevisionMeta.revision_id == revision.id
@@ -245,9 +245,8 @@ def _parse_date_opt(raw: Any) -> date | None:
 def _parse_dt_opt(raw: Any) -> datetime | None:
     if raw is None or raw == "":
         return None
-    if isinstance(raw, datetime):
-        return raw
-    return datetime.fromisoformat(str(raw))
+    dt = raw if isinstance(raw, datetime) else datetime.fromisoformat(str(raw))
+    return to_beijing_naive(dt)
 
 
 def put_revision_meta(

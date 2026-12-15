@@ -11,9 +11,10 @@ import threading
 from typing import Any
 import uuid
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.time import beijing_today
 from app.knowledge import access, sections
 from app.knowledge.models import (
@@ -77,6 +78,8 @@ class IndexSnapshot:
     stopwords: frozenset[str]
     glossary: dict[str, tuple[str, ...]]
     docs_by_section_id: dict[int, IndexedSection]
+    sections_by_revision_id: dict[int, tuple[IndexedSection, ...]]
+    full_text_by_rev_sec: dict[tuple[int, int], str]
     chunked_sections: frozenset[tuple[int, int]]
     df: dict[str, int]
     doc_count: int
@@ -118,6 +121,36 @@ def reset_snapshot_cache(db: Session | None = None) -> None:
             _SNAPSHOT_CACHE.pop(k, None)
             _BUILD_LOCKS.pop(k, None)
         _SNAPSHOT_BUILD_COUNTS.pop(uid, None)
+
+
+def published_document_liveness_clauses(
+    today: date | None = None,
+    *,
+    include_managed: bool = False,
+) -> list:
+    """Reusable SQL predicates enforcing published doc, active lib, non-flagged rev & validity window."""
+    ref_day = today or beijing_today()
+    flagged_subq = select(KnowledgeRevisionFlag.revision_id).where(
+        KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted"))
+    )
+    clauses = [
+        KnowledgeDocument.deleted_at.is_(None),
+        KnowledgeDocument.node_type == "document",
+        KnowledgeDocument.published_revision_id.isnot(None),
+        KnowledgeLibrary.deleted_at.is_(None),
+        KnowledgeLibrary.status == "active",
+        ~KnowledgeRevision.id.in_(flagged_subq),
+        or_(
+            KnowledgeRevisionMeta.id.is_(None),
+            and_(
+                or_(KnowledgeRevisionMeta.valid_from.is_(None), KnowledgeRevisionMeta.valid_from <= ref_day),
+                or_(KnowledgeRevisionMeta.valid_until.is_(None), KnowledgeRevisionMeta.valid_until >= ref_day),
+            ),
+        ),
+    ]
+    if not include_managed:
+        clauses.append(KnowledgeLibrary.managed_by.is_(None))
+    return clauses
 
 
 def tokenize_text(
@@ -190,7 +223,6 @@ def load_glossary(db: Session, stopwords: frozenset[str]) -> dict[str, tuple[str
         if len(all_tokens) <= 1:
             continue
         for grp in token_groups:
-            # Map both individual tokens and joined CJK/ASCII phrase keys
             for tok in grp:
                 mapping.setdefault(tok, set()).update(all_tokens - {tok})
             if len(grp) > 1:
@@ -286,6 +318,15 @@ def _index_one_section(
 
 
 def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnapshot:
+    missing_rev_ids = sections.find_missing_published_revision_ids(db, limit=50)
+    if missing_rev_ids and sections.can_heal_persistently(db):
+        sections.heal_missing_published_sections(
+            db.get_bind(),
+            batch_size=50,
+            max_batches=4,
+            bump_gen=False,
+        )
+
     stopwords = load_stopwords(db)
     glossary = load_glossary(db, stopwords)
 
@@ -294,6 +335,7 @@ def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnaps
             KnowledgeSection,
             KnowledgeRevision.title,
             KnowledgeSectionMeta.aliases,
+            KnowledgeLibrary.managed_by,
         )
         .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeSection.document_id)
         .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeSection.revision_id)
@@ -307,26 +349,33 @@ def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnaps
         )
         .filter(
             KnowledgeSection.revision_id == KnowledgeDocument.published_revision_id,
-            KnowledgeSection.is_heading_only.is_(False),
             KnowledgeDocument.deleted_at.is_(None),
             KnowledgeDocument.node_type == "document",
             KnowledgeLibrary.deleted_at.is_(None),
             KnowledgeLibrary.status == "active",
-            KnowledgeLibrary.managed_by.is_(None),
         )
         .all()
     )
 
     chunked_sections: set[tuple[int, int]] = set()
-    for sec, _, _ in rows:
+    full_text_by_rev_sec: dict[tuple[int, int], str] = {}
+    revs_indexed_from_table: set[int] = set()
+    for sec, _, _, _ in rows:
+        revs_indexed_from_table.add(sec.revision_id)
+        if sec.chunk_no == 0:
+            full_text_by_rev_sec[(sec.revision_id, sec.section_index)] = sec.section_text or ""
         if sec.chunk_no >= 1:
             chunked_sections.add((sec.revision_id, sec.section_index))
 
     docs_by_section_id: dict[int, IndexedSection] = {}
+    secs_by_rev_mut: dict[int, list[IndexedSection]] = {}
     df_counter: Counter[str] = Counter()
     total_dl = 0.0
+    corpus_doc_count = 0
 
-    for sec, rev_title, aliases in rows:
+    for sec, rev_title, aliases, managed_by in rows:
+        if sec.is_heading_only:
+            continue
         if sec.chunk_no == 0 and (sec.revision_id, sec.section_index) in chunked_sections:
             continue
         indexed = _index_one_section(
@@ -346,21 +395,88 @@ def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnaps
             stopwords=stopwords,
         )
         docs_by_section_id[sec.id] = indexed
-        total_dl += indexed.weighted_dl
-        for tok in indexed.all_tokens:
-            df_counter[tok] += 1
+        secs_by_rev_mut.setdefault(sec.revision_id, []).append(indexed)
+        if managed_by is None:
+            corpus_doc_count += 1
+            total_dl += indexed.weighted_dl
+            for tok in indexed.all_tokens:
+                df_counter[tok] += 1
 
-    doc_count = len(docs_by_section_id)
-    avgdl = (total_dl / doc_count) if doc_count > 0 else 1.0
+    # Any published revisions that still lack KnowledgeSection rows (e.g. open uncommitted StaticPool tx
+    # or beyond bounded batch budget) are sliced once here and cached in snapshot memory so subsequent
+    # searches never re-split on every query.
+    missing_query = (
+        db.query(KnowledgeDocument, KnowledgeRevision, KnowledgeLibrary.managed_by)
+        .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
+        .join(KnowledgeLibrary, KnowledgeLibrary.id == KnowledgeDocument.library_id)
+        .filter(
+            KnowledgeDocument.deleted_at.is_(None),
+            KnowledgeDocument.node_type == "document",
+            KnowledgeDocument.published_revision_id.isnot(None),
+            KnowledgeLibrary.deleted_at.is_(None),
+            KnowledgeLibrary.status == "active",
+        )
+    )
+    if revs_indexed_from_table:
+        missing_query = missing_query.filter(~KnowledgeRevision.id.in_(revs_indexed_from_table))
+    still_missing = missing_query.order_by(KnowledgeDocument.id.asc()).limit(200).all()
+    if still_missing:
+        missing_rev_ids = [rev.id for _, rev, _ in still_missing]
+        meta_aliases_map: dict[tuple[int, int], list[str]] = {}
+        for rev_id, sec_idx, aliases in db.query(
+            KnowledgeSectionMeta.revision_id,
+            KnowledgeSectionMeta.section_index,
+            KnowledgeSectionMeta.aliases,
+        ).filter(KnowledgeSectionMeta.revision_id.in_(missing_rev_ids)).all():
+            meta_aliases_map[(rev_id, sec_idx)] = list(aliases or [])
+
+        synthetic_id = -1
+        for document, revision, managed_by in still_missing:
+            sliced = sections.slice_document_sections(revision.content_json or {})
+            fb_chunked = {s.section_index for s in sliced if s.chunk_no >= 1}
+            for s in sliced:
+                if s.chunk_no == 0:
+                    full_text_by_rev_sec[(revision.id, s.section_index)] = s.section_text
+                if s.is_heading_only:
+                    continue
+                if s.chunk_no == 0 and s.section_index in fb_chunked:
+                    continue
+                indexed = _index_one_section(
+                    section_id=synthetic_id,
+                    library_id=document.library_id,
+                    document_id=document.id,
+                    revision_id=revision.id,
+                    section_index=s.section_index,
+                    chunk_no=s.chunk_no,
+                    content_hash=s.content_hash,
+                    doc_title=revision.title or "",
+                    section_title=s.title or "",
+                    heading_path=s.heading_path,
+                    aliases=meta_aliases_map.get((revision.id, s.section_index), []),
+                    body_text=s.body_text,
+                    section_text=s.section_text,
+                    stopwords=stopwords,
+                )
+                synthetic_id -= 1
+                secs_by_rev_mut.setdefault(revision.id, []).append(indexed)
+                if managed_by is None:
+                    corpus_doc_count += 1
+                    total_dl += indexed.weighted_dl
+                    for tok in indexed.all_tokens:
+                        df_counter[tok] += 1
+
+    avgdl = (total_dl / corpus_doc_count) if corpus_doc_count > 0 else 1.0
     return IndexSnapshot(
         engine_uid=engine_uid,
         generation=generation,
         stopwords=stopwords,
         glossary=glossary,
         docs_by_section_id=docs_by_section_id,
+        sections_by_revision_id={rid: tuple(items) for rid, items in secs_by_rev_mut.items()},
+        full_text_by_rev_sec=full_text_by_rev_sec,
         chunked_sections=frozenset(chunked_sections),
         df=dict(df_counter),
-        doc_count=doc_count,
+        doc_count=corpus_doc_count,
         avgdl=avgdl,
     )
 
@@ -378,19 +494,26 @@ def _get_snapshot(db: Session) -> IndexSnapshot:
             build_lock = threading.Lock()
             _BUILD_LOCKS[key] = build_lock
 
-    with build_lock:
+    try:
+        with build_lock:
+            with _CACHE_LOCK:
+                cached = _SNAPSHOT_CACHE.get(key)
+                if cached is not None:
+                    return cached
+            snap = _build_snapshot(db, uid, gen)
+            with _CACHE_LOCK:
+                max_cached_gen = max((k[1] for k in _SNAPSHOT_CACHE if k[0] == uid), default=-1)
+                _SNAPSHOT_BUILD_COUNTS[uid] = _SNAPSHOT_BUILD_COUNTS.get(uid, 0) + 1
+                if gen >= max_cached_gen:
+                    for stale_key in [k for k in _SNAPSHOT_CACHE if k[0] == uid and k[1] < gen]:
+                        _SNAPSHOT_CACHE.pop(stale_key, None)
+                        _BUILD_LOCKS.pop(stale_key, None)
+                    _SNAPSHOT_CACHE[key] = snap
+                return snap
+    finally:
         with _CACHE_LOCK:
-            cached = _SNAPSHOT_CACHE.get(key)
-            if cached is not None:
-                return cached
-        snap = _build_snapshot(db, uid, gen)
-        with _CACHE_LOCK:
-            for stale_key in [k for k in _SNAPSHOT_CACHE if k[0] == uid and k[1] != gen]:
-                _SNAPSHOT_CACHE.pop(stale_key, None)
-                _BUILD_LOCKS.pop(stale_key, None)
-            _SNAPSHOT_CACHE[key] = snap
-            _SNAPSHOT_BUILD_COUNTS[uid] = _SNAPSHOT_BUILD_COUNTS.get(uid, 0) + 1
-        return snap
+            if key not in _SNAPSHOT_CACHE and _BUILD_LOCKS.get(key) is build_lock:
+                _BUILD_LOCKS.pop(key, None)
 
 
 def _bm25_score(
@@ -460,6 +583,13 @@ def _date_in_range(valid_from: date | None, valid_until: date | None, today: dat
     return True
 
 
+@dataclass(frozen=True)
+class _SecMetaView:
+    audience: str
+    valid_from: date | None
+    valid_until: date | None
+
+
 def search(
     db: Session,
     identity: dict,
@@ -469,6 +599,7 @@ def search(
     limit: int = 20,
     purpose: str = "workbench",
     include_section_text: bool = False,
+    include_managed: bool = False,
 ) -> list[dict[str, Any]]:
     """Unified pure-read retrieval over immutable BM25 snapshots + live SQL liveness/ACL/date."""
     if not access.has_platform(identity, "knowledge:read"):
@@ -488,13 +619,18 @@ def search(
     query_terms = _expand_query_terms(query_tokens, snapshot.glossary)
     all_query_token_set = frozenset(query_terms)
 
-    # 1. Live SQL for eligible published documents & revision-level guards
-    flagged_subq = (
-        db.query(KnowledgeRevisionFlag.revision_id)
-        .filter(KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")))
-    )
+    # 1. Live SQL for eligible published documents & revision-level guards (scalar columns only; zero text scan)
     doc_query = (
-        db.query(KnowledgeDocument, KnowledgeRevision, KnowledgeRevisionMeta)
+        db.query(
+            KnowledgeDocument.id,
+            KnowledgeDocument.library_id,
+            KnowledgeRevision.id,
+            KnowledgeRevision.version_no,
+            KnowledgeRevisionMeta.knowledge_type,
+            KnowledgeRevisionMeta.unit_kind,
+            KnowledgeRevisionMeta.authority_level,
+            KnowledgeRevisionMeta.review_due_at,
+        )
         .join(
             KnowledgeRevision,
             KnowledgeRevision.id == KnowledgeDocument.published_revision_id,
@@ -504,22 +640,7 @@ def search(
             KnowledgeRevisionMeta,
             KnowledgeRevisionMeta.revision_id == KnowledgeRevision.id,
         )
-        .filter(
-            KnowledgeDocument.deleted_at.is_(None),
-            KnowledgeDocument.node_type == "document",
-            KnowledgeDocument.published_revision_id.isnot(None),
-            KnowledgeLibrary.deleted_at.is_(None),
-            KnowledgeLibrary.status == "active",
-            KnowledgeLibrary.managed_by.is_(None),
-            ~KnowledgeRevision.id.in_(flagged_subq),
-            or_(
-                KnowledgeRevisionMeta.id.is_(None),
-                and_(
-                    or_(KnowledgeRevisionMeta.valid_from.is_(None), KnowledgeRevisionMeta.valid_from <= today),
-                    or_(KnowledgeRevisionMeta.valid_until.is_(None), KnowledgeRevisionMeta.valid_until >= today),
-                ),
-            ),
-        )
+        .filter(*published_document_liveness_clauses(today, include_managed=include_managed))
     )
 
     if filters.get("library_id") is not None:
@@ -538,7 +659,11 @@ def search(
         doc_query = doc_query.filter(
             or_(
                 KnowledgeLibrary.id.in_(member_libs),
-                KnowledgeLibrary.visibility == "all_readers",
+                and_(
+                    KnowledgeLibrary.category == "company",
+                    KnowledgeLibrary.visibility == "all_readers",
+                    KnowledgeLibrary.managed_by.is_(None),
+                ),
             )
         )
 
@@ -547,36 +672,45 @@ def search(
         return []
 
     rev_meta_by_rev_id: dict[int, dict[str, Any]] = {}
-    rev_by_rev_id: dict[int, KnowledgeRevision] = {}
-    doc_by_rev_id: dict[int, KnowledgeDocument] = {}
+    rev_version_by_id: dict[int, int] = {}
+    doc_lib_by_rev_id: dict[int, tuple[int, int]] = {}
     eligible_rev_ids: list[int] = []
 
     req_ktype = filters.get("knowledge_type")
     req_ukind = filters.get("unit_kind")
 
-    for document, revision, rev_meta in doc_rows:
-        ktype = rev_meta.knowledge_type if rev_meta else "general"
-        ukind = rev_meta.unit_kind if rev_meta else "rule"
+    for doc_id, lib_id, rev_id, version_no, raw_ktype, raw_ukind, raw_auth, raw_review_due in doc_rows:
+        ktype = raw_ktype or "general"
+        ukind = raw_ukind or "rule"
         if req_ktype and ktype != req_ktype:
             continue
         if req_ukind and ukind != req_ukind:
             continue
-        eligible_rev_ids.append(revision.id)
-        doc_by_rev_id[revision.id] = document
-        rev_by_rev_id[revision.id] = revision
-        rev_meta_by_rev_id[revision.id] = {
+        eligible_rev_ids.append(rev_id)
+        doc_lib_by_rev_id[rev_id] = (doc_id, lib_id)
+        rev_version_by_id[rev_id] = int(version_no)
+        rev_meta_by_rev_id[rev_id] = {
             "knowledge_type": ktype,
             "unit_kind": ukind,
-            "authority_level": rev_meta.authority_level if rev_meta else "standard",
-            "review_due": rev_meta.review_due_at if rev_meta else None,
+            "authority_level": raw_auth or "standard",
+            "review_due": raw_review_due,
         }
 
     if not eligible_rev_ids:
         return []
 
-    # 2. Fetch live KnowledgeSection + KnowledgeSectionMeta
+    # 2. Fetch ONLY lightweight ID/metadata columns for sections (never MEDIUMTEXT section_text/body_text)
     sec_rows = (
-        db.query(KnowledgeSection, KnowledgeSectionMeta)
+        db.query(
+            KnowledgeSection.id,
+            KnowledgeSection.revision_id,
+            KnowledgeSection.section_index,
+            KnowledgeSection.chunk_no,
+            KnowledgeSection.is_heading_only,
+            KnowledgeSectionMeta.audience,
+            KnowledgeSectionMeta.valid_from,
+            KnowledgeSectionMeta.valid_until,
+        )
         .outerjoin(
             KnowledgeSectionMeta,
             and_(
@@ -588,46 +722,40 @@ def search(
         .all()
     )
 
-    sec_meta_by_rev_sec: dict[tuple[int, int], KnowledgeSectionMeta] = {}
+    sec_meta_by_rev_sec: dict[tuple[int, int], _SecMetaView] = {}
     revs_with_sections: set[int] = set()
     live_chunked_pairs: set[tuple[int, int]] = set()
-    full_text_by_rev_sec: dict[tuple[int, int], str] = {}
+    miss_section_ids: list[int] = []
 
-    for sec, sec_meta in sec_rows:
-        revs_with_sections.add(sec.revision_id)
-        if sec_meta is not None:
-            sec_meta_by_rev_sec[(sec.revision_id, sec.section_index)] = sec_meta
-        if sec.chunk_no == 0:
-            full_text_by_rev_sec[(sec.revision_id, sec.section_index)] = sec.section_text
-        if sec.chunk_no >= 1:
-            live_chunked_pairs.add((sec.revision_id, sec.section_index))
-
-    # Load SectionMeta separately for revisions that lack KnowledgeSection rows (fallback path)
-    missing_sec_revs = [rid for rid in eligible_rev_ids if rid not in revs_with_sections]
-    if missing_sec_revs:
-        extra_metas = (
-            db.query(KnowledgeSectionMeta)
-            .filter(KnowledgeSectionMeta.revision_id.in_(missing_sec_revs))
-            .all()
+    for sec_id, rev_id, sec_idx, chunk_no, is_heading_only, aud, v_from, v_until in sec_rows:
+        revs_with_sections.add(rev_id)
+        meta_view = _SecMetaView(
+            audience=aud or "internal",
+            valid_from=v_from,
+            valid_until=v_until,
         )
-        for sec_meta in extra_metas:
-            sec_meta_by_rev_sec[(sec_meta.revision_id, sec_meta.section_index)] = sec_meta
+        sec_meta_by_rev_sec[(rev_id, sec_idx)] = meta_view
+        if chunk_no >= 1:
+            live_chunked_pairs.add((rev_id, sec_idx))
+        if not is_heading_only and sec_id not in snapshot.docs_by_section_id:
+            miss_section_ids.append(sec_id)
 
-    candidates: list[tuple[IndexedSection, KnowledgeSectionMeta | None]] = []
-
-    for sec, sec_meta in sec_rows:
-        if sec.is_heading_only:
-            continue
-        if sec.chunk_no == 0 and (sec.revision_id, sec.section_index) in live_chunked_pairs:
-            continue
-        if sec_meta is not None and not _date_in_range(sec_meta.valid_from, sec_meta.valid_until, today):
-            continue
-        indexed = snapshot.docs_by_section_id.get(sec.id)
-        if indexed is None:
-            # Snapshot-miss fallback: hydrate directly from DB row (pure read)
-            revision = rev_by_rev_id[sec.revision_id]
-            aliases = list(sec_meta.aliases or []) if sec_meta else []
-            indexed = _index_one_section(
+    miss_sections_by_id: dict[int, IndexedSection] = {}
+    if miss_section_ids:
+        for sec, rev_title, aliases in (
+            db.query(KnowledgeSection, KnowledgeRevision.title, KnowledgeSectionMeta.aliases)
+            .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeSection.revision_id)
+            .outerjoin(
+                KnowledgeSectionMeta,
+                and_(
+                    KnowledgeSectionMeta.revision_id == KnowledgeSection.revision_id,
+                    KnowledgeSectionMeta.section_index == KnowledgeSection.section_index,
+                ),
+            )
+            .filter(KnowledgeSection.id.in_(miss_section_ids))
+            .all()
+        ):
+            miss_sections_by_id[sec.id] = _index_one_section(
                 section_id=sec.id,
                 library_id=sec.library_id,
                 document_id=sec.document_id,
@@ -635,59 +763,108 @@ def search(
                 section_index=sec.section_index,
                 chunk_no=sec.chunk_no,
                 content_hash=sec.content_hash,
-                doc_title=revision.title or "",
+                doc_title=rev_title or "",
                 section_title=sec.title or "",
                 heading_path=list(sec.heading_path or []),
-                aliases=aliases,
+                aliases=list(aliases or []),
                 body_text=sec.body_text or "",
                 section_text=sec.section_text or "",
                 stopwords=snapshot.stopwords,
             )
-        candidates.append((indexed, sec_meta))
 
-    # Fallback in-memory slicing for published revisions lacking KnowledgeSection rows
-    synthetic_id = -1
-    for rid in missing_sec_revs:
-        document = doc_by_rev_id[rid]
-        revision = rev_by_rev_id[rid]
-        sliced = sections.slice_document_sections(revision.content_json or {})
-        fallback_chunked = {(s.section_index) for s in sliced if s.chunk_no >= 1}
-        for s in sliced:
-            if s.chunk_no == 0:
-                full_text_by_rev_sec[(rid, s.section_index)] = s.section_text
-            if s.is_heading_only:
-                continue
-            if s.chunk_no == 0 and s.section_index in fallback_chunked:
-                continue
-            sec_meta = sec_meta_by_rev_sec.get((rid, s.section_index))
-            if sec_meta is not None and not _date_in_range(sec_meta.valid_from, sec_meta.valid_until, today):
-                continue
-            aliases = list(sec_meta.aliases or []) if sec_meta else []
-            indexed = _index_one_section(
-                section_id=synthetic_id,
-                library_id=document.library_id,
-                document_id=document.id,
-                revision_id=rid,
-                section_index=s.section_index,
-                chunk_no=s.chunk_no,
-                content_hash=s.content_hash,
-                doc_title=revision.title or "",
-                section_title=s.title or "",
-                heading_path=s.heading_path,
-                aliases=aliases,
-                body_text=s.body_text,
-                section_text=s.section_text,
-                stopwords=snapshot.stopwords,
+    candidates: list[tuple[IndexedSection, _SecMetaView]] = []
+    for sec_id, rev_id, sec_idx, chunk_no, is_heading_only, _, _, _ in sec_rows:
+        if is_heading_only:
+            continue
+        if chunk_no == 0 and (rev_id, sec_idx) in live_chunked_pairs:
+            continue
+        meta_view = sec_meta_by_rev_sec[(rev_id, sec_idx)]
+        if not _date_in_range(meta_view.valid_from, meta_view.valid_until, today):
+            continue
+        indexed = snapshot.docs_by_section_id.get(sec_id) or miss_sections_by_id.get(sec_id)
+        if indexed is not None:
+            candidates.append((indexed, meta_view))
+
+    # Revisions without persisted KnowledgeSection rows (e.g. uncommitted transaction or >heal budget):
+    # read pre-sliced IndexedSections from snapshot first, slicing from DB only on true cache miss.
+    missing_sec_revs = [rid for rid in eligible_rev_ids if rid not in revs_with_sections]
+    if missing_sec_revs:
+        extra_meta_rows = (
+            db.query(
+                KnowledgeSectionMeta.revision_id,
+                KnowledgeSectionMeta.section_index,
+                KnowledgeSectionMeta.audience,
+                KnowledgeSectionMeta.valid_from,
+                KnowledgeSectionMeta.valid_until,
+                KnowledgeSectionMeta.aliases,
             )
-            synthetic_id -= 1
-            candidates.append((indexed, sec_meta))
+            .filter(KnowledgeSectionMeta.revision_id.in_(missing_sec_revs))
+            .all()
+        )
+        aliases_by_rev_sec: dict[tuple[int, int], list[str]] = {}
+        for rid, sidx, aud, vf, vu, als in extra_meta_rows:
+            sec_meta_by_rev_sec[(rid, sidx)] = _SecMetaView(audience=aud or "internal", valid_from=vf, valid_until=vu)
+            aliases_by_rev_sec[(rid, sidx)] = list(als or [])
+
+        unindexed_revs: list[int] = []
+        for rid in missing_sec_revs:
+            snap_items = snapshot.sections_by_revision_id.get(rid)
+            if snap_items is not None:
+                for indexed in snap_items:
+                    meta_view = sec_meta_by_rev_sec.get(
+                        (rid, indexed.section_index),
+                        _SecMetaView(audience="internal", valid_from=None, valid_until=None),
+                    )
+                    if _date_in_range(meta_view.valid_from, meta_view.valid_until, today):
+                        candidates.append((indexed, meta_view))
+            else:
+                unindexed_revs.append(rid)
+
+        if unindexed_revs:
+            synthetic_id = -10000
+            for rev_id, rev_title, rev_content_json in db.query(
+                KnowledgeRevision.id,
+                KnowledgeRevision.title,
+                KnowledgeRevision.content_json,
+            ).filter(KnowledgeRevision.id.in_(unindexed_revs)).all():
+                doc_id, lib_id = doc_lib_by_rev_id[rev_id]
+                sliced = sections.slice_document_sections(rev_content_json or {})
+                fb_chunked = {s.section_index for s in sliced if s.chunk_no >= 1}
+                for s in sliced:
+                    if s.is_heading_only or (s.chunk_no == 0 and s.section_index in fb_chunked):
+                        continue
+                    meta_view = sec_meta_by_rev_sec.get(
+                        (rev_id, s.section_index),
+                        _SecMetaView(audience="internal", valid_from=None, valid_until=None),
+                    )
+                    if not _date_in_range(meta_view.valid_from, meta_view.valid_until, today):
+                        continue
+                    indexed = _index_one_section(
+                        section_id=synthetic_id,
+                        library_id=lib_id,
+                        document_id=doc_id,
+                        revision_id=rev_id,
+                        section_index=s.section_index,
+                        chunk_no=s.chunk_no,
+                        content_hash=s.content_hash,
+                        doc_title=rev_title or "",
+                        section_title=s.title or "",
+                        heading_path=s.heading_path,
+                        aliases=aliases_by_rev_sec.get((rev_id, s.section_index), []),
+                        body_text=s.body_text,
+                        section_text=s.section_text,
+                        stopwords=snapshot.stopwords,
+                    )
+                    synthetic_id -= 1
+                    candidates.append((indexed, meta_view))
 
     if not candidates:
         return []
 
-    # Use live corpus stats when snapshot was empty/unbuilt (e.g. legacy fixture tests without sections rows)
     doc_count = snapshot.doc_count if snapshot.doc_count > 0 else len(candidates)
-    avgdl = snapshot.avgdl if snapshot.doc_count > 0 else (sum(c.weighted_dl for c, _ in candidates) / max(1, len(candidates)))
+    avgdl = snapshot.avgdl if snapshot.doc_count > 0 else (
+        sum(c.weighted_dl for c, _ in candidates) / max(1, len(candidates))
+    )
     df_map = snapshot.df
     if not df_map:
         live_df: Counter[str] = Counter()
@@ -697,11 +874,11 @@ def search(
         df_map = dict(live_df)
 
     req_audience = filters.get("audience")
-    scored_by_pair: dict[tuple[int, int], tuple[float, IndexedSection, KnowledgeSectionMeta | None]] = {}
-    eligible_redlines: dict[tuple[int, int], tuple[float, IndexedSection, KnowledgeSectionMeta | None]] = {}
+    scored_by_pair: dict[tuple[int, int], tuple[float, IndexedSection, _SecMetaView]] = {}
+    eligible_redlines: dict[tuple[int, int], tuple[float, IndexedSection, _SecMetaView]] = {}
 
     for indexed, sec_meta in candidates:
-        audience = sec_meta.audience if sec_meta else "internal"
+        audience = sec_meta.audience
         pair = (indexed.document_id, indexed.section_index)
         score = _bm25_score(indexed, query_terms, doc_count=doc_count, avgdl=avgdl, df_map=df_map)
 
@@ -721,38 +898,91 @@ def search(
     if not scored_by_pair:
         return []
 
-    ranked = sorted(
+    all_ranked = sorted(
         scored_by_pair.values(),
         key=lambda item: (-item[0], item[1].document_id, item[1].section_index, item[1].chunk_no),
-    )[:limit]
+    )
 
-    # 3. Redline companion recall (top-K document_id OR same knowledge_type with query overlap)
-    hit_doc_ids = {item[1].document_id for item in ranked}
+    # 3. Redline companion recall: reserve companion slots inside limit without evicting top real hits
+    top_context = all_ranked[:limit]
+    hit_doc_ids = {item[1].document_id for item in top_context}
     hit_ktypes = {
         rev_meta_by_rev_id[item[1].revision_id]["knowledge_type"]
-        for item in ranked
+        for item in top_context
         if rev_meta_by_rev_id[item[1].revision_id]["knowledge_type"] != "general"
     }
 
-    companions: list[tuple[float, IndexedSection, KnowledgeSectionMeta | None]] = []
-    companion_pairs: set[tuple[int, int]] = set()
-    for pair, (rl_score, rl_idx, rl_meta) in eligible_redlines.items():
+    companions: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
+    for _pair, (rl_score, rl_idx, rl_meta) in eligible_redlines.items():
         same_doc = rl_idx.document_id in hit_doc_ids
         rl_ktype = rev_meta_by_rev_id[rl_idx.revision_id]["knowledge_type"]
         same_ktype_overlap = rl_ktype in hit_ktypes and bool(rl_idx.all_tokens & all_query_token_set)
         if same_doc or same_ktype_overlap:
-            companions.append((rl_score, rl_idx, rl_meta))
-            companion_pairs.add(pair)
+            companions.append((same_doc, rl_score, rl_idx, rl_meta))
 
-    companions.sort(key=lambda item: (-item[0], item[1].document_id, item[1].section_index))
-    ordered_entries: list[tuple[bool, float, IndexedSection, KnowledgeSectionMeta | None]] = []
-    for rl_score, rl_idx, rl_meta in companions:
-        ordered_entries.append((True, rl_score, rl_idx, rl_meta))
-    for sc, idx, meta_obj in ranked:
-        if (idx.document_id, idx.section_index) not in companion_pairs:
-            ordered_entries.append((False, sc, idx, meta_obj))
+    companions.sort(key=lambda item: (not item[0], -item[1], item[2].document_id, item[2].section_index))
+    companion_pairs = {(item[2].document_id, item[2].section_index) for item in companions}
+    non_companion_ranked = [
+        item for item in all_ranked if (item[1].document_id, item[1].section_index) not in companion_pairs
+    ]
 
-    # 4. Hydrate disclosure customer_status (single customer-facing truth)
+    selected_normals: list[tuple[float, IndexedSection, _SecMetaView]] = []
+    selected_companions: list[tuple[float, IndexedSection, _SecMetaView]] = []
+    if non_companion_ranked:
+        max_companion_slots = min(len(companions), limit // 2)
+        normal_slots = max(1, limit - max_companion_slots)
+        selected_normals = list(non_companion_ranked[:normal_slots])
+        selected_pairs = {(idx.document_id, idx.section_index) for _, idx, _ in selected_normals}
+        companion_budget = max(0, limit - len(selected_normals))
+
+        for _same_doc, rl_score, rl_idx, rl_meta in companions:
+            if len(selected_companions) >= companion_budget:
+                break
+            pair = (rl_idx.document_id, rl_idx.section_index)
+            if pair in selected_pairs:
+                continue
+            selected_companions.append((rl_score, rl_idx, rl_meta))
+            selected_pairs.add(pair)
+
+        if len(selected_normals) + len(selected_companions) < limit:
+            for item in non_companion_ranked[len(selected_normals):]:
+                if len(selected_normals) + len(selected_companions) >= limit:
+                    break
+                pair = (item[1].document_id, item[1].section_index)
+                if pair not in selected_pairs:
+                    selected_normals.append(item)
+                    selected_pairs.add(pair)
+    else:
+        selected_normals = [all_ranked[0]]
+        selected_pairs = {(all_ranked[0][1].document_id, all_ranked[0][1].section_index)}
+        if req_audience != "redline":
+            companion_budget = max(0, limit - len(selected_normals))
+            for _same_doc, rl_score, rl_idx, rl_meta in companions:
+                if len(selected_companions) >= companion_budget:
+                    break
+                pair = (rl_idx.document_id, rl_idx.section_index)
+                if pair in selected_pairs:
+                    continue
+                selected_companions.append((rl_score, rl_idx, rl_meta))
+                selected_pairs.add(pair)
+        if len(selected_normals) + len(selected_companions) < limit:
+            for item in all_ranked[1:]:
+                if len(selected_normals) + len(selected_companions) >= limit:
+                    break
+                pair = (item[1].document_id, item[1].section_index)
+                if pair not in selected_pairs:
+                    selected_normals.append(item)
+                    selected_pairs.add(pair)
+
+    ordered_entries: list[tuple[bool, float, IndexedSection, _SecMetaView]] = [
+        (False, sc, idx, meta_obj) for sc, idx, meta_obj in selected_normals
+    ] + [
+        (True, rl_score, rl_idx, rl_meta) for rl_score, rl_idx, rl_meta in selected_companions
+    ]
+
+    # 4. Hydrate disclosure customer_status (enforce active, hash match, valid_until >= today, and not env-blocked)
+    from app.whatsapp_translation.reply_profile import is_section_blocked_by_env
+
     res_rev_ids = sorted({entry[2].revision_id for entry in ordered_entries})
     disc_rows = (
         db.query(KnowledgeDisclosure)
@@ -762,18 +992,50 @@ def search(
         )
         .all()
     )
+    settings = get_settings()
     active_disc_hashes: set[tuple[int, int, str]] = set()
     pending_disc_secs: set[tuple[int, int]] = set()
     for drow in disc_rows:
         if drow.status == "active":
+            if drow.valid_until is not None and drow.valid_until < today:
+                continue
+            if is_section_blocked_by_env(
+                settings,
+                document_id=drow.document_id,
+                section_index=drow.section_index,
+                content_hash=drow.content_hash,
+            ):
+                continue
             active_disc_hashes.add((drow.revision_id, drow.section_index, drow.content_hash))
         elif drow.status == "needs_review":
             pending_disc_secs.add((drow.revision_id, drow.section_index))
 
+    fallback_text_by_pair: dict[tuple[int, int], str] = {}
+    if include_section_text:
+        missing_text_revs = sorted({
+            entry[2].revision_id
+            for entry in ordered_entries
+            if (entry[2].revision_id, entry[2].section_index) not in snapshot.full_text_by_rev_sec
+        })
+        if missing_text_revs:
+            for r_id, s_idx, s_txt in (
+                db.query(
+                    KnowledgeSection.revision_id,
+                    KnowledgeSection.section_index,
+                    KnowledgeSection.section_text,
+                )
+                .filter(
+                    KnowledgeSection.revision_id.in_(missing_text_revs),
+                    KnowledgeSection.chunk_no == 0,
+                )
+                .all()
+            ):
+                fallback_text_by_pair[(r_id, s_idx)] = s_txt or ""
+
     req_cust_status = filters.get("customer_status")
     results: list[dict[str, Any]] = []
     for is_companion, sc, indexed, sec_meta in ordered_entries:
-        audience = sec_meta.audience if sec_meta else "internal"
+        audience = sec_meta.audience
         if (indexed.revision_id, indexed.section_index, indexed.content_hash) in active_disc_hashes:
             cust_status = "approved"
         elif (indexed.revision_id, indexed.section_index) in pending_disc_secs or audience == "customer_request":
@@ -784,13 +1046,12 @@ def search(
         if req_cust_status and cust_status != req_cust_status:
             continue
 
-        revision = rev_by_rev_id[indexed.revision_id]
         rev_meta = rev_meta_by_rev_id[indexed.revision_id]
         payload: dict[str, Any] = {
             "library_id": indexed.library_id,
             "document_id": indexed.document_id,
             "revision_id": indexed.revision_id,
-            "version_no": revision.version_no,
+            "version_no": rev_version_by_id[indexed.revision_id],
             "section_index": indexed.section_index,
             "chunk_no": indexed.chunk_no,
             "content_hash": indexed.content_hash,
@@ -809,9 +1070,10 @@ def search(
             "is_redline_companion": is_companion,
         }
         if include_section_text:
-            payload["section_text"] = full_text_by_rev_sec.get(
-                (indexed.revision_id, indexed.section_index),
-                indexed.section_text,
+            payload["section_text"] = (
+                snapshot.full_text_by_rev_sec.get((indexed.revision_id, indexed.section_index))
+                or fallback_text_by_pair.get((indexed.revision_id, indexed.section_index))
+                or indexed.section_text
             )
         results.append(payload)
 

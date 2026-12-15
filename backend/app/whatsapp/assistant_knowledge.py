@@ -105,7 +105,11 @@ def _refresh_sources(db, actor: dict, sources: list[dict]) -> bool:
                 KnowledgeLibraryMember.library_id == library_id,
                 KnowledgeLibraryMember.user_id == access.user_id(actor),
             )
-            can_all_readers = library.visibility == "all_readers" and access.has_platform(actor, "knowledge:read")
+            can_all_readers = (
+                library.category == "company"
+                and library.visibility == "all_readers"
+                and access.has_platform(actor, "knowledge:read")
+            )
             if (member is None or member.role not in access.CAPABILITIES["read"]) and not can_all_readers:
                 return False
     for source in sorted(sources, key=lambda item: (item["document_id"], item["revision_id"])):

@@ -125,6 +125,8 @@ def create_library(
         raise ValidationError("invalid knowledge library category")
     if visibility not in {"members", "all_readers"}:
         raise ValidationError("invalid knowledge library visibility")
+    if visibility == "all_readers" and category != "company":
+        raise ValidationError("all_readers visibility is only allowed for company libraries")
     clean_name = name.strip()
     if not clean_name:
         raise ValidationError("library name is required")
@@ -166,6 +168,7 @@ def list_libraries(db, identity: dict) -> list[dict]:
         }
         public_libs = query.filter(
             KnowledgeLibrary.managed_by.is_(None),
+            KnowledgeLibrary.category == "company",
             KnowledgeLibrary.visibility == "all_readers",
         ).all()
         for lib in public_libs:
@@ -816,13 +819,40 @@ def get_document_section(
         KnowledgeSectionMeta.revision_id == revision.id,
         KnowledgeSectionMeta.section_index == section_index,
     ).first()
+    today = beijing_today()
+    if rev_meta is not None:
+        if (rev_meta.valid_from is not None and rev_meta.valid_from > today) or (
+            rev_meta.valid_until is not None and rev_meta.valid_until < today
+        ):
+            raise NotFoundError("knowledge document is outside validity window")
+    if sec_meta is not None:
+        if (sec_meta.valid_from is not None and sec_meta.valid_from > today) or (
+            sec_meta.valid_until is not None and sec_meta.valid_until < today
+        ):
+            raise NotFoundError("knowledge section is outside validity window")
+
+    from app.core.config import get_settings
+    from app.whatsapp_translation.reply_profile import is_section_blocked_by_env
+
     audience = sec_meta.audience if sec_meta else "internal"
     disc = db.query(KnowledgeDisclosure).filter(
         KnowledgeDisclosure.revision_id == revision.id,
         KnowledgeDisclosure.section_index == section_index,
         KnowledgeDisclosure.status.in_(("active", "needs_review")),
     ).order_by(KnowledgeDisclosure.id.desc()).first()
-    if disc and disc.status == "active" and disc.content_hash == content_hash_val:
+    disc_valid = (
+        disc is not None
+        and disc.status == "active"
+        and disc.content_hash == content_hash_val
+        and (disc.valid_until is None or disc.valid_until >= today)
+        and not is_section_blocked_by_env(
+            get_settings(),
+            document_id=document.id,
+            section_index=section_index,
+            content_hash=content_hash_val,
+        )
+    )
+    if disc_valid:
         customer_status = "approved"
     elif (disc and disc.status == "needs_review") or audience == "customer_request":
         customer_status = "pending"
@@ -865,6 +895,7 @@ def search_published(
     unit_kind: str | None = None,
     audience: str | None = None,
     library_id: int | None = None,
+    include_managed: bool = False,
 ) -> list[dict]:
     _require_platform(identity, "knowledge:read")
     clean_query = query.strip()
@@ -894,6 +925,7 @@ def search_published(
         limit=max(limit * 3, 20),
         purpose=purpose,
         include_section_text=False,
+        include_managed=include_managed,
     )
 
     deduped: list[dict] = []

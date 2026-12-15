@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.models import ArkUser
 from app.auth.service import get_user_permissions, get_user_roles
+from app.core.time import beijing_today
 from app.knowledge import access, service
 from app.knowledge.models import (
     KnowledgeAiJob,
@@ -22,6 +23,7 @@ from app.knowledge.models import (
     KnowledgeLibrary,
     KnowledgeLibraryMember,
     KnowledgeRevision,
+    KnowledgeRevisionMeta,
     bj_now,
 )
 
@@ -123,7 +125,12 @@ def allowed_source_library_ids(
     can_read_platform = access.has_platform(identity, "knowledge:read")
     return [
         library_id for library_id in configured
-        if library_id in readable or (can_read_platform and active_by_id[library_id].visibility == "all_readers")
+        if library_id in readable
+        or (
+            can_read_platform
+            and active_by_id[library_id].category == "company"
+            and active_by_id[library_id].visibility == "all_readers"
+        )
     ]
 
 
@@ -179,19 +186,29 @@ def retrieve_sources(
         ranked.sort(key=lambda item: (-item["score"], item["document_id"]))
         return ranked[:profile.retrieval_limit]
 
-    # Empty-query fallback: return active non-flagged published revisions in allowed_ids
-    rows = db.query(KnowledgeDocument, KnowledgeRevision).join(
-        KnowledgeRevision,
-        KnowledgeRevision.id == KnowledgeDocument.published_revision_id,
-    ).join(
-        KnowledgeLibrary,
-        KnowledgeLibrary.id == KnowledgeDocument.library_id,
-    ).filter(
-        KnowledgeDocument.library_id.in_(allowed_ids),
-        KnowledgeDocument.deleted_at.is_(None),
-        KnowledgeLibrary.deleted_at.is_(None),
-        KnowledgeLibrary.status == "active",
-    ).order_by(KnowledgeDocument.id.desc()).limit(profile.retrieval_limit).all()
+    # Empty-query fallback: reuse retrieval's liveness predicates (withdrawn/tainted/validity/node_type/managed)
+    rows = (
+        db.query(KnowledgeDocument, KnowledgeRevision)
+        .join(
+            KnowledgeRevision,
+            KnowledgeRevision.id == KnowledgeDocument.published_revision_id,
+        )
+        .join(
+            KnowledgeLibrary,
+            KnowledgeLibrary.id == KnowledgeDocument.library_id,
+        )
+        .outerjoin(
+            KnowledgeRevisionMeta,
+            KnowledgeRevisionMeta.revision_id == KnowledgeRevision.id,
+        )
+        .filter(
+            KnowledgeDocument.library_id.in_(allowed_ids),
+            *retrieval.published_document_liveness_clauses(beijing_today(), include_managed=False),
+        )
+        .order_by(KnowledgeDocument.id.desc())
+        .limit(profile.retrieval_limit)
+        .all()
+    )
     return [
         {
             "library_id": document.library_id,

@@ -295,11 +295,12 @@ def search(
         unit_kind=unit_kind,
         audience=audience,
         library_id=library_id,
+        include_managed=True,
     ))
 
 
 @router.get("/revisions/{revision_id}/meta")
-def get_revision_meta(revision_id: int, db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*READ))):
+def get_revision_meta(revision_id: int, db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*WRITE))):
     return ok(_call(metadata_service.get_revision_meta, db, user, revision_id))
 
 
@@ -316,11 +317,31 @@ def put_revision_meta(
 @router.get("/disclosures")
 def list_disclosures(
     status_filter: str | None = Query(default=None, alias="status", max_length=16),
+    include_retired: bool = Query(default=False),
     document_id: int | None = Query(default=None, gt=0),
+    library_id: int | None = Query(default=None, gt=0),
+    keyword: str | None = Query(default=None, max_length=120),
+    sort_field: str | None = Query(default=None, max_length=32),
+    sort_order: str | None = Query(default=None, max_length=8),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
     db: Session = Depends(get_db),
     user: dict = Depends(require_permission("knowledge_disclosure:review")),
 ):
-    return ok(_call(disclosure_service.list_disclosures, db, user, status_filter=status_filter, document_id=document_id))
+    return ok(_call(
+        disclosure_service.list_disclosures,
+        db,
+        user,
+        status_filter=status_filter,
+        include_retired=include_retired,
+        document_id=document_id,
+        library_id=library_id,
+        keyword=keyword,
+        sort_field=sort_field,
+        sort_order=sort_order,
+        page=page,
+        page_size=page_size,
+    ))
 
 
 @router.post("/disclosures/import")
@@ -344,6 +365,7 @@ def approve_disclosure(
         db,
         user,
         disclosure_id,
+        section_index=payload.section_index,
         is_shareable=payload.is_shareable,
         has_price_authority=payload.has_price_authority,
         aliases=payload.aliases,

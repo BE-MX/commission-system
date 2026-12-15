@@ -53,6 +53,7 @@ def member_role(db, identity: dict, library_id: int) -> str | None:
             KnowledgeLibrary.deleted_at.is_(None),
             KnowledgeLibrary.status == "active",
             KnowledgeLibrary.managed_by.is_(None),
+            KnowledgeLibrary.category == "company",
             KnowledgeLibrary.visibility == "all_readers",
         ).first()
         if lib is not None:

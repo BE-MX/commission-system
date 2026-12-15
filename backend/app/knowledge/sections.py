@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import logging
 
+from sqlalchemy import exists
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.core.time import beijing_now
 from app.knowledge.content import extract_text
@@ -21,6 +24,7 @@ from app.knowledge.models import (
 logger = logging.getLogger(__name__)
 
 MAX_SECTION_CHUNK_CHARS = 1200
+_HEAL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kh-section-heal")
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,28 @@ def ensure_revision_sections(
     return rebuild_revision_sections(db, document, revision)
 
 
+def _ensure_state_row(db: Session, *, generation: int = 1) -> None:
+    now = beijing_now()
+    existing = db.query(KnowledgeIndexState.id).filter(KnowledgeIndexState.id == 1).first()
+    if existing is not None:
+        return
+    try:
+        with db.begin_nested():
+            db.add(
+                KnowledgeIndexState(
+                    id=1,
+                    generation=generation,
+                    is_disclosures_imported=False,
+                    disclosures_version=1,
+                    updated_at=now,
+                )
+            )
+            db.flush()
+    except IntegrityError as exc:
+        logger.warning("concurrent init on ark_knowledge_index_states: %s", exc)
+        print(f"[knowledge.sections] concurrent init: {exc}", flush=True)
+
+
 def current_generation(db: Session) -> int:
     """Read current retrieval index generation without modifying DB state."""
     row = (
@@ -219,13 +245,8 @@ def bump_generation(db: Session) -> int:
         )
     )
     if not updated:
-        try:
-            with db.begin_nested():
-                db.add(KnowledgeIndexState(id=1, generation=2, updated_at=now))
-                db.flush()
-        except IntegrityError as exc:
-            logger.warning("concurrent init on ark_knowledge_index_states, retrying update: %s", exc)
-            print(f"[knowledge.sections] concurrent init retry: {exc}", flush=True)
+        _ensure_state_row(db, generation=2)
+        if db.query(KnowledgeIndexState.generation).filter(KnowledgeIndexState.id == 1).scalar() == 1:
             db.query(KnowledgeIndexState).filter(KnowledgeIndexState.id == 1).update(
                 {
                     KnowledgeIndexState.generation: KnowledgeIndexState.generation + 1,
@@ -235,3 +256,175 @@ def bump_generation(db: Session) -> int:
             )
     db.flush()
     return current_generation(db)
+
+
+def is_disclosures_imported(db: Session) -> bool:
+    """Return True once historical JSON bindings have been explicitly imported into DB disclosures."""
+    row = (
+        db.query(KnowledgeIndexState.is_disclosures_imported)
+        .filter(KnowledgeIndexState.id == 1)
+        .first()
+    )
+    return bool(row[0]) if row else False
+
+
+def mark_disclosures_imported(db: Session) -> None:
+    """Mark historical disclosure import completed on the singleton state row (flush only)."""
+    now = beijing_now()
+    _ensure_state_row(db)
+    db.query(KnowledgeIndexState).filter(KnowledgeIndexState.id == 1).update(
+        {
+            KnowledgeIndexState.is_disclosures_imported: True,
+            KnowledgeIndexState.updated_at: now,
+        },
+        synchronize_session=False,
+    )
+    db.flush()
+
+
+def current_disclosures_version(db: Session) -> int:
+    """Read current disclosure/binding version without modifying DB state."""
+    row = (
+        db.query(KnowledgeIndexState.disclosures_version)
+        .filter(KnowledgeIndexState.id == 1)
+        .first()
+    )
+    return int(row[0]) if row else 1
+
+
+def bump_disclosures_version(db: Session) -> int:
+    """Increment singleton disclosures_version inside caller transaction (flush only, no commit)."""
+    now = beijing_now()
+    updated = (
+        db.query(KnowledgeIndexState)
+        .filter(KnowledgeIndexState.id == 1)
+        .update(
+            {
+                KnowledgeIndexState.disclosures_version: KnowledgeIndexState.disclosures_version + 1,
+                KnowledgeIndexState.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+    )
+    if not updated:
+        _ensure_state_row(db)
+        db.query(KnowledgeIndexState).filter(KnowledgeIndexState.id == 1).update(
+            {
+                KnowledgeIndexState.disclosures_version: KnowledgeIndexState.disclosures_version + 1,
+                KnowledgeIndexState.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+    db.flush()
+    return current_disclosures_version(db)
+
+
+def find_missing_published_revision_ids(db: Session, *, limit: int = 50) -> list[int]:
+    """Return published document revision IDs that currently lack KnowledgeSection rows."""
+    rows = (
+        db.query(KnowledgeDocument.published_revision_id)
+        .filter(
+            KnowledgeDocument.deleted_at.is_(None),
+            KnowledgeDocument.node_type == "document",
+            KnowledgeDocument.published_revision_id.isnot(None),
+            ~exists().where(KnowledgeSection.revision_id == KnowledgeDocument.published_revision_id),
+        )
+        .order_by(KnowledgeDocument.id.asc())
+        .limit(max(1, int(limit)))
+        .all()
+    )
+    return sorted({int(row[0]) for row in rows if row[0] is not None})
+
+
+def can_heal_persistently(db: Session) -> bool:
+    """Return True when a dedicated healer session can safely commit without disturbing caller tx."""
+    if db.new or db.dirty or db.deleted:
+        return False
+    bind = db.get_bind()
+    if bind is None:
+        return False
+    root_engine = getattr(bind, "engine", bind)
+    if isinstance(getattr(root_engine, "pool", None), StaticPool):
+        try:
+            conn = db.connection()
+            raw_conn = getattr(conn.connection, "dbapi_connection", conn.connection)
+            if bool(getattr(raw_conn, "in_transaction", False)):
+                return False
+        except Exception as exc:
+            logger.warning("unable to inspect StaticPool transaction state: %s", exc)
+            print(f"[knowledge.sections] StaticPool state check failed: {exc}", flush=True)
+            return False
+    return True
+
+
+def _heal_sections_worker(bind, batch_size: int, max_batches: int, bump_gen: bool) -> int:
+    root_engine = getattr(bind, "engine", bind)
+    total_healed = 0
+    for _ in range(max(1, int(max_batches))):
+        batch_healed = 0
+        with Session(bind=root_engine) as heal_db:
+            missing_ids = find_missing_published_revision_ids(heal_db, limit=batch_size)
+            if not missing_ids:
+                break
+            pairs = (
+                heal_db.query(KnowledgeDocument, KnowledgeRevision)
+                .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
+                .filter(
+                    KnowledgeDocument.deleted_at.is_(None),
+                    KnowledgeDocument.published_revision_id.in_(missing_ids),
+                )
+                .order_by(KnowledgeDocument.id.asc())
+                .all()
+            )
+            for doc, rev in pairs:
+                try:
+                    with heal_db.begin_nested():
+                        rebuild_revision_sections(heal_db, doc, rev)
+                    batch_healed += 1
+                    total_healed += 1
+                except Exception as exc:
+                    logger.warning(
+                        "failed to backfill sections for document_id=%s revision_id=%s: %s",
+                        doc.id,
+                        rev.id,
+                        exc,
+                    )
+                    print(
+                        f"[knowledge.sections] backfill failed doc={doc.id} rev={rev.id}: {exc}",
+                        flush=True,
+                    )
+            if bump_gen and batch_healed > 0:
+                bump_generation(heal_db)
+            heal_db.commit()
+        if len(missing_ids) < batch_size:
+            break
+    return total_healed
+
+
+def heal_missing_published_sections(
+    bind,
+    *,
+    batch_size: int = 50,
+    max_batches: int = 4,
+    bump_gen: bool = False,
+) -> int:
+    """Persistently backfill missing published KnowledgeSection rows in bounded batches via worker session."""
+    if bind is None:
+        return 0
+    future = _HEAL_EXECUTOR.submit(_heal_sections_worker, bind, batch_size, max_batches, bump_gen)
+    return int(future.result(timeout=30))
+
+
+def trigger_startup_section_backfill(bind) -> None:
+    """Schedule bounded startup section backfill on the dedicated 1-worker thread pool."""
+    if bind is None:
+        return
+
+    def _run_startup():
+        try:
+            _heal_sections_worker(bind, 50, 10, True)
+        except Exception as exc:
+            logger.warning("startup knowledge section backfill skipped/failed: %s", exc)
+            print(f"[knowledge.sections] startup backfill skipped/failed: {exc}", flush=True)
+
+    _HEAL_EXECUTOR.submit(_run_startup)
