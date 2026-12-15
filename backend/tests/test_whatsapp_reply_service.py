@@ -356,6 +356,63 @@ def test_auto_handoff_next_step_uses_real_review_reason(db, setup_reply, monkeyp
     assert result.handoff["next_step"] == result.action.focus
 
 
+def test_auto_missing_policy_hands_off_and_caches_editable_draft(db, setup_reply, monkeypatch):
+    identity, _, library, _, _, _ = setup_reply
+    db.query(KnowledgeLibraryMember).filter_by(library_id=library.id).delete()
+    db.commit()
+    draft = "Genius Weft has a thin seam. Which installation method do you prefer?"
+    calls = mock_model(monkeypatch, generator=output(
+        reply_text=draft, auto_action="reply", reply_segments=[draft]))
+    payload = request(mode="auto")
+    result = reply_service.suggest_reply(db, identity, payload)
+    assert result.auto_action == "handoff"
+    assert result.reply_segments == []
+    assert {"knowledge_unavailable", "auto_reply_review_required"} <= set(result.risk_flags)
+    assert result.reply_text == draft
+    assert result.rationale_zh == "红线知识暂不可用，已暂停自动发送，请人工处理。"
+    assert result.action.kind == "handoff"
+    assert result.action.focus == result.rationale_zh
+    assert result.handoff["next_step"] == result.rationale_zh
+    assert reply_service.suggest_reply(db, identity, payload) == result
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("action", ["wait", "handoff"])
+def test_auto_missing_policy_keeps_no_send_decision(db, setup_reply, monkeypatch, action):
+    identity, _, library, _, _, _ = setup_reply
+    db.query(KnowledgeLibraryMember).filter_by(library_id=library.id).delete()
+    db.commit()
+    mock_model(monkeypatch, generator=output(
+        auto_action=action, reply_segments=["This must not be sent."]))
+    result = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert result.auto_action == action
+    assert result.reply_segments == []
+    assert {"knowledge_unavailable", "auto_reply_review_required"} <= set(result.risk_flags)
+    assert result.reply_text == output()["reply_text"]
+    assert result.action.kind == "handoff"
+
+
+def test_auto_policy_unavailable_after_query_rewrite_hands_off(db, setup_reply, monkeypatch):
+    identity = setup_reply[0]
+    real_retrieve = reply_service.retrieve_reply_sources
+    retrievals = []
+
+    def retrieve(*args, **kwargs):
+        retrievals.append(args[3])
+        return real_retrieve(*args, **kwargs) if len(retrievals) == 1 else ([], False)
+
+    monkeypatch.setattr(reply_service, "retrieve_reply_sources", retrieve)
+    monkeypatch.setattr(reply_service, "rewrite_queries", lambda *args: ["thin seam"])
+    mock_model(monkeypatch, generator=output(auto_action="reply", reply_segments=["Known answer."]))
+    result = reply_service.suggest_reply(db, identity, request(mode="auto", messages=[
+        {"role": "customer", "text": "Quelle est la couture?"},
+    ]))
+    assert len(retrievals) == 2
+    assert result.auto_action == "handoff"
+    assert result.reply_segments == []
+    assert {"knowledge_unavailable", "auto_reply_review_required"} <= set(result.risk_flags)
+
+
 def test_auto_reply_with_unverified_price_hands_off(db, setup_reply, monkeypatch):
     identity = setup_reply[0]
     mock_model(monkeypatch, generator=output(

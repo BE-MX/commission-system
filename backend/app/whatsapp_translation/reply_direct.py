@@ -62,6 +62,7 @@ def _object(content):
 _PRICE_RE = re.compile(r'(?:[$€£¥₹₩]\s?\d[\d,]*(?:\.\d+)?|(?:USD|EUR|GBP|RMB|CNY|JPY|INR|KRW)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|RMB|CNY|JPY|INR|KRW|美元|欧元|英镑|人民币|日元|韩元|美金|块|刀))', re.IGNORECASE)
 _AMOUNT_RE = re.compile(r'\d[\d,]*(?:\.\d+)?')
 PRICE_REVIEW_REASON = '回复包含未能在资料中核实的金额，已保留回复，请人工处理。'
+KNOWLEDGE_REVIEW_REASON = '红线知识暂不可用，已暂停自动发送，请人工处理。'
 
 
 def _price_unverified(text, sources):
@@ -79,7 +80,7 @@ def _price_unverified(text, sources):
     return any(not re.search(r'(?<![\d.])' + re.escape(amount) + r'(?![\d.])', evidence) for amount in amounts)
 
 
-def generate_direct(db, identity, settings, request, conversation, sources, deadline, call):
+def generate_direct(db, identity, settings, request, conversation, sources, deadline, call, *, policies_available):
     # The transport retains every message. Larger inputs are explicitly condensed
     # in bounded chunks; original message indices survive for optional evidence.
     processing = "full"
@@ -151,6 +152,11 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
                 action, segments = 'handoff', []
             else:
                 text = '\n\n'.join(segments)
+        if not policies_available:
+            # Missing mandatory knowledge outranks all other review reasons.
+            # Preserve an explicit wait while preventing any automatic send.
+            review_reason = KNOWLEDGE_REVIEW_REASON
+            action, segments = 'wait' if action == 'wait' else 'handoff', []
     if not isinstance(text, str) or not text.strip():
         raise error("reply_model_empty", 502)
     if len(text) > 3000:

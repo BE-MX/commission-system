@@ -192,7 +192,8 @@ def suggest_reply(db, identity, request: ReplyRequest) -> ReplyResponse:
             timings["query_rewrite"] = int((time.monotonic() - rewrite_started) * 1000)
             if extra_queries:
                 sources, policies_available = retrieve_reply_sources(db, actor, bindings, queries + extra_queries, focus_query=latest_customer, audit=stale_bindings)
-        output, plan, processing = generate_direct(db, identity, settings, request, conversation, sources, deadline, checked_call)
+        output, plan, processing = generate_direct(db, identity, settings, request, conversation, sources, deadline, checked_call,
+                                                   policies_available=policies_available)
         memory_error = "reply_memory_update_failed" if plan.memory_parse_error else None
         try:
             memory_update = prior_memory if memory_error else reply_memory.build_update(plan, request, prior_memory)
