@@ -13,6 +13,7 @@ from app.portal.errors import PortalError
 from app.shipping_inspection import outbound_prepare as prepare, outbound_facts as facts
 from app.shipping_inspection import outbound_sync_plan as plans, outbound_sync_state as state
 from app.shipping_inspection import outbound_binding as binding_policy
+from app.shipping_inspection import outbound_receipt_recovery as receipt_recovery
 
 logger=logging.getLogger(__name__)
 
@@ -36,8 +37,10 @@ def local(db,record,user,warehouse,*,attempt=None,actions=None,sender=False):
             if attempt.data.get('authority_epoch') is None: prepare.reject(409, '历史发送任务缺少办理权版本，只能核对原结果')
             legacy_sending.authorize(db, invoice, attempt.data['authority_epoch'])
         facts.validate(db,attempt)
+        current_fingerprint=binding_policy.fingerprint(business,binding_policy.version(attempt.data['plan']))
         if (invoice.id!=attempt.data['invoice_id'] or original!=attempt.data['record']
-                or binding_policy.fingerprint(business,binding_policy.version(attempt.data['plan']))!=attempt.data['binding_fingerprint']
+                or (current_fingerprint!=attempt.data['binding_fingerprint']
+                    and not receipt_recovery.matches(attempt,current_fingerprint))
                 or event is None or event.payload!=facts.event_payload(attempt)
                 or event.operator_user_id!=attempt.data['actor_id']
                 or event.source!=attempt.data['source']
@@ -448,6 +451,29 @@ def finish_unchanged(db,record,user,warehouse,plan,binding,local_data,source):
 
 def synchronize(db,record,user,version,*,check_only=False,confirm_recheck=False,desired_serial_id=None,expected_serial_id=None,
                 number_only=False,repair=False,auto_recall=False,source='pc',warehouse=False,resolution=None,reason=None):
+    if resolution is not None:
+        return _synchronize(db,record,user,version,check_only=check_only,confirm_recheck=confirm_recheck,
+            desired_serial_id=desired_serial_id,expected_serial_id=expected_serial_id,number_only=number_only,
+            repair=repair,auto_recall=auto_recall,source=source,warehouse=warehouse,resolution=resolution,reason=reason)
+    try:
+        with receipt_recovery.verified_additions(db,record,user,warehouse):
+            return _synchronize(db,record,user,version,check_only=check_only,confirm_recheck=confirm_recheck,
+                desired_serial_id=desired_serial_id,expected_serial_id=expected_serial_id,number_only=number_only,
+                repair=repair,auto_recall=auto_recall,source=source,warehouse=warehouse)
+    except InventoryBusy:
+        raise
+    except HTTPException as error:
+        clear(db);prepare.reject(error.status_code,error.detail)
+    except (ValueError,KeyError,TypeError):
+        logger.warning('Original outbound or added receipt evidence is incomplete')
+        print('[outbound-execution] added receipt evidence incomplete',flush=True)
+        clear(db);prepare.reject(409,'原出库或新增回款证据不完整，请核对原任务')
+    except (okki_client.OkkiApiError,SQLAlchemyError):
+        clear(db);unavailable()
+
+
+def _synchronize(db,record,user,version,*,check_only=False,confirm_recheck=False,desired_serial_id=None,expected_serial_id=None,
+                 number_only=False,repair=False,auto_recall=False,source='pc',warehouse=False,resolution=None,reason=None):
     try:
         from app.shipping_inspection import outbound_manual_review as manual
         if resolution is not None:
