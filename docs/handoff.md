@@ -1,6 +1,11 @@
-## 2026-12-15 现货选色工具新加坡镜像已上线（仅静态站）
+## 2026-12-15 39 色现货选色工具已发布至北京和新加坡（仅静态站）
 
-- [海外镜像](https://color-guide.leshine.work/) 使用新加坡本机文件，与[北京站](https://color-guide.leshine.cloud/) 当前的 38 色版一致。两地制品均为 `fcdc3feb31205fc5138b2a2059205ac292b2f5bd60afa76d7bd5f4aa81afc8cc`。未发布 39 色候选，未改北京站、方舟菜单、后端或数据库。
+- [北京站](https://color-guide.leshine.cloud/) 和 [新加坡站](https://color-guide.leshine.work/) 均已上线 39 色版。Piano Color 新增 `#P1B/2`，排在 `#P2/8` 之前。新下载包收录 78 张图片，原 38 色下载地址保留。
+- 两地均通过[选色工具专项入口](../deploy/color-guide.md)发布，制品 `28e6433f7b0a261624d18bd7d63c019df114e0b359dcc1ad30c76b343acd3381` 与原 39 色候选一致。两站各 90 个文件经 HTTPS 读回比对通过。上一版本均保留为下方 38 色制品。未改方舟导航草稿、后端或数据库。
+
+## 2026-12-15 现货选色工具新加坡镜像首次上线（38 色，已由上方 39 色版替代）
+
+- [海外镜像](https://color-guide.leshine.work/) 使用新加坡本机文件，与[北京站](https://color-guide.leshine.cloud/) 当时的 38 色版一致。两地制品均为 `fcdc3feb31205fc5138b2a2059205ac292b2f5bd60afa76d7bd5f4aa81afc8cc`。首次镜像未改北京站、方舟菜单、后端或数据库。
 - 新加坡公网 HTTPS 逐一下载 87 个文件，SHA-256 全部匹配北京线上文件，图片包内 76 张图片校验通过。HTTP 保留路径和查询参数跳转 HTTPS，隐藏文件、API 和不存在的资源均返回 404。独立证书已签发，Certbot 自动续期计时器处于活动状态。
 - 两地更新独立执行，见[选色工具专项发布](../deploy/color-guide.md)。新加坡发布支持在本地分支 `codex/color-guide-singapore`。
 

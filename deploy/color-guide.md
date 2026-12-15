@@ -2,7 +2,7 @@
 
 北京 [主站](https://color-guide.leshine.cloud/) 和新加坡 [海外镜像](https://color-guide.leshine.work/) 各自从本机 `/var/www/ark-static/color-guide` 提供完整静态文件。主机登记见 [platforms.json](platforms.json)。两地独立发布，更新北京不会自动更新新加坡。实际版本见[发布记录](../docs/handoff.md)。
 
-素材来自用户提供的 `LeShine_38色选色站点_完整源码素材_v11_2026-10-27.zip` 的 `dist/`。39 色候选增加 `#P1B/2`，收录 39 个颜色与 78 张图片。候选的下载按钮指向 `LeShine-39-Color-Images.zip`，原 38 色压缩包保留其公开下载地址。不发布压缩包内说明、检查脚本或 `.openai` 配置。
+素材来自用户提供的 `LeShine_38色选色站点_完整源码素材_v11_2026-10-27.zip` 的 `dist/`。39 色版增加 `#P1B/2`，收录 39 个颜色与 78 张图片。两站下载按钮均指向 `LeShine-39-Color-Images.zip`，原 38 色压缩包保留其公开下载地址。不发布压缩包内说明、检查脚本或 `.openai` 配置。
 
 方舟导航唯一来源 `frontend/src/config/navigation.js`：库存色块图 → **39色现货选色工具**，复用外链组件的新标签页行为，权限沿用该分组任一既有 `colorwork_*:read` 权限。站点本身公开可访问，不承载库存数据库或方舟 API。
 
@@ -17,7 +17,7 @@ deploy\deploy.bat --color-guide-site .deploy_state/color-guide-singapore/input.j
 
 新加坡本地回执为 `.deploy_state/color-guide-singapore/site-current.json`，远端配置备份和中断记录在 `/var/lib/ark-color-guide/`。发布后核对两地制品摘要、HTTPS 首页、选色和图片包下载。
 
-## 北京静态站与 39 色候选构建
+## 北京静态站与 39 色版本构建
 
 将包含 76 图下载包的 38 色发布基线放在 `.deploy_state/color-guide/image-download/dist/`。完整基线由 `deploy/color-guide-39/base-manifest.json` 固定。构建命令使用已纳入版本控制的色样、模特图和文案，生成 39 色 `dist/` 及发布清单。目标目录须为新目录。
 
