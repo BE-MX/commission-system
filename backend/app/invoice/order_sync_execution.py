@@ -554,6 +554,7 @@ def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=Tr
         reference=SimpleNamespace(id=invoice.id)
         db.commit()
         from app.invoice import outbound_followup_service
-        result["outbound_sync"]=outbound_followup_service.safely_run(db,reference,actor,force_authority=True)
+        result["outbound_sync"]=outbound_followup_service.safely_run(
+            db,reference,actor,force_authority=True,continuation=(queue_id,queue_token) if queue_id else None)
         db.rollback();db.expire_all()
     return response(db,invoice_id,user,result)

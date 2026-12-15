@@ -27,7 +27,7 @@ def for_invoices(db, invoices, user):
     if not admin and 'invoice:sync' not in user.get('permissions', ()):
         return {}
     from app.invoice.service import delegate_flags
-    from app.invoice.order_sync_queue import original_order_review
+    from app.invoice.order_sync_queue import original_order_review, _receipt_review
     actor_id = int(user.get('id') or user.get('sub') or 0)
     scoped = not admin and 'invoice:read_all' not in user.get('permissions', ())
     by_id = {inv.id: inv for inv in invoices if inv.transaction_mode == 'legacy'
@@ -39,13 +39,13 @@ def for_invoices(db, invoices, user):
     tasks = db.scalars(select(Task).join(ranked, ranked.c.id == Task.id).where(ranked.c.position == 1)).all()
     tasks = [task for task in tasks if task.active_invoice_id is not None or not task.superseded]
     finished_ids = [task.invoice_id for task in tasks if task.active_invoice_id is None]
-    versions = {}
+    versions, blocked = {}, set()
     if finished_ids:
         finished = db.scalars(select(Invoice).options(selectinload(Invoice.items)).where(Invoice.id.in_(finished_ids))).all()
-        versions = bindings(db, finished)
+        versions = bindings(db, finished, blocked=blocked, completed={task.invoice_id: task for task in tasks})
     result = {}
     for task in tasks:
-        if task.active_invoice_id is None and versions.get(task.invoice_id) != task.command_binding:
+        if task.active_invoice_id is None and task.invoice_id not in blocked and versions.get(task.invoice_id) != task.command_binding:
             continue
         result[task.invoice_id] = {
             'id': task.id, 'invoice_id': task.invoice_id, 'status': task.status,
@@ -55,7 +55,7 @@ def for_invoices(db, invoices, user):
         if original_order_review(task):
             result[task.invoice_id].update(category=task.result['category'], message=task.result['message'])
         if task.created_by == actor_id and not (scoped and delegate_flags(invoice, actor_id, user)['delegate_portal_followup']):
-            saved = task.result or {}
+            saved = _receipt_review(task.result) if task.invoice_id in blocked else task.result or {}
             outbound = saved.get('outbound_sync') or {}
             result[task.invoice_id].update(message=saved.get('message'), result={
                 'ok': saved.get('ok'), 'receipt_generation_status': saved.get('receipt_generation_status'),

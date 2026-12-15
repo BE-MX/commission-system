@@ -252,12 +252,54 @@ def queue(db, invoice, task, info, shortages, actor, *, enroll_delegate_order):
     return result
 
 
-def run(db, invoice_id, user, *, handoff=None):
+def _check_continuation(db, invoice, actor, continuation):
+    from app.core.time import beijing_now
+    from app.invoice import order_sync_queue as orders
+
+    if not continuation:
+        return False
+    owner = orders._active(db, invoice.id)
+    if (not owner or (owner.id, owner.run_token) != continuation or owner.status != 'running'
+            or owner.invoice_id != invoice.id or owner.created_by != int(actor['id'])
+            or not owner.lease_until or owner.lease_until <= beijing_now()
+            or owner.superseded or not owner.attempt_key or not owner.outcome_binding
+            or owner.version != linked.edit_version(invoice) or facts.unresolved(db, invoice)):
+        reject(409, '原订单同步任务的执行权或版本已变化，请核对原任务')
+    # On the first run FINISH is committed before the queue has stored its response.
+    original = owner.result or orders._original_result(db, owner)
+    if (not original or not original.get('ok') or invoice.sync_status != 'synced'
+            or not invoice.xiaoman_order_id or original.get('xiaoman_order_id') != invoice.xiaoman_order_id):
+        reject(409, '原订单同步结果尚未核实，请核对原任务')
+    completed = SimpleNamespace(outcome_binding=owner.outcome_binding, result=original,
+                                attempt_key=owner.attempt_key, superseded=False)
+    waiting = set()
+    if orders._binding(db, invoice, completed, waiting=waiting) != owner.outcome_binding:
+        reject(409, '订单或回款资料已变化，请核对原任务')
+    return invoice.id in waiting
+
+
+def _receipt_only_change(expected, current):
+    before, after = expected[0], current[0]
+    # push.capture includes receipt rows and their proof links. Every other
+    # captured field, including allocation, outbound and deletion history, must match.
+    return (expected[1:] == current[1:] and before[:3] == after[:3]
+            and before[3][2:] == after[3][2:] and before[3][:2] != after[3][:2])
+
+
+def _wait_for_receipt(db):
+    db.rollback()
+    return {'status': 'pending', 'category': 'automatic_receipt',
+            'message': '订单已同步，系统将在自动回款核对后继续办理出库'}
+
+
+def run(db, invoice_id, user, *, handoff=None, continuation=None):
     try:
         invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, "invoice:sync")
         if invoice.order_type == "presale":
             db.commit()
             return {"status": "manual", "message": "预售单由发货结算按批次安排，不执行整单自动出库"}
+        if _check_continuation(db, invoice, actor, continuation):
+            return _wait_for_receipt(db)
         expected, dto, rows, info, _ = capture(db, invoice)
         db.commit()
         related, shortages = evidence(db, dto, rows, info)
@@ -268,8 +310,12 @@ def run(db, invoice_id, user, *, handoff=None):
                 raise InventoryBusy()
             try:
                 invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, "invoice:sync")
+                if _check_continuation(db, invoice, actor, continuation):
+                    return _wait_for_receipt(db)
                 current, _, _, info, task = capture(db, invoice)
                 if current != expected:
+                    if continuation and _receipt_only_change(expected, current):
+                        return _wait_for_receipt(db)
                     reject(409, "出库取证期间原订单、任务或财务资料已变化")
                 enroll = task is None and tasks.needs_delegate_handoff(db, invoice, actor)
                 if handoff:
