@@ -397,6 +397,56 @@ def test_auto_missing_policy_ends_takeover_and_keeps_model_reason(db, setup_repl
     assert result.action.focus == result.rationale_zh
 
 
+KNOWLEDGE_REASON = "红线知识暂不可用，已暂停自动发送，请人工处理。"
+
+
+def _drop_policy(db, setup_reply):
+    identity, _, library, _, _, _ = setup_reply
+    db.query(KnowledgeLibraryMember).filter_by(library_id=library.id).delete()
+    db.commit()
+    return identity
+
+
+def test_auto_missing_policy_reason_leads_other_review_reasons(db, setup_reply, monkeypatch):
+    # An earlier review path (here: unverified price) already turns the action into
+    # handoff; it must still count as a model draft and the knowledge fault must lead.
+    identity = _drop_policy(db, setup_reply)
+    draft = "The price is $100 per bundle."
+    mock_model(monkeypatch, generator=output(reply_text=draft, auto_action="reply", reply_segments=[draft]))
+    result = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert result.auto_action == "handoff" and result.reply_segments == []
+    assert {"knowledge_unavailable", "auto_reply_review_required", "price_unverified"} <= set(result.risk_flags)
+    assert result.reply_text == draft
+    assert result.rationale_zh == KNOWLEDGE_REASON
+
+
+@pytest.mark.parametrize("model", [
+    {"reply_text": None, "rationale_zh": "", "auto_action": "reply", "reply_segments": []},
+    {"reply_text": "   ", "rationale_zh": "", "auto_action": "reply", "reply_segments": []},
+    {"reply_text": "x" * 3200, "auto_action": "reply", "reply_segments": None},
+    {"reply_text": "", "rationale_zh": "", "auto_action": "wait", "reply_segments": []},
+])
+def test_auto_missing_policy_without_usable_draft_still_reports_fault(db, setup_reply, monkeypatch, model):
+    identity = _drop_policy(db, setup_reply)
+    mock_model(monkeypatch, generator=output(**model))
+    result = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert result.auto_action == "handoff" and result.reply_segments == []
+    assert "knowledge_unavailable" in result.risk_flags
+    assert "auto_reply_review_required" not in result.risk_flags
+    # No model reason was given, so nothing is attributed to the model.
+    assert result.rationale_zh == KNOWLEDGE_REASON == result.action.focus
+
+
+def test_auto_missing_policy_handoff_reason_fits_extension_limits(db, setup_reply, monkeypatch):
+    identity = _drop_policy(db, setup_reply)
+    mock_model(monkeypatch, generator=output(reply_text="", rationale_zh="😀" * 300 + "退" * 300,
+                                             auto_action="handoff", reply_segments=[]))
+    result = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert result.rationale_zh.startswith(KNOWLEDGE_REASON + "模型原判断：😀")
+    assert result.rationale_zh == result.action.focus == result.handoff["next_step"]
+    assert len(result.rationale_zh.encode("utf-16-le")) // 2 <= 240
+
+
 def test_auto_policy_unavailable_after_query_rewrite_hands_off(db, setup_reply, monkeypatch):
     identity = setup_reply[0]
     real_retrieve = reply_service.retrieve_reply_sources

@@ -65,6 +65,17 @@ PRICE_REVIEW_REASON = '回复包含未能在资料中核实的金额，已保留
 KNOWLEDGE_REVIEW_REASON = '红线知识暂不可用，已暂停自动发送，请人工处理。'
 
 
+def _clip_utf16(text, limit=240):
+    """The extension bounds handoff fields in UTF-16 units, not code points."""
+    kept, used = [], 0
+    for char in text:
+        used += 2 if ord(char) > 0xFFFF else 1
+        if used > limit:
+            break
+        kept.append(char)
+    return ''.join(kept)
+
+
 def _price_unverified(text, sources):
     """Auto replies may restate amounts only when a bound source carries the same
     figure. Chat history is not evidence (customer quotes and model guesses look
@@ -127,6 +138,7 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
     price_unverified = False
     if request.mode == "auto":
         action = value.get("auto_action") if isinstance(value.get("auto_action"), str) else None
+        model_action = action
         raw_segments = value.get("reply_segments")
         valid_segments = isinstance(raw_segments, list) and all(isinstance(part, str) for part in raw_segments)
         parts = [part.strip() for part in raw_segments if part.strip()] if valid_segments else []
@@ -153,15 +165,18 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
             else:
                 text = '\n\n'.join(segments)
         if not policies_available:
-            # Missing mandatory knowledge is a lasting fault, so every round ends the
-            # takeover. Only a real draft is offered for editing; a model's own
-            # wait/handoff text is an internal reason and stays a reason.
-            if action in {'wait', 'handoff'}:
-                own = value.get('rationale_zh')
-                own = own.strip() if isinstance(own, str) and own.strip() else text.strip()
-                no_send_reason = KNOWLEDGE_REVIEW_REASON + '模型原判断：' + own
-            else:
+            # Missing mandatory knowledge is a lasting fault: every round ends the
+            # takeover and the knowledge reason leads. Only a usable customer draft
+            # is offered for editing; a model's own wait/handoff text is an internal
+            # reason, and an empty or oversized draft must not hide the fault.
+            no_send = model_action in {'wait', 'handoff'}
+            if not no_send and isinstance(text, str) and text.strip() and len(text) <= 3000:
                 review_reason = KNOWLEDGE_REVIEW_REASON
+            else:
+                own = next((item.strip() for item in (value.get('rationale_zh'), value.get('reply_text'))
+                            if no_send and isinstance(item, str) and item.strip()), '')
+                no_send_reason = _clip_utf16(KNOWLEDGE_REVIEW_REASON + ('模型原判断：' + own if own else ''))
+                text, review_reason, price_unverified = no_send_reason, '', False
             action, segments = 'handoff', []
     if not isinstance(text, str) or not text.strip():
         raise error("reply_model_empty", 502)
