@@ -576,3 +576,103 @@ def block_disclosure(
     sections.bump_generation(db)
     db.commit()
     return {"id": row.id, "status": row.status, "return_note": row.return_note}
+
+
+def restore_disclosures_for_fallback(
+    db,
+    document: KnowledgeDocument,
+    fallback_rev: KnowledgeRevision,
+    retired_sources: list[tuple[KnowledgeDisclosure, str]],
+    *,
+    actor_id: int,
+    now: datetime,
+) -> None:
+    """Restore existing disclosures on fallback revision or fail-closed inherit from withdrawn revision."""
+    existing = db.query(KnowledgeDisclosure).filter(
+        KnowledgeDisclosure.document_id == document.id,
+        KnowledgeDisclosure.revision_id == fallback_rev.id,
+    ).order_by(KnowledgeDisclosure.id.asc()).all()
+    if existing:
+        for row in existing:
+            if row.status == "retired":
+                if row.purpose == "blocked":
+                    row.status = "blocked"
+                elif row.approved_by is not None:
+                    row.status = "active"
+                else:
+                    row.status = "needs_review"
+                row.updated_at = now
+        db.flush()
+        return
+
+    if not retired_sources:
+        return
+
+    new_secs = _section_map(db, document, fallback_rev)
+    hash_to_secs: dict[str, list[KnowledgeSection]] = {}
+    for sec in new_secs.values():
+        hash_to_secs.setdefault(sec.content_hash, []).append(sec)
+
+    covered: set[int] = set()
+    planned: dict[int, tuple[KnowledgeDisclosure, str, KnowledgeSection | None, int, str, str]] = {}
+    unmatched: list[tuple[KnowledgeDisclosure, str]] = []
+
+    for old, old_status in retired_sources:
+        matches = hash_to_secs.get(old.content_hash, [])
+        if len(matches) == 1:
+            sec = matches[0]
+            covered.add(sec.section_index)
+            if old_status == "blocked" or old.purpose == "blocked":
+                next_status = "blocked"
+            elif old_status == "active" and old.approved_by is not None:
+                next_status = "active"
+            else:
+                next_status = "needs_review"
+            planned[old.id] = (old, old_status, sec, sec.section_index, sec.content_hash, next_status)
+        else:
+            unmatched.append((old, old_status))
+
+    for old, old_status in unmatched:
+        sec = None
+        if old.section_index in new_secs and old.section_index not in covered:
+            sec = new_secs[old.section_index]
+        else:
+            uncovered = [s for idx, s in sorted(new_secs.items()) if idx not in covered and not s.is_heading_only]
+            if uncovered:
+                sec = uncovered[0]
+            elif old.section_index in new_secs:
+                sec = new_secs[old.section_index]
+        if sec is not None:
+            covered.add(sec.section_index)
+        sec_idx = sec.section_index if sec is not None else old.section_index
+        sec_hash = sec.content_hash if sec is not None else old.content_hash
+        next_status = "blocked" if (old_status == "blocked" or old.purpose == "blocked") else "needs_review"
+        planned[old.id] = (old, old_status, sec, sec_idx, sec_hash, next_status)
+
+    for old, _ in retired_sources:
+        old_row, _, _, sec_idx, sec_hash, next_status = planned[old.id]
+        db.add(
+            KnowledgeDisclosure(
+                document_id=document.id,
+                revision_id=fallback_rev.id,
+                section_index=sec_idx,
+                content_hash=sec_hash,
+                purpose=old_row.purpose,
+                is_mandatory=bool(old_row.is_mandatory),
+                is_shareable=bool(old_row.is_shareable),
+                has_price_authority=bool(old_row.has_price_authority),
+                aliases=list(old_row.aliases or []),
+                applicability=old_row.applicability or "",
+                valid_until=old_row.valid_until,
+                policy_version=old_row.policy_version,
+                status=next_status,
+                approved_by=old_row.approved_by if next_status == "active" else None,
+                approved_at=old_row.approved_at if next_status == "active" else None,
+                return_note=old_row.return_note if next_status == "blocked" else None,
+                inherited_from_id=old_row.id,
+                created_by=actor_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    db.flush()

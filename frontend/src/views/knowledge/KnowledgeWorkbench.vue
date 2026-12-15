@@ -44,6 +44,7 @@
         @submit="submitDocument"
         @delete="deleteNode"
         @ai-applied="handleAiApplied"
+        @open-lifecycle="lifecycleDrawer = true"
         @dirty-change="dirty = $event"
       />
     </div>
@@ -118,6 +119,7 @@
     />
 
     <ApprovalQueue v-model="approvalDrawer" :items="approvals" :read-error="approvalsResource.errorMessage.value" :read-loading="approvalsResource.loading.value" :read-loaded="approvalsResource.hasLoaded.value" @retry="approvalsResource.load()" @inspect="inspectApproval" />
+    <KnowledgeLifecycleDrawer v-model="lifecycleDrawer" :document="document" @changed="handleAiApplied" />
   </div>
 </template>
 
@@ -134,6 +136,7 @@ import KnowledgeSidebar from './components/KnowledgeSidebar.vue'
 import KnowledgeEditor from './components/KnowledgeEditor.vue'
 import KnowledgeApprovalDialog from './components/KnowledgeApprovalDialog.vue'
 import KnowledgeMemberDialog from './components/KnowledgeMemberDialog.vue'
+import KnowledgeLifecycleDrawer from './components/KnowledgeLifecycleDrawer.vue'
 import ApprovalQueue from './components/ApprovalQueue.vue'
 
 const auth = useAuthStore()
@@ -154,6 +157,7 @@ const libraryDialog = ref(false)
 const nodeDialog = ref(false)
 const memberDialog = ref(false)
 const approvalDrawer = ref(false)
+const lifecycleDrawer = ref(false)
 const searchDialog = ref(false)
 const reviewDialog = ref(false)
 const reviewDetail = reviewResource.data
@@ -463,7 +467,7 @@ watch(searchDialog, open => { if (!open) searchResource.clear() })
 watch(() => JSON.stringify([auth.user?.id, auth.roles, auth.user?.permissions]), () => {
   for (const resource of [librariesResource, treeResource, documentResource, approvalsResource, reviewResource, membersResource, candidatesResource, searchResource]) resource.clear()
   selectedLibraryId.value = null; dirty.value = false
-  memberDialog.value = false; approvalDrawer.value = false; reviewDialog.value = false; searchDialog.value = false
+  memberDialog.value = false; approvalDrawer.value = false; lifecycleDrawer.value = false; reviewDialog.value = false; searchDialog.value = false
   void loadLibraries()
 })
 async function openSearchResult(item) {

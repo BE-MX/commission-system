@@ -1961,9 +1961,21 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 | POST | `/documents/{id}/submit` | `knowledge:write/admin` | 冻结当前草稿并提交审批 |
 | GET | `/approvals` | `knowledge:review/admin` | 当前可审核的待办 |
 | GET | `/approvals/{id}` | `knowledge:review/admin` | 读取冻结修订和 AI 来源；审核者必须仍能读取全部来源库 |
-| POST | `/approvals/{id}/approve` | `knowledge:review/admin` | 发布审批绑定的冻结修订；跨库 AI 来源需传 `confirm_cross_library_sources=true` |
+| POST | `/approvals/{id}/approve` | `knowledge:review/admin` | 发布审批绑定的冻结修订；跨库 AI 来源需传 `confirm_cross_library_sources=true`；具备 `knowledge_disclosure:review` 时可同屏传 `approve_disclosures=true` 与 `disclosure_overrides` |
 | POST | `/approvals/{id}/reject` | `knowledge:review/admin` | 带原因驳回 |
-| GET | `/search?q=...&limit=20` | 任一 `knowledge:*` | 只搜索获授权的已发布修订 |
+| GET | `/search?q=...&limit=20` | 任一 `knowledge:*` | 段落级检索，支持 `knowledge_type`、`unit_kind`、`audience`、`library_id` 过滤，自动过滤失效日期与下架/污染修订 |
+| GET | `/documents/{id}/sections/{index}?revision_id=` | 任一 `knowledge:*` | 读取单段结构化信息；若指定 `revision_id` 已非当前发布修订则返回 409 `revision_superseded` |
+| GET/PUT | `/revisions/{id}/meta` | `knowledge:read` / `knowledge:write` | 读取或更新修订与段落元数据；已发布修订写入会自动 fork 新草稿，待审修订写入返回 409 |
+| GET | `/disclosures?status=&document_id=` | `knowledge_disclosure:review` | 查询对客授权列表（`needs_review`/`active`/`returned`/`blocked`/`retired`） |
+| POST | `/disclosures/import` | `knowledge_disclosure:review` | 按 `content_hash` 导入阶段配置授权条目 |
+| POST | `/disclosures/{id}/approve` | `knowledge_disclosure:review` | 核准对客口径（`is_shareable`、`has_price_authority`、`aliases`、`valid_until`、`applicability`） |
+| POST | `/disclosures/{id}/return` · `/block` | `knowledge_disclosure:review` | 带意见退回修改，或熔断禁止外发 |
+| POST | `/documents/{id}/withdraw` | `knowledge:admin` + 库 admin | 下架当前发布修订，自动回退至上一未下架且未污染的已批准修订（或退回 draft）、恢复/继承授权、取消挂起审批并递增检索代次 |
+| POST | `/documents/{id}/revert` | `knowledge:admin` + 库 admin | 将历史未污染修订复制为新草稿（拒绝 `tainted` 修订） |
+| GET | `/documents/{id}/revisions` | `knowledge:admin` + 库 admin | 列出文档修订历史及下架/污染标记 |
+| POST/DELETE | `/revisions/{id}/taint` | `knowledge:admin` + 库 admin | 标记或解除修订污染标记并递增检索代次 |
+| GET | `/revision-flags` | `knowledge:admin` | 列出当前管理员有管理权限的库下全部 `withdrawn`/`tainted` 标记 |
+| GET | `/revisions/{id}/impact` | `knowledge:admin` + 库 admin | 只读汇总邮件触达、销售研究、WhatsApp 助手及回复口径对指定修订的下游影响与待通知负责人 |
 
 两个 DELETE 接口的 `data` 均返回 `id`、`folder_count`、`document_count` 和 `cancelled_approval_count`。删除是原子软删除；删除后内容立即从知识库列表、目录树、直接读取、搜索、MCP 查询和审批队列中消失。
 

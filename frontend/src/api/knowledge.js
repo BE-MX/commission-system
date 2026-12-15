@@ -114,3 +114,31 @@ export function getRevisionMeta(revisionId, config = {}) {
 export function updateRevisionMeta(revisionId, data) {
   return knowledgeClient.put(`/revisions/${revisionId}/meta`, data)
 }
+
+export function withdrawDocument(documentId, reason) {
+  return knowledgeClient.post(`/documents/${documentId}/withdraw`, { reason })
+}
+
+export function revertDocument(documentId, revisionId) {
+  return knowledgeClient.post(`/documents/${documentId}/revert`, { revision_id: revisionId })
+}
+
+export function listDocumentRevisions(documentId, config = {}) {
+  return knowledgeClient.get(`/documents/${documentId}/revisions`, { showLoading: false, suppressToast: true, ...config })
+}
+
+export function taintRevision(revisionId, reason) {
+  return knowledgeClient.post(`/revisions/${revisionId}/taint`, { reason })
+}
+
+export function untaintRevision(revisionId) {
+  return knowledgeClient.delete(`/revisions/${revisionId}/taint`)
+}
+
+export function listRevisionFlags(params = {}, config = {}) {
+  return knowledgeClient.get('/revision-flags', { params, showLoading: false, suppressToast: true, ...config })
+}
+
+export function getRevisionImpact(revisionId, config = {}) {
+  return knowledgeClient.get(`/revisions/${revisionId}/impact`, { showLoading: false, suppressToast: true, ...config })
+}

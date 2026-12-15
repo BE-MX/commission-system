@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_any_permission, require_permission
 from app.core.database import get_db
 from app.core.response import ok
-from app.knowledge import asset_service, disclosure_service, metadata_service, service
+from app.knowledge import asset_service, disclosure_service, impact_registry, lifecycle_service, metadata_service, service
 from app.knowledge import image_service
 from app.knowledge.schemas import (
     DisclosureApproveInput,
@@ -18,8 +18,11 @@ from app.knowledge.schemas import (
     DocumentSave,
     LibraryCreate,
     MembersReplace,
+    RevertInput,
     ReviewInput,
     RevisionMetaUpdateInput,
+    TaintInput,
+    WithdrawInput,
 )
 from app.knowledge.ai_schemas import AiJobCreate, AiProfileInput, AiProfileTestInput
 from app.knowledge import ai_job_service, ai_profile_service
@@ -367,6 +370,73 @@ def block_disclosure(
     user: dict = Depends(require_permission("knowledge_disclosure:review")),
 ):
     return ok(_call(disclosure_service.block_disclosure, db, user, disclosure_id, return_note=payload.return_note))
+
+
+@router.post("/documents/{document_id}/withdraw")
+def withdraw_document(
+    document_id: int,
+    payload: WithdrawInput,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(lifecycle_service.withdraw_document, db, user, document_id, reason=payload.reason))
+
+
+@router.post("/documents/{document_id}/revert")
+def revert_document(
+    document_id: int,
+    payload: RevertInput,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(lifecycle_service.revert_document, db, user, document_id, revision_id=payload.revision_id))
+
+
+@router.get("/documents/{document_id}/revisions")
+def list_document_revisions(
+    document_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(lifecycle_service.list_document_revisions, db, user, document_id))
+
+
+@router.post("/revisions/{revision_id}/taint")
+def taint_revision(
+    revision_id: int,
+    payload: TaintInput,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(lifecycle_service.flag_revision_tainted, db, user, revision_id, reason=payload.reason))
+
+
+@router.delete("/revisions/{revision_id}/taint")
+def untaint_revision(
+    revision_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(lifecycle_service.unflag_revision_tainted, db, user, revision_id))
+
+
+@router.get("/revision-flags")
+def list_revision_flags(
+    document_id: int | None = Query(default=None, gt=0),
+    flag: str | None = Query(default=None, max_length=16),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(lifecycle_service.list_revision_flags, db, user, document_id=document_id, flag=flag))
+
+
+@router.get("/revisions/{revision_id}/impact")
+def get_revision_impact(
+    revision_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(impact_registry.get_revision_impact, db, user, revision_id))
 
 
 @router.get("/ai-profiles")

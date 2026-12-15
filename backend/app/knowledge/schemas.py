@@ -106,3 +106,18 @@ class DisclosureImportInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     bindings: list[dict[str, Any]] | None = None
 
+
+class WithdrawInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    reason: str = Field(min_length=1, max_length=512)
+
+
+class RevertInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision_id: int = Field(gt=0)
+
+
+class TaintInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    reason: str = Field(min_length=1, max_length=512)
+

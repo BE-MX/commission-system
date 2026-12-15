@@ -12,6 +12,7 @@
         </div>
       </div>
       <div v-if="!externalControls" class="header-actions">
+        <GlassButton v-if="canManageLifecycle" v-permission="'knowledge:admin'" variant="ghost" left-icon="Warning" @click="$emit('open-lifecycle', document)">版本治理</GlassButton>
         <GlassButton v-if="actions.canSave && canUseAi" variant="secondary" left-icon="MagicStick" @click="aiDrawer = true">AI 优化</GlassButton>
         <GlassButton v-if="actions.canDelete" class="delete-action" variant="ghost" left-icon="Delete" @click="$emit('delete', document)">删除</GlassButton>
         <GlassButton v-if="actions.canSave" variant="ghost" :loading="saving" :disabled="!dirty || saving || pendingUploads" @click="save">保存草稿</GlassButton>
@@ -99,7 +100,7 @@ import { createKnowledgeExtensions } from './knowledgeExtensions.js'
 import { useEditorInsertMenu } from './useEditorInsertMenu.js'
 import './knowledgeAuthoring.css'
 const props = defineProps({ document: { type: Object, default: null }, role: { type: String, default: 'viewer' }, saving: Boolean, externalControls: Boolean, structuredAuthoring: { type: Boolean, default: true } })
-const emit = defineEmits(['save', 'submit', 'dirty-change', 'delete', 'ai-applied'])
+const emit = defineEmits(['save', 'submit', 'dirty-change', 'delete', 'ai-applied', 'open-lifecycle'])
 const auth = useAuthStore()
 const canvas = ref(null)
 const imageInput = ref(null)
@@ -128,6 +129,7 @@ const saveTone = computed(() => {
 })
 const pendingUploads = computed(() => { editorVersion.value; return pendingImageCount(editor.value?.getJSON() || {}) })
 const canUseAi = computed(() => auth.hasPermission('knowledge_ai:write') || auth.hasPermission('knowledge_ai:admin'))
+const canManageLifecycle = computed(() => auth.hasPermission('knowledge:admin') && props.role === 'admin')
 const editor = useEditor({
   editable: false,
   extensions: createKnowledgeExtensions({ editing: true, structuredAuthoring: props.structuredAuthoring }),
