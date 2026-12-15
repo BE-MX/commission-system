@@ -378,18 +378,23 @@ def test_auto_missing_policy_hands_off_and_caches_editable_draft(db, setup_reply
 
 
 @pytest.mark.parametrize("action", ["wait", "handoff"])
-def test_auto_missing_policy_keeps_no_send_decision(db, setup_reply, monkeypatch, action):
+def test_auto_missing_policy_ends_takeover_and_keeps_model_reason(db, setup_reply, monkeypatch, action):
+    # A lasting knowledge fault must surface now, not after the next customer message,
+    # and the model's internal no-send reason must not be offered as a draft.
     identity, _, library, _, _, _ = setup_reply
     db.query(KnowledgeLibraryMember).filter_by(library_id=library.id).delete()
     db.commit()
+    model_reason = "客户要求退款，需主管处理"
     mock_model(monkeypatch, generator=output(
-        auto_action=action, reply_segments=["This must not be sent."]))
+        reply_text="", rationale_zh=model_reason, auto_action=action, reply_segments=["This must not be sent."]))
     result = reply_service.suggest_reply(db, identity, request(mode="auto"))
-    assert result.auto_action == action
+    assert result.auto_action == "handoff"
     assert result.reply_segments == []
-    assert {"knowledge_unavailable", "auto_reply_review_required"} <= set(result.risk_flags)
-    assert result.reply_text == output()["reply_text"]
+    assert "knowledge_unavailable" in result.risk_flags
+    assert "auto_reply_review_required" not in result.risk_flags
+    assert result.rationale_zh == "红线知识暂不可用，已暂停自动发送，请人工处理。模型原判断：" + model_reason
     assert result.action.kind == "handoff"
+    assert result.action.focus == result.rationale_zh
 
 
 def test_auto_policy_unavailable_after_query_rewrite_hands_off(db, setup_reply, monkeypatch):

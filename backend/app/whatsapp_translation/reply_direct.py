@@ -123,7 +123,7 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
     value = _object(call(db, identity, settings.WHATSAPP_REPLY_GENERATOR_PRESET, RULES + (AUTO_RULES if request.mode == "auto" else ""),
         {"conversation": conversation, "sources": sources, "memory_schema": MemoryChange.model_json_schema()}, deadline))
     text = value.get("reply_text")
-    action, segments, review_reason = None, [], ''
+    action, segments, review_reason, no_send_reason = None, [], '', ''
     price_unverified = False
     if request.mode == "auto":
         action = value.get("auto_action") if isinstance(value.get("auto_action"), str) else None
@@ -153,10 +153,16 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
             else:
                 text = '\n\n'.join(segments)
         if not policies_available:
-            # Missing mandatory knowledge outranks all other review reasons.
-            # Preserve an explicit wait while preventing any automatic send.
-            review_reason = KNOWLEDGE_REVIEW_REASON
-            action, segments = 'wait' if action == 'wait' else 'handoff', []
+            # Missing mandatory knowledge is a lasting fault, so every round ends the
+            # takeover. Only a real draft is offered for editing; a model's own
+            # wait/handoff text is an internal reason and stays a reason.
+            if action in {'wait', 'handoff'}:
+                own = value.get('rationale_zh')
+                own = own.strip() if isinstance(own, str) and own.strip() else text.strip()
+                no_send_reason = KNOWLEDGE_REVIEW_REASON + '模型原判断：' + own
+            else:
+                review_reason = KNOWLEDGE_REVIEW_REASON
+            action, segments = 'handoff', []
     if not isinstance(text, str) or not text.strip():
         raise error("reply_model_empty", 502)
     if len(text) > 3000:
@@ -179,7 +185,8 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
             output.risk_flags.append('auto_reply_review_required')
             if price_unverified:
                 output.risk_flags.append('price_unverified')
-            output.rationale_zh = review_reason
+        if review_reason or no_send_reason:
+            output.rationale_zh = (review_reason or no_send_reason)[:600]
     changes = []
     memory_parse_error = False
     for item in value.get("memory_changes", [])[:12] if isinstance(value.get("memory_changes"), list) else []:
@@ -188,9 +195,9 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
         except ValueError:
             memory_parse_error = True
             continue
-    if request.mode == "auto" and review_reason:
+    if request.mode == "auto" and (review_reason or no_send_reason):
         # The handoff panel shows this verbatim; keep the real review reason.
-        action = ReplyAction(kind="handoff", owner="none", focus=review_reason[:240], question="", completion_signal="人工接管后继续跟进")
+        action = ReplyAction(kind="handoff", owner="none", focus=(review_reason or no_send_reason)[:240], question="", completion_signal="人工接管后继续跟进")
     else:
         # Surface the first open verification item instead of a fixed placeholder.
         focus = output.missing_information[0][:240] if output.missing_information else "核对并使用建议回复"
