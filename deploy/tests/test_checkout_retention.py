@@ -1,6 +1,7 @@
 """Temporary worktrees and synthetic Linux process/lock records only."""
 import collections
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -90,7 +91,7 @@ def test_links_and_unknown_names(state, monkeypatch):
     rows, _ = retention.inventory()
     assert all('非标准目录或软链接' in row['reasons'] for row in rows.values())
     with pytest.raises(ValueError):
-        retention.remove_one('../' + A)
+        retention.remove_one('../' + A, {})
 
 
 def test_hardlinks(tmp_path, monkeypatch):
@@ -130,7 +131,7 @@ def test_lock_busy(state, monkeypatch):
             import fcntl
             fcntl.flock(held, fcntl.LOCK_EX)
         with pytest.raises(retention.DeploymentBusy):
-            retention.remove_one(A)
+            retention.remove_one(A, {})
         with pytest.raises(retention.DeploymentBusy):
             retention.preview(False)
 
@@ -246,7 +247,10 @@ def test_partial_result_exit_code(state, monkeypatch, capsys):
     original = retention.content
     monkeypatch.setattr(retention, 'content', lambda path: 'fd410411419d40079742fdbc36dec028'
                         if str(path).replace('\\', '/') == '/etc/machine-id' else original(path))
-    def remove(rev):
+    monkeypatch.setattr(retention, 'batch_snapshot', lambda: {A: {}, B: {}, C: {}})
+    monkeypatch.setattr(retention.time, 'sleep', Mock())
+    def remove(rev, snapshot):
+        assert rev in snapshot
         if rev == B:
             raise subprocess.CalledProcessError(128, ['runuser', 'git', 'worktree', 'remove', rev])
         retention.receipt(rev, 'removed')
@@ -367,11 +371,16 @@ def test_linux_references_and_removal(repository, monkeypatch, capsys, lock_duri
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / 'proc/self/mountinfo').touch()
     unit = root / 'root/.config/systemd/user/test.service'
+    snapshot = retention.batch_snapshot()
     unit.write_text('WorkingDirectory=' + str(path))
     with pytest.raises(RuntimeError, match='In use'):
-        retention.remove_one(rev)
+        retention.remove_one(rev, snapshot)
     assert path.exists()
     unit.unlink()
+    (path / 'untracked').touch()
+    with pytest.raises(RuntimeError, match='dirty'):
+        retention.remove_one(rev, snapshot)
+    (path / 'untracked').unlink()
     assert retention.preview(True) == 0
     assert rev in capsys.readouterr().out
     assert path.exists()
@@ -383,14 +392,14 @@ def test_linux_references_and_removal(repository, monkeypatch, capsys, lock_duri
                 git('worktree', 'lock', path)
         monkeypatch.setattr(retention, 'receipt', lock_after_intent)
         with pytest.raises(subprocess.CalledProcessError) as caught:
-            retention.remove_one(rev)
+            retention.remove_one(rev, snapshot)
         failure = retention.read(retention.AUDIT / (rev + '.json'))
         assert failure['action'] == 'failed' and failure['returncode'] == caught.value.returncode
         assert path.is_dir()
         with pytest.raises(RuntimeError, match='Unresolved'):
-            retention.remove_one(rev)
+            retention.remove_one(rev, snapshot)
         return
-    retention.remove_one(rev)
+    retention.remove_one(rev, snapshot)
     assert not path.exists()
     assert not (root / '.git/worktrees' / rev).exists()
     assert retention.read(retention.AUDIT / (rev + '.json'))['action'] == 'removed'
@@ -494,3 +503,108 @@ def test_lock_busy_preview_exits_success(state, monkeypatch, capsys):
             fcntl.flock(held, fcntl.LOCK_EX)
         assert retention.main() == 0
     assert json.loads(capsys.readouterr().err.splitlines()[-1])['action'] == 'skipped'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Real pnpm-style relative symlinks on Linux')
+def test_only_exact_pnpm_project_registration_is_exempt(state, monkeypatch):
+    projects = state.parent / 'store/v10/projects'
+    projects.mkdir(parents=True)
+    monkeypatch.setattr(retention, 'PNPM_PROJECTS', projects)
+    work = retention.BASE / A / 'colorwork-workbench'
+    work.mkdir(parents=True)
+    short = hashlib.sha256(os.fsencode(work)).hexdigest()[:32]
+
+    def protected(directory, name, target):
+        directory.mkdir(exist_ok=True, parents=True)
+        path = directory / name
+        path.symlink_to(os.path.relpath(target, directory))
+        refs = collections.defaultdict(set)
+        retention.link_reference(refs, str(path), os.readlink(path))
+        path.unlink()
+        return bool(refs.get(A))
+
+    assert not protected(projects, short, work)
+    assert protected(projects, 'x' * 32, work)
+    assert protected(projects, '0' * 32, work)
+    assert protected(projects, short + '0', work)
+    assert protected(projects, short, work.parent)
+    assert protected(projects, short, work / 'dist')
+    assert protected(projects / 'nested', short, work)
+    assert protected(projects.parent.parent / 'v11/projects', short, work)
+    alias = state / 'alias'
+    alias.symlink_to(work)
+    assert protected(projects, short, alias)
+
+
+def test_elapsed_limit_never_aborts_a_started_removal(monkeypatch, capsys):
+    now = [0]
+    snapshots = []
+    completed = []
+
+    def scan():
+        now[0] += 10
+        return {A: {}, B: {}}
+
+    def remove(rev, snapshot):
+        snapshots.append(snapshot)
+        now[0] += retention.BATCH_SECONDS
+        completed.append(rev)
+
+    monkeypatch.setattr(retention.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(retention.time, 'sleep', Mock())
+    monkeypatch.setattr(retention, 'batch_snapshot', scan)
+    monkeypatch.setattr(retention, 'remove_one', remove)
+    assert retention.apply([A, B]) == ([], [B])
+    assert completed == [A]
+    events = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert [row['action'] for row in events] == ['removed', 'paused']
+    assert events[-1]['reason'] == 'time-limit'
+    assert events[-1]['pending'] == [B]
+
+
+def test_publisher_can_acquire_lock_between_removals(state, monkeypatch):
+    snapshot = {A: {}, B: {}, C: {}}
+    prepare = Mock(return_value=snapshot)
+    attempts = []
+
+    def remove(rev, rows):
+        assert rows is snapshot
+        attempts.append(rev)
+        with retention.deployment_lock():
+            assert rev == A
+
+    with (state / 'backend.lock').open('rb') as publisher:
+        def publish(seconds):
+            assert seconds > 0
+            if os.name == 'nt':
+                sys.modules['fcntl'].flock.side_effect = BlockingIOError()
+            else:
+                import fcntl
+                fcntl.flock(publisher, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monkeypatch.setattr(retention.time, 'sleep', publish)
+        monkeypatch.setattr(retention, 'batch_snapshot', prepare)
+        monkeypatch.setattr(retention, 'remove_one', remove)
+        assert retention.apply([A, B, C]) == ([], [B, C])
+    assert attempts == [A, B]
+    prepare.assert_called_once_with()
+
+
+def test_batch_slow_scan_outside_lock_and_fresh_identity(state, monkeypatch):
+    refs = collections.defaultdict(set)
+    original = {A: dict(reasons=refs[A], identity=(1, 'old', B))}
+    monkeypatch.setattr(retention, 'inventory', lambda: (original, refs))
+    phases = []
+
+    def slow(label):
+        with retention.deployment_lock():
+            phases.append(label)
+
+    monkeypatch.setattr(retention, 'references', lambda refs: slow('links'))
+    monkeypatch.setattr(retention, 'scan_trees', lambda rows, refs: slow('trees'))
+    snapshot = retention.batch_snapshot()
+    assert phases == ['links', 'trees']
+    latest = {A: dict(reasons=set(), identity=(2, 'new', C))}
+    monkeypatch.setattr(retention, 'inventory', lambda: (latest, refs))
+    with pytest.raises(RuntimeError, match='changed since scan'):
+        retention.remove_one(A, snapshot)
+    assert phases == ['links', 'trees']

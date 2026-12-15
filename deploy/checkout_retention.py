@@ -1,6 +1,7 @@
 """Beijing detached checkout retention. Preview by default. JSON lines go to journald."""
 import argparse
 import collections
+import hashlib
 from datetime import datetime, timezone, timedelta
 import json
 import os
@@ -20,12 +21,15 @@ BASE = STATE / 'checkouts'
 SHA = re.compile(r'(?<![a-fA-F0-9])[a-f0-9]{40}(?![a-fA-F0-9])')
 UNRESOLVED = '73ab8fe68f200dbc053ae4c729ed0b8598d51597'
 AUDIT = Path('/var/lib/ark-checkout-retention')
+PNPM_PROJECTS = Path('/home/ubuntu/.local/share/pnpm/store/v10/projects')
+BATCH_SECONDS = 30 * 60
 STATIC = Path('/var/www/.ark-dist-releases')
 ZONE = timezone(timedelta(hours=8))
 
 
 def command(*args):
-    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=900).decode(errors='surrogateescape')
+    timeout = None if args[:1] == ('runuser',) and args[-3:-1] == ('worktree', 'remove') else 900
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=timeout).decode(errors='surrogateescape')
 
 
 def git(*args):
@@ -208,8 +212,16 @@ def runtime_references(refs):
 
 
 def link_reference(refs, path, target):
-    for dest in (os.path.normpath(os.path.join(os.path.dirname(path), target)), os.path.realpath(path)):
-        prefix = str(BASE) + os.sep
+    literal = os.path.normpath(os.path.join(os.path.dirname(path), target))
+    resolved = os.path.realpath(path)
+    prefix = str(BASE) + os.sep
+    # pnpm 10.33.2 registerProject hashes the absolute lockfile directory.
+    if (os.path.dirname(path) == str(PNPM_PROJECTS) and literal == resolved
+            and re.fullmatch(re.escape(prefix) + '[a-f0-9]{40}' + re.escape(os.sep) + 'colorwork-workbench', literal)
+            and os.path.basename(path) == hashlib.sha256(os.fsencode(literal)).hexdigest()[:32]
+            and os.path.islink(path)):
+        return
+    for dest in (literal, resolved):
         if dest.startswith(prefix):
             rev = dest[len(prefix):].split(os.sep, 1)[0]
             if SHA.fullmatch(rev) and not path.startswith(str(BASE / rev) + os.sep):
@@ -470,21 +482,28 @@ def audit_ready():
             raise RuntimeError('Unresolved removal receipt')
 
 
-def remove_one(rev):
+def batch_snapshot():
+    with deployment_lock():
+        audit_ready()
+        rows, refs = inventory()
+    # Only slow, cross-directory references are reused across removals.
+    references(refs)
+    scan_trees(rows, refs)
+    return rows
+
+
+def remove_one(rev, snapshot):
     if not SHA.fullmatch(rev):
         raise ValueError('Invalid target')
     with deployment_lock():
         audit_ready()
         rows, refs = inventory()
-        if rows[rev]['reasons'] or check_clean(rev):
+        if (snapshot[rev]['reasons'] or refs[rev]
+                or rows[rev]['identity'] != snapshot[rev]['identity']):
+            raise RuntimeError('Protected or changed since scan')
+        scan_trees({rev: rows[rev]}, refs)
+        if check_clean(rev):
             raise RuntimeError('Protected or dirty')
-        references(refs)
-        scan_trees(rows, refs)
-        latest, _ = inventory()
-        if refs[rev]:
-            raise RuntimeError('In use or changed')
-        if latest[rev]['reasons'] or latest[rev]['identity'] != rows[rev]['identity'] or check_clean(rev):
-            raise RuntimeError('Changed during scan')
         runtime_references(refs)
         path = BASE / rev
         if refs[rev] or path.resolve(strict=True) != path or not matching_git(path):
@@ -503,16 +522,26 @@ def remove_one(rev):
 
 
 def apply(revisions):
+    deadline = time.monotonic() + BATCH_SECONDS
+    snapshot = batch_snapshot()
     failed = []
-    for rev in revisions:
+    for index, rev in enumerate(revisions):
+        if index:
+            time.sleep(2)  # Give a waiting publisher an unlocked interval.
+        if time.monotonic() >= deadline:
+            emit(action='paused', reason='time-limit', pending=revisions[index:])
+            return failed, revisions[index:]
         try:
-            remove_one(rev)
+            remove_one(rev, snapshot)
+        except DeploymentBusy:
+            emit(action='paused', reason='deployment-in-progress', pending=revisions[index:])
+            return failed, revisions[index:]
         except Exception as error:
             failed.append(rev)
             emit(action='failed', revision=rev, **details(error))
         else:
             emit(action='removed', revision=rev)
-    return failed
+    return failed, []
 
 
 def validate_snapshot(rows):
@@ -535,9 +564,12 @@ def approval(path):
 
 
 def preview(estimate):
+    start = time.monotonic()
     with deployment_lock():
         rows, refs = inventory()
+    inventory_done = time.monotonic()
     references(refs)
+    links_done = time.monotonic()
     errors = 0
     for rev, row in rows.items():
         if not row['reasons']:
@@ -549,7 +581,9 @@ def preview(estimate):
                 row['reasons'].add('无法核实本地改动')
                 emit(action='check_failed', revision=rev, **details(error))
                 errors += 1
+    checks_done = time.monotonic()
     sizes = scan_trees(rows, refs, estimate)
+    trees_done = time.monotonic()
     validate_snapshot(rows)
     runtime_references(refs)
     if estimate:
@@ -562,6 +596,8 @@ def preview(estimate):
                              or '超过七天，已启用并合入线上，登记正常，未发现使用或回退引用'])
         else:
             emit(action='keep' if reasons else 'candidate', revision=rev, created=row['created'], reasons=reasons)
+    emit(action='timing', inventory=inventory_done - start, references=links_done - inventory_done,
+         checks=checks_done - links_done, trees=trees_done - checks_done, final=time.monotonic() - trees_done)
     emit(action='finished', candidates=sum(not r['reasons'] for r in rows.values()), errors=errors,
          estimated_bytes=released(rows, sizes) if estimate else None)
     return int(bool(errors))
@@ -577,9 +613,9 @@ def main():
     if content(Path('/etc/machine-id')).strip() != 'fd410411419d40079742fdbc36dec028':
         raise RuntimeError('Unexpected host')
     if args.apply:
-        failed = apply(approval(args.apply))
-        emit(action='finished', failed=failed)
-        return int(bool(failed))
+        failed, pending = apply(approval(args.apply))
+        emit(action='finished', failed=failed, pending=pending)
+        return int(bool(failed or pending))
     try:
         return preview(args.estimate)
     except DeploymentBusy:
