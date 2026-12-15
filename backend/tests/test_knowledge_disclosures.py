@@ -190,12 +190,14 @@ def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, mon
     assert len(imported_rows) == 1
     assert imported_rows[0].section_index == 0
 
-    # Approve imported needs_review so v1 has 2 active rows; save v2 shifting sec 0 to sec 1 and editing sec 1
+    # Approve imported needs_review mandatory constraint (must reject is_shareable=True with 422, accept False)
     pending_row = db.query(KnowledgeDisclosure).filter(
         KnowledgeDisclosure.document_id == doc.id,
         KnowledgeDisclosure.status == "needs_review",
     ).one()
-    disclosure_service.approve_disclosure(db, dual_admin, pending_row.id, is_shareable=True, has_price_authority=False)
+    with pytest.raises(service.ValidationError):
+        disclosure_service.approve_disclosure(db, dual_admin, pending_row.id, is_shareable=True, has_price_authority=False)
+    disclosure_service.approve_disclosure(db, dual_admin, pending_row.id, is_shareable=False, has_price_authority=False)
 
     service.save_document(
         db,
@@ -230,7 +232,31 @@ def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, mon
     assert inherited_active[0].section_index == 1
     assert inherited_active[0].inherited_from_id is not None
 
-    # Same-screen dual approval on v3 immediately activates changed customer_request sections
+    # Same-screen dual approval on v3 activates inherited_unchanged rows only, leaving new_customer_request needs_review
+    rev3_pre = service.save_document(
+        db,
+        dual_admin,
+        doc.id,
+        title="核心规则文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(2, "条款一"),
+                _para("不变量条款内容"),
+                _heading(2, "待双批延续条款"),
+                _para("固定说明等待同屏核准"),
+            ],
+        },
+    )
+    metadata_service.put_revision_meta(
+        db,
+        dual_admin,
+        rev3_pre.id,
+        {"sections": [{"section_index": 1, "audience": "customer_request", "aliases": ["延续说明"]}]},
+    )
+    app3_pre = service.submit_document(db, dual_admin, doc.id)
+    service.approve_request(db, reviewer_only, app3_pre.id, approve_disclosures=False)
+
     rev3 = service.save_document(
         db,
         dual_admin,
@@ -241,6 +267,8 @@ def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, mon
             "content": [
                 _heading(2, "条款一"),
                 _para("不变量条款内容"),
+                _heading(2, "待双批延续条款"),
+                _para("固定说明等待同屏核准"),
                 _heading(2, "全新对客条款"),
                 _para("双批核准内容 USD 99"),
             ],
@@ -250,27 +278,41 @@ def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, mon
         db,
         dual_admin,
         rev3.id,
-        {"sections": [{"section_index": 1, "audience": "customer_request", "aliases": ["双批报价"]}]},
+        {"sections": [{"section_index": 2, "audience": "customer_request", "aliases": ["双批报价"]}]},
     )
     app3 = service.submit_document(db, dual_admin, doc.id)
     detail = service.get_approval_detail(db, dual_admin, app3.id)
     assert detail["can_approve_disclosures"] is True
-    assert any(item["section_index"] == 1 for item in detail["pending_disclosures"])
+    assert any(item["section_index"] == 2 and "双批核准内容" in item["snippet"] for item in detail["pending_disclosures"])
 
     service.approve_request(
         db,
         dual_admin,
         app3.id,
         approve_disclosures=True,
-        disclosure_overrides=[{"section_index": 1, "is_shareable": True, "has_price_authority": True}],
     )
-    v3_active = db.query(KnowledgeDisclosure).filter(
+    v3_inherited = db.query(KnowledgeDisclosure).filter(
         KnowledgeDisclosure.revision_id == rev3.id,
         KnowledgeDisclosure.section_index == 1,
     ).one()
-    assert v3_active.status == "active"
-    assert v3_active.is_shareable is True
-    assert v3_active.has_price_authority is True
+    assert v3_inherited.status == "active"
+
+    v3_new_req = db.query(KnowledgeDisclosure).filter(
+        KnowledgeDisclosure.revision_id == rev3.id,
+        KnowledgeDisclosure.section_index == 2,
+    ).one()
+    assert v3_new_req.status == "needs_review"
+
+    approved_new = disclosure_service.approve_disclosure(
+        db,
+        dual_admin,
+        v3_new_req.id,
+        is_shareable=True,
+        has_price_authority=True,
+    )
+    assert approved_new["status"] == "active"
+    assert approved_new["is_shareable"] is True
+    assert approved_new["has_price_authority"] is True
 
 
 def test_mandatory_one_of_three_needs_review_forces_auto_handoff_zero_send(db, monkeypatch):
@@ -424,7 +466,7 @@ def test_disclosure_review_endpoints_return_block_and_acl(db, monkeypatch):
     client = _client(db, disc_reviewer)
     listed = client.get("/api/knowledge/disclosures", params={"status": "needs_review"})
     assert listed.status_code == 200
-    assert len(listed.json()["data"]) == 1
+    assert len(listed.json()["data"]["items"]) == 1
 
     returned = client.post(f"/api/knowledge/disclosures/{disc.id}/return", json={"return_note": "请补充英文译文"})
     assert returned.status_code == 200

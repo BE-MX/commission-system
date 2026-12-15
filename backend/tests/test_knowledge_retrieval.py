@@ -256,11 +256,17 @@ def test_code_tokens_idf_glossary_expansion_and_redline_companions(engine_sessio
     for idx in range(5):
         _publish(db, admin, lib.id, f"常规现货清单{idx}", [_para("常规现货清单仅供内部查询。")])
 
-    hits = retrieval.search(db, reader, "请问 T1B/613 发套 现货", limit=1)
-    # Redline companion from same document + same knowledge_type are pinned first, NOT stealing top-1 normal slot
-    assert any(h["document_id"] == doc_colors.id and h["section_index"] == 0 for h in hits)
+    hits = retrieval.search(db, reader, "请问 T1B/613 发套 现货", limit=4)
+    # Redline companions from same document + same knowledge_type share reserved slots without exceeding limit
+    assert len(hits) <= 4
+    assert hits[0]["document_id"] == doc_colors.id and hits[0]["section_index"] == 0
     assert any(h["document_id"] == doc_colors.id and h["section_index"] == 1 and h["is_redline_companion"] for h in hits)
     assert any(h["document_id"] == doc_other.id and h["is_redline_companion"] for h in hits)
+
+    # Small limit (limit=1) keeps the real top hit and never pushes it out with companions
+    top_only = retrieval.search(db, reader, "请问 T1B/613 发套 现货", limit=1)
+    assert len(top_only) == 1
+    assert top_only[0]["document_id"] == doc_colors.id and top_only[0]["section_index"] == 0
 
     exact_num = retrieval.search(db, reader, "#1", limit=3)
     assert exact_num[0]["document_id"] == doc_colors.id
