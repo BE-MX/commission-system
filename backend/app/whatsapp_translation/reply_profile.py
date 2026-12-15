@@ -78,13 +78,18 @@ def source_profile(settings, db=None):
         base = list(parse_bindings(values))
         overrides = parse_bindings(settings.WHATSAPP_REPLY_SOURCE_BINDINGS)
         for ov in overrides:
+            exact_matches = [
+                idx for idx, b in enumerate(base)
+                if (b.document_id, b.section_index, b.content_hash) == (ov.document_id, ov.section_index, ov.content_hash)
+            ]
+            if exact_matches:
+                base[exact_matches[0]] = ov
+                continue
             hash_matches = [
                 idx for idx, b in enumerate(base)
                 if (b.document_id, b.content_hash) == (ov.document_id, ov.content_hash)
             ]
-            if hash_matches:
-                for idx in reversed(hash_matches[1:]):
-                    base.pop(idx)
+            if len(hash_matches) == 1:
                 base[hash_matches[0]] = ov
                 continue
             sec_matches = [
@@ -92,8 +97,6 @@ def source_profile(settings, db=None):
                 if (b.document_id, b.section_index) == (ov.document_id, ov.section_index)
             ]
             if sec_matches:
-                for idx in reversed(sec_matches[1:]):
-                    base.pop(idx)
                 base[sec_matches[0]] = ov
                 continue
             base.append(ov)
