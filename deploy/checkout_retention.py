@@ -124,6 +124,16 @@ def runtime_references(refs):
     collect(refs, Path('/proc/self/mountinfo').read_text(), '挂载点')
 
 
+def link_reference(refs, path, target):
+    target = os.path.normpath(os.path.join(os.path.dirname(path), target))
+    prefix = str(BASE) + os.sep
+    if not target.startswith(prefix):
+        return
+    rev = target[len(prefix):].split(os.sep, 1)[0]
+    if SHA.fullmatch(rev) and not path.startswith(str(BASE / rev) + os.sep):
+        refs[rev].add('外部软链接')
+
+
 def references(refs):
     runtime_references(refs)
     # Stream links. Ignore only references internal to the same removable tree.
@@ -139,10 +149,7 @@ def references(refs):
                 path, dest = os.fsdecode(parts[i]), os.fsdecode(parts[i+1])
                 if '/' not in dest and dest not in ('.', '..') and not SHA.fullmatch(dest):
                     continue
-                target = os.path.normpath(os.path.join(os.path.dirname(path), dest))
-                for rev in SHA.findall(target):
-                    if not path.startswith(str(BASE / rev) + '/'):
-                        refs[rev].add('外部软链接')
+                link_reference(refs, path, dest)
         if pending or child.wait():
             raise RuntimeError('Link inventory incomplete')
     runtime_references(refs)

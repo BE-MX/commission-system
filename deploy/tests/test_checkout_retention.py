@@ -178,3 +178,12 @@ def test_preview_never_calls_delete(monkeypatch, capsys):
     assert retention.main() == 0
     assert json.loads(capsys.readouterr().out.splitlines()[-1])['candidates'] == 1
     remove.assert_not_called()
+
+
+def test_link_target_must_point_inside_checkout(state):
+    refs = collections.defaultdict(set)
+    base = state / 'checkouts'
+    retention.link_reference(refs, str(state / 'tool'), str(state / 'cache' / A / 'cli'))
+    retention.link_reference(refs, str(base / B / 'internal'), str(base / B / 'bin'))
+    retention.link_reference(refs, str(base / B / 'other'), str(base / C / 'bin'))
+    assert set(refs) == {C}
