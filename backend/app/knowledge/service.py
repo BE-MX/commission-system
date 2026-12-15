@@ -207,6 +207,9 @@ def replace_members(db, identity: dict, library_id: int, members: list[dict]) ->
             library_id=library_id, user_id=member_user_id, role=role, created_by=actor_id
         ))
     _audit(db, identity, library_id, "replace_members", "library", library_id, detail={"member_count": len(normalized)})
+    from app.knowledge import sections
+
+    sections.bump_generation(db)
     db.commit()
     return [{"user_id": uid, "role": role} for uid, role in sorted(normalized.items())]
 
@@ -317,6 +320,9 @@ def delete_node(db, identity: dict, document_id: int) -> dict:
             target_ids.update(new_ids)
     nodes = [target, *(node for node in library_nodes if node.id in target_ids and node.id != target.id)]
     summary = _soft_delete_nodes(db, identity, target.id, nodes, f"delete_{target.node_type}")
+    from app.knowledge import sections
+
+    sections.bump_generation(db)
     db.commit()
     return summary
 
@@ -340,6 +346,9 @@ def delete_library(db, identity: dict, library_id: int) -> dict:
     _audit(db, identity, library.id, "delete_library", "library", library.id, detail={
         key: value for key, value in summary.items() if key != "id"
     })
+    from app.knowledge import sections
+
+    sections.bump_generation(db)
     db.commit()
     for storage_path in asset_paths:
         asset_service.image_service.remove_quietly(storage_path)
@@ -509,7 +518,13 @@ def approve_request(
     document.published_revision_id = approval.revision_id
     document.pending_approval_id = None
     document.status = "published"
+    from app.knowledge import sections
+
+    revision = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == approval.revision_id).first()
+    if revision is not None:
+        sections.rebuild_revision_sections(db, document, revision)
     _audit(db, identity, document.library_id, "approve", "approval", approval.id, approval.revision_id)
+    sections.bump_generation(db)
     db.commit() if commit else db.flush()
     db.refresh(approval)
     return approval

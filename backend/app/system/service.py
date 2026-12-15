@@ -47,6 +47,18 @@ def list_items(db: Session, dict_type: str, only_active: bool = False) -> list[S
     return query.order_by(SysDict.sort.asc(), SysDict.id.asc()).all()
 
 
+def _is_knowledge_index_dict(dict_type: str) -> bool:
+    clean = dict_type.strip()
+    return clean == "knowledge_stopword" or clean.startswith("whatsapp_glossary_")
+
+
+def _bump_knowledge_generation_if_needed(db: Session, dict_type: str) -> None:
+    if _is_knowledge_index_dict(dict_type):
+        from app.knowledge import sections
+
+        sections.bump_generation(db)
+
+
 def create_item(db: Session, data: DictItemCreate) -> SysDict:
     _ensure_not_protected(data.type)
     exists = (
@@ -66,6 +78,7 @@ def create_item(db: Session, data: DictItemCreate) -> SysDict:
         remark=data.remark,
     )
     db.add(item)
+    _bump_knowledge_generation_if_needed(db, item.type)
     db.commit()
     db.refresh(item)
     return item
@@ -83,6 +96,7 @@ def update_item(db: Session, item_id: int, data: DictItemUpdate) -> SysDict:
             value = value.strip()
         setattr(item, field, value)
 
+    _bump_knowledge_generation_if_needed(db, item.type)
     db.commit()
     db.refresh(item)
     return item
@@ -93,7 +107,9 @@ def delete_item(db: Session, item_id: int) -> None:
     if not item:
         raise ValueError("字典项不存在")
     _ensure_not_protected(item.type)
+    dict_type = item.type
     db.delete(item)
+    _bump_knowledge_generation_if_needed(db, dict_type)
     db.commit()
 
 
