@@ -87,7 +87,9 @@ def _price_unverified(text, sources):
             amounts.append(amount.group(0).replace(',', ''))
     if not amounts:
         return False
-    evidence = '\n'.join(source['text'] for source in sources).replace(',', '')
+    evidence = '\n'.join(
+        source['text'] for source in sources if source.get('has_price_authority')
+    ).replace(',', '')
     return any(not re.search(r'(?<![\d.])' + re.escape(amount) + r'(?![\d.])', evidence) for amount in amounts)
 
 

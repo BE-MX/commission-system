@@ -229,7 +229,7 @@ def _handle_memory(db, identity, command: MemoryCommand):
     ).first()
     if record is None:
         raise error("reply_result_unavailable")
-    response = _cached_response(db, identity, record, _configuration_signature(settings, preset_signature(db, settings)))
+    response = _cached_response(db, identity, record, _configuration_signature(settings, preset_signature(db, settings), db=db))
     if response.memory_error:
         raise error("reply_result_unavailable")
     if str(response.memory_conversation_id) != inquiry_id or response.memory_revision != command.revision or str(response.memory_instance_id) != instance_id:

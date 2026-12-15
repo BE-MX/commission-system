@@ -21,14 +21,28 @@
           v-model="crossLibraryConfirmed"
         >我已核对跨知识库来源及其访问权限</el-checkbox>
       </section>
+      <section v-if="detail.pending_disclosures?.length" class="review-sources">
+        <strong>对客知识口径变更（共 {{ detail.pending_disclosures.length }} 项）</strong>
+        <ul>
+          <li v-for="disc in detail.pending_disclosures" :key="disc.section_index">
+            <span>第 {{ disc.section_index }} 段 · {{ disc.title }}</span>
+            <span>（{{ disc.change_kind === 'mandatory_recheck' ? '必带红线重审' : disc.change_kind === 'content_changed' ? '正文已变' : disc.change_kind === 'new_customer_request' ? '新申请对客' : '哈希继承不变' }}）</span>
+          </li>
+        </ul>
+        <el-checkbox
+          v-if="detail.can_approve_disclosures"
+          v-model="approveDisclosures"
+        >发布文档同时核准以上对客口径</el-checkbox>
+        <div v-else class="review-meta">发布后将进入「对客口径审批」队列等待专项审批。</div>
+      </section>
     </div>
     <template #footer>
       <GlassButton variant="ghost" :disabled="!detail || readLoading || !!readError" @click="$emit('reject')">驳回</GlassButton>
       <GlassButton
         variant="primary"
         :disabled="!detail || readLoading || !!readError || (detail?.requires_cross_library_confirmation && !crossLibraryConfirmed)"
-        @click="$emit('approve', crossLibraryConfirmed)"
-      >批准并发布此版本</GlassButton>
+        @click="$emit('approve', detail?.pending_disclosures?.length && detail?.can_approve_disclosures ? { crossLibraryConfirmed, approveDisclosures } : crossLibraryConfirmed)"
+      >{{ approveDisclosures && detail?.can_approve_disclosures ? '发布文档并核准对客口径' : '批准并发布此版本' }}</GlassButton>
     </template>
   </el-dialog>
 </template>
@@ -45,10 +59,14 @@ const props = defineProps({
 })
 defineEmits(['update:modelValue', 'approve', 'reject', 'retry'])
 const crossLibraryConfirmed = ref(false)
+const approveDisclosures = ref(false)
 
 watch(
   () => [props.modelValue, props.detail?.id],
-  () => { crossLibraryConfirmed.value = false },
+  () => {
+    crossLibraryConfirmed.value = false
+    approveDisclosures.value = false
+  },
 )
 </script>
 

@@ -624,6 +624,7 @@ def seed_role_permissions(db: Session):
         ("knowledge:admin",  "knowledge", "admin",  "创建知识库与管理成员权限"),
         ("knowledge_ai:write", "knowledge_ai", "write", "使用知识库 AI 优化"),
         ("knowledge_ai:admin", "knowledge_ai", "admin", "管理知识库 AI 优化配置"),
+        ("knowledge_disclosure:review", "knowledge_disclosure", "review", "审批对客知识口径"),
         # MCP 网关(物流录单/查询的入口无关 MCP 服务)
         ("mcp:admin", "mcp", "admin", "发放与吊销 Agent 接入凭证"),
         # 外部站点接入凭证：只管理应用生命周期，不替代 owner 的发票写权限。
@@ -765,6 +766,7 @@ def seed_role_permissions(db: Session):
         "product_sales_trend:read",
         "shipping_inspection:inspection_read_all",
         "domestic_followup:read_all", "domestic_followup:admin", "domestic_followup:coordinate",
+        "knowledge_disclosure:review",
     }
     # 给 admin 角色补齐一般非 legacy 权限（跳过已下架和显式授权项）。
     admin_role_id = db.query(ArkRole.id).filter(ArkRole.name == "admin").scalar()

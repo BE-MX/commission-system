@@ -490,6 +490,7 @@ def test_auto_reply_with_sourced_price_is_sent(db, setup_reply, monkeypatch):
     priced = publish(db, admin, library.id, "Synthetic price FAQ", "Sample fee is USD 100 per set.")
     item = binding(priced, "public_fact")
     item.aliases = ["price", "fee"]
+    item.has_price_authority = True
     settings.WHATSAPP_REPLY_SOURCE_BINDINGS.append(item.model_dump())
     mock_model(monkeypatch, generator=output(
         reply_text="The sample fee is USD 100 per set.",

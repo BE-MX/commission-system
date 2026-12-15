@@ -76,12 +76,20 @@ def reply_capabilities(db, identity) -> dict:
     }
 
 
-def _configuration_signature(settings, preset_version: str) -> str:
-    return digest({"sources": [b.model_dump(mode='json') for b in source_profile(settings)], "presets": preset_version,
-                   "generator": RULES, "auto_rules": AUTO_RULES,
-                   "catalog": [rule.model_dump(mode='json') for rule in catalog_rules(settings)],
-                   "auto_enabled": settings.WHATSAPP_REPLY_AUTO_ENABLED,
-                   "memory_enabled": settings.WHATSAPP_REPLY_MEMORY_ENABLED})
+def _configuration_signature(settings, preset_version: str, db=None) -> str:
+    from app.knowledge import sections
+
+    generation = sections.current_generation(db) if db is not None else 0
+    return digest({
+        "sources": [b.model_dump(mode='json') for b in source_profile(settings, db=db)],
+        "generation": generation,
+        "presets": preset_version,
+        "generator": RULES,
+        "auto_rules": AUTO_RULES,
+        "catalog": [rule.model_dump(mode='json') for rule in catalog_rules(settings)],
+        "auto_enabled": settings.WHATSAPP_REPLY_AUTO_ENABLED,
+        "memory_enabled": settings.WHATSAPP_REPLY_MEMORY_ENABLED,
+    })
 
 
 def _remaining(deadline: float) -> float:
@@ -108,7 +116,7 @@ def _check_current(db, identity, sources, signature, *, catalog_required=False):
     if catalog_required and not can_read_specs(actor):
         raise error('reply_permission_denied', 403)
     settings = get_settings()
-    if not settings.WHATSAPP_REPLY_ENABLED or _configuration_signature(settings, preset_signature(db, settings)) != signature:
+    if not settings.WHATSAPP_REPLY_ENABLED or _configuration_signature(settings, preset_signature(db, settings), db=db) != signature:
         raise error("reply_configuration_changed")
     if not revalidate_sources(db, actor, sources):
         raise error("reply_sources_changed")
@@ -143,8 +151,8 @@ def suggest_reply(db, identity, request: ReplyRequest) -> ReplyResponse:
         actor = live_actor(db, identity)
         if sum(len(item.text) + len(item.quoted_text) for item in request.messages) > settings.WHATSAPP_REPLY_MAX_CONTEXT_CHARS:
             raise error("reply_context_too_large", 422)
-        signature = _configuration_signature(settings, preset_signature(db, settings))
-        bindings = source_profile(settings)
+        signature = _configuration_signature(settings, preset_signature(db, settings), db=db)
+        bindings = source_profile(settings, db=db)
         try:
             memory_snapshot = reply_memory.load_for_generation(db, identity, request)
         except WhatsAppTranslationError as exc:

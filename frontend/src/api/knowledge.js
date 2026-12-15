@@ -86,3 +86,31 @@ export function cancelDocumentAiJob(jobId) {
 export function applyDocumentAiJob(jobId) {
   return knowledgeClient.post(`/ai-jobs/${jobId}/apply`, {}, SILENT)
 }
+
+export function listDisclosures(params = {}, config = {}) {
+  return knowledgeClient.get('/disclosures', { params, showLoading: false, suppressToast: true, ...config })
+}
+
+export function importDisclosures(bindings = null) {
+  return knowledgeClient.post('/disclosures/import', bindings ? { bindings } : {})
+}
+
+export function approveDisclosure(disclosureId, data) {
+  return knowledgeClient.post(`/disclosures/${disclosureId}/approve`, data)
+}
+
+export function returnDisclosure(disclosureId, returnNote) {
+  return knowledgeClient.post(`/disclosures/${disclosureId}/return`, { return_note: returnNote })
+}
+
+export function blockDisclosure(disclosureId, returnNote = '') {
+  return knowledgeClient.post(`/disclosures/${disclosureId}/block`, { return_note: returnNote })
+}
+
+export function getRevisionMeta(revisionId, config = {}) {
+  return knowledgeClient.get(`/revisions/${revisionId}/meta`, { showLoading: false, suppressToast: true, ...config })
+}
+
+export function updateRevisionMeta(revisionId, data) {
+  return knowledgeClient.put(`/revisions/${revisionId}/meta`, data)
+}

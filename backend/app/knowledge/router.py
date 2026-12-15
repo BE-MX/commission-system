@@ -7,9 +7,20 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_any_permission, require_permission
 from app.core.database import get_db
 from app.core.response import ok
-from app.knowledge import asset_service, service
+from app.knowledge import asset_service, disclosure_service, metadata_service, service
 from app.knowledge import image_service
-from app.knowledge.schemas import DocumentCreate, DocumentSave, LibraryCreate, MembersReplace, ReviewInput
+from app.knowledge.schemas import (
+    DisclosureApproveInput,
+    DisclosureBlockInput,
+    DisclosureImportInput,
+    DisclosureReturnInput,
+    DocumentCreate,
+    DocumentSave,
+    LibraryCreate,
+    MembersReplace,
+    ReviewInput,
+    RevisionMetaUpdateInput,
+)
 from app.knowledge.ai_schemas import AiJobCreate, AiProfileInput, AiProfileTestInput
 from app.knowledge import ai_job_service, ai_profile_service
 
@@ -239,6 +250,8 @@ def approve(approval_id: int, payload: ReviewInput, db: Session = Depends(get_db
         approval_id,
         remark=payload.remark,
         confirm_cross_library_sources=payload.confirm_cross_library_sources,
+        approve_disclosures=payload.approve_disclosures,
+        disclosure_overrides=[item.model_dump() for item in payload.disclosure_overrides],
     )))
 
 
@@ -280,6 +293,80 @@ def search(
         audience=audience,
         library_id=library_id,
     ))
+
+
+@router.get("/revisions/{revision_id}/meta")
+def get_revision_meta(revision_id: int, db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*READ))):
+    return ok(_call(metadata_service.get_revision_meta, db, user, revision_id))
+
+
+@router.put("/revisions/{revision_id}/meta")
+def put_revision_meta(
+    revision_id: int,
+    payload: RevisionMetaUpdateInput,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_any_permission(*WRITE)),
+):
+    return ok(_call(metadata_service.put_revision_meta, db, user, revision_id, payload.model_dump(exclude_unset=True)))
+
+
+@router.get("/disclosures")
+def list_disclosures(
+    status_filter: str | None = Query(default=None, alias="status", max_length=16),
+    document_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge_disclosure:review")),
+):
+    return ok(_call(disclosure_service.list_disclosures, db, user, status_filter=status_filter, document_id=document_id))
+
+
+@router.post("/disclosures/import")
+def import_disclosures(
+    payload: DisclosureImportInput = DisclosureImportInput(),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge_disclosure:review")),
+):
+    return ok(_call(disclosure_service.import_disclosures_from_profile, db, user, payload.bindings))
+
+
+@router.post("/disclosures/{disclosure_id}/approve")
+def approve_disclosure(
+    disclosure_id: int,
+    payload: DisclosureApproveInput,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge_disclosure:review")),
+):
+    return ok(_call(
+        disclosure_service.approve_disclosure,
+        db,
+        user,
+        disclosure_id,
+        is_shareable=payload.is_shareable,
+        has_price_authority=payload.has_price_authority,
+        aliases=payload.aliases,
+        valid_until=payload.valid_until,
+        applicability=payload.applicability,
+    ))
+
+
+@router.post("/disclosures/{disclosure_id}/return")
+def return_disclosure(
+    disclosure_id: int,
+    payload: DisclosureReturnInput,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge_disclosure:review")),
+):
+    return ok(_call(disclosure_service.return_disclosure, db, user, disclosure_id, return_note=payload.return_note))
+
+
+@router.post("/disclosures/{disclosure_id}/block")
+def block_disclosure(
+    disclosure_id: int,
+    payload: DisclosureBlockInput = DisclosureBlockInput(),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge_disclosure:review")),
+):
+    return ok(_call(disclosure_service.block_disclosure, db, user, disclosure_id, return_note=payload.return_note))
 
 
 @router.get("/ai-profiles")

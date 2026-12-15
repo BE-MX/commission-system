@@ -424,10 +424,13 @@ function inspectApproval(item) {
   return reviewResource.load(item.id)
 }
 
-async function approve(item, crossLibraryConfirmed) {
+async function approve(item, payload) {
+  const crossLibraryConfirmed = typeof payload === 'boolean' ? payload : Boolean(payload?.crossLibraryConfirmed)
+  const approveDisclosures = typeof payload === 'object' ? Boolean(payload?.approveDisclosures) : false
   await knowledgeClient.post(`/approvals/${item.id}/approve`, {
     remark: '批准发布',
     confirm_cross_library_sources: crossLibraryConfirmed,
+    approve_disclosures: approveDisclosures,
   })
   approvals.value = approvals.value.filter(row => row.id !== item.id)
   reviewDialog.value = false

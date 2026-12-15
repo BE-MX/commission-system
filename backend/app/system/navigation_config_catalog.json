@@ -1,5 +1,5 @@
 {
-  "source_sha256": "f04d26e0b0f7ec9f0488ede4d78925c6dfe73bdf575d9e92c204e5ea47957e4d",
+  "source_sha256": "ff329f4d648411a51788b0bf2d29352fb6f77b0b02dd44238a8f909849438983",
   "nodes": [
     {
       "id": "customerPortal",
@@ -842,7 +842,27 @@
       "titleSync": false,
       "path": "/knowledge",
       "external": false,
-      "rule": "knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin",
+      "rule": "knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
+      "business": "",
+      "phase": false
+    },
+    {
+      "id": "KnowledgeDisclosureReview",
+      "kind": "page",
+      "label": "对客口径审批",
+      "icon": "Stamp",
+      "parent": "knowledge",
+      "order": 15,
+      "visible": true,
+      "builtin": true,
+      "protected": false,
+      "badge": "",
+      "badgePlace": "text",
+      "badgeTone": "gold",
+      "titleSync": false,
+      "path": "/knowledge/disclosures",
+      "external": false,
+      "rule": "knowledge_disclosure:review / knowledge_disclosure:review / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
       "business": "",
       "phase": false
     },
@@ -862,7 +882,7 @@
       "titleSync": false,
       "path": "/knowledge/ai-settings",
       "external": false,
-      "rule": "knowledge_ai:admin / knowledge_ai:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin",
+      "rule": "knowledge_ai:admin / knowledge_ai:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
       "business": "",
       "phase": false
     },

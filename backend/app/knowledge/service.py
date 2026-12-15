@@ -382,11 +382,20 @@ def delete_library(db, identity: dict, library_id: int) -> dict:
     return summary
 
 
-def _create_revision(db, identity: dict, document: KnowledgeDocument, title: str, content: dict) -> KnowledgeRevision:
+def _create_revision(
+    db,
+    identity: dict,
+    document: KnowledgeDocument,
+    title: str,
+    content: dict,
+    *,
+    base_revision_id: int | None = None,
+) -> KnowledgeRevision:
     try:
         validate_content(content)
     except ContentValidationError as exc:
         raise ValidationError(str(exc)) from exc
+    source_base_rev_id = base_revision_id or document.draft_revision_id or document.published_revision_id
     last_version = db.query(KnowledgeRevision.version_no).filter(
         KnowledgeRevision.document_id == document.id
     ).order_by(KnowledgeRevision.version_no.desc()).first()
@@ -402,10 +411,12 @@ def _create_revision(db, identity: dict, document: KnowledgeDocument, title: str
     db.add(revision)
     db.flush()
     from app.knowledge.asset_service import attach_revision_assets
+    from app.knowledge import metadata_service
 
     attach_revision_assets(db, identity, document, revision, content)
     document.title = revision.title
     document.draft_revision_id = revision.id
+    metadata_service.inherit_metadata_on_new_revision(db, source_base_rev_id, revision)
     return revision
 
 
@@ -505,9 +516,17 @@ def approve_request(
     *,
     remark: str | None = None,
     confirm_cross_library_sources: bool = False,
+    approve_disclosures: bool = False,
+    disclosure_overrides: list[dict] | None = None,
     commit: bool = True,
 ) -> KnowledgeApprovalRequest:
     _require_platform(identity, "knowledge:review")
+    from app.knowledge import disclosure_service, metadata_service, sections
+
+    can_dual = disclosure_service.has_disclosure_review(identity)
+    if approve_disclosures and not can_dual:
+        raise ForbiddenError("missing permission: knowledge_disclosure:review")
+
     approval, document = _approval(db, identity, approval_id, lock=True)
     if approval.status != "pending" or document.pending_approval_id != approval.id:
         raise ConflictError("approval is not pending")
@@ -537,19 +556,31 @@ def approve_request(
             for library_id in source_library_ids
         ):
             raise ForbiddenError("reviewer cannot read every AI source library")
+    now = bj_now()
+    prev_published_rev_id = document.published_revision_id
     approval.status = "approved"
     approval.pending_slot = None
     approval.reviewed_by = access.user_id(identity)
     approval.remark = remark
-    approval.reviewed_at = bj_now()
+    approval.reviewed_at = now
     document.published_revision_id = approval.revision_id
     document.pending_approval_id = None
     document.status = "published"
-    from app.knowledge import sections
 
     revision = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == approval.revision_id).first()
     if revision is not None:
         sections.rebuild_revision_sections(db, document, revision)
+        metadata_service.activate_revision_meta(db, document, revision, now)
+        disclosure_service.inherit_on_publish(
+            db,
+            document,
+            revision,
+            prev_revision_id=prev_published_rev_id,
+            actor_id=access.user_id(identity),
+            can_dual_approve=can_dual,
+            approve_disclosures=approve_disclosures,
+            disclosure_overrides=disclosure_overrides,
+        )
     _audit(db, identity, document.library_id, "approve", "approval", approval.id, approval.revision_id)
     sections.bump_generation(db)
     db.commit() if commit else db.flush()
@@ -708,6 +739,8 @@ def get_approval_detail(db, identity: dict, approval_id: int) -> dict:
             "revision_id": source.revision_id,
             "title": source.title_snapshot,
         } for source, library, _source_document in source_rows]
+    from app.knowledge import disclosure_service
+
     return {
         "id": approval.id,
         "document_id": document.id,
@@ -722,6 +755,8 @@ def get_approval_detail(db, identity: dict, approval_id: int) -> dict:
         "requires_cross_library_confirmation": any(
             item["library_id"] != document.library_id for item in ai_sources
         ),
+        "can_approve_disclosures": disclosure_service.has_disclosure_review(identity),
+        "pending_disclosures": disclosure_service.preview_approval_disclosures(db, document, revision),
     }
 
 

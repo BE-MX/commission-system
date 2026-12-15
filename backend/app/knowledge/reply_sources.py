@@ -15,6 +15,7 @@ from typing import Literal
 
 from app.knowledge import retrieval, service
 from app.knowledge.content import extract_text
+from app.knowledge.models import KnowledgeRevisionFlag
 from app.core.time import beijing_today
 
 
@@ -34,6 +35,8 @@ class SourceBinding(BaseModel):
     applicability: str = Field(default="", max_length=240)
     valid_until: date | None = None
     shareable_text: bool = False
+    has_price_authority: bool = False
+    disclosure_status: Literal["active", "needs_review", "blocked"] = "active"
 
     @model_validator(mode="after")
     def mandatory_requires_constraint(self):
@@ -76,6 +79,18 @@ def content_hash(text: str) -> str:
 def resolve_binding(db, identity: dict, binding: SourceBinding, *, documents=None, audit: list | None = None) -> dict | None:
     if binding.valid_until is not None and binding.valid_until < beijing_today():
         return None
+    if binding.disclosure_status != "active" or binding.purpose == "blocked":
+        logger.warning(
+            "reply source disclosure unavailable document_id=%s section_index=%s status=%s purpose=%s",
+            binding.document_id, binding.section_index, binding.disclosure_status, binding.purpose,
+        )
+        if audit is not None:
+            audit.append({
+                "document_id": binding.document_id,
+                "section_index": binding.section_index,
+                "reason": f"disclosure_{binding.disclosure_status}",
+            })
+        return None
     try:
         if documents is not None and binding.document_id in documents:
             document = documents[binding.document_id]
@@ -85,6 +100,12 @@ def resolve_binding(db, identity: dict, binding: SourceBinding, *, documents=Non
                 documents[binding.document_id] = document
     except (service.ForbiddenError, service.NotFoundError):
         # Expected ACL exclusion. Do not reveal existence/title or audit chat queries.
+        return None
+    flagged = db.query(KnowledgeRevisionFlag.id).filter(
+        KnowledgeRevisionFlag.revision_id == document["revision_id"],
+        KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+    ).first()
+    if flagged is not None:
         return None
     # The document was fetched, so a mismatch below means the binding went stale
     # after a content edit. That must be loud to operators, never a silent drop.
@@ -110,6 +131,7 @@ def resolve_binding(db, identity: dict, binding: SourceBinding, *, documents=Non
         "section": str(binding.section_index), "text": text,
         "purpose": binding.purpose, "binding": binding.model_dump(mode="json"),
         "applicability": binding.applicability, "shareable_text": binding.shareable_text,
+        "has_price_authority": binding.has_price_authority,
     }
 
 

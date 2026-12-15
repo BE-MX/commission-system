@@ -235,7 +235,9 @@ def test_code_tokens_idf_glossary_expansion_and_redline_companions(engine_sessio
             _para("红线规定：T1B/613 禁止客户二次强漂。"),
         ],
     )
-    db.add(KnowledgeRevisionMeta(revision_id=rev_c, knowledge_type="product_spec", unit_kind="rule", is_active=True))
+    db.query(KnowledgeRevisionMeta).filter(KnowledgeRevisionMeta.revision_id == rev_c).update(
+        {"knowledge_type": "product_spec"}, synchronize_session=False
+    )
     db.add(KnowledgeSectionMeta(revision_id=rev_c, section_index=1, content_hash="c" * 64, audience="redline"))
 
     doc_other, rev_o = _publish(
@@ -245,7 +247,9 @@ def test_code_tokens_idf_glossary_expansion_and_redline_companions(engine_sessio
         "同类红线文档",
         [_heading(2, "通用头套宣传红线"), _para("红线：不得对头套承诺五年不掉色。")],
     )
-    db.add(KnowledgeRevisionMeta(revision_id=rev_o, knowledge_type="product_spec", unit_kind="rule", is_active=True))
+    db.query(KnowledgeRevisionMeta).filter(KnowledgeRevisionMeta.revision_id == rev_o).update(
+        {"knowledge_type": "product_spec"}, synchronize_session=False
+    )
     db.add(KnowledgeSectionMeta(revision_id=rev_o, section_index=0, content_hash="o" * 64, audience="redline"))
 
     # Add filler docs containing generic word "现货" to verify IDF suppresses generic word vs "#1B"

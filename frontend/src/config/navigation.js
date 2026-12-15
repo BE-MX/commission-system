@@ -167,7 +167,10 @@ export const MENU_GROUPS = {
   knowledge: {
     title: '企业知识库',
     icon: Reading,
-    anyPermission: ['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin', 'knowledge_ai:write', 'knowledge_ai:admin'],
+    anyPermission: [
+      'knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin',
+      'knowledge_ai:write', 'knowledge_ai:admin', 'knowledge_disclosure:review',
+    ],
   },
   design: {
     title: '设计中心',
@@ -347,6 +350,17 @@ export const NAV_ENTRIES = [
     menu: {
       group: 'knowledge', title: '知识工作台', icon: Reading, order: 10,
       anyPermission: ['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin'],
+    },
+  },
+  {
+    path: '/knowledge/disclosures',
+    name: 'KnowledgeDisclosureReview',
+    component: () => import('@/views/knowledge/DisclosureReview.vue'),
+    title: '对客口径审批',
+    permission: 'knowledge_disclosure:review',
+    menu: {
+      group: 'knowledge', title: '对客口径审批', icon: Stamp, order: 15,
+      permission: 'knowledge_disclosure:review',
     },
   },
   {

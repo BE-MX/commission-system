@@ -135,6 +135,7 @@ export const PREFIX_LABELS = {
   training: '培训速递',
   knowledge: '企业知识库',
   knowledge_ai: '知识库 AI 优化',
+  knowledge_disclosure: '知识对客口径',
   announcement: '公告管理',
   task: '任务中心',
   inkboard: 'Kindle 看板',
@@ -231,6 +232,7 @@ export const PAGE_PARENTS = {
   insight_case: 'insight',
   insight_minutes: 'insight',
   knowledge_ai: 'knowledge',
+  knowledge_disclosure: 'knowledge',
   // 人员、提成与薪资
   commission_my: 'commission',
   // 系统、报表与集成
@@ -337,7 +339,7 @@ export const PERMISSION_GROUPS = [
     prefixes: [
       'insight', 'insight_library', 'insight_daily', 'insight_ai_tools', 'insight_case', 'insight_minutes',
       'project_radar', 'training',
-      'knowledge', 'knowledge_ai',
+      'knowledge', 'knowledge_ai', 'knowledge_disclosure',
       'announcement', 'task', 'inkboard',
     ],
   },
@@ -407,6 +409,7 @@ export const CODE_ACTION_LABELS = {
   'shipping_inspection:read_all': '全部出库单',
   'shipping_inspection:inspection_read_all': '全部验货单',
   'knowledge:review': '审批',
+  'knowledge_disclosure:review': '审批',
 }
 
 /** 判定是否为数据范围权限（视觉上用蓝色范围徽章区分高影响读范围） */
