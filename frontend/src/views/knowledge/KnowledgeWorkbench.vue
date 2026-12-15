@@ -132,6 +132,7 @@ import { knowledgeClient } from '@/api/clients'
 import { useAuthStore } from '@/stores/auth'
 import { capabilitiesFor } from './knowledgeState.js'
 import { LIBRARY_CATEGORIES, isDuplicateMember, readSidebarCollapsed, writeSidebarCollapsed } from './knowledgeUi.js'
+import { useKnowledgeMembers } from './composables/useKnowledgeMembers.js'
 import KnowledgeSidebar from './components/KnowledgeSidebar.vue'
 import KnowledgeEditor from './components/KnowledgeEditor.vue'
 import KnowledgeApprovalDialog from './components/KnowledgeApprovalDialog.vue'
@@ -146,8 +147,6 @@ const treeResource = useAsyncResource(async (id, { signal }) => id ? unwrap(awai
 const documentResource = useAsyncResource(async ({ id }, { signal }) => unwrap(await knowledgeClient.get(`/documents/${id}`, readOptions(signal))))
 const approvalsResource = useAsyncResource(async (_, { signal }) => unwrap(await knowledgeClient.get('/approvals', readOptions(signal))), { initialData: [] })
 const reviewResource = useAsyncResource(async (id, { signal }) => unwrap(await knowledgeClient.get(`/approvals/${id}`, readOptions(signal))))
-const membersResource = useAsyncResource(async (id, { signal }) => unwrap(await knowledgeClient.get(`/libraries/${id}/members`, readOptions(signal))), { initialData: [] })
-const candidatesResource = useAsyncResource(async ({ libraryId, query }, { signal }) => unwrap(await knowledgeClient.get(`/libraries/${libraryId}/member-candidates`, { ...readOptions(signal), params: { q: query, limit: 20 } })), { initialData: [] })
 const searchResource = useAsyncResource(async (query, { signal }) => unwrap(await knowledgeClient.get('/search', { ...readOptions(signal), params: { q: query, limit: 20 } })), { initialData: [] })
 const libraries = librariesResource.data, tree = treeResource.data, document = documentResource.data
 const selectedLibraryId = ref(null)
@@ -155,21 +154,19 @@ const dirty = ref(false)
 const saving = ref(false)
 const libraryDialog = ref(false)
 const nodeDialog = ref(false)
-const memberDialog = ref(false)
 const approvalDrawer = ref(false)
 const lifecycleDrawer = ref(false)
 const searchDialog = ref(false)
 const reviewDialog = ref(false)
 const reviewDetail = reviewResource.data
 const approvals = approvalsResource.data
-const members = membersResource.data
-const memberLibrary = ref(null)
-const memberCandidates = candidatesResource.data
-let candidateScope = null
-const candidateUserId = ref(null)
-const memberSearchLoading = candidatesResource.loading
-const memberSaving = ref(false)
-const invalidMemberIds = ref([])
+const {
+  membersResource, candidatesResource, memberDialog, memberLibrary, members, memberCandidates,
+  candidateUserId, memberSearchLoading, memberSaving, invalidMemberIds, openMembers, retryMembers,
+  searchMemberCandidates, addSelectedMember, removeMember, saveMembers, resetMemberDialog,
+} = useKnowledgeMembers({
+  knowledgeClient, useAsyncResource, isDuplicateMember, msgError, msgSuccess, readOptions, unwrap, loadLibraries,
+})
 const searchQuery = ref('')
 const searchResults = searchResource.data
 const searching = searchResource.loading
@@ -343,83 +340,6 @@ async function handleAiApplied() {
   await Promise.all([loadTree(), reloadDocument(document.value.id)])
 }
 
-async function openMembers(library) {
-  membersResource.clear(); candidatesResource.clear(); candidateScope = null
-  memberLibrary.value = library
-  invalidMemberIds.value = []; candidateUserId.value = null
-  memberDialog.value = true
-  return membersResource.load(library.id)
-}
-function retryMembers() { return memberLibrary.value ? membersResource.load(memberLibrary.value.id) : false }
-function searchMemberCandidates(query) {
-  const trimmed = query.trim(), libraryId = memberLibrary.value?.id
-  if (!trimmed || !libraryId) { candidatesResource.clear(); candidateScope = null; return false }
-  const nextScope = JSON.stringify([libraryId, trimmed])
-  const clear = candidateScope !== nextScope
-  candidateScope = nextScope
-  return candidatesResource.load({ libraryId, query: trimmed }, { clear })
-}
-
-function addSelectedMember() {
-  if (memberSaving.value) return
-  if (membersResource.loading.value || membersResource.error.value || !membersResource.hasLoaded.value) return
-  const candidate = memberCandidates.value.find(item => item.user_id === candidateUserId.value)
-  if (!candidate) return
-  if (isDuplicateMember(members.value, candidate.user_id)) {
-    return msgError('该成员已在权限列表中')
-  }
-  members.value.push({
-    user_id: candidate.user_id,
-    username: candidate.username,
-    real_name: candidate.real_name,
-    role: 'viewer',
-  })
-  candidateUserId.value = null
-}
-
-function removeMember(index) {
-  if (memberSaving.value) return
-  if (membersResource.loading.value || membersResource.error.value) return
-  const [removed] = members.value.splice(index, 1)
-  invalidMemberIds.value = invalidMemberIds.value.filter(userId => userId !== removed.user_id)
-}
-
-async function saveMembers() {
-  if (memberSaving.value) return
-  if (membersResource.loading.value || membersResource.error.value || !membersResource.hasLoaded.value) return
-  if (!memberLibrary.value) return msgError('请重新选择知识库')
-  const payload = {
-    members: members.value.map(member => ({ user_id: member.user_id, role: member.role })),
-  }
-  invalidMemberIds.value = []
-  memberSaving.value = true
-  try {
-    await knowledgeClient.put(`/libraries/${memberLibrary.value.id}/members`, payload, { suppressToast: true })
-    await loadLibraries()
-    memberDialog.value = false
-    msgSuccess('保存权限')
-  } catch (error) {
-    const invalidUserIds = error.response?.data?.detail?.invalid_user_ids
-    if (Array.isArray(invalidUserIds) && invalidUserIds.length) {
-      invalidMemberIds.value = invalidUserIds
-      msgError('部分成员账号已失效，请移除后重试', error)
-    } else {
-      msgError('成员权限保存失败，请重试', error)
-    }
-  } finally {
-    memberSaving.value = false
-  }
-}
-
-function resetMemberDialog() {
-  membersResource.clear(); candidatesResource.clear(); candidateScope = null
-  memberLibrary.value = null
-  members.value = []
-  memberCandidates.value = []
-  candidateUserId.value = null
-  invalidMemberIds.value = []
-}
-
 function openApprovals() { approvalDrawer.value = true; return approvalsResource.load() }
 function inspectApproval(item) {
   reviewResource.clear()
@@ -460,7 +380,6 @@ function runSearch() {
   return searchResource.load(query)
 }
 function resetSearch() { searchQuery.value = ''; appliedSearchQuery.value = ''; searchResource.clear(); searchDialog.value = false }
-watch(memberDialog, open => { if (!open) resetMemberDialog() })
 watch(approvalDrawer, open => { if (!open) approvalsResource.clear() })
 watch(reviewDialog, open => { if (!open) reviewResource.clear() })
 watch(searchDialog, open => { if (!open) searchResource.clear() })
@@ -496,7 +415,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 </script>
 <style scoped>
 .knowledge-page { display: flex; height: calc(100vh - var(--topbar-height, 64px)); min-height: 620px; flex-direction: column; background: var(--page-bg); }
-.workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: 310px minmax(0, 1fr); margin: 14px; overflow: hidden; border: 1px solid var(--border-color); border-radius: var(--radius-xl, 16px); background: var(--surface-card, #fff); box-shadow: var(--shadow-card, 0 8px 30px rgba(30, 36, 50, .06)); }
+.workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: 310px minmax(0, 1fr); margin: 14px; overflow: hidden; border: 1px solid var(--border-color); border-radius: var(--radius-xl, 16px); background: var(--card-bg); box-shadow: var(--shadow-card, 0 8px 30px rgba(30, 36, 50, .06)); }
 .workspace.collapsed { grid-template-columns: 54px minmax(0, 1fr); }
 .category-options { width: 100%; }
 .category-options :deep(.el-radio-button) { flex: 1; }

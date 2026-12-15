@@ -71,7 +71,7 @@
                 >标记污染</GlassButton>
               </div>
             </div>
-            <p class="rev-meta">{{ rev.title }} · 创建时间：{{ rev.created_at || '-' }}</p>
+            <p class="rev-meta">{{ rev.title }} · 创建时间：{{ formatBeijingDateTime(rev.created_at) }}</p>
             <p v-for="flag in rev.flags" :key="`r-${flag.id}`" class="flag-reason">
               [{{ flag.flag }}] {{ flag.reason }}
             </p>
@@ -112,7 +112,7 @@
               <strong>开发信引用（沿用 knowledge_changed 复查）</strong>
               <ul class="impact-list">
                 <li v-for="item in impactData.mail_outreach.items" :key="`m-${item.message_id}`">
-                  {{ item.customer_name }} · {{ item.subject }} · 状态：{{ item.status }}
+                  {{ item.customer_name || '（无客户查看权限）' }} · {{ item.subject }} · 状态：{{ item.status }}
                 </li>
               </ul>
             </div>
@@ -120,7 +120,7 @@
               <strong>销售研究引用</strong>
               <ul class="impact-list">
                 <li v-for="item in impactData.sales_research.items" :key="`s-${item.task_id}`">
-                  {{ item.customer_name }} · 任务 #{{ item.task_id }} · 审核状态：{{ item.result_review_status }}
+                  {{ item.customer_name || '（无客户查看权限）' }} · 任务 #{{ item.task_id }} · 审核状态：{{ item.result_review_status }}
                 </li>
               </ul>
             </div>
@@ -160,7 +160,7 @@
                 @click="handleUntaint(item.revision_id)"
               >解除污染</GlassButton>
             </div>
-            <p class="rev-meta">{{ item.library_name }} · 操作人：{{ item.created_by_name }} · {{ item.created_at }}</p>
+            <p class="rev-meta">{{ item.library_name }} · 操作人：{{ item.created_by_name }} · {{ formatBeijingDateTime(item.created_at) }}</p>
             <p class="flag-reason">{{ item.reason }}</p>
           </article>
         </el-tab-pane>
@@ -172,6 +172,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useAsyncResource } from '@/composables/useAsyncResource'
+import { formatBeijingDateTime } from '@/utils/datetime'
 import { confirmAction, msgError, msgSuccessText, promptAction } from '@/utils/feedback'
 import {
   getRevisionImpact,
@@ -364,7 +365,7 @@ watch(
   padding: 12px 14px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  background: var(--toolbar-bg);
 }
 .doc-meta { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
 .rev-card {
@@ -374,7 +375,7 @@ watch(
   padding: 12px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: var(--surface-card);
+  background: var(--card-bg);
 }
 .rev-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .rev-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -389,7 +390,7 @@ watch(
   padding: 10px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  background: var(--toolbar-bg);
 }
 .impact-metrics span { color: var(--text-muted); font-size: 12px; }
 .impact-metrics strong { font-size: 18px; color: var(--text-primary); }

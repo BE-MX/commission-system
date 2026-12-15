@@ -261,7 +261,7 @@ test('programmatic hydration and internal refresh never trigger the discard guar
   assert.match(saveBody, /document\.value\.version_no = result\.version_no/)
   assert.doesNotMatch(saveBody, /reloadDocument\(/)
   assert.doesNotMatch(saveBody, /selectDocument\(/)
-  const submitBody = workbench.slice(workbench.indexOf('async function submitDocument'), workbench.indexOf('async function openMembers'))
+  const submitBody = workbench.slice(workbench.indexOf('async function submitDocument'), workbench.indexOf('function openApprovals'))
   assert.match(submitBody, /const targetId = document\.value\.id/)
   assert.match(submitBody, /document\.value\?\.id === targetId && !dirty\.value/)
   assert.match(workbench, /async function selectLibrary\(id\)\s*\{\s*if \(selectedLibraryId\.value === id\) return true\s*if \(!\(await allowDiscard\(\)\)\) return false/)

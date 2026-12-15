@@ -38,3 +38,18 @@ export function parseAliasText(raw) {
     .filter(Boolean)
     .slice(0, 20)
 }
+
+export function canApproveRow(row) {
+  if (!row || row.is_current_published === false) return false
+  return ['needs_review', 'returned', 'blocked'].includes(row.status)
+}
+
+export function canReturnRow(row) {
+  if (!row || row.is_current_published === false) return false
+  return ['needs_review', 'active', 'blocked'].includes(row.status)
+}
+
+export function canBlockRow(row) {
+  if (!row || row.is_current_published === false) return false
+  return !['blocked', 'retired'].includes(row.status)
+}

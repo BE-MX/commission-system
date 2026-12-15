@@ -377,7 +377,7 @@ watch(actions, value => {
 onBeforeUnmount(() => editor.value?.destroy())
 </script>
 <style scoped>
-.editor-shell { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; background: var(--surface-card, #fff); }
+.editor-shell { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; background: var(--card-bg); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 .editor-header { display: flex; flex-shrink: 0; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 12px 18px 10px; border-bottom: 1px solid var(--border-color); }
 .title-block { min-width: 0; flex: 1; }
@@ -415,16 +415,16 @@ onBeforeUnmount(() => editor.value?.destroy())
 .document-canvas :deep(.knowledge-text-color--info) { color: var(--color-info-text); }
 .document-canvas :deep(.tiptap table) { width: 100%; margin: 1em 0; table-layout: fixed; border-collapse: collapse; }
 .document-canvas :deep(.tiptap td), .document-canvas :deep(.tiptap th) { position: relative; min-width: 72px; padding: 6px; border: 1px solid var(--border-color); vertical-align: top; }
-.document-canvas :deep(.tiptap th) { background: var(--surface-subtle, #fafbfe); font-weight: 700; }
+.document-canvas :deep(.tiptap th) { background: var(--toolbar-bg); font-weight: 700; }
 .document-canvas :deep(.selectedCell::after) { position: absolute; inset: 0; background: var(--color-primary-light); content: ''; pointer-events: none; }
 .document-canvas :deep(ul[data-type='taskList']) { padding-left: 0; list-style: none; }
 .document-canvas :deep(ul[data-type='taskList'] li) { display: flex; gap: 8px; align-items: flex-start; }
 .document-canvas :deep(ul[data-type='taskList'] label) { padding-top: 2px; }
-.bubble-toolbar { display: flex; gap: 2px; padding: 5px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--surface-card, #fff); box-shadow: 0 10px 28px rgba(26, 26, 46, .15); }
+.bubble-toolbar { display: flex; gap: 2px; padding: 5px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--card-bg); box-shadow: 0 10px 28px rgba(26, 26, 46, .15); }
 .bubble-toolbar button { min-width: 30px; height: 30px; padding: 0 7px; border: 0; border-radius: 6px; color: var(--text-secondary); background: transparent; cursor: pointer; transition: color .12s ease, background-color .12s ease, transform .12s var(--ease-out-strong, ease-out); }
 .bubble-toolbar button:active { transform: scale(.92); }
 .bubble-toolbar button.active { color: var(--button-primary); background: var(--button-primary-soft); }
-.empty-editor { display: grid; flex: 1; place-items: center; background: var(--surface-card, #fff); }
+.empty-editor { display: grid; flex: 1; place-items: center; background: var(--card-bg); }
 @keyframes dot-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (hover: hover) and (pointer: fine) { .bubble-toolbar button:hover { color: var(--button-primary); background: var(--button-primary-soft); } }
 @media (max-width: 1100px) { .editor-body { grid-template-columns: minmax(0, 1fr); } .editor-body :deep(.editor-outline) { display: none; } }

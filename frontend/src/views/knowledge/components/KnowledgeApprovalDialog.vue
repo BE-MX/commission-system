@@ -23,16 +23,22 @@
       </section>
       <section v-if="detail.pending_disclosures?.length" class="review-sources">
         <strong>对客知识口径变更（共 {{ detail.pending_disclosures.length }} 项）</strong>
-        <ul>
-          <li v-for="disc in detail.pending_disclosures" :key="disc.section_index">
-            <span>第 {{ disc.section_index }} 段 · {{ disc.title }}</span>
-            <span>（{{ disc.change_kind === 'mandatory_recheck' ? '必带红线重审' : disc.change_kind === 'content_changed' ? '正文已变' : disc.change_kind === 'new_customer_request' ? '新申请对客' : '哈希继承不变' }}）</span>
+        <ul class="disc-list">
+          <li v-for="disc in detail.pending_disclosures" :key="`${disc.section_index}-${disc.content_hash}`" class="disc-item">
+            <div class="disc-item__head">
+              <span>第 {{ disc.section_index }} 段 · {{ disc.title }}</span>
+              <span class="disc-item__kind">（{{ disc.change_kind === 'mandatory_recheck' ? '必带红线重审' : disc.change_kind === 'content_changed' ? '正文已变' : disc.change_kind === 'new_customer_request' ? '新申请对客' : '哈希继承不变' }}）</span>
+              <StatusBadge v-if="disc.is_mandatory" type="danger" size="small" effect="plain">必带红线</StatusBadge>
+              <StatusBadge v-if="disc.is_shareable" type="success" size="small" effect="plain">允许外发原话</StatusBadge>
+              <StatusBadge v-if="disc.has_price_authority" type="warning" size="small" effect="plain">金额背书</StatusBadge>
+            </div>
+            <p class="disc-item__snippet">{{ disc.snippet || '（无正文摘要）' }}</p>
           </li>
         </ul>
         <el-checkbox
           v-if="detail.can_approve_disclosures"
           v-model="approveDisclosures"
-        >发布文档同时核准以上对客口径</el-checkbox>
+        >发布文档同时核准哈希未变的对客口径（正文变更或新申请项将在发布后进入专项审批）</el-checkbox>
         <div v-else class="review-meta">发布后将进入「对客口径审批」队列等待专项审批。</div>
       </section>
     </div>
@@ -75,4 +81,9 @@ watch(
 .review-meta { color: var(--text-muted-blue); font-size: 13px; }
 .review-sources { padding: 12px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-md, 10px); color: var(--text-secondary); background: var(--toolbar-bg); }
 .review-sources ul { margin: 8px 0 10px; padding-left: 20px; }
+.disc-list { list-style: none; padding-left: 0; display: grid; gap: 8px; }
+.disc-item { padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm, 6px); background: var(--card-bg); }
+.disc-item__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-primary); font-weight: 500; }
+.disc-item__kind { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.disc-item__snippet { margin: 6px 0 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.5; }
 </style>

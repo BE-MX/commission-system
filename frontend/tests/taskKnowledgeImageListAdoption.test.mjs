@@ -7,6 +7,7 @@ import * as taskTree from '../src/views/task/taskTree.js'
 import * as taskLabels from '../src/views/task/taskLabels.js'
 import * as knowledgeState from '../src/views/knowledge/knowledgeState.js'
 import * as knowledgeUi from '../src/views/knowledge/knowledgeUi.js'
+import { useKnowledgeMembers } from '../src/views/knowledge/composables/useKnowledgeMembers.js'
 import * as imageState from '../src/views/design/image-studio/state.js'
 import { loadComponent, mountComponent, slotShell } from './helpers/mountComponent.mjs'
 
@@ -18,7 +19,7 @@ function execute(t,path,result,modules={},props={},emit=()=>{}) {
   if(path.endsWith('.vue'))source=source.match(/<script setup>([\s\S]*?)<\/script>/)[1]
   source=source.replace(/^import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/gm,(_,binding,key)=>`const ${binding.trim().startsWith('{')?binding.replace(/\bas\b/g,':'):`{default:${binding}}`} = modules[${JSON.stringify(key)}] || {};`).replace(/export /g,'')
   const auth=Vue.reactive({user:{id:7,permissions:[]},roles:['admin'],hasPermission:()=>true,hasAnyPermission:()=>true})
-  const defaults={vue:{...Vue,onMounted(){},onBeforeUnmount(){}},'@/composables/useAsyncResource':{useAsyncResource},'@/stores/auth':{useAuthStore:()=>auth},'@/utils/feedback':feedback,'@/utils/datetime':{currentBeijingDate:()=> '2026-10-02'},'../taskTree.js':taskTree,'../taskLabels.js':taskLabels,'./useTaskDialog':{useTaskDialog:()=>({ask:async()=>true})},'./knowledgeState.js':knowledgeState,'./knowledgeUi.js':{...knowledgeUi,readSidebarCollapsed:()=>false,writeSidebarCollapsed(){}},'vue-router':{onBeforeRouteLeave(){}},'../state':imageState}
+  const defaults={vue:{...Vue,onMounted(){},onBeforeUnmount(){}},'@/composables/useAsyncResource':{useAsyncResource},'@/stores/auth':{useAuthStore:()=>auth},'@/utils/feedback':feedback,'@/utils/datetime':{currentBeijingDate:()=> '2026-10-02'},'../taskTree.js':taskTree,'../taskLabels.js':taskLabels,'./useTaskDialog':{useTaskDialog:()=>({ask:async()=>true})},'./knowledgeState.js':knowledgeState,'./knowledgeUi.js':{...knowledgeUi,readSidebarCollapsed:()=>false,writeSidebarCollapsed(){}},'./composables/useKnowledgeMembers.js':{useKnowledgeMembers},'vue-router':{onBeforeRouteLeave(){}},'../state':imageState}
   const scope=Vue.effectScope();t.after(()=>scope.stop())
   const state=scope.run(()=>new Function('modules','defineProps','defineEmits','window',`${source}\nreturn ${result}`)({...defaults,...modules},()=>props,()=>emit,{}))
   return{state,auth}

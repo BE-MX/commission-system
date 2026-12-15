@@ -1,6 +1,6 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
-import { useAsyncResource } from '@/composables/useAsyncResource'
+import { useListPage } from '@/composables/useListPage'
 import { useTableView } from '@/composables/useTableView'
 import {
   approveDisclosure,
@@ -13,6 +13,9 @@ import { confirmAction, msgError, msgSuccessText } from '@/utils/feedback'
 import {
   DISCLOSURE_COLUMN_DEFS,
   DISCLOSURE_STATUS_OPTIONS,
+  canApproveRow,
+  canBlockRow,
+  canReturnRow,
   disclosureStatusMeta,
   parseAliasText,
 } from '../disclosurePresentation.js'
@@ -20,27 +23,41 @@ import {
 export {
   DISCLOSURE_COLUMN_DEFS,
   DISCLOSURE_STATUS_OPTIONS,
+  canApproveRow,
+  canBlockRow,
+  canReturnRow,
   disclosureStatusMeta,
   parseAliasText,
 }
 
 export function useDisclosureReview() {
   const tableView = useTableView('knowledge-disclosure-review', DISCLOSURE_COLUMN_DEFS)
-  const statusFilter = ref('needs_review')
-  const keyword = ref('')
 
-  const listResource = useAsyncResource(
-    async ({ status }, { signal }) => {
-      const resp = await listDisclosures(status ? { status } : {}, { signal })
-      return resp?.data || []
+  const listPageState = useListPage(
+    async (params, { signal }) => {
+      const clean = { page: params.page, page_size: params.page_size }
+      if (params.status) clean.status = params.status
+      if (params.keyword?.trim()) clean.keyword = params.keyword.trim()
+      if (params.include_retired) clean.include_retired = true
+      if (params.sort_field) {
+        clean.sort_field = params.sort_field
+        clean.sort_order = params.sort_order
+      }
+      const resp = await listDisclosures(clean, { signal })
+      return resp?.data || { items: [], total: 0 }
     },
-    { initialData: [] },
+    {
+      pageSize: 20,
+      immediate: true,
+      searchForm: { status: '', keyword: '', include_retired: false },
+    },
   )
 
   const approveDialog = ref(false)
   const activeItem = ref(null)
   const submitting = ref(false)
   const approveForm = ref({
+    section_index: null,
     is_shareable: false,
     has_price_authority: false,
     aliasesText: '',
@@ -48,30 +65,27 @@ export function useDisclosureReview() {
     applicability: '',
   })
 
-  function reloadRows(clear = false) {
-    return listResource.load({ status: statusFilter.value }, { clear })
-  }
+  const hasActiveFilters = computed(() => (
+    Boolean(
+      listPageState.searchForm.status
+      || listPageState.searchForm.keyword?.trim()
+      || listPageState.searchForm.include_retired,
+    )
+  ))
 
-  function resetFilters() {
-    statusFilter.value = 'needs_review'
-    keyword.value = ''
-    return reloadRows(true)
-  }
-
-  function filteredRows() {
-    const q = keyword.value.trim().toLowerCase()
-    const rows = listResource.data.value || []
-    if (!q) return rows
-    return rows.filter(row => {
-      const text = `${row.document_title || ''} ${row.section_title || ''} ${row.section_text || ''} ${(row.aliases || []).join(' ')}`.toLowerCase()
-      return text.includes(q)
-    })
+  function canShareActiveItem() {
+    return Boolean(activeItem.value && activeItem.value.purpose === 'public_fact' && !activeItem.value.is_mandatory)
   }
 
   function openApprove(row) {
     activeItem.value = row
+    const allowShare = row.purpose === 'public_fact' && !row.is_mandatory
+    const defaultSection = row.available_sections?.length
+      ? (row.available_sections[0]?.section_index ?? null)
+      : row.section_index
     approveForm.value = {
-      is_shareable: Boolean(row.is_shareable),
+      section_index: defaultSection,
+      is_shareable: allowShare ? Boolean(row.is_shareable) : false,
       has_price_authority: Boolean(row.has_price_authority),
       aliasesText: (row.aliases || []).join(', '),
       valid_until: row.valid_until || '',
@@ -84,16 +98,20 @@ export function useDisclosureReview() {
     if (!activeItem.value || submitting.value) return
     submitting.value = true
     try {
-      await approveDisclosure(activeItem.value.id, {
-        is_shareable: Boolean(approveForm.value.is_shareable),
+      const payload = {
+        is_shareable: canShareActiveItem() ? Boolean(approveForm.value.is_shareable) : false,
         has_price_authority: Boolean(approveForm.value.has_price_authority),
         aliases: parseAliasText(approveForm.value.aliasesText),
         valid_until: approveForm.value.valid_until || null,
         applicability: approveForm.value.applicability || '',
-      })
+      }
+      if (approveForm.value.section_index !== null && approveForm.value.section_index !== undefined) {
+        payload.section_index = Number(approveForm.value.section_index)
+      }
+      await approveDisclosure(activeItem.value.id, payload)
       approveDialog.value = false
       msgSuccessText('已核准对客口径')
-      await reloadRows(false)
+      await listPageState.refreshUpdate()
     } finally {
       submitting.value = false
     }
@@ -109,7 +127,7 @@ export function useDisclosureReview() {
     try {
       await returnDisclosure(row.id, note)
       msgSuccessText('已退回作者修改')
-      await reloadRows(false)
+      await listPageState.refreshUpdate()
       return true
     } finally {
       submitting.value = false
@@ -130,7 +148,7 @@ export function useDisclosureReview() {
     try {
       await blockDisclosure(row.id, '管理员人工熔断')
       msgSuccessText('已熔断对客使用')
-      await reloadRows(false)
+      await listPageState.refreshUpdate()
     } finally {
       submitting.value = false
     }
@@ -141,8 +159,9 @@ export function useDisclosureReview() {
     try {
       const resp = await importDisclosures()
       const data = resp?.data || {}
-      msgSuccessText(`已按哈希反查导入 ${data.total || 0} 条（生效 ${data.active || 0}，待审 ${data.needs_review || 0}）`)
-      await reloadRows(true)
+      const skippedText = data.skipped ? `，跳过 ${data.skipped}` : ''
+      msgSuccessText(`已按哈希反查导入 ${data.total || 0} 条（生效 ${data.active || 0}，待审 ${data.needs_review || 0}${skippedText}）`)
+      await listPageState.handleReset()
     } finally {
       submitting.value = false
     }
@@ -150,16 +169,19 @@ export function useDisclosureReview() {
 
   return {
     ...tableView,
-    statusFilter,
-    keyword,
-    listResource,
+    listPageState,
+    filters: listPageState.searchForm,
+    rows: listPageState.list,
+    total: listPageState.total,
+    page: listPageState.page,
+    pageSize: listPageState.pageSize,
+    loading: listPageState.loading,
+    hasActiveFilters,
     approveDialog,
     activeItem,
     submitting,
     approveForm,
-    reloadRows,
-    resetFilters,
-    filteredRows,
+    canShareActiveItem,
     openApprove,
     submitApprove,
     handleReturn,

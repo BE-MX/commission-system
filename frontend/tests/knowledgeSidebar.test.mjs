@@ -263,13 +263,17 @@ test('workbench passes review permissions and opens members for the clicked libr
     new URL('../src/views/knowledge/KnowledgeWorkbench.vue', import.meta.url),
     'utf8',
   )
+  const membersComposable = readFileSync(
+    new URL('../src/views/knowledge/composables/useKnowledgeMembers.js', import.meta.url),
+    'utf8',
+  )
 
   assert.match(workbench, /const canReviewApprovals = computed\(\(\) => auth\.hasPermission\('knowledge:review'\) \|\| auth\.hasPermission\('knowledge:admin'\)\)/)
   assert.match(workbench, /:can-manage-members="canCreateLibrary && !selectedLibrary\?\.managed_by"/)
   assert.match(workbench, /:can-review="canReviewApprovals"/)
   assert.match(workbench, /@open-members="openMembers"/)
-  assert.match(workbench, /async function openMembers\(library\)[\s\S]*?membersResource\.load\(library\.id\)/)
-  const saveMembers = workbench.slice(workbench.indexOf('async function saveMembers'), workbench.indexOf('function openApprovals'))
+  assert.match(membersComposable, /async function openMembers\(library\)[\s\S]*?membersResource\.load\(library\.id\)/)
+  const saveMembers = membersComposable.slice(membersComposable.indexOf('async function saveMembers'), membersComposable.indexOf('function resetMemberDialog'))
   assert.match(saveMembers, /`\/libraries\/\$\{memberLibrary\.value\.id\}\/members`/)
   assert.doesNotMatch(saveMembers, /selectedLibraryId\.value/)
 })
@@ -297,6 +301,10 @@ test('member permissions use Ark usernames, remote candidates, and an explicit a
     new URL('../src/views/knowledge/KnowledgeWorkbench.vue', import.meta.url),
     'utf8',
   )
+  const membersComposable = readFileSync(
+    new URL('../src/views/knowledge/composables/useKnowledgeMembers.js', import.meta.url),
+    'utf8',
+  )
 
   assert.match(memberDialogSource, /:title="`成员权限 · \$\{library\?\.name \|\| ''\}`"/)
   assert.doesNotMatch(workbench, /POC 使用方舟用户 ID|请填写成员用户 ID|<el-input-number/)
@@ -307,15 +315,15 @@ test('member permissions use Ark usernames, remote candidates, and an explicit a
   assert.match(memberDialogSource, /<GlassButton[^>]*:disabled="!candidateUserId \|\| saving \|\| readLoading \|\| !!readError"[^>]*@click="\$emit\('add'\)"[^>]*>添加成员<\/GlassButton>/)
   assert.doesNotMatch(workbench, /@change="addSelectedMember"/)
 
-  const searchMembers = workbench.slice(workbench.indexOf('function searchMemberCandidates'), workbench.indexOf('function addSelectedMember'))
-  assert.match(workbench, /member-candidates`, \{ \.\.\.readOptions\(signal\), params: \{ q: query, limit: 20 \} \}/)
+  const searchMembers = membersComposable.slice(membersComposable.indexOf('function searchMemberCandidates'), membersComposable.indexOf('function addSelectedMember'))
+  assert.match(membersComposable, /`\/libraries\/\$\{libraryId\}\/member-candidates`/)
   assert.match(searchMembers, /candidatesResource\.load\(\{ libraryId, query: trimmed \}, \{ clear \}\)/)
   assert.match(searchMembers, /const clear = candidateScope !== nextScope/);
   assert.doesNotMatch(searchMembers, /members\.value\s*=/)
   assert.doesNotMatch(searchMembers, /memberDialog\.value\s*=/)
   assert.match(memberDialogSource, /:search-error="|:error="searchError"/)
 
-  const addMember = workbench.slice(workbench.indexOf('function addSelectedMember'), workbench.indexOf('async function saveMembers'))
+  const addMember = membersComposable.slice(membersComposable.indexOf('function addSelectedMember'), membersComposable.indexOf('function removeMember'))
   assert.match(addMember, /isDuplicateMember\(members\.value, candidate\.user_id\)/)
   assert.match(addMember, /msgError\('该成员已在权限列表中'\)/)
   assert.match(addMember, /members\.value\.push\(\{[\s\S]*?user_id:\s*candidate\.user_id,[\s\S]*?username:\s*candidate\.username,[\s\S]*?real_name:\s*candidate\.real_name,[\s\S]*?role:\s*'viewer'/)
@@ -327,15 +335,19 @@ test('member loading is race-safe, failure-safe, and save uses the loaded librar
     new URL('../src/views/knowledge/KnowledgeWorkbench.vue', import.meta.url),
     'utf8',
   )
+  const membersComposable = readFileSync(
+    new URL('../src/views/knowledge/composables/useKnowledgeMembers.js', import.meta.url),
+    'utf8',
+  )
 
-  assert.match(workbench, /const membersResource = useAsyncResource/)
-  const openMembers = workbench.slice(workbench.indexOf('async function openMembers'), workbench.indexOf('function searchMemberCandidates'))
+  assert.match(membersComposable, /const membersResource = useAsyncResource/)
+  const openMembers = membersComposable.slice(membersComposable.indexOf('async function openMembers'), membersComposable.indexOf('function retryMembers'))
   assert.match(openMembers, /membersResource\.clear\(\); candidatesResource\.clear\(\)/)
   assert.ok(openMembers.indexOf('memberLibrary.value = library') < openMembers.indexOf('memberDialog.value = true'))
   assert.ok(openMembers.indexOf('memberDialog.value = true') < openMembers.indexOf('membersResource.load(library.id)'))
   assert.match(workbench, /:read-error="membersResource\.errorMessage\.value"[\s\S]*?@retry="retryMembers"/)
 
-  const saveMembers = workbench.slice(workbench.indexOf('async function saveMembers'), workbench.indexOf('function resetMemberDialog'))
+  const saveMembers = membersComposable.slice(membersComposable.indexOf('async function saveMembers'), membersComposable.indexOf('function resetMemberDialog'))
   assert.match(saveMembers, /if \(!memberLibrary\.value\) return msgError\('请重新选择知识库'\)/)
   assert.match(saveMembers, /const payload = \{\s*members:\s*members\.value\.map\(member => \(\{ user_id:\s*member\.user_id, role:\s*member\.role \}\)\),?\s*\}/)
   assert.match(saveMembers, /knowledgeClient\.put\(`\/libraries\/\$\{memberLibrary\.value\.id\}\/members`, payload, \{ suppressToast: true \}\)/)
@@ -345,7 +357,7 @@ test('member loading is race-safe, failure-safe, and save uses the loaded librar
   assert.match(saveMembers, /msgError\('部分成员账号已失效，请移除后重试', error\)/)
   assert.ok(saveMembers.indexOf('await knowledgeClient.put') < saveMembers.indexOf('memberDialog.value = false'))
 
-  const resetMemberDialog = workbench.slice(workbench.indexOf('function resetMemberDialog'), workbench.indexOf('function openApprovals'))
+  const resetMemberDialog = membersComposable.slice(membersComposable.indexOf('function resetMemberDialog'), membersComposable.indexOf('watch(memberDialog'))
   assert.match(workbench, /<KnowledgeMemberDialog[^>]*v-model="memberDialog"[^>]*@closed="resetMemberDialog"/)
   assert.match(resetMemberDialog, /memberLibrary\.value = null/)
   assert.match(resetMemberDialog, /membersResource\.clear\(\); candidatesResource\.clear\(\)/)
@@ -359,22 +371,25 @@ test('member requests use local feedback without global loading or duplicate err
     new URL('../src/views/knowledge/KnowledgeWorkbench.vue', import.meta.url),
     'utf8',
   )
+  const membersComposable = readFileSync(
+    new URL('../src/views/knowledge/composables/useKnowledgeMembers.js', import.meta.url),
+    'utf8',
+  )
 
   assert.match(workbench, /const readOptions = signal => \(\{ signal, showLoading: false, suppressToast: true \}\)/)
-  assert.match(workbench, /members`, readOptions\(signal\)\)/)
-  assert.match(workbench, /member-candidates`, \{ \.\.\.readOptions\(signal\), params: \{ q: query, limit: 20 \} \}/)
+  assert.match(membersComposable, /members`, readOptions\(signal\)\)/)
+  assert.match(membersComposable, /`\/libraries\/\$\{libraryId\}\/member-candidates`/)
   assert.match(memberDialogSource, /:error="searchError"[\s\S]*?@retry="\$emit\('retry-search'\)"/)
-
 })
 
 
 test('member replacement is single-flight and locks every draft-changing control', () => {
-  const workbench = readFileSync(
-    new URL('../src/views/knowledge/KnowledgeWorkbench.vue', import.meta.url),
+  const membersComposable = readFileSync(
+    new URL('../src/views/knowledge/composables/useKnowledgeMembers.js', import.meta.url),
     'utf8',
   )
 
-  assert.match(workbench, /const memberSaving = ref\(false\)/)
+  assert.match(membersComposable, /const memberSaving = ref\(false\)/)
   assert.match(memberDialogSource, /<el-dialog[\s\S]*?:close-on-click-modal="!saving"[\s\S]*?:close-on-press-escape="!saving"[\s\S]*?:show-close="!saving"/)
   assert.match(memberDialogSource, /<el-select[\s\S]*?:model-value="candidateUserId"[\s\S]*?:disabled="saving \|\| readLoading \|\| !!readError"/)
   assert.match(memberDialogSource, /<GlassButton[^>]*:disabled="!candidateUserId \|\| saving \|\| readLoading \|\| !!readError"[^>]*@click="\$emit\('add'\)"/)
@@ -383,12 +398,12 @@ test('member replacement is single-flight and locks every draft-changing control
   assert.match(memberDialogSource, /<GlassButton[^>]*:disabled="saving"[^>]*@click="\$emit\('update:modelValue', false\)">取消<\/GlassButton>/)
   assert.match(memberDialogSource, /<GlassButton[^>]*:loading="saving"[^>]*@click="\$emit\('save'\)">保存权限<\/GlassButton>/)
 
-  const addMember = workbench.slice(workbench.indexOf('function addSelectedMember'), workbench.indexOf('function removeMember'))
+  const addMember = membersComposable.slice(membersComposable.indexOf('function addSelectedMember'), membersComposable.indexOf('function removeMember'))
   assert.match(addMember, /if \(memberSaving\.value\) return/)
-  const removeMember = workbench.slice(workbench.indexOf('function removeMember'), workbench.indexOf('async function saveMembers'))
+  const removeMember = membersComposable.slice(membersComposable.indexOf('function removeMember'), membersComposable.indexOf('async function saveMembers'))
   assert.match(removeMember, /if \(memberSaving\.value\) return/)
 
-  const saveMembers = workbench.slice(workbench.indexOf('async function saveMembers'), workbench.indexOf('function resetMemberDialog'))
+  const saveMembers = membersComposable.slice(membersComposable.indexOf('async function saveMembers'), membersComposable.indexOf('function resetMemberDialog'))
   assert.match(saveMembers, /if \(memberSaving\.value\) return/)
   assert.match(saveMembers, /memberSaving\.value = true/)
   assert.match(saveMembers, /try\s*\{[\s\S]*?await knowledgeClient\.put[\s\S]*?await loadLibraries\(\)[\s\S]*?memberDialog\.value = false/)
@@ -398,17 +413,17 @@ test('member replacement is single-flight and locks every draft-changing control
 
 
 test('invalid members stay visible and are marked for removal after save validation', () => {
-  const workbench = readFileSync(
-    new URL('../src/views/knowledge/KnowledgeWorkbench.vue', import.meta.url),
+  const membersComposable = readFileSync(
+    new URL('../src/views/knowledge/composables/useKnowledgeMembers.js', import.meta.url),
     'utf8',
   )
 
-  assert.match(workbench, /const invalidMemberIds = ref\(\[\]\)/)
+  assert.match(membersComposable, /const invalidMemberIds = ref\(\[\]\)/)
   assert.match(memberDialogSource, /:class="\{ 'member-row-invalid': invalidUserIds\.includes\(member\.user_id\) \}"/)
   assert.match(memberDialogSource, /v-if="invalidUserIds\.includes\(member\.user_id\)"[^>]*>账号已停用或删除，请移除后重试<\/span>/)
-  const removeMember = workbench.slice(workbench.indexOf('function removeMember'), workbench.indexOf('async function saveMembers'))
+  const removeMember = membersComposable.slice(membersComposable.indexOf('function removeMember'), membersComposable.indexOf('async function saveMembers'))
   assert.match(removeMember, /invalidMemberIds\.value = invalidMemberIds\.value\.filter\(userId => userId !== removed\.user_id\)/)
-  const reset = workbench.slice(workbench.indexOf('function resetMemberDialog'), workbench.indexOf('function openApprovals'))
+  const reset = membersComposable.slice(membersComposable.indexOf('function resetMemberDialog'), membersComposable.indexOf('watch(memberDialog'))
   assert.match(reset, /invalidMemberIds\.value = \[\]/)
 })
 

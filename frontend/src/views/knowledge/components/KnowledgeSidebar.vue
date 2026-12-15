@@ -226,7 +226,7 @@ watch(() => props.collapsed, collapsed => {
 </script>
 
 <style scoped>
-.knowledge-sidebar { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border-color); background: var(--surface-card, var(--card-bg)); }
+.knowledge-sidebar { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border-color); background: var(--card-bg); }
 .knowledge-sidebar.collapsed { align-items: center; }
 .search-box { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border-color); }
 .sidebar-action, .compact-action, .row-action, .row-delete, .create-node, .collapse-toggle, .library-item { border: 0; cursor: pointer; }
@@ -238,7 +238,7 @@ watch(() => props.collapsed, collapsed => {
 .sidebar-header h2 { margin: 3px 0 0; color: var(--text-primary); font-size: 17px; }
 .eyebrow { color: var(--color-primary-text); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
 .sidebar-actions { display: flex; gap: 6px; }
-.sidebar-action { display: inline-flex; min-width: 0; height: 32px; flex: 1; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-secondary); background: var(--surface-card, var(--card-bg)); font-size: 12px; white-space: nowrap; }
+.sidebar-action { display: inline-flex; min-width: 0; height: 32px; flex: 1; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-secondary); background: var(--card-bg); font-size: 12px; white-space: nowrap; }
 .sidebar-body { display: flex; width: 100%; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
 .collapsed-actions, .collapsed-libraries { display: grid; justify-items: center; gap: 6px; width: 100%; padding: 10px 0; }
 .collapsed-actions { border-bottom: 1px solid var(--border-color); }
