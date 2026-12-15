@@ -49,6 +49,7 @@ leshine.cloud / www → 北京 Nginx → 普通 API / 平台 MCP：北京 ark-ba
 leshine.work / pm.leshine.work → 新加坡 Nginx + frps :8002 → 办公室 :8001（保留）
 media.leshine.cloud / hair.leshine.cloud → 北京既有站点
 hair.leshine.work / video.leshine.work / outreach.leshine.work → 新加坡既有独立站点
+color-guide.leshine.cloud / color-guide.leshine.work → 北京 / 新加坡各自的选色工具静态站，独立发布
 所有方舟后端 → 同一北京 RDS commission_db / lsordertest
 ```
 

@@ -1,3 +1,9 @@
+## 2026-12-15 现货选色工具新加坡镜像已上线（仅静态站）
+
+- [海外镜像](https://color-guide.leshine.work/) 使用新加坡本机文件，与[北京站](https://color-guide.leshine.cloud/) 当前的 38 色版一致。两地制品均为 `fcdc3feb31205fc5138b2a2059205ac292b2f5bd60afa76d7bd5f4aa81afc8cc`。未发布 39 色候选，未改北京站、方舟菜单、后端或数据库。
+- 新加坡公网 HTTPS 逐一下载 87 个文件，SHA-256 全部匹配北京线上文件，图片包内 76 张图片校验通过。HTTP 保留路径和查询参数跳转 HTTPS，隐藏文件、API 和不存在的资源均返回 404。独立证书已签发，Certbot 自动续期计时器处于活动状态。
+- 两地更新独立执行，见[选色工具专项发布](../deploy/color-guide.md)。新加坡发布支持在本地分支 `codex/color-guide-singapore`。
+
 ## 2026-12-14 订单发票物流面单（codex/invoice-carrier-labels，本地开发，未部署）
 
 - 订单发票桌面和手机版操作菜单新增「物流面单」。直接从发票获取收件信息和商品，支持 FedEx / DHL 建单、历史面单预览、正式票登记跟踪、按渠道排队打印及补打，不生成出库、验货或独立申报记录。见[操作与配置](invoice-shipping.md)。

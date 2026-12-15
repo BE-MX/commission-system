@@ -40,6 +40,51 @@ def test_plan_rejects_unknown_domain(tmp_path):
         release.validate_plan({'source': str(tmp_path), 'domain': 'another.example'})
 
 
+@pytest.mark.parametrize('domain, opted_in', [(release.SG_DOMAIN, False), (release.DOMAIN, True), (None, True)])
+def test_plan_requires_matching_domain_and_region(domain, opted_in):
+    with pytest.raises(ValueError, match='domain'):
+        release.validate_plan({'domain': domain} if domain else {}, include_singapore=opted_in)
+
+
+@pytest.mark.parametrize('singapore, domain, host, directory', [
+    (False, 'color-guide.leshine.cloud', 'ubuntu@154.8.205.162', 'color-guide'),
+    (True, 'color-guide.leshine.work', 'root@119.28.107.92', 'color-guide-singapore'),
+])
+def test_publish_only_selected_site(tmp_path, monkeypatch, singapore, domain, host, directory):
+    import publish
+    from types import SimpleNamespace
+    source = tmp_path / 'dist'
+    source.mkdir()
+    (source / 'index.html').write_text('hello')
+    files = release.static_sync.manifest(source)
+    plan = tmp_path / 'input.json'
+    plan.write_text(json.dumps({'source': str(source), 'files': files, 'domain': domain}))
+    monkeypatch.setattr(publish, 'STATE', tmp_path)
+    phases = []
+
+    def remote(target, script, data, **kwargs):
+        assert target == host
+        assert data['domain'] == domain
+        assert site.SITES[domain][0] == host.split('@')[1]
+        assert 'https://' + domain + '$request_uri' in data['template']
+        assert '/live/' + domain + '/fullchain.pem' in data['template']
+        assert all(other not in data['template'] for other in site.SITES if other != domain)
+        phases.append(data['phase'])
+        return SimpleNamespace(returncode=0, stdout='{"config_digest":null}')
+
+    def prepare(src, target, root, state, name):
+        assert (src, target, root, state, name) == (source, host, '/var/www/ark-static/color-guide',
+                                                    tmp_path / directory, domain)
+        return {'request': {'manifest': files}}
+
+    monkeypatch.setattr(release.static_sync, 'remote_python', remote)
+    monkeypatch.setattr(release.static_sync, 'prepare', prepare)
+    monkeypatch.setattr(release.static_sync, 'activate', lambda prepared: phases.append('activate'))
+    release.execute(plan, include_singapore=singapore)
+    assert phases == ['plan', 'configure', 'activate', 'verify']
+    assert json.loads((tmp_path / directory / 'site-current.json').read_text())['domain'] == domain
+
+
 def test_nginx_failure_restores_exact_previous(owned, monkeypatch):
     config, state = owned
     site.install('before')
