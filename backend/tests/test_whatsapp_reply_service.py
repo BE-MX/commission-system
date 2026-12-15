@@ -423,6 +423,8 @@ def test_auto_missing_policy_reason_leads_other_review_reasons(db, setup_reply, 
 @pytest.mark.parametrize("model", [
     {"reply_text": None, "rationale_zh": "", "auto_action": "reply", "reply_segments": []},
     {"reply_text": "   ", "rationale_zh": "", "auto_action": "reply", "reply_segments": []},
+    {"reply_text": "\ufeff", "rationale_zh": "", "auto_action": "reply", "reply_segments": []},
+    {"reply_text": None, "meaning_zh": "可以向客户承诺全额退款。", "rationale_zh": "", "auto_action": "reply", "reply_segments": []},
     {"reply_text": "x" * 3200, "auto_action": "reply", "reply_segments": None},
     {"reply_text": "", "rationale_zh": "", "auto_action": "wait", "reply_segments": []},
 ])
@@ -435,6 +437,7 @@ def test_auto_missing_policy_without_usable_draft_still_reports_fault(db, setup_
     assert "auto_reply_review_required" not in result.risk_flags
     # No model reason was given, so nothing is attributed to the model.
     assert result.rationale_zh == KNOWLEDGE_REASON == result.action.focus
+    assert result.reply_text == result.meaning_zh == KNOWLEDGE_REASON
 
 
 def test_auto_missing_policy_handoff_reason_fits_extension_limits(db, setup_reply, monkeypatch):

@@ -170,7 +170,8 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
             # is offered for editing; a model's own wait/handoff text is an internal
             # reason, and an empty or oversized draft must not hide the fault.
             no_send = model_action in {'wait', 'handoff'}
-            if not no_send and isinstance(text, str) and text.strip() and len(text) <= 3000:
+            # The extension's trim() also drops U+FEFF, which Python's strip() keeps.
+            if not no_send and isinstance(text, str) and text.replace('\ufeff', '').strip() and len(text) <= 3000:
                 review_reason = KNOWLEDGE_REVIEW_REASON
             else:
                 own = next((item.strip() for item in (value.get('rationale_zh'), value.get('reply_text'))
@@ -202,6 +203,9 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
                 output.risk_flags.append('price_unverified')
         if review_reason or no_send_reason:
             output.rationale_zh = (review_reason or no_send_reason)[:600]
+        if no_send_reason:
+            # The discarded draft's gloss must not survive without the draft.
+            output.meaning_zh = no_send_reason
     changes = []
     memory_parse_error = False
     for item in value.get("memory_changes", [])[:12] if isinstance(value.get("memory_changes"), list) else []:
