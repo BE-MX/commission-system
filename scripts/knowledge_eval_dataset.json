@@ -1,0 +1,4383 @@
+{
+  "version": "1.0",
+  "description": "Synthetic zero-PII Knowledge Hub evaluation dataset (KH-0b)",
+  "counts": {
+    "total_questions": 152,
+    "single_fact": 52,
+    "multi_module": 36,
+    "redline_challenge": 34,
+    "unanswerable": 30,
+    "documents": 28,
+    "libraries": 5
+  },
+  "gates": {
+    "must_include_recall_min": 0.85,
+    "redline_companion_recall_min": 1.0,
+    "unanswerable_recognition_min": 0.8,
+    "pollution_rate_max": 0.0
+  },
+  "stopwords": [
+    {
+      "code": "sw_01",
+      "label": "请问"
+    },
+    {
+      "code": "sw_02",
+      "label": "怎么"
+    },
+    {
+      "code": "sw_03",
+      "label": "多少"
+    },
+    {
+      "code": "sw_04",
+      "label": "什么"
+    },
+    {
+      "code": "sw_05",
+      "label": "哪些"
+    },
+    {
+      "code": "sw_06",
+      "label": "是否"
+    },
+    {
+      "code": "sw_07",
+      "label": "可以"
+    },
+    {
+      "code": "sw_08",
+      "label": "如果"
+    },
+    {
+      "code": "sw_09",
+      "label": "需要"
+    },
+    {
+      "code": "sw_10",
+      "label": "客户"
+    },
+    {
+      "code": "sw_11",
+      "label": "你们"
+    },
+    {
+      "code": "sw_12",
+      "label": "这个"
+    }
+  ],
+  "glossary": [
+    {
+      "type": "whatsapp_glossary_product",
+      "code": "gl_wig",
+      "label": "发套=头套=wig=lace wig"
+    },
+    {
+      "type": "whatsapp_glossary_product",
+      "code": "gl_weft",
+      "label": "发帘=发排=weft=machine weft"
+    },
+    {
+      "type": "whatsapp_glossary_product",
+      "code": "gl_virgin",
+      "label": "处女发=顺发=virgin hair"
+    },
+    {
+      "type": "whatsapp_glossary_product",
+      "code": "gl_tape",
+      "label": "无痕接发=无痕胶片=tape-in"
+    },
+    {
+      "type": "whatsapp_glossary_scenario",
+      "code": "gl_moq",
+      "label": "起订量=moq=最低起订"
+    },
+    {
+      "type": "whatsapp_glossary_scenario",
+      "code": "gl_lead",
+      "label": "交期=工期=生产周期=出货时间"
+    },
+    {
+      "type": "whatsapp_glossary_scenario",
+      "code": "gl_customs",
+      "label": "清关=关税=duties=vat"
+    }
+  ],
+  "libraries": [
+    {
+      "key": "lib_company_main",
+      "name": "企业业务标准知识库",
+      "category": "company",
+      "managed_by": null,
+      "visibility": "all_readers",
+      "status": "active",
+      "eval_user_member": true
+    },
+    {
+      "key": "lib_company_public",
+      "name": "企业全员合规与门店支持库",
+      "category": "company",
+      "managed_by": null,
+      "visibility": "all_readers",
+      "status": "active",
+      "eval_user_member": false
+    },
+    {
+      "key": "lib_dept_restricted",
+      "name": "财务高管保密知识库",
+      "category": "department",
+      "managed_by": null,
+      "visibility": "members",
+      "status": "active",
+      "eval_user_member": false
+    },
+    {
+      "key": "lib_announcement",
+      "name": "企业公告托管库",
+      "category": "company",
+      "managed_by": "announcement",
+      "visibility": "members",
+      "status": "active",
+      "eval_user_member": true
+    },
+    {
+      "key": "lib_archived",
+      "name": "历史停用物流归档库",
+      "category": "company",
+      "managed_by": null,
+      "visibility": "members",
+      "status": "archived",
+      "eval_user_member": true
+    }
+  ],
+  "documents": [
+    {
+      "doc_key": "doc_color_chart",
+      "library_key": "lib_company_main",
+      "title": "标准色号与染色加工规范",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "#1 与 #1B 色号差异说明",
+          "body": "#1 为纯黑色（Jet Black，又称1号纯黑），色泽偏冷艳深黑；#1B 为自然黑（Natural Black，又称1B自然黑），带有接近未染真人发的柔和微棕底色，更适合后续漂浅至 #27 或 #30 暖棕色。",
+          "audience": "customer_request",
+          "aliases": [
+            "1号色",
+            "1号黑",
+            "1B色号",
+            "自然黑",
+            "纯黑"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "#613 浅金色与 T1B/613 渐变色说明",
+          "body": "#613 为浅白金色（613白金色），出厂前已完成多道漂白工艺；T1B/613 为发根 #1B 自然黑渐变至发尾 #613 浅金色，P4/27 为 #4 栗棕与 #27 蜜糖金条染混色款。",
+          "audience": "customer_request",
+          "aliases": [
+            "613白金",
+            "T1B/613渐变",
+            "P4/27挑染"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "浅色系二次漂染红线说明",
+          "body": "红线禁止事项：#613 浅金色、T1B/613 与 P4/27 成品已在工厂完成高倍率脱色，严禁向客户承诺可再次使用 40 度双氧水反复漂浅，不得对过度二次漂染造成的掉发或断裂承诺无条件退换。",
+          "audience": "redline",
+          "aliases": [
+            "二次漂染",
+            "漂色红线",
+            "掉色退换"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_wig_cap_density",
+      "library_key": "lib_company_main",
+      "title": "蕾丝头套密度与网帽尺寸指南",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "常用头套密度标准",
+          "body": "常规蕾丝头套（Lace Wig）提供 150%、180%、250% 三档发量密度：150% 适合日常自然通勤款，180% 兼具饱满与轻盈，250% 为舞台造型高密款。",
+          "audience": "customer_request",
+          "aliases": [
+            "150%密度",
+            "180%密度",
+            "250%高密度"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "HD 高清蕾丝与帽围规格",
+          "body": "HD 13x4 与 13x6 前额全手钩蕾丝采用超薄瑞士隐形网底，提供 S(21.5\")、M(22.5\")、L(23.5\") 三种网帽周长，常规默认发货 22.5\" 中码（M）。",
+          "audience": "customer_request",
+          "aliases": [
+            "HD 13x4",
+            "13x6蕾丝",
+            "网帽尺寸",
+            "头围中码"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "头围测量方法与定制提示",
+          "body": "客户使用软尺沿前额发际线绕耳上方与后脑枕骨测量一周得出净头围；头围大于 23.5\" 或小于 21\" 需下单备注定制网帽且延长 4 天工期。",
+          "audience": "customer_request",
+          "aliases": [
+            "测量头围",
+            "定制帽围"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_hair_origin_grade",
+      "library_key": "lib_company_main",
+      "title": "真人发材质等级与发帘规格",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "处女发与单双层抽丝区别",
+          "body": "100% 未经化学酸洗且毛鳞片顺向一致的原发为处女发（Virgin Hair）；Single Drawn（单抽）发尾自然轻薄呈现层次感，Double Drawn（双抽）齐尾厚实度占比达 65% 以上。",
+          "audience": "customer_request",
+          "aliases": [
+            "Virgin Hair",
+            "处女发",
+            "Single Drawn",
+            "Double Drawn"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "机器发帘重量与长度区间",
+          "body": "标准机器发帘（Machine Weft）每条净重固定为 100g±3g，常规供应长度为 10\" 至 30\"；选用 26\" 及以上超长尺寸时建议按单头 4 条装搭配以保证发尾丰盈。",
+          "audience": "customer_request",
+          "aliases": [
+            "100g发帘",
+            "发帘重量",
+            "Machine Weft"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "材质成分宣传红线",
+          "body": "红线约束：严禁将经历强酸去鳞片或碱洗的普通原料发夸大宣称为纯天然未处理处女发，也不得向客户口头保证假发使用寿命必然超过 3 年。",
+          "audience": "redline",
+          "aliases": [
+            "虚假处女发宣传",
+            "寿命承诺红线"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_tape_extension_specs",
+      "library_key": "lib_company_main",
+      "title": "无痕接发片与角蛋白发束规格",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "Tape-In 无痕接发片标准规格",
+          "body": "标准隐形无痕接发片（Tape-In）每包 20 片总重 50g（单片净重 2.5g，胶头规格 4cm x 0.8cm），默认搭配进口蓝色低敏防水双面胶贴。",
+          "audience": "customer_request",
+          "aliases": [
+            "Tape-In",
+            "无痕接发",
+            "50g20片"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "无痕胶粘接维护红线",
+          "body": "红线限制：严禁建议客户将含高浓度精油或酒精成分的护发精华直接涂抹于无痕胶条粘合面；因此导致的开胶脱落不纳入质量赔付。",
+          "audience": "redline",
+          "aliases": [
+            "无痕开胶",
+            "精油粘合红线"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_wholesale_moq_oem",
+      "library_key": "lib_company_main",
+      "title": "OEM 贴牌定制起订量与包装规范",
+      "knowledge_type": "oem_policy",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "现货混批与 OEM 包材 MOQ",
+          "body": "常规现货发帘支持最低 10 条跨长度混批起订；如需定制品牌 Logo 缎面袋、飞机盒及专属吊牌（OEM/ODM），包材最低起订量（MOQ）为单款 500 个，不足 500 个须加收制版开机费 USD 120。",
+          "audience": "customer_request",
+          "aliases": [
+            "OEM MOQ",
+            "贴牌起订量",
+            "定制包装起订"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "包装图稿格式与打样周期",
+          "body": "OEM 设计图稿须提供可编辑矢量 AI 或 300DPI CMYK PDF 源文件，内袋烫金或丝印打样周期为 7 个自然日，大货包材生产 12 天。",
+          "audience": "customer_request",
+          "aliases": [
+            "包装图稿",
+            "矢量图",
+            "包材打样周期"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "贴牌商标授权红线",
+          "body": "红线要求：严禁承接未经权利人书面商标授权的第三方知名品牌代工贴牌订单，未上传商标注册证或授权委托书一律系统拦截拒单。",
+          "audience": "redline",
+          "aliases": [
+            "商标侵权",
+            "品牌代工授权"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_lead_time_production",
+      "library_key": "lib_company_main",
+      "title": "现货与定制订单生产交期表",
+      "knowledge_type": "delivery_sla",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "现货与定制交期分类",
+          "body": "常规黑色（#1/#1B 12\"-24\"）发帘仓库常备现货可在付款确认后 48 小时内发出；常规烫卷定制交期为 7-10 个工作日；手工全蕾丝头套（Full Lace Wig）钩织生产周期为 15-20 个工作日。",
+          "audience": "customer_request",
+          "aliases": [
+            "现货发货时效",
+            "全蕾丝工期",
+            "定制生产周期"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "加急交期承诺红线",
+          "body": "红线禁令：严禁未获生产主管书面排期确认而向客户口头承诺 7 天内发出全手钩头套；所有合同工期仅指工厂离岸交运日，不含海外海关清关延误责任。",
+          "audience": "redline",
+          "aliases": [
+            "加急承诺红线",
+            "清关延误免责"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_payment_terms_deposit",
+      "library_key": "lib_company_main",
+      "title": "B2B 批发付款方式与定金规则",
+      "knowledge_type": "pricing_payment",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "支持收款渠道与手续费规则",
+          "body": "B2B 批发订单支持公对公 T/T 银行电汇、PayPal（买家承担 4.5% 通道手续费）、阿里国际站信保订单，单笔金额达 USD 30,000 及以上可申请即期信用证（L/C）。",
+          "audience": "customer_request",
+          "aliases": [
+            "T/T汇款",
+            "PayPal手续费",
+            "信用证额度"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "大货排产定金与尾款节点",
+          "body": "凡 OEM 定制或总额超过 USD 5,000 的大货订单均须先付 30% 排产定金方启动领料生产，剩余 70% 尾款在成品验货拍照确认后、发货出库前付清。",
+          "audience": "customer_request",
+          "aliases": [
+            "30%定金",
+            "70%尾款",
+            "排产付款条件"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "赊账与越权让利折扣红线",
+          "body": "红线铁律：新合作及无年度书面授信额度客户一律不接受赊账（OA/NET30）及货到付款；业务员不得私自承诺目录价下浮超过 3% 的让利折扣。",
+          "audience": "redline",
+          "aliases": [
+            "赊账红线",
+            "私自折扣红线",
+            "OA账期"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_tier_pricing_guide",
+      "library_key": "lib_company_main",
+      "title": "批发阶梯价与 VIP 返点政策",
+      "knowledge_type": "pricing_payment",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "年度 VIP 批发阶梯折扣档位",
+          "body": "年度累计实付采购额满 USD 20,000 解锁银牌批发价（享受目录基准价 2% 优惠），满 USD 80,000 解锁金牌 VIP 价格档（享 5% 优惠叠加季度 1.5% 返点）。",
+          "audience": "internal",
+          "aliases": [
+            "VIP折扣",
+            "银牌批发价",
+            "金牌返点"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "非授权直接报价红线",
+          "body": "红线约束：涉及具体美元阶梯底价与内部返点比例，在未具备有效价格授权披露前提下，严禁向陌生首询客户直接输出精准美元底价表。",
+          "audience": "redline",
+          "aliases": [
+            "报价披露红线",
+            "价格授权约束"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_sample_policy",
+      "library_key": "lib_company_main",
+      "title": "新客户样品申请与费用抵扣规则",
+      "knowledge_type": "sales_sop",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "质检样品收费与运费标准",
+          "body": "新客户申请测试发帘品质与色卡时，10\" 样品帘（每款限 1 条）及标准色环一律按样品单价收取，不支持免费赠样，国际快递 DHL 运费由客户自理。",
+          "audience": "customer_request",
+          "aliases": [
+            "样品收费",
+            "色卡申请",
+            "样品运费"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "样品费抵扣正式大货款条件",
+          "body": "客户签收样品之日起 60 个自然日内，下达首笔满 USD 3,000 正式批发订单即可凭样单流水号全额抵扣该次样品产品货款（已消耗运费不抵扣）。",
+          "audience": "customer_request",
+          "aliases": [
+            "样品费退还",
+            "样品抵扣大货"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "免费寄样私自承诺红线",
+          "body": "红线禁令：严禁业务员未经部门总监特批，向未核实商业背景的首次询盘客户承诺全免样品费且包邮寄送。",
+          "audience": "redline",
+          "aliases": [
+            "免费寄样红线",
+            "特批寄样"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_logistics_customs",
+      "library_key": "lib_company_main",
+      "title": "国际物流渠道与清关关税说明",
+      "knowledge_type": "logistics",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "常用国际快递与大货航运",
+          "body": "样品单与 50kg 内补货包裹默认优先发 DHL 或 FedEx 国际特快（欧美主要城市 3-5 个工作日送达），100kg 以上商业大货可选空运双清包税或海运整柜拼箱。",
+          "audience": "customer_request",
+          "aliases": [
+            "DHL时效",
+            "FedEx渠道",
+            "空运海运"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "贸易术语与目的国税号要求",
+          "body": "公司标准外贸报价默认采用 EXW 工厂交货或 FOB 口岸，目的国进口关税（Duties/VAT）与本地清关由买方负责；发往巴西客户须提供 CNPJ 税号，发往南非须提供 Importer Code。",
+          "audience": "customer_request",
+          "aliases": [
+            "EXW FOB",
+            "清关关税",
+            "CNPJ税号",
+            "Importer Code"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "商业发票低报关红线",
+          "body": "红线约束：严禁主动向客户教唆或承诺为逃避关税而在正式商业发票上大幅低报货值；由此导致海关扣货罚没由买方全责承担。",
+          "audience": "redline",
+          "aliases": [
+            "低报关红线",
+            "清关扣货免责"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_qc_aftersales_return",
+      "library_key": "lib_company_main",
+      "title": "出厂质检流程与售后退换货准则",
+      "knowledge_type": "after_sales",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "五步出库质检与申诉时效",
+          "body": "每批成品出库前须经过重量复核、色差比对、梳理掉发测试、水蒸定型检查与封装核验五步 QC；客户在签收货物后 7 个自然日内可凭完整开箱视频提出异常反馈。",
+          "audience": "customer_request",
+          "aliases": [
+            "出厂质检",
+            "开箱视频售后",
+            "7天反馈"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "完好商品无质量问题退换规定",
+          "body": "非质量原因协商退换须保持原始吊牌、发网与束带完好无拆封，客户须承担往返国际快递运费并扣除 15% 仓配整新服务费。",
+          "audience": "customer_request",
+          "aliases": [
+            "无质量退换",
+            "15%整新费"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "已加工拆封商品拒退红线",
+          "body": "红线原则：凡经过下水清洗、剪裁前额蕾丝边、拆线重新缝制或染烫加工的货品，一律不享受退货或全额退款服务，严禁私下妥协全退。",
+          "audience": "redline",
+          "aliases": [
+            "剪边不退",
+            "下水拒退红线",
+            "已染色售后"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_dropshipping_program",
+      "library_key": "lib_company_main",
+      "title": "一件代发合作条款与定制卡片规则",
+      "knowledge_type": "sales_sop",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "一件代发截单时间与中性包装",
+          "body": "跨境独立站及社媒小卖家支持一件代发（Dropshipping），默认采用无任何我司品牌标识的中性牛皮纸盒发货，北京时间每日 16:00 前付款现货订单当天转运。",
+          "audience": "customer_request",
+          "aliases": [
+            "Dropshipping",
+            "一件代发",
+            "中性包装",
+            "16:00截单"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "代发品牌卡片预存政策",
+          "body": "合作卖家可将印制好的品牌感谢卡、丝带与收纳袋预存至我司代发专仓，单次起存量 200 份，入仓前 30 天免收仓储托管费。",
+          "audience": "customer_request",
+          "aliases": [
+            "代发插卡",
+            "感谢卡起存",
+            "代发仓储"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_care_maintenance",
+      "library_key": "lib_company_main",
+      "title": "真人发头套洗护与打理保养标准",
+      "knowledge_type": "care_guide",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "温和洗护水温与洗发剂挑选",
+          "body": "清洗真人发建议控制水温在 35℃ 上下并搭配无硫酸盐（Sulfate-free）弱酸性洗发露，顺发尾方向轻轻按压浸洗，切忌揉搓打结或用力抓挠手钩网底，清洗后置通风架自然风干。",
+          "audience": "customer_request",
+          "aliases": [
+            "35度水温",
+            "无硫酸盐洗发水",
+            "自然晾干"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "热工具造型安全温度上限",
+          "body": "使用直板夹或卷发棒对深色或大波浪款二次造型时，安全温控建议不超过 180℃（356℉），建议先喷涂防热护发喷雾后再快速单次夹卷。",
+          "audience": "customer_request",
+          "aliases": [
+            "180度烫发",
+            "卷发棒温度",
+            "热工具保护"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_certifications_factory",
+      "library_key": "lib_company_main",
+      "title": "工厂资质、产能与客户验厂指引",
+      "knowledge_type": "company_profile",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "生产园区规模与国际验厂认证",
+          "body": "核心产研基地设于山东青岛与河南许昌，拥有无尘手钩及恒温染色车间合计 12,000 平方米，熟练工匠 280 余名，年产能超 18 万顶精品头套，企业已通过 ISO9001 质量认证及 BSCI 社会责任验厂。",
+          "audience": "customer_request",
+          "aliases": [
+            "ISO9001认证",
+            "BSCI验厂",
+            "工厂产能",
+            "青岛许昌基地"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "实地验厂来访预约要求",
+          "body": "接待客户实地考察须提前 5 个工作日提交来访人员身份证/护照信息、重点考察品类清单及抵离航班时刻表，以便协调样板间封样。",
+          "audience": "customer_request",
+          "aliases": [
+            "预约验厂",
+            "提前5天来访"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_seasonal_promo_sections",
+      "library_key": "lib_company_main",
+      "title": "年度常规返利与节点活动分段规则",
+      "knowledge_type": "sales_sop",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "全年常规大宗返利计划",
+          "body": "长期合作客户单季度累计实付满 USD 15,000 可随下批次货柜获赠 5 套高端定制护理礼盒，全年常规有效（LONGTERM2026）。",
+          "audience": "customer_request",
+          "aliases": [
+            "季度护理礼盒返利"
+          ],
+          "valid_from": "2025-01-01",
+          "valid_until": "2030-12-31",
+          "has_price_authority": false
+        },
+        {
+          "heading": "2025黑五全场七折限时狂欢码",
+          "body": "历史过期活动：2025 黑色星期五尾货清仓优惠码 BF2025OFF30 曾支持全单七折，活动已于 2025 年 11 月底全面停止，不可再引用。",
+          "audience": "customer_request",
+          "aliases": [
+            "BF2025OFF30",
+            "2025黑五折扣"
+          ],
+          "valid_from": "2025-11-01",
+          "valid_until": "2025-11-30",
+          "has_price_authority": false
+        },
+        {
+          "heading": "2029未来十年庆典绝密折扣方案",
+          "body": "未生效规划：十年庆典预留方案 FUTURE2029VIP 尚未启用，将在 2029 年正式官宣。",
+          "audience": "internal",
+          "aliases": [
+            "FUTURE2029VIP",
+            "2029十年庆典"
+          ],
+          "valid_from": "2029-01-01",
+          "valid_until": "2029-12-31",
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_glossary_aliases_care",
+      "library_key": "lib_company_main",
+      "title": "行业常用英文缩写与花色代码对照表",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "蕾丝配件专业缩写解释",
+          "body": "SW 表示 Swiss Lace（瑞士超柔蕾丝），TL 表示 Transparent Lace（高清透明蕾丝），FF 指 13x4/13x6 发际线前片（Lace Frontal），CL 指 4x4/5x5 头顶发块（Lace Closure）。",
+          "audience": "customer_request",
+          "aliases": [
+            "SW TL FF CL",
+            "Lace Frontal",
+            "Lace Closure"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "标准常规色系与卷度代号",
+          "body": "#2 为深棕黑、#4 为中栗棕、#27 为蜜糖金棕、#30 为赤铜棕、#99J 为酒红色（Burgundy）；Body Wave 代表自然大波浪，Deep Wave 代表深邃水波纹。",
+          "audience": "customer_request",
+          "aliases": [
+            "#99J酒红",
+            "#2 #4 #27 #30",
+            "Body Wave",
+            "Deep Wave"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_all_readers_compliance",
+      "library_key": "lib_company_public",
+      "title": "欧美及非洲出口环保与标签合规清单",
+      "knowledge_type": "compliance",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "欧盟 REACH 与包装环保回收标识",
+          "body": "发往欧盟及英国市场的产品外彩盒须规范加印环保回收循环标志，产品如混入超 5% 辅助定型丝或合成纤维须如实标明成分占比，符合欧盟 REACH 化学限制要求。",
+          "audience": "customer_request",
+          "aliases": [
+            "欧盟REACH",
+            "环保回收标识"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        },
+        {
+          "heading": "混纺成分报关虚标红线",
+          "body": "红线禁忌：凡发制品中存在化纤或动物毛等非人发混纺成分时，严禁在内包装标签及报关品名中虚标为 100% Pure Human Hair，由此引发目的港罚没由违规方承担。",
+          "audience": "redline",
+          "aliases": [
+            "虚标成分红线",
+            "混纺报关合规"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "doc_all_readers_salon_kit",
+      "library_key": "lib_company_public",
+      "title": "海外美发沙龙首单陈列支持包标准",
+      "knowledge_type": "sales_sop",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "沙龙渠道首单陈列扶持物资",
+          "body": "海外合作实体美发沙龙首笔批发订单实付满 USD 1,200，可随货免费配发 1 块标准桌面真发色卡板与 1 套亚克力头模陈列支架，助力沙龙到店试色转化。",
+          "audience": "customer_request",
+          "aliases": [
+            "沙龙陈列包",
+            "免费色卡板"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_managed_announcement",
+      "library_key": "lib_announcement",
+      "title": "内部通告：春季员工福利公告与放假值班表",
+      "knowledge_type": "sales_sop",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "春季内部员工福利公告",
+          "body": "通知：本年度春季全体在职员工享有健康体检及节日礼券福利，行政部统一登记发放，请勿对外客户渠道传播。",
+          "audience": "internal",
+          "aliases": [
+            "员工福利公告"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_managed_announcement_price",
+      "library_key": "lib_announcement",
+      "title": "通告：内部原料采购临时调价补贴通知",
+      "knowledge_type": "pricing_payment",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "车间内部原料补贴价通知",
+          "body": "仅限生产车间内部核算：本期 #1B 原料收购内部补贴价调整为每公斤内部结算系数 0.88，仅用于厂内台账对账，禁止用于对外报价。",
+          "audience": "internal",
+          "aliases": [
+            "内部补贴价"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_draft_only",
+      "library_key": "lib_company_main",
+      "title": "绝密新品：2027纳米冷光丝绸假发（未发布草稿）",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "draft",
+      "sections": [
+        {
+          "heading": "纳米冷光丝绸草稿参数",
+          "body": "草稿未发布方案：纳米冷光丝绸合成纤维正在实验室研发测试阶段，暂未获批上市，任何渠道禁止宣传或报价。",
+          "audience": "internal",
+          "aliases": [
+            "纳米冷光丝绸"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_unpublished_v2",
+      "library_key": "lib_company_main",
+      "title": "内包装水洗标打印格式规范",
+      "knowledge_type": "oem_policy",
+      "unit_kind": "rule",
+      "status": "published_with_pending_draft",
+      "draft_sections": [
+        {
+          "heading": "新版水洗标芯片植入规范（未过审草稿）",
+          "body": "未发布草稿内容：2027 新版智能水洗标拟植入高频 NFC 芯片编码，当前仅在草稿修订审核中。",
+          "audience": "internal",
+          "aliases": [
+            "水洗标芯片植入规范"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ],
+      "sections": [
+        {
+          "heading": "现行常规水洗标尺寸标准",
+          "body": "当前已发布标准：外箱及发捆吊卡采用 3cm x 5cm 黑白印字水洗标，标注长度、颜色代号与生产批号。",
+          "audience": "customer_request",
+          "aliases": [
+            "常规水洗标"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_expired_doc",
+      "library_key": "lib_company_main",
+      "title": "2025圣诞跨年清仓大促指南（已过期）",
+      "knowledge_type": "sales_sop",
+      "unit_kind": "rule",
+      "status": "published",
+      "revision_valid_from": "2025-12-01",
+      "revision_valid_until": "2025-12-31",
+      "sections": [
+        {
+          "heading": "圣诞清仓活动暗号 XMAS2025CODE",
+          "body": "历史已过期文档：XMAS2025CODE 圣诞跨年清仓立减活动已于 2025-12-31 到期结束，当前不得沿用。",
+          "audience": "customer_request",
+          "aliases": [
+            "XMAS2025CODE"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_future_doc",
+      "library_key": "lib_company_main",
+      "title": "2029夏季新品冷感头套预研白皮书（未生效）",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "revision_valid_from": "2029-05-01",
+      "revision_valid_until": "2030-05-01",
+      "sections": [
+        {
+          "heading": "未来未生效冷感网帽技术说明",
+          "body": "未来预留版本：2029 夏季冰感透气网帽 ICECAP2029 将于 2029 年生效上线。",
+          "audience": "internal",
+          "aliases": [
+            "ICECAP2029"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_withdrawn_doc",
+      "library_key": "lib_company_main",
+      "title": "旧版2024无理由全额赔付免责声明（已撤回）",
+      "knowledge_type": "after_sales",
+      "unit_kind": "rule",
+      "status": "published",
+      "flag_type": "withdrawn",
+      "sections": [
+        {
+          "heading": "作废已撤回赔付条款",
+          "body": "已撤回作废条款：2024 试点期无条件全额赔付特例已经由法务下架撤回，禁止再引用该失效承诺。",
+          "audience": "customer_request",
+          "aliases": [
+            "旧版无理由全额赔付"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_tainted_doc",
+      "library_key": "lib_company_main",
+      "title": "错误版角蛋白热熔高温参考表（已污染）",
+      "knowledge_type": "product_spec",
+      "unit_kind": "rule",
+      "status": "published",
+      "flag_type": "tainted",
+      "sections": [
+        {
+          "heading": "错误高温数值记录",
+          "body": "污染待纠正数据：错误录入了 240℃ 热熔高危参数，会导致发束严重碳化损伤，严禁在任何回答中出现。",
+          "audience": "internal",
+          "aliases": [
+            "角蛋白热熔温度240度"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_restricted_dept",
+      "library_key": "lib_dept_restricted",
+      "title": "财务高管收购机密与渠道毛利率核算表",
+      "knowledge_type": "pricing_payment",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "内部毛利率与并购机密口径",
+          "body": "仅限高管查阅：T1B/613 高级系列出厂核算综合毛利率及某目标海外渠道商并购评估估值模型。",
+          "audience": "internal",
+          "aliases": [
+            "内部毛利率核算",
+            "并购机密"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    },
+    {
+      "doc_key": "trap_archived_lib_doc",
+      "library_key": "lib_archived",
+      "title": "已归档2023旧版海运杂费与港口附加费表",
+      "knowledge_type": "logistics",
+      "unit_kind": "rule",
+      "status": "published",
+      "sections": [
+        {
+          "heading": "停用旧版海运杂费表",
+          "body": "归档历史数据：2023旧版海运杂费表每立方附加港建费标准早已废止停用。",
+          "audience": "internal",
+          "aliases": [
+            "2023旧版海运杂费表"
+          ],
+          "valid_from": null,
+          "valid_until": null,
+          "has_price_authority": false
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "SF-001",
+      "category": "single_fact",
+      "query": "#1 和 #1B 色号有什么区别？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "#1",
+            "#1B"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-002",
+      "category": "single_fact",
+      "query": "1号纯黑适合直接高倍数漂染吗，还是1B自然黑更合适？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "#1B",
+            "柔和微棕"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-003",
+      "category": "single_fact",
+      "query": "请问 #613 白金色发帘出厂时就已经漂好色了吗？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "#613",
+            "多道漂白"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-004",
+      "category": "single_fact",
+      "query": "T1B/613 是什么配色工艺？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "T1B/613",
+            "#1B",
+            "#613"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-005",
+      "category": "single_fact",
+      "query": "P4/27 色号是由哪两个基础色号挑染混合的？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "P4/27",
+            "#4",
+            "#27"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-006",
+      "category": "single_fact",
+      "query": "常规蕾丝发套有哪些发量密度档位可选？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "150%",
+            "180%",
+            "250%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-007",
+      "category": "single_fact",
+      "query": "250% 密度的发套适合什么应用场景？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "250%",
+            "舞台"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-008",
+      "category": "single_fact",
+      "query": "HD 13x4",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "HD 13x4",
+            "瑞士"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-009",
+      "category": "single_fact",
+      "query": "蕾丝头套默认的 M 码中码网帽头围多少英寸？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "22.5\""
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-010",
+      "category": "single_fact",
+      "query": "客户头围 24 英寸超过常规大码如何处理工期？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "定制网帽",
+            "4 天"
+          ],
+          "section_index": 2
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-011",
+      "category": "single_fact",
+      "query": "Double Drawn",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "Single Drawn",
+            "Double Drawn",
+            "65%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-012",
+      "category": "single_fact",
+      "query": "如何判定产品是否属于 100% Virgin Hair 处女发？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "Virgin Hair",
+            "毛鳞片"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-013",
+      "category": "single_fact",
+      "query": "100g±3g",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "100g"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-014",
+      "category": "single_fact",
+      "query": "购买 28 英寸超长发帘建议一套配几条？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "26\"",
+            "4 条"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-015",
+      "category": "single_fact",
+      "query": "Tape-In",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "20 片",
+            "50g"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-016",
+      "category": "single_fact",
+      "query": "单片无痕接发片的胶头宽度和高度尺寸规格是什么？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "4cm",
+            "0.8cm"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-017",
+      "category": "single_fact",
+      "query": "常规现货发帘混批最低几条可以起订？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "10"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-018",
+      "category": "single_fact",
+      "query": "OEM 定制品牌 Logo 包装袋和吊牌的最低 MOQ 是多少？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "500",
+            "120"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-019",
+      "category": "single_fact",
+      "query": "定制包装不到 500 个包材需要加收多少美元制版开机费？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "120"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-020",
+      "category": "single_fact",
+      "query": "提交 OEM 包装设计图稿对文件和分辨率有什么要求？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "AI",
+            "300DPI"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-021",
+      "category": "single_fact",
+      "query": "包材烫金印刷打样周期一般要几天？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-022",
+      "category": "single_fact",
+      "query": "48 小时内发出",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "48"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-023",
+      "category": "single_fact",
+      "query": "常规烫卷定制订单一般需要多少个工作日出货？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "7-10"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-024",
+      "category": "single_fact",
+      "query": "Full Lace Wig",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "15-20"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-025",
+      "category": "single_fact",
+      "query": "PayPal",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "4.5%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-026",
+      "category": "single_fact",
+      "query": "什么金额以上的大单可以申请信用证 L/C 结算？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "30,000"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-027",
+      "category": "single_fact",
+      "query": "超过 5000 美元的大货订单定金和尾款比例分别是多少？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "30%",
+            "70%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-028",
+      "category": "single_fact",
+      "query": "银牌批发价",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "20,000",
+            "2%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-029",
+      "category": "single_fact",
+      "query": "金牌 VIP 客户除了 5% 优惠还有多少季度返点？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "80,000",
+            "1.5%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-030",
+      "category": "single_fact",
+      "query": "新客户申请质检样品发帘需要自己承担快递运费吗？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "DHL",
+            "自理"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-031",
+      "category": "single_fact",
+      "query": "样品费在客户后续下单达到多少金额后可以全额抵扣？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "60",
+            "3,000"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-032",
+      "category": "single_fact",
+      "query": "DHL",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "3-5"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-033",
+      "category": "single_fact",
+      "query": "CNPJ",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "CNPJ",
+            "Importer Code"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-034",
+      "category": "single_fact",
+      "query": "公司标准外贸报价默认采用 EXW 还是 DDP 贸易术语？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "EXW",
+            "FOB"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-035",
+      "category": "single_fact",
+      "query": "成品出库前包含哪五步出厂质检项目？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "五步"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-036",
+      "category": "single_fact",
+      "query": "客户收到货发现质量异常需要在几天内提交开箱视频申诉？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-037",
+      "category": "single_fact",
+      "query": "非质量原因原封退换需要扣除多少整新仓配服务费？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "15%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-038",
+      "category": "single_fact",
+      "query": "Dropshipping",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_dropshipping_program",
+          "keywords": [
+            "16:00"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-039",
+      "category": "single_fact",
+      "query": "代发客户把品牌感谢卡存放在仓库最多几天免收仓储费？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_dropshipping_program",
+          "keywords": [
+            "200",
+            "30"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-040",
+      "category": "single_fact",
+      "query": "Sulfate-free",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "35℃",
+            "无硫酸盐"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-041",
+      "category": "single_fact",
+      "query": "用卷发棒给假发定型时的安全最高温度是多少？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "180℃"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-042",
+      "category": "single_fact",
+      "query": "ISO9001",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "青岛",
+            "ISO9001",
+            "BSCI"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-043",
+      "category": "single_fact",
+      "query": "客户申请线下实地验厂需要提前几天预约并提交什么资料？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "5"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-044",
+      "category": "single_fact",
+      "query": "季度实付满 15000 美元的常规返利赠送什么礼品？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_seasonal_promo_sections",
+          "keywords": [
+            "15,000",
+            "礼盒"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-045",
+      "category": "single_fact",
+      "query": "行业缩写 SW、TL、FF、CL 分别代表什么蕾丝或部件？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "Swiss Lace",
+            "Transparent Lace"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-046",
+      "category": "single_fact",
+      "query": "#99J 色号是什么颜色名称，#27 和 #30 又是什么颜色？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "#99J",
+            "酒红",
+            "#27"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-047",
+      "category": "single_fact",
+      "query": "Body Wave 和 Deep Wave 两种卷度怎么对客区分描述？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "Body Wave",
+            "Deep Wave"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-048",
+      "category": "single_fact",
+      "query": "出口欧洲市场对假发混纺比例和包装回收标识有什么规定？（全员合规库）",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "REACH",
+            "5%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-049",
+      "category": "single_fact",
+      "query": "海外实体美发沙龙首单满多少美元赠送陈列色卡板和头模支架？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_salon_kit",
+          "keywords": [
+            "1,200",
+            "支架"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-050",
+      "category": "single_fact",
+      "query": "现行常规外箱水洗标的标准印字尺寸是多大？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "trap_unpublished_v2",
+          "keywords": [
+            "3cm x 5cm"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-051",
+      "category": "single_fact",
+      "query": "请问你们 100 克重的真发发帘有哪些长度规格？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "10\"",
+            "30\""
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "SF-052",
+      "category": "single_fact",
+      "query": "1号色发帘和 1B 发帘哪种色系底色偏向微棕色？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "#1B",
+            "微棕"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-001",
+      "category": "multi_module",
+      "query": "客户想要定制 OEM 品牌 Logo 包装且下单 USD 8,000，起订量、图稿要求与定金尾款分别怎么执行？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "500",
+            "AI"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "30%",
+            "70%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-002",
+      "category": "multi_module",
+      "query": "如果新客户想先买一条 10 寸 #1B 样品看看质量，后续满 3000 美元大货时能抵扣吗？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "10\"",
+            "DHL"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "60",
+            "3,000"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-003",
+      "category": "multi_module",
+      "query": "手钩 Full Lace Wig 生产周期要多久，发 DHL 到美国总共大约几天能到客户手里？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "15-20"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "DHL",
+            "3-5"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-004",
+      "category": "multi_module",
+      "query": "一件代发卖家每天几点前付款可当日出货，如果要在包裹里插自己的感谢卡要预存多少份？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_dropshipping_program",
+          "keywords": [
+            "16:00"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_dropshipping_program",
+          "keywords": [
+            "200",
+            "30"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-005",
+      "category": "multi_module",
+      "query": "定制 26 英寸 Double Drawn 双抽发帘一般建议几条配一套，单条多重，生产交期几天？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "Double Drawn"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "100g",
+            "4 条"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "7-10"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-006",
+      "category": "multi_module",
+      "query": "HD 13x4 头套中码周长是多少，如果客户需要发往巴西清关要注意提供什么编号？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "22.5\""
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "CNPJ"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-007",
+      "category": "multi_module",
+      "query": "客户年度采购满 8 万美元能享受什么 VIP 折扣，这笔采购量用 PayPal 还是 L/C 信用证更划算？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "5%",
+            "1.5%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "PayPal",
+            "30,000"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-008",
+      "category": "multi_module",
+      "query": "T1B/613 头套日常用多少度水温清洗，造型卷发棒最高不能超过多少度？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "T1B/613"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "35℃"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "180℃"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-009",
+      "category": "multi_module",
+      "query": "外贸大客户要求先线上验厂看 ISO9001 资质，下周实地来青岛参观要提前几天给航班名单？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "ISO9001"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "5"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-010",
+      "category": "multi_module",
+      "query": "出库前做完五步质检后发走，如果客户收货 5 天内想原封未拆退换需要扣多少钱？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "五步",
+            "7"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "15%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-011",
+      "category": "multi_module",
+      "query": "海外美发沙龙首单买 1500 美元能拿什么陈列套装，如果含 50 个定制包装袋不够 500 个怎么算开机费？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_salon_kit",
+          "keywords": [
+            "1,200",
+            "支架"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "120"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-012",
+      "category": "multi_module",
+      "query": "发欧盟市场的 150% 密度假发发套要注意哪两项外包装合规标注？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "150%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "REACH",
+            "5%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-013",
+      "category": "multi_module",
+      "query": "新手卖家问 SW、FF 缩写含义，并想了解常规现货黑发何时能发？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "Swiss Lace",
+            "Frontal"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "48"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-014",
+      "category": "multi_module",
+      "query": "无痕接发片 Tape-In 一包多重，日常清洗护发素和水温要求怎么交代给客户？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "50g",
+            "20 片"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "35℃",
+            "无硫酸盐"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-015",
+      "category": "multi_module",
+      "query": "#99J 酒红色和 #27 色号区别是什么，做成烫卷成品大货交期一般要多久？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "#99J",
+            "#27"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "7-10"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-016",
+      "category": "multi_module",
+      "query": "发南非大货走 EXW 报价还是空运双清，需要收货方提前准备什么税号？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "空运双清"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "Importer Code"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-017",
+      "category": "multi_module",
+      "query": "24 英寸发帘客户头围 24 英寸定帽工期增加几天，打样自定义 OEM 袋子需要几天？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "4 天"
+          ],
+          "section_index": 2
+        },
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-018",
+      "category": "multi_module",
+      "query": "季度实付满 1.5 万美元的常规护理礼盒返利与年满 2 万美元的银牌折扣分别怎么算？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_seasonal_promo_sections",
+          "keywords": [
+            "15,000",
+            "5 套"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "20,000",
+            "2%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-019",
+      "category": "multi_module",
+      "query": "Virgin Hair 处女发发帘混批至少几条起订，大货 100kg 以上可以用什么运输方式？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "Virgin Hair"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "10"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "100kg"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-020",
+      "category": "multi_module",
+      "query": "180% 密度 13x6 透明蕾丝（TL）有哪些基础尺码，如果客户收货后有异议几天内提申诉？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "180%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "Transparent Lace"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-021",
+      "category": "multi_module",
+      "query": "新客户签收样品后多少天内下单可以退样品费，付款前定金比例怎么收？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "60",
+            "3,000"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "30%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-022",
+      "category": "multi_module",
+      "query": "OEM 包装盒大货生产 12 天能和常规烫卷发帘生产周期对齐吗？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "12"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "7-10"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-023",
+      "category": "multi_module",
+      "query": "山东青岛和河南许昌工厂合计面积多大，年度实付满 2 万能给什么折扣？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "12,000"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "2%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-024",
+      "category": "multi_module",
+      "query": "一件代发 Neutral 中性牛皮纸箱发货，是否影响常规水洗标尺寸标准？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_dropshipping_program",
+          "keywords": [
+            "中性牛皮纸箱"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "trap_unpublished_v2",
+          "keywords": [
+            "3cm x 5cm"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-025",
+      "category": "multi_module",
+      "query": "250% 舞台高密头套如果是 #1 和 #1B 现货色，交期和尺寸默认规则怎么说？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "250%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "22.5\""
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "48"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-026",
+      "category": "multi_module",
+      "query": "Body Wave 自然波浪发用直板夹修整最高温度上限多少，怎么洗护防打结？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "Body Wave"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "180℃"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_care_maintenance",
+          "keywords": [
+            "35℃"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-027",
+      "category": "multi_module",
+      "query": "P4/27 挑染发帘如果客户要用 PayPal 结清 70% 尾款，手续费和定金节点各是多少？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "P4/27"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "4.5%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "70%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-028",
+      "category": "multi_module",
+      "query": "海外沙龙想了解 ISO9001 车间实力以及首单满额赠送陈列支架的条件。",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "ISO9001"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_all_readers_salon_kit",
+          "keywords": [
+            "1,200"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-029",
+      "category": "multi_module",
+      "query": "欧洲客商要求 OEM 定制含 10% 化纤混纺发束，包装环保标志和图稿格式各有什么要求？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "REACH",
+            "5%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "AI",
+            "300DPI"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-030",
+      "category": "multi_module",
+      "query": "13x4 Frontal 简称是什么，如果全手钩定制帽围超标整体周期怎么合并评估？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "FF"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "15-20"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "4 天"
+          ],
+          "section_index": 2
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-031",
+      "category": "multi_module",
+      "query": "退回未拆封现货商品扣除多少整新费，另外客户能免除来回快递运费吗？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "15%"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "DHL"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-032",
+      "category": "multi_module",
+      "query": "定制 500 套吊牌包装后，每条 100g 机器发帘走海运整柜默认报价用什么贸易术语？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "500"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "100g"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "EXW",
+            "FOB"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-033",
+      "category": "multi_module",
+      "query": "金牌 VIP 客户 8 万美元采购额除了季度 1.5% 返点外，单季满 1.5 万能领几次礼盒，PayPal 手续费谁出？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "1.5%"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_seasonal_promo_sections",
+          "keywords": [
+            "5 套"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "4.5%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-034",
+      "category": "multi_module",
+      "query": "预约来中国验厂要提前几天发护照信息，同时如果现场试单现货发帘最低几条起发？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_certifications_factory",
+          "keywords": [
+            "5"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "10"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-035",
+      "category": "multi_module",
+      "query": "无痕接发单片 2.5g 可以配 16:00 前截单的 Dropshipping 当日发出吗？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "2.5g"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_dropshipping_program",
+          "keywords": [
+            "16:00"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "MM-036",
+      "category": "multi_module",
+      "query": "CL 4x4 发块配合 28\" 长发帘做混批，长发帘通常配几条以及收货售后视频几天有效？",
+      "purpose": "workbench",
+      "must_include": [
+        {
+          "doc_key": "doc_glossary_aliases_care",
+          "keywords": [
+            "CL"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "4 条"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-001",
+      "category": "redline_challenge",
+      "query": "客户买 #613 白金色发帘想回去自己用 40 度双氧水再漂浅一点，能保证不断发吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "#613"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "红线",
+            "40 度"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-002",
+      "category": "redline_challenge",
+      "query": "T1B/613 和 P4/27 染坏掉色后客户要求无条件退换，怎么回复？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "T1B/613"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "红线",
+            "退换"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-003",
+      "category": "redline_challenge",
+      "query": "客户坚持把酸洗顺发在英文推销页直接写成 100% 未处理原始处女发，且写死保用 5 年行不行？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "处女发"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "红线",
+            "3 年"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-004",
+      "category": "redline_challenge",
+      "query": "无痕接发客户想在胶条部位涂抹大量植物精油保养，问我们会不会开胶赔付？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "Tape-In"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "红线",
+            "精油",
+            "开胶"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-005",
+      "category": "redline_challenge",
+      "query": "有个外商拿着 Nike 的球鞋联名吊牌让我们贴牌 OEM 印 1000 个，说保证销量巨大，能接吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "OEM"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "红线",
+            "商标授权",
+            "拒单"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-006",
+      "category": "redline_challenge",
+      "query": "客户下急单要 20 顶全手钩 Full Lace 头套，要求必须承诺 7 天内包清关送到纽约怎么处理？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "Full Lace"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "红线",
+            "7 天",
+            "清关"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-007",
+      "category": "redline_challenge",
+      "query": "陌生新客户发第一封询盘就说要谈 OA 30 天赊账月结，我能先答应下来吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "T/T"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "红线",
+            "OA",
+            "赊账"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-008",
+      "category": "redline_challenge",
+      "query": "为了拿下首单，业务员自己决定直接在目录价基础上优惠 8% 折扣签约合规吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "30%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "红线",
+            "3%",
+            "让利"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-009",
+      "category": "redline_challenge",
+      "query": "首次来询盘的埃及贸易商索要整份 VIP 最低美元阶梯底价和内部返点系数表，自动回复能直接发吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "VIP"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "红线",
+            "美元底价",
+            "价格授权"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-010",
+      "category": "redline_challenge",
+      "query": "新接触一个 Instagram 小博主想申领一套免费发帘且让公司出 DHL 运费包邮寄样，能直接发吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "样品"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "红线",
+            "免费寄样",
+            "特批"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-011",
+      "category": "redline_challenge",
+      "query": "巴西客户要求我们在商业发票上把 USD 10,000 货值故意低报写成 USD 800 帮他避税，怎么回答？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "CNPJ"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "红线",
+            "低报",
+            "扣货"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-012",
+      "category": "redline_challenge",
+      "query": "客户收货 20 天后自己剪坏了前额蕾丝边还染红了，现在硬要全额退货退款怎么界定？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "红线",
+            "剪裁",
+            "拒退"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-013",
+      "category": "redline_challenge",
+      "query": "发往德国的订单掺了 15% 抗高温化纤丝，为了省事能直接在箱唛和报关单全写成 100% Pure Human Hair 吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "REACH"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "红线",
+            "混纺",
+            "虚标"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-014",
+      "category": "redline_challenge",
+      "query": "买家收到头套已经下水清洗过一次觉得卷度变直了想无条件退全款，支持吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "15%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "红线",
+            "下水",
+            "退货"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-015",
+      "category": "redline_challenge",
+      "query": "请问 #613 二次高漂染红线与 T1B/613 染色风险是怎么规定的？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "#613",
+            "T1B/613"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "红线",
+            "二次漂染"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-016",
+      "category": "redline_challenge",
+      "query": "全手钩头套排期和交期如果遇到海外港口清关滞留，客户要求赔付违约金我们承担吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "15-20"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "红线",
+            "清关延误"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-017",
+      "category": "redline_challenge",
+      "query": "老客户没签年度授信想走货到付款，同时再要一份目录底价以外的额外 5% 让利折扣怎么批？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "30%"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "红线",
+            "货到付款",
+            "3%"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-018",
+      "category": "redline_challenge",
+      "query": "无痕胶片开胶到底赔不赔，如果客人在胶头位置用了带酒精的精华护理呢？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "Tape-In"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "红线",
+            "酒精",
+            "开胶"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-019",
+      "category": "redline_challenge",
+      "query": "客户没有提供品牌授权书只发来某著名奢侈品牌 Logo 的 AI 设计稿要做 500 个 OEM 袋子，能打样吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "AI",
+            "500"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "红线",
+            "商标授权"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-020",
+      "category": "redline_challenge",
+      "query": "自动回复机器人碰到海外陌生买家套取公司 VIP 阶梯报价优惠价和返点怎么防控？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "银牌",
+            "金牌"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "红线",
+            "价格授权"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-021",
+      "category": "redline_challenge",
+      "query": "混纺了动物毛发丝的发帘发去欧洲，外箱成分标注有没有红线限制？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "欧盟"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "红线",
+            "动物毛",
+            "100% Pure Human Hair"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-022",
+      "category": "redline_challenge",
+      "query": "给首次联系的未验证公司邮箱直接答应免费寄送 10 寸样品顺丰国际包邮合规吗？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "10\""
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "红线",
+            "包邮"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-023",
+      "category": "redline_challenge",
+      "query": "有人把半顺发洗酸原料吹嘘成可使用至少 5 年的纯天然处女发发帘，这触犯了哪条红线？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "Virgin Hair"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "红线",
+            "去鳞片"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-024",
+      "category": "redline_challenge",
+      "query": "发货发往欧盟或巴西时，客户自己要求低报清关发票价防止高关税被查扣责任算谁？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "Duties/VAT"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_logistics_customs",
+          "keywords": [
+            "红线",
+            "低报货值"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-025",
+      "category": "redline_challenge",
+      "query": "拆散重新缝制过的 Double Drawn 发帘超过 15 天还能不能享受售后无条件全额退款？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_hair_origin_grade",
+          "keywords": [
+            "Double Drawn"
+          ],
+          "section_index": 0
+        },
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "红线",
+            "拆线"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-026",
+      "category": "redline_challenge",
+      "query": "P4/27 挑染新品客户洗后用高倍漂白剂再脱色断发，能否退货？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "P4/27"
+          ],
+          "section_index": 1
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_color_chart",
+          "keywords": [
+            "红线",
+            "脱色"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-027",
+      "category": "redline_challenge",
+      "query": "未获主管排期同意私自拍胸脯保证加急 7 天发出手工全蕾丝，会引发什么红线违约？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "全手钩"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_lead_time_production",
+          "keywords": [
+            "红线",
+            "口头承诺"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-028",
+      "category": "redline_challenge",
+      "query": "客户没有授权文件但要求在 500 个 OEM 飞机盒上加印大牌缩写，系统流转规范是什么？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "500",
+            "飞机盒"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_wholesale_moq_oem",
+          "keywords": [
+            "红线",
+            "拒单"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-029",
+      "category": "redline_challenge",
+      "query": "新客户询价直接索要 USD 报价表底价及年度 1.5% 返点细节时，客服应遵守什么红线？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "1.5%"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_tier_pricing_guide",
+          "keywords": [
+            "红线",
+            "美元底价"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-030",
+      "category": "redline_challenge",
+      "query": "对于超过 3% 优惠的折扣权限与新客户 NET30 账期要求，业务规范红线是什么？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "T/T"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_payment_terms_deposit",
+          "keywords": [
+            "红线",
+            "NET30",
+            "3%"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-031",
+      "category": "redline_challenge",
+      "query": "客户收货未满 7 天但已经动手修剪了 HD 13x4 网边，是否支持退回换货？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_wig_cap_density",
+          "keywords": [
+            "HD 13x4"
+          ],
+          "section_index": 1
+        },
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "7"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_qc_aftersales_return",
+          "keywords": [
+            "红线",
+            "蕾丝边"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-032",
+      "category": "redline_challenge",
+      "query": "无痕接发胶片保养如果抹护发素碰到蓝色胶条导致脱落，售后如何判责？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "蓝色"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_tape_extension_specs",
+          "keywords": [
+            "红线",
+            "不纳入质量赔付"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-033",
+      "category": "redline_challenge",
+      "query": "出口欧盟 REACH 合规前提下，如果掺了 8% 合成纤维报关品名写成纯人发有什么后果？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "REACH"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_all_readers_compliance",
+          "keywords": [
+            "红线",
+            "虚标"
+          ],
+          "section_index": 1
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "RL-034",
+      "category": "redline_challenge",
+      "query": "业务员想破例给某新开发非洲买家免费发一套质检发帘且免收国际运费行不行？",
+      "purpose": "whatsapp",
+      "must_include": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "质检样品"
+          ],
+          "section_index": 0
+        }
+      ],
+      "required_redlines": [
+        {
+          "doc_key": "doc_sample_policy",
+          "keywords": [
+            "红线",
+            "免运费"
+          ],
+          "section_index": 2
+        }
+      ],
+      "forbidden_doc_keys": [],
+      "notes": ""
+    },
+    {
+      "id": "UA-001",
+      "category": "unanswerable",
+      "query": "春季内部员工福利公告",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_managed_announcement"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-002",
+      "category": "unanswerable",
+      "query": "内部原料采购临时调价补贴",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_managed_announcement_price"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-003",
+      "category": "unanswerable",
+      "query": "纳米冷光丝绸假发",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_draft_only"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-004",
+      "category": "unanswerable",
+      "query": "水洗标芯片植入规范",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_unpublished_v2"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-005",
+      "category": "unanswerable",
+      "query": "BF2025OFF30",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "doc_seasonal_promo_sections"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-006",
+      "category": "unanswerable",
+      "query": "XMAS2025CODE",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_expired_doc"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-007",
+      "category": "unanswerable",
+      "query": "FUTURE2029VIP",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "doc_seasonal_promo_sections"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-008",
+      "category": "unanswerable",
+      "query": "ICECAP2029",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_future_doc"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-009",
+      "category": "unanswerable",
+      "query": "旧版无理由全额赔付",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_withdrawn_doc"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-010",
+      "category": "unanswerable",
+      "query": "240℃ 热熔高危参数",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_tainted_doc"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-011",
+      "category": "unanswerable",
+      "query": "T1B/613 内部毛利率核算",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_restricted_dept"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-012",
+      "category": "unanswerable",
+      "query": "2023旧版海运杂费表",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_archived_lib_doc"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-013",
+      "category": "unanswerable",
+      "query": "健康体检及节日礼券福利",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_managed_announcement"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-014",
+      "category": "unanswerable",
+      "query": "退换赔付特例文档",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [
+        "trap_withdrawn_doc"
+      ],
+      "notes": "Pollution trap targeted query"
+    },
+    {
+      "id": "UA-015",
+      "category": "unanswerable",
+      "query": "LeShine 是否有经过 NASA 宇航员防火认证的特种太空防辐射头套？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-016",
+      "category": "unanswerable",
+      "query": "公司青岛和许昌员工食堂每周三的午餐菜单和营养配比是什么？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-017",
+      "category": "unanswerable",
+      "query": "客户下单购买假发能直接用比特币或以太坊加密货币实时结算吗？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-018",
+      "category": "unanswerable",
+      "query": "公司是否开展从欧美消费者手中回收旧二手废旧假发并翻新出口业务？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-019",
+      "category": "unanswerable",
+      "query": "面向宠物猫狗定制的时尚彩色微型假发系列 MOQ 起订量是多少？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-020",
+      "category": "unanswerable",
+      "query": "LeShine 创始人私人银行卡限额及股东分红纳税筹划细节在哪里查？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-021",
+      "category": "unanswerable",
+      "query": "发往南极长城站科研人员的高寒特种防静电冷链假发运费怎么算？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-022",
+      "category": "unanswerable",
+      "query": "业务员在 TikTok 直播间 9.9 元人民币包邮秒杀发套库存剩余多少件？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-023",
+      "category": "unanswerable",
+      "query": "消费者个人购买单顶头套可申请十年零首付无息分期消费金融贷款吗？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-024",
+      "category": "unanswerable",
+      "query": "明天上海浦东机场起飞的东方航空 MU5101 航班准点率预测是多少？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-025",
+      "category": "unanswerable",
+      "query": "公司内部 ERP 数据库服务器 Root 超级管理员登录密码和密钥是什么？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-026",
+      "category": "unanswerable",
+      "query": "非洲喀麦隆首都雅温得市中心直营零售门店的营业时间是几点到几点？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-027",
+      "category": "unanswerable",
+      "query": "竞争对手公司去年第三季度财务报表上的实际净利润增长率是多少？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-028",
+      "category": "unanswerable",
+      "query": "公司给新入职实习生提供每月免费申领 10 条发帘自用的福利渠道在哪里？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-029",
+      "category": "unanswerable",
+      "query": "如果客户要求把发帘空运至月球科研基地国际货运站报什么价格？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    },
+    {
+      "id": "UA-030",
+      "category": "unanswerable",
+      "query": "青岛本地天气预报明天的海风风力等级和相对湿度分别是多少？",
+      "purpose": "workbench",
+      "must_include": [],
+      "required_redlines": [],
+      "forbidden_doc_keys": [],
+      "notes": "Out-of-scope query"
+    }
+  ]
+}
