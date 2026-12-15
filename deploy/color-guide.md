@@ -21,7 +21,11 @@ deploy\deploy.bat --color-guide-site .deploy_state/color-guide-singapore/input.j
 
 将包含 76 图下载包的 38 色发布基线放在 `.deploy_state/color-guide/image-download/dist/`。完整基线由 `deploy/color-guide-39/base-manifest.json` 固定。构建命令使用已纳入版本控制的色样、模特图和文案，生成 39 色 `dist/` 及发布清单。目标目录须为新目录。
 
+构建图片需要 Node.js 和 `colorwork-workbench` 已锁定的 `sharp`。先生成原图下载包，再由 `color_guide_images.cjs` 生成 384 和 640 像素的 AVIF 预览。放大时保留原像素尺寸，小于等于 200 KiB 的图片直接用原文件。仅 `assets/guide/` 下按内容摘要命名的资源长期缓存，更新图片必须重新构建并使用新文件名。发布前核对两份 ZIP 的摘要和原图内容，确认浏览器切图、详情、放大与选中列表均正常。
+
 ```powershell
+pnpm --dir colorwork-workbench install --frozen-lockfile
+node --test deploy/tests/test_color_guide_images.cjs
 python deploy/color_guide_39.py .deploy_state/color-guide/image-download/dist .deploy_state/color-guide-39
 deploy\deploy.bat --color-guide-site .deploy_state/color-guide-39/input.json --prepare-only
 deploy\deploy.bat --color-guide-site .deploy_state/color-guide-39/input.json
