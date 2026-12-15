@@ -79,10 +79,10 @@ def reply_capabilities(db, identity) -> dict:
 def _configuration_signature(settings, preset_version: str, db=None) -> str:
     from app.knowledge import sections
 
-    generation = sections.current_generation(db) if db is not None else 0
+    disclosures_version = sections.current_disclosures_version(db) if db is not None else 0
     return digest({
         "sources": [b.model_dump(mode='json') for b in source_profile(settings, db=db)],
-        "generation": generation,
+        "disclosures_version": disclosures_version,
         "presets": preset_version,
         "generator": RULES,
         "auto_rules": AUTO_RULES,

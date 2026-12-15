@@ -85,6 +85,7 @@ class RevisionMetaUpdateInput(BaseModel):
 
 class DisclosureApproveInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    section_index: int | None = Field(default=None, ge=0)
     is_shareable: bool = False
     has_price_authority: bool = False
     aliases: list[str] | None = Field(default=None, max_length=20)

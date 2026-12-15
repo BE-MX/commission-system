@@ -156,11 +156,11 @@ def withdraw_document(
     source_disclosures = db.query(KnowledgeDisclosure).filter(
         KnowledgeDisclosure.document_id == document.id,
         KnowledgeDisclosure.revision_id == withdrawn_rev_id,
-        KnowledgeDisclosure.status.in_(("active", "needs_review", "blocked")),
+        KnowledgeDisclosure.status.in_(("active", "needs_review", "returned", "blocked")),
     ).order_by(KnowledgeDisclosure.id.asc()).all()
     retired_sources = [(row, str(row.status)) for row in source_disclosures]
 
-    db.query(KnowledgeDisclosure).filter(
+    retired_total = db.query(KnowledgeDisclosure).filter(
         KnowledgeDisclosure.document_id == document.id,
         KnowledgeDisclosure.status.in_(("active", "needs_review", "blocked", "returned")),
     ).update({KnowledgeDisclosure.status: "retired", KnowledgeDisclosure.updated_at: now}, synchronize_session=False)
@@ -171,7 +171,22 @@ def withdraw_document(
         document.published_revision_id = fallback_rev.id
         document.status = "published"
         sections.ensure_revision_sections(db, document, fallback_rev)
-        metadata_service.activate_revision_meta(db, document, fallback_rev, now)
+        fallback_approval = (
+            db.query(KnowledgeApprovalRequest.reviewed_at)
+            .filter(
+                KnowledgeApprovalRequest.document_id == document.id,
+                KnowledgeApprovalRequest.revision_id == fallback_rev.id,
+                KnowledgeApprovalRequest.status == "approved",
+            )
+            .order_by(KnowledgeApprovalRequest.reviewed_at.desc(), KnowledgeApprovalRequest.id.desc())
+            .first()
+        )
+        fallback_approved_at = (
+            fallback_approval[0]
+            if fallback_approval is not None and fallback_approval[0] is not None
+            else (fallback_rev.created_at or now)
+        )
+        metadata_service.activate_revision_meta(db, document, fallback_rev, fallback_approved_at)
         disclosure_service.restore_disclosures_for_fallback(
             db,
             document,
@@ -184,6 +199,9 @@ def withdraw_document(
         document.published_revision_id = None
         document.status = "draft"
         _deactivate_all_revision_meta(db, document.id)
+
+    if retired_total or retired_sources:
+        sections.bump_disclosures_version(db)
 
     cancelled_approvals = _cancel_pending_approvals(
         db,
@@ -318,6 +336,8 @@ def flag_revision_tainted(
         rev.id,
         detail={"reason": clean_reason, "document_id": doc.id},
     )
+    if db.query(KnowledgeDisclosure.id).filter(KnowledgeDisclosure.revision_id == rev.id).first() is not None:
+        sections.bump_disclosures_version(db)
     gen = sections.bump_generation(db)
     db.commit() if commit else db.flush()
     return {
@@ -353,6 +373,8 @@ def unflag_revision_tainted(
         rev.id,
         detail={"removed": deleted > 0, "document_id": doc.id},
     )
+    if db.query(KnowledgeDisclosure.id).filter(KnowledgeDisclosure.revision_id == rev.id).first() is not None:
+        sections.bump_disclosures_version(db)
     gen = sections.bump_generation(db)
     db.commit() if commit else db.flush()
     return {

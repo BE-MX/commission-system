@@ -101,11 +101,30 @@ def resolve_binding(db, identity: dict, binding: SourceBinding, *, documents=Non
     except (service.ForbiddenError, service.NotFoundError):
         # Expected ACL exclusion. Do not reveal existence/title or audit chat queries.
         return None
-    flagged = db.query(KnowledgeRevisionFlag.id).filter(
+    flagged = db.query(KnowledgeRevisionFlag.flag).filter(
         KnowledgeRevisionFlag.revision_id == document["revision_id"],
         KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
-    ).first()
-    if flagged is not None:
+    ).all()
+    if flagged:
+        flag_names = ",".join(sorted({str(row[0]) for row in flagged}))
+        logger.warning(
+            "reply source binding dropped due to revision flags document_id=%s revision_id=%s section_index=%s flags=%s",
+            binding.document_id,
+            document["revision_id"],
+            binding.section_index,
+            flag_names,
+        )
+        print(
+            f"[reply_sources] dropped flagged binding document_id={binding.document_id} "
+            f"revision_id={document['revision_id']} section_index={binding.section_index} flags={flag_names}",
+            flush=True,
+        )
+        if audit is not None:
+            audit.append({
+                "document_id": binding.document_id,
+                "section_index": binding.section_index,
+                "reason": f"flag_{flag_names}",
+            })
         return None
     # The document was fetched, so a mismatch below means the binding went stale
     # after a content edit. That must be loud to operators, never a silent drop.
