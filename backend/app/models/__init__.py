@@ -120,6 +120,12 @@ from app.knowledge.models import (
     KnowledgeRevision,
     KnowledgeApprovalRequest,
     KnowledgeAuditLog,
+    KnowledgeSection,
+    KnowledgeIndexState,
+    KnowledgeRevisionMeta,
+    KnowledgeSectionMeta,
+    KnowledgeDisclosure,
+    KnowledgeRevisionFlag,
 )
 from app.order_intelligence.models import OrderIntelligenceBriefJob
 from app.product_sales.models import ProductSalesNameMapping
@@ -285,6 +291,12 @@ __all__ = [
     "KnowledgeRevision",
     "KnowledgeApprovalRequest",
     "KnowledgeAuditLog",
+    "KnowledgeSection",
+    "KnowledgeIndexState",
+    "KnowledgeRevisionMeta",
+    "KnowledgeSectionMeta",
+    "KnowledgeDisclosure",
+    "KnowledgeRevisionFlag",
     # 订单经营 AI 简报
     "OrderIntelligenceBriefJob",
     "ProductSalesNameMapping",

@@ -2,11 +2,30 @@
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects import mysql
 
 from app.ai.models import AiCallLog, AiPreset  # noqa: F401 -- register FK targets
 from app.core.database import Base
 from app.core.time import beijing_now
+
+_USER_ID_TYPE = Integer().with_variant(mysql.INTEGER(unsigned=True), "mysql")
+_BOOL_FLAG_TYPE = Boolean().with_variant(mysql.TINYINT(display_width=1), "mysql")
+_LONG_TEXT_TYPE = Text().with_variant(mysql.MEDIUMTEXT(), "mysql")
 
 
 def bj_now() -> datetime:
@@ -21,6 +40,13 @@ class KnowledgeLibrary(Base):
     managed_by = Column(String(32), nullable=True, comment="业务托管域；托管库只允许对应服务写入")
     description = Column(String(512), nullable=True, comment="用途说明")
     category = Column(String(16), nullable=False, comment="company/department/personal")
+    visibility = Column(
+        String(16),
+        nullable=False,
+        default="members",
+        server_default="members",
+        comment="可读范围：members=仅成员 / all_readers=全员只读",
+    )
     status = Column(String(16), nullable=False, default="active", comment="active/archived")
     created_by = Column(Integer, nullable=False, comment="创建人用户ID")
     created_at = Column(DateTime, nullable=False, default=bj_now, comment="创建时间")
@@ -283,4 +309,246 @@ class KnowledgeAiJobSource(Base):
     __table_args__ = (
         UniqueConstraint("job_id", "revision_id", name="uq_kn_ai_job_source"),
         Index("idx_kn_ai_job_source_pos", "job_id", "position"),
+    )
+
+
+class KnowledgeSection(Base):
+    __tablename__ = "ark_knowledge_sections"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    library_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_libraries.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="所属知识库ID",
+    )
+    document_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_documents.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="所属文档ID",
+    )
+    revision_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_revisions.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="所属修订ID",
+    )
+    section_index = Column(Integer, nullable=False, comment="段序号，从0开始")
+    chunk_no = Column(Integer, nullable=False, default=0, server_default="0", comment="段内子块序号，0为整段")
+    heading_path = Column(JSON, nullable=True, comment="H1-H6标题路径JSON数组")
+    title = Column(String(256), nullable=False, default="", server_default="", comment="末级标题文本")
+    body_text = Column(_LONG_TEXT_TYPE, nullable=False, comment="不含标题的正文纯文本")
+    section_text = Column(_LONG_TEXT_TYPE, nullable=False, comment="含标题的段落完整纯文本")
+    content_hash = Column(String(64), nullable=False, comment="段落文本SHA-256哈希")
+    is_heading_only = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否纯标题段（不进检索召回）",
+    )
+    created_at = Column(DateTime, nullable=False, default=bj_now, comment="创建北京时间")
+
+    __table_args__ = (
+        UniqueConstraint("revision_id", "section_index", "chunk_no", name="uq_kn_sec_rev_idx_chunk"),
+        Index("ix_kn_sec_doc_rev", "document_id", "revision_id"),
+        Index("ix_kn_sec_lib", "library_id"),
+        Index("ix_kn_sec_hash", "content_hash"),
+        {"comment": "企业知识中枢已发布段落索引表"},
+    )
+
+
+class KnowledgeIndexState(Base):
+    __tablename__ = "ark_knowledge_index_states"
+
+    id = Column(Integer, primary_key=True, autoincrement=False, default=1, comment="单行固定主键1")
+    generation = Column(BigInteger, nullable=False, default=1, server_default="1", comment="全局检索索引代次")
+    updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="最后更新北京时间")
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="chk_ark_kn_idx_state_singleton"),
+        {"comment": "企业知识中枢全局检索索引代次单行状态表"},
+    )
+
+
+class KnowledgeRevisionMeta(Base):
+    __tablename__ = "ark_knowledge_revision_meta"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    revision_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_revisions.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="所属修订ID",
+    )
+    knowledge_type = Column(String(64), nullable=False, default="general", server_default="general", comment="知识12类骨架编码")
+    unit_kind = Column(String(32), nullable=False, default="rule", server_default="rule", comment="知识单元类型编码")
+    applicability = Column(JSON, nullable=True, comment="适用范围元数据JSON")
+    authority_level = Column(
+        String(32),
+        nullable=False,
+        default="standard",
+        server_default="standard",
+        comment="权威等级：policy/sop/experience/standard",
+    )
+    is_active = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否随当前发布修订激活",
+    )
+    source_occurred_at = Column(DateTime, nullable=True, comment="依据发生北京时间")
+    review_due_at = Column(DateTime, nullable=True, comment="复审到期北京时间")
+    valid_from = Column(Date, nullable=True, comment="生效日期（北京时间）")
+    valid_until = Column(Date, nullable=True, comment="失效日期（北京时间）")
+    owner_user_id = Column(_USER_ID_TYPE, nullable=True, comment="知识负责人用户ID")
+    created_at = Column(DateTime, nullable=False, default=bj_now, comment="创建北京时间")
+    updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="更新北京时间")
+
+    __table_args__ = (
+        UniqueConstraint("revision_id", name="uq_kn_rev_meta_revision"),
+        Index("ix_kn_rev_meta_type_active", "knowledge_type", "is_active"),
+        {"comment": "知识修订级结构化元数据表"},
+    )
+
+
+class KnowledgeSectionMeta(Base):
+    __tablename__ = "ark_knowledge_section_meta"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    revision_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_revisions.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="所属修订ID",
+    )
+    section_index = Column(Integer, nullable=False, comment="段序号")
+    content_hash = Column(String(64), nullable=False, comment="段落哈希继承锚点")
+    audience = Column(
+        String(32),
+        nullable=False,
+        default="internal",
+        server_default="internal",
+        comment="受众口径：internal/customer_request/redline",
+    )
+    aliases = Column(JSON, nullable=True, comment="检索与业务别名JSON数组")
+    en_text = Column(_LONG_TEXT_TYPE, nullable=True, comment="核准或待审标准英文文本")
+    is_en_verified = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="英文口径是否已确认；原文变更置false",
+    )
+    valid_from = Column(Date, nullable=True, comment="段级生效日期（北京时间）")
+    valid_until = Column(Date, nullable=True, comment="段级失效日期（北京时间）")
+    applicability = Column(JSON, nullable=True, comment="段级适用范围JSON，为空时继承修订级")
+    created_at = Column(DateTime, nullable=False, default=bj_now, comment="创建北京时间")
+    updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="更新北京时间")
+
+    __table_args__ = (
+        UniqueConstraint("revision_id", "section_index", name="uq_kn_sec_meta_rev_idx"),
+        Index("ix_kn_sec_meta_hash", "revision_id", "content_hash"),
+        {"comment": "知识段落级元数据与受众标签表"},
+    )
+
+
+class KnowledgeDisclosure(Base):
+    __tablename__ = "ark_knowledge_disclosures"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    document_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_documents.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="所属文档ID",
+    )
+    revision_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_revisions.id", ondelete="RESTRICT"),
+        nullable=False,
+        comment="所属修订ID",
+    )
+    section_index = Column(Integer, nullable=False, comment="段序号")
+    content_hash = Column(String(64), nullable=False, comment="授权绑定段落SHA-256哈希")
+    purpose = Column(
+        String(32),
+        nullable=False,
+        default="public_fact",
+        server_default="public_fact",
+        comment="用途：public_fact/constraint/method/blocked",
+    )
+    is_mandatory = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否必带合规约束",
+    )
+    is_shareable = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否允许一键对客复制原话",
+    )
+    has_price_authority = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否具备价格报价授权",
+    )
+    aliases = Column(JSON, nullable=True, comment="对外命中别名JSON数组")
+    applicability = Column(String(240), nullable=True, comment="对客适用场景说明")
+    valid_until = Column(Date, nullable=True, comment="对客授权有效期（北京时间）")
+    policy_version = Column(String(64), nullable=True, comment="授权策略版本号")
+    status = Column(
+        String(16),
+        nullable=False,
+        default="needs_review",
+        server_default="needs_review",
+        comment="授权状态：active/needs_review/retired/returned/blocked",
+    )
+    approved_by = Column(_USER_ID_TYPE, nullable=True, comment="对客口径审批人用户ID")
+    approved_at = Column(DateTime, nullable=True, comment="审批通过北京时间")
+    return_note = Column(String(512), nullable=True, comment="退回修改原因或熔断备注")
+    inherited_from_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_disclosures.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="哈希继承来源授权ID",
+    )
+    created_by = Column(_USER_ID_TYPE, nullable=True, comment="创建人用户ID")
+    created_at = Column(DateTime, nullable=False, default=bj_now, comment="创建北京时间")
+    updated_at = Column(DateTime, nullable=False, default=bj_now, onupdate=bj_now, comment="更新北京时间")
+
+    __table_args__ = (
+        Index("ix_kn_disc_doc_status", "document_id", "status"),
+        Index("ix_kn_disc_rev_sec", "revision_id", "section_index"),
+        Index("ix_kn_disc_hash_status", "content_hash", "status"),
+        {"comment": "对客知识口径授权单一真相源表"},
+    )
+
+
+class KnowledgeRevisionFlag(Base):
+    __tablename__ = "ark_knowledge_revision_flags"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    revision_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_revisions.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="被标记修订ID",
+    )
+    flag = Column(String(16), nullable=False, comment="标记类型：withdrawn/tainted")
+    reason = Column(String(512), nullable=True, comment="下架或污染原因")
+    created_by = Column(_USER_ID_TYPE, nullable=False, comment="操作人用户ID")
+    created_at = Column(DateTime, nullable=False, default=bj_now, comment="标记北京时间")
+
+    __table_args__ = (
+        UniqueConstraint("revision_id", "flag", name="uq_kn_rev_flag"),
+        {"comment": "知识修订下架与污染标记表"},
     )

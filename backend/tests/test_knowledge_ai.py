@@ -26,20 +26,30 @@ from app.knowledge.models import (
     KnowledgeApprovalRequest,
     KnowledgeAsset,
     KnowledgeAuditLog,
+    KnowledgeDisclosure,
     KnowledgeDocument,
+    KnowledgeIndexState,
     KnowledgeLibrary,
     KnowledgeLibraryMember,
     KnowledgeRevision,
     KnowledgeRevisionAsset,
+    KnowledgeRevisionFlag,
+    KnowledgeRevisionMeta,
+    KnowledgeSection,
+    KnowledgeSectionMeta,
     bj_now,
 )
+from app.system.models import SysDict
 
 
 TABLES = [
-    ArkUser.__table__, AiProvider.__table__, AiPreset.__table__, AiCallLog.__table__,
+    ArkUser.__table__, SysDict.__table__, AiProvider.__table__, AiPreset.__table__, AiCallLog.__table__,
     KnowledgeLibrary.__table__, KnowledgeLibraryMember.__table__,
     KnowledgeDocument.__table__, KnowledgeRevision.__table__,
     KnowledgeApprovalRequest.__table__, KnowledgeAuditLog.__table__,
+    KnowledgeSection.__table__, KnowledgeIndexState.__table__,
+    KnowledgeRevisionMeta.__table__, KnowledgeSectionMeta.__table__,
+    KnowledgeDisclosure.__table__, KnowledgeRevisionFlag.__table__,
     KnowledgeAsset.__table__, KnowledgeRevisionAsset.__table__,
     KnowledgeAiProfile.__table__, KnowledgeAiProfileLog.__table__,
     KnowledgeAiProfileSource.__table__, KnowledgeAiProfileTarget.__table__,

@@ -25,7 +25,7 @@ def doc_json(text):
 def db():
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
     prefixes = ('ark_knowledge_', 'ark_announcement_', 'ark_ai_')
-    names = {'ark_users', 'ark_roles', 'ark_permissions', 'ark_user_roles', 'ark_role_permissions'}
+    names = {'ark_users', 'ark_roles', 'ark_permissions', 'ark_user_roles', 'ark_role_permissions', 'sys_dicts'}
     tables = [t for t in Base.metadata.sorted_tables if t.name.startswith(prefixes) or t.name in names]
     Base.metadata.create_all(engine, tables=tables)
     with sessionmaker(bind=engine)() as session:

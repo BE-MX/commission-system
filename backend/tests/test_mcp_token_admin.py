@@ -7,10 +7,15 @@ from sqlalchemy.pool import StaticPool
 from app.auth.dependencies import get_current_user
 from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserRole
 from app.core.database import Base, get_db
-from app.knowledge.models import KnowledgeLibrary, KnowledgeLibraryMember
+from app.knowledge.models import (
+    KnowledgeDisclosure, KnowledgeDocument, KnowledgeIndexState, KnowledgeLibrary,
+    KnowledgeLibraryMember, KnowledgeRevision, KnowledgeRevisionFlag,
+    KnowledgeRevisionMeta, KnowledgeSection, KnowledgeSectionMeta,
+)
 from app.mcp.models import MCPToken
 from app.mcp.token_admin import router
 from app.portal.identity_models import AuthorityBarrier
+from app.system.models import SysDict
 
 
 TABLES = [
@@ -19,8 +24,17 @@ TABLES = [
     ArkPermission.__table__,
     ArkUserRole.__table__,
     ArkRolePermission.__table__,
+    SysDict.__table__,
     KnowledgeLibrary.__table__,
     KnowledgeLibraryMember.__table__,
+    KnowledgeDocument.__table__,
+    KnowledgeRevision.__table__,
+    KnowledgeSection.__table__,
+    KnowledgeIndexState.__table__,
+    KnowledgeRevisionMeta.__table__,
+    KnowledgeSectionMeta.__table__,
+    KnowledgeDisclosure.__table__,
+    KnowledgeRevisionFlag.__table__,
     MCPToken.__table__,
     # Token mutation endpoints acquire the migrated authority barrier first.
     AuthorityBarrier.__table__,

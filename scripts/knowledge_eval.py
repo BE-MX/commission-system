@@ -257,7 +257,7 @@ def _seed_eval_db(dataset: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
                 db.add(
                     k_models.KnowledgeRevisionFlag(
                         revision_id=rev_v1.id,
-                        flag_type=flag_type,
+                        flag=flag_type,
                         reason=f"eval synthetic flag {flag_type}",
                         created_by=EVAL_USER_ID,
                     )
@@ -278,7 +278,7 @@ def _seed_eval_db(dataset: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
                         section_index=idx,
                         content_hash=sec_hash,
                         audience=sec.get("audience", "internal"),
-                        aliases_json=sec.get("aliases") or [],
+                        aliases=sec.get("aliases") or [],
                         valid_from=_parse_date(sec.get("valid_from")),
                         valid_until=_parse_date(sec.get("valid_until")),
                     )

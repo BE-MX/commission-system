@@ -11,9 +11,11 @@ from app.core.time import beijing_now
 from app.knowledge import service
 from app.knowledge.content import extract_text
 from app.knowledge.models import (
-    KnowledgeAuditLog, KnowledgeDocument, KnowledgeLibrary,
-    KnowledgeLibraryMember, KnowledgeRevision,
+    KnowledgeAuditLog, KnowledgeDisclosure, KnowledgeDocument, KnowledgeIndexState,
+    KnowledgeLibrary, KnowledgeLibraryMember, KnowledgeRevision,
+    KnowledgeRevisionFlag, KnowledgeRevisionMeta, KnowledgeSection, KnowledgeSectionMeta,
 )
+from app.system.models import SysDict
 from app.whatsapp import assistant_knowledge as knowledge
 
 
@@ -24,9 +26,12 @@ ACTOR = {"sub": "1", "roles": [], "permissions": ["knowledge:read"]}
 def db():
     engine = create_engine("sqlite://", poolclass=StaticPool)
     Base.metadata.create_all(engine, tables=[
-        ArkUser.__table__, KnowledgeLibrary.__table__,
+        ArkUser.__table__, SysDict.__table__, KnowledgeLibrary.__table__,
         KnowledgeLibraryMember.__table__, KnowledgeDocument.__table__,
         KnowledgeRevision.__table__, KnowledgeAuditLog.__table__,
+        KnowledgeSection.__table__, KnowledgeIndexState.__table__,
+        KnowledgeRevisionMeta.__table__, KnowledgeSectionMeta.__table__,
+        KnowledgeDisclosure.__table__, KnowledgeRevisionFlag.__table__,
     ])
     session = sessionmaker(bind=engine)()
     session.add(ArkUser(id=1, username="synthetic", real_name="Synthetic", password_hash="test-only"))
