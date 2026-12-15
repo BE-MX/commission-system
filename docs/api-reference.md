@@ -3084,9 +3084,9 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 | GET | `/followups/{id}` | 单条已确认记录，沿用原查看范围，返回 `can_edit`；凭流失客户例外录入的记录返回 `recorded_outside_scope: true`，只可更正沟通内容。 |
 | PUT | `/followups/{id}` | 需 write；仅原作者或 super_admin 可修改，read_all 不授予编辑他人记录权。提交 `version`、`request_id`、必填 `reason` 与完整可编辑字段、保留的条目 ID/截图 ID；`result_code` 合并原记录后必须非空，存量空结果需补选，不能清空已有结果；客户、作者和原待办来源不可改。旧版本/同请求不同内容返回 409；同请求同内容安全重放。事务内留存前后快照并同步待办，新增截图后台 OCR。 |
 | GET | `/followups/{id}/history` | 原查看范围内读取修改历史；包含修改人、时间、原因、版本、记录及关联待办前后快照。归档截图保留鉴权读取。 |
-| POST | `/drafts` | 建 AI 草稿；创建成功后在后台线程跑 `ai_parse_service.run_parse`，前端轮询状态。 |
-| GET | `/drafts` | 当前用户未处理的草稿列表。 |
-| GET | `/drafts/{followup_id}` | 草稿详情（含 AI 原始结果，供表单回填）。 |
+| POST | `/drafts` | 建 AI 草稿。带 `source_task_id` 时校验待办状态、操作权限和客户一致性，未传客户则使用待办客户。创建成功后后台运行 `ai_parse_service.run_parse`，前端轮询状态。 |
+| GET | `/drafts` | 当前用户未处理的草稿列表。缺少客户的旧草稿按仍可操作的待办显示客户，`potential_only` 同样按该客户筛选。 |
+| GET | `/drafts/{followup_id}` | 草稿详情。缺少客户的旧待办草稿在核验当前权限后按待办客户回填，覆盖响应中的 AI 客户建议，保留原始识别结果。待办已结束返回 400，无权操作返回 403。 |
 | POST | `/drafts/{followup_id}/confirm` | 确认草稿，`result_code` 本次结果必填（创建草稿仍允许空），缺失或空白返回 400 且保留草稿；实际跟进日期允许过去日期，计划和当前进度仍按当前权限与责任版本校验；按确认内容生成跟进任务。 |
 | DELETE | `/drafts/{followup_id}` | 作废草稿。 |
 | GET | `/tasks` | 跟进任务列表：`scope=mine/visible`、`status`、`task_type`、`customer_id`、`due=today/upcoming/all`，分页。 |

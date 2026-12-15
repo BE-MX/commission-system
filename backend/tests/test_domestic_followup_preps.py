@@ -303,10 +303,13 @@ def test_valid_prep_completes_ai_parse_successfully(db, monkeypatch):
     author = make_user(db, "prep_parse_success")
     customer = make_customer(db, author, "正常准备整理店")
     prep = _prep(db, author, customer, _template(db))
+    db.flush()
+    db.autoflush = False
     draft, _ = followup_service.create_draft(db, _ctx(author), DraftCreateIn(
         request_id="prep-valid-parse", raw_text="老板说明天再谈", prep_id=prep.id,
     ))
     db.commit()
+    assert (draft.customer_id, draft.prep_id, draft.template_code) == (customer.id, prep.id, prep.template_code)
     monkeypatch.setattr(ai_parse_service, "chat", lambda **kwargs: {"content": json.dumps({
         "summary": "整理成功", "facts": [], "next_steps": [],
     }, ensure_ascii=False)})

@@ -13,9 +13,9 @@ from app.domestic_followup.models import DomesticFollowup, DomesticFollowupTask
 def _assigned_task(db, user, customer_id, task_id, *, lock=False):
     if task_id is None:
         return None
-    query = select(DomesticFollowupTask).where(DomesticFollowupTask.id == task_id)
-    if customer_id is not None:
-        query = query.where(DomesticFollowupTask.customer_id == customer_id)
+    query = select(DomesticFollowupTask).where(
+        DomesticFollowupTask.id == task_id, DomesticFollowupTask.customer_id == customer_id,
+    )
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     task = db.scalar(query)
@@ -31,15 +31,23 @@ def _service_task(task):
     ))
 
 
+def draft_task_customer(db, user, task, *, customer_id=None, required=True):
+    if not task or task.status != "todo" or (customer_id is not None and task.customer_id != customer_id):
+        if required:
+            raise ValueError("关联待办已结束或不属于该客户，请刷新")
+        return None
+    if collaboration_access.claims_allow(user, collaboration_access.WRITE) and task_service.is_task_actor(db, user, task):
+        customer = db.get(DomesticCustomer, task.customer_id)
+        if customer and customer.status == 1 and (_service_task(task) or visibility.can_write_customer(db, user, customer)):
+            return customer
+    if required:
+        raise PermissionError("当前不能为这条待办记录跟进，请核对客户和待办负责人")
+    return None
+
+
 def draft_access(db, user, customer_id, task_id):
     if task_id is not None:
-        if not collaboration_access.claims_allow(user, collaboration_access.WRITE):
-            raise PermissionError("没有记录跟进的权限")
-        task = _assigned_task(db, user, customer_id, task_id)
-        customer = db.get(DomesticCustomer, task.customer_id)
-        if customer is not None and customer.status == 1 and _service_task(task):
-            return customer
-        return visibility.ensure_customer_writable(db, user, task.customer_id)
+        return draft_task_customer(db, user, db.get(DomesticFollowupTask, task_id), customer_id=customer_id)
     customer = db.get(DomesticCustomer, customer_id)
     if customer is not None and visibility.can_record_lost_customer(db, user, customer):
         return customer
