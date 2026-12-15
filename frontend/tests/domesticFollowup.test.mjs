@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import * as Vue from 'vue'
+import { renderToString } from '@vue/server-renderer'
+import { loadComponent, slotShell } from './helpers/mountComponent.mjs'
 import { transform } from 'esbuild'
 import * as draftHelpers from '../src/views/domestic_followup/followupDraft.js'
 import * as nextStepHelpers from '../src/views/domestic_followup/followupNextSteps.js'
@@ -11,6 +13,16 @@ import {
 } from '../src/views/domestic_followup/followupDraft.js'
 
 const TODAY = '2026-10-30'
+
+test('the follow-up input mounts the recording panel even before the first upload', async () => {
+  const panel = loadComponent('../../src/views/domestic_followup/components/FollowupRecordingPanel.vue', {
+    '@/components/GlassButton.vue': { default: slotShell },
+    '@/api/domesticFollowup': {}, '@/utils/download': {}, '@/utils/feedback': {}, '../followupStatus': {},
+  })
+  const app = Vue.createSSRApp(panel, { recordings: [], editable: true, allowOrganize: false })
+  app.component('ElProgress', slotShell).component('StatusBadge', slotShell).directive('permission', {})
+  assert.match(await renderToString(app), /选择录音/)
+})
 
 async function composerForTest(apiOverrides = {}) {
   const source = await readFile(new URL('../src/views/domestic_followup/composables/useFollowupComposer.js', import.meta.url), 'utf8')
@@ -39,6 +51,112 @@ async function composerForTest(apiOverrides = {}) {
   Object.assign(composer.form.value, { customer_id: 1, raw_text: '沟通原文', id: 1, version: 1 })
   return { composer, calls, warnings }
 }
+
+const reviewApi = (draft = {}) => ({
+  dicts: async () => ({ domestic_followup_channel: ['微信'] }),
+  draft: async () => ({
+    id: 7, version: 1, attachments: [], ai_status: 'done', raw_text: '原文',
+    ai_result: { summary: '等待回复' }, ...draft,
+  }),
+  tasks: async () => ({ items: [] }),
+  timeline: async id => ({ customer: { id, shop_name: '门店', writable: true }, open_items: [] }),
+})
+
+test('review without an AI match waits for keywords and ignores late empty results', async () => {
+  const requests = new Map()
+  const { composer } = await composerForTest({
+    ...reviewApi(),
+    searchCustomers: q => new Promise(resolve => requests.set(q, resolve)),
+  })
+  await composer.resume(7)
+  assert.equal(composer.step.value, 'review')
+  assert.equal(composer.form.value.customer_id, null)
+  const old = composer.searchCustomers('门')
+  const latest = composer.searchCustomers('门店')
+  requests.get('门店')([{ id: 3, shop_name: '门店', writable: true }])
+  await latest
+  requests.get('门')([])
+  await old
+  assert.deepEqual(composer.customerOptions.value.map(row => row.id), [3])
+  composer.form.value.customer_id = 3
+  await composer.loadCustomerContext(3)
+  assert.equal(composer.form.value.summary, '等待回复')
+  assert.equal(composer.form.value.raw_text, '原文')
+  assert.equal(composer.form.value.customer_id, 3)
+})
+
+test('clearing a search cancels stale options without fetching a blank query or losing the selection', async () => {
+  const queries = []
+  let resolveOld
+  const { composer } = await composerForTest({
+    ...reviewApi({ customer_id: 3 }),
+    searchCustomers: q => {
+      queries.push(q)
+      return q ? new Promise(resolve => { resolveOld = resolve }) : []
+    },
+  })
+  await composer.resume(7)
+  const old = composer.searchCustomers('旧')
+  await composer.searchCustomers('')
+  resolveOld([{ id: 5, writable: true }])
+  await old
+  assert.deepEqual(queries, ['旧'])
+  assert.deepEqual(composer.customerOptions.value.map(row => row.id), [3])
+  assert.equal(composer.form.value.customer_id, 3)
+  assert.equal(composer.searching.value, false)
+})
+
+test('review distinguishes blank, unmatched and failed searches without retaining stale options', async () => {
+  const { composer } = await composerForTest({
+    ...reviewApi(),
+    searchCustomers: async q => {
+      if (q === '错误') throw new Error('模拟搜索失败')
+      return q === '门店' ? [{ id: 3, writable: true }] : []
+    },
+  })
+  await composer.resume(7)
+  assert.match(composer.customerSearchHint.value, /输入店名/)
+  await composer.searchCustomers('不存在')
+  assert.match(composer.customerSearchHint.value, /没有匹配/)
+  await composer.searchCustomers('门店')
+  assert.equal(composer.customerOptions.value.length, 1)
+  await assert.rejects(composer.searchCustomers('错误'), /模拟搜索失败/)
+  assert.match(composer.customerSearchHint.value, /搜索失败/)
+  assert.deepEqual(composer.customerOptions.value, [])
+  assert.equal(composer.searching.value, false)
+  assert.equal(composer.form.value.summary, '等待回复')
+})
+
+test('task review keeps the assigned customer even when AI suggests another', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { composer, calls } = await composerForTest(reviewApi({
+    source_task_id: 42, customer_id: 3, ai_result: { customer_id: 8, summary: '等待回复' },
+  }))
+  await composer.open({ source_task_id: 42, customer: { id: 3, shop_name: '门店', writable: true } })
+  composer.form.value.raw_text = '原文'
+  await composer.startAi()
+  assert.equal(calls[0][1].source_task_id, 42)
+  assert.equal(calls[0][1].customer_id, 3)
+  t.mock.timers.tick(POLL_MS)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(composer.step.value, 'review')
+  assert.equal(composer.form.value.source_task_id, 42)
+  assert.equal(composer.form.value.customer_id, 3)
+  assert.equal(composer.customerOptions.value[0].shop_name, '门店')
+  assert.equal(composer.form.value.summary, '等待回复')
+})
+
+test('a visible but unwritable customer cannot be confirmed from review', async () => {
+  const { composer, calls } = await composerForTest({
+    ...reviewApi({ ai_result: { customer_id: 8 } }),
+    timeline: async id => ({ customer: { id, writable: false, record_only: false }, open_items: [] }),
+  })
+  await composer.resume(7)
+  composer.form.value.result_code = '未回复'
+  assert.equal(composer.canSave.value, false)
+  await composer.confirm()
+  assert.deepEqual(calls, [])
+})
 
 for (const action of ['saveDirect', 'confirm']) {
   test(`${action} requires an explicit outcome before sending the request`, async () => {

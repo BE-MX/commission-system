@@ -323,14 +323,15 @@ def create_draft(db: Session, current_user: dict, payload: DraftCreateIn) -> tup
                 "customer_id": prep.customer_id, "template_code": payload.template_code or prep.template_code,
                 "template_version": payload.template_version or prep.template_version,
             })
-        if payload.customer_id:
+        customer_id = payload.customer_id
+        if customer_id or payload.source_task_id:
             from app.domestic_followup import record_access
-            record_access.draft_access(db, current_user, payload.customer_id, payload.source_task_id)
+            customer_id = record_access.draft_access(db, current_user, customer_id, payload.source_task_id).id
         validate_outcome(dict_service.load_values(db), payload.result_code, payload.obstacles, payload.effective_progress)
         followup, created = _new_followup(db, user_id, payload, ai_status="running")
         if not created:
             return followup, False
-        followup.customer_id = payload.customer_id
+        followup.customer_id = customer_id
         followup.prep_id = payload.prep_id
         followup.template_code = payload.template_code
         followup.template_version = payload.template_version
@@ -461,7 +462,16 @@ def _recover_stale_ai(db: Session, rows: list[Followup]) -> None:
 def get_draft(db: Session, current_user: dict, followup_id: int) -> dict:
     followup = _own_draft(db, current_user, followup_id)
     _recover_stale_ai(db, [followup])
-    return serialize(db, followup)
+    data = serialize(db, followup)
+    if followup.status == "draft" and followup.source_task_id and followup.customer_id is None:
+        from app.domestic_followup import record_access
+
+        # 旧草稿只在核对响应中还原任务客户，确认时仍会加锁复核，不改写原始识别结果。
+        customer = record_access.draft_access(db, current_user, None, followup.source_task_id)
+        data.update(customer_id=customer.id, shop_name=customer.shop_name)
+        if data["ai_result"]:
+            data["ai_result"] = {**data["ai_result"], "customer_id": customer.id, "customer_confidence": None}
+    return data
 
 
 def list_drafts(db: Session, current_user: dict, *, potential_only: bool = False) -> list[dict]:

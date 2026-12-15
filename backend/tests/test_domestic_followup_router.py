@@ -13,7 +13,7 @@ from app.ai.models import AiPreset, AiProvider
 from app.bootstrap import seed_ai
 from app.domestic import file_service
 
-from app.domestic_followup import ai_parse_service, attachment_service, followup_service, jobs
+from app.domestic_followup import ai_parse_service, attachment_service, followup_service, jobs, task_service
 from app.domestic_followup.models import DomesticFollowup, DomesticFollowupAttachment, DomesticFollowupItem
 from tests.domestic_followup_helpers import followup_client, grant, make_customer, make_user, seed_dicts
 
@@ -30,6 +30,151 @@ def _record_jobs(monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "submit", lambda fn, *args: calls.append((fn, args)))
     return calls
+
+
+def _plan(db, owner, customer):
+    task, _ = task_service.upsert_task(
+        db, source_key="plan:review", task_type="plan", customer_id=customer.id,
+        assignee_user_id=owner.id, title="约定跟进", due_date=TODAY,
+    )
+    db.commit()
+    return task
+
+
+def _upload_chat(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(file_service, "storage_root", lambda: tmp_path)
+    monkeypatch.setattr(file_service.cloud_files, "put_bytes", lambda *args: False)
+    monkeypatch.setattr(file_service.cloud_files, "read_path", lambda _ns, rel, root: root / rel)
+    monkeypatch.setattr(attachment_service.screenshot_ocr, "inspect_screenshot",
+                        lambda content: SimpleNamespace(text="客户：月底再联系", unreadable_note=None))
+    image = io.BytesIO()
+    Image.new("RGB", (360, 210), "white").save(image, format="PNG")
+    uploaded = client.post("/api/domestic-followup/attachments", files={"file": ("chat.png", image.getvalue(), "image/png")})
+    return uploaded.json()["data"]["id"]
+
+
+@pytest.mark.parametrize("mode", ["screenshot", "text", "explicit", "unbound"])
+def test_review_customer_survives_upload_and_parse_without_ai_match(db, monkeypatch, tmp_path, mode):
+    seed_dicts(db)
+    user = make_user(db, "fu_review")
+    customer = make_customer(db, user, "待办门店")
+    task = _plan(db, user, customer)
+    queued = _record_jobs(monkeypatch)
+    monkeypatch.setattr(ai_parse_service, "chat", lambda **kwargs: {"content": '{"summary":"月底再联系"}'})
+    with followup_client(db, user) as client:
+        root = "/api/domestic-followup"
+        row = client.get(f"{root}/tasks?due=all").json()["data"]["items"][0]
+        assert (row["id"], row["customer_id"], row["shop_name"]) == (task.id, customer.id, customer.shop_name)
+        payload = {"request_id": "review-upload", "followup_date": "2026-10-29", "channel": "微信"}
+        if mode != "unbound":
+            payload["source_task_id"] = row["id"]
+        if mode == "explicit":
+            payload["customer_id"] = row["customer_id"]
+        if mode == "text":
+            payload["raw_text"] = "客户：月底再联系"
+        else:
+            payload["attachment_ids"] = [_upload_chat(client, monkeypatch, tmp_path)]
+        created = client.post(f"{root}/drafts", json=payload).json()["data"]
+        assert created["ai_status"] == "running"
+        job, args = queued[-1]
+        assert job is ai_parse_service.run_parse
+        job(*args, session_factory=sessionmaker(bind=db.get_bind()))
+        review = client.get(f"{root}/drafts/{created['id']}").json()["data"]
+        assert review["ai_status"] == "done", review["ai_error"]
+        assert review["ai_result"]["summary"] == "月底再联系"
+        assert review["source_task_id"] == payload.get("source_task_id")
+        if mode != "text":
+            assert review["attachments"][0]["ocr_text"] == "客户：月底再联系"
+        expected = None if mode == "unbound" else customer.id
+        assert (created["customer_id"], review["customer_id"], review["ai_result"]["customer_id"]) == (expected,) * 3
+
+
+def test_resume_task_draft_uses_verified_customer_without_rewriting_history(db, monkeypatch, tmp_path):
+    seed_dicts(db)
+    user = make_user(db, "fu_resume")
+    customer = make_customer(db, user, "待办门店")
+    other = make_customer(db, user, "同事门店")
+    task = _plan(db, user, customer)
+    queued = _record_jobs(monkeypatch)
+    with followup_client(db, user) as client:
+        root = "/api/domestic-followup/drafts"
+        attachment = _upload_chat(client, monkeypatch, tmp_path)
+        job, args = queued[-1]
+        job(*args, session_factory=sessionmaker(bind=db.get_bind()))
+        draft = client.post(root, json={"request_id": "resume-review", "attachment_ids": [attachment],
+                            "followup_date": "2026-10-29", "channel": "微信"}).json()["data"]
+        row = db.get(DomesticFollowup, draft["id"])
+        row.source_task_id = task.id
+        row.ai_status = "done"
+        row.ai_result = {"summary": "月底再联系", "customer_id": other.id}
+        db.commit()
+        url = f"{root}/{row.id}"
+        review = client.get(url).json()["data"]
+        assert (review["customer_id"], review["shop_name"]) == (customer.id, customer.shop_name)
+        assert review["ai_result"]["customer_id"] == customer.id
+        assert review["attachments"][0]["ocr_text"] == "客户：月底再联系"
+        assert review["followup_date"] == "2026-10-29" and review["channel"] == "微信"
+        assert review["ai_result"]["summary"] == "月底再联系"
+        db.refresh(row)
+        assert row.customer_id is None and row.ai_result["customer_id"] == other.id
+        body = {"version": 1, "customer_id": other.id, "result_code": "有效沟通", "summary": "月底再联系"}
+        assert client.post(f"{url}/confirm", json=body).status_code == 400
+        body["customer_id"] = customer.id
+        assert client.post(f"{url}/confirm", json=body).status_code == 200
+        db.refresh(row)
+        db.refresh(task)
+        assert (row.status, row.version, row.customer_id, row.source_task_id) == ("confirmed", 2, customer.id, task.id)
+        assert (task.status, task.customer_id, task.closed_by_followup_id) == ("done", customer.id, row.id)
+
+
+def test_missing_customer_does_not_bypass_task_access(db, monkeypatch):
+    seed_dicts(db)
+    owner, other = make_user(db, "fu_owner"), make_user(db, "fu_other")
+    customer = make_customer(db, owner, "待办门店")
+    wrong = make_customer(db, owner, "另一个客户")
+    task = _plan(db, owner, customer)
+    queued = _record_jobs(monkeypatch)
+    root = "/api/domestic-followup/drafts"
+    payload = {"request_id": "review-denied", "source_task_id": task.id, "raw_text": "原文"}
+    with followup_client(db, other) as client:
+        assert client.post(root, json=payload).status_code == 403
+    with followup_client(db, owner) as client:
+        assert client.post(root, json={**payload, "customer_id": wrong.id}).status_code == 400
+        task.status = "done"
+        db.commit()
+        assert client.post(root, json=payload).status_code == 400
+    assert not queued and db.query(DomesticFollowup).count() == 0
+
+
+def test_resume_incomplete_task_draft_rechecks_current_permissions(db, monkeypatch):
+    seed_dicts(db)
+    owner, agent = make_user(db, "fu_plan_owner"), make_user(db, "fu_agent")
+    customer = make_customer(db, owner, "待办门店")
+    task = _plan(db, agent, customer)
+    _record_jobs(monkeypatch)
+    root = "/api/domestic-followup/drafts"
+    with followup_client(db, agent) as client:
+        draft = client.post(root, json={"request_id": "review-rights", "raw_text": "原文"}).json()["data"]
+        row = db.get(DomesticFollowup, draft["id"])
+        row.source_task_id = task.id
+        row.ai_status = "failed"
+        db.commit()
+        url = f"{root}/{row.id}"
+        assert client.get(url).status_code == 403  # 普通开发计划不能代替客户跟进权限
+        task.purpose = "maintenance"
+        db.commit()
+        assert client.get(url).json()["data"]["customer_id"] == customer.id
+    with followup_client(db, agent, permissions=("domestic_followup:read",)) as client:
+        assert client.get(url).status_code == 403
+    with followup_client(db, agent) as client:
+        task.assignee_user_id = owner.id
+        db.commit()
+        assert client.get(url).status_code == 403
+        task.status = "done"
+        db.commit()
+        assert client.get(url).status_code == 400
+        db.refresh(row)
+        assert row.customer_id is None and row.raw_text == "原文"
 
 
 def test_direct_save_submits_ocr_only_when_screenshots_pending(db, monkeypatch):

@@ -20,6 +20,8 @@ export function useFollowupComposer({ onSaved, onClosed, onChangePrep } = {}) {
   const recordings = ref([]) // 已上传的录音：{ id, file_name, asr_status, ... }，转写在办公室异步进行
   const customerOptions = ref([])
   const searching = ref(false)
+  const customerSearchHint = ref('')
+  let searchSeq = 0
   const openTasks = ref([])
   const openActionTasks = ref([])
   const openItems = ref([])
@@ -95,7 +97,7 @@ export function useFollowupComposer({ onSaved, onClosed, onChangePrep } = {}) {
     aiFailed.value = false
     taskOnly.value = false
     planAssignees.value = []
-    searching.value = false
+    resetCustomerSearch()
     loadingContext.value = false
     manualFields = null
     reviewSnapshot = null
@@ -160,16 +162,32 @@ export function useFollowupComposer({ onSaved, onClosed, onChangePrep } = {}) {
     attachments.value = attachments.value.filter(a => a !== row)
   }
 
+  function resetCustomerSearch() {
+    searchSeq++
+    searching.value = false
+    customerSearchHint.value = '输入店名、编号或微信备注搜索'
+    customerOptions.value = selectedCustomer.value ? [selectedCustomer.value] : []
+  }
+
   async function searchCustomers(q) {
+    const keyword = q?.trim()
+    if (!keyword) return resetCustomerSearch()
+    const seq = ++searchSeq
     searching.value = true
     const gen = pollGen
+    const current = () => gen === pollGen && seq === searchSeq
     try {
-      const options = await followupApi.searchCustomers(q || '')
-      if (gen !== pollGen) return
+      const options = await followupApi.searchCustomers(keyword)
+      if (!current()) return
+      customerSearchHint.value = '没有匹配的客户，请换个关键词'
       const selected = selectedCustomer.value
       customerOptions.value = selected && !options.some(option => option.id === selected.id) ? [selected, ...options] : options
-    } catch (e) { if (gen === pollGen) msgError(apiError(e, '客户搜索失败'), e) }
-    finally { if (gen === pollGen) searching.value = false }
+    } catch (e) {
+      if (!current()) return
+      resetCustomerSearch()
+      customerSearchHint.value = '搜索失败，请重新输入'
+      msgError(apiError(e, '客户搜索失败'), e)
+    } finally { if (current()) searching.value = false }
   }
 
   async function selectProspect(customer) {
@@ -327,6 +345,7 @@ export function useFollowupComposer({ onSaved, onClosed, onChangePrep } = {}) {
   async function applyDraft(draft, gen = pollGen) {
     if (gen !== pollGen) return
     form.value = mergeManualFields(draftToForm(draft, currentBeijingDate()), manualFields)
+    resetCustomerSearch()
     const manualPrimary = manualPrimaryStep(manualFields)
     if (manualPrimary) form.value.nextSteps = normalizeNextSteps([manualPrimary, ...form.value.nextSteps])
     attachments.value = attachments.value.map(a => ({ ...a, ...(draft.attachments.find(d => d.id === a.id) || {}) }))
@@ -454,7 +473,7 @@ export function useFollowupComposer({ onSaved, onClosed, onChangePrep } = {}) {
 
   return {
     visible, step, saving, uploading, canSubmit, canSave, saveBlocker, customerWritable, restricted, recordOnly, needsPlanPurpose, planAssignees, dicts, loadDicts, form, attachments, recordings,
-    customerOptions, searching, openTasks, openActionTasks, openItems, aiFailed, nextValidation,
+    customerOptions, searching, customerSearchHint, openTasks, openActionTasks, openItems, aiFailed, nextValidation,
     reviewDirty, open, resume, close, handleClosed, uploadAttachment, addFiles, onPaste, onDrop, removeAttachment, searchCustomers, selectProspect,
     loadCustomerContext, saveDirect, startAi, confirm, discard, addRow, toggleResolved, changePrep,
   }

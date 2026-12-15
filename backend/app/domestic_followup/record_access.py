@@ -13,9 +13,9 @@ from app.domestic_followup.models import DomesticFollowup, DomesticFollowupTask
 def _assigned_task(db, user, customer_id, task_id, *, lock=False):
     if task_id is None:
         return None
-    query = select(DomesticFollowupTask).where(
-        DomesticFollowupTask.id == task_id, DomesticFollowupTask.customer_id == customer_id,
-    )
+    query = select(DomesticFollowupTask).where(DomesticFollowupTask.id == task_id)
+    if customer_id is not None:
+        query = query.where(DomesticFollowupTask.customer_id == customer_id)
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     task = db.scalar(query)
@@ -25,14 +25,25 @@ def _assigned_task(db, user, customer_id, task_id, *, lock=False):
     return task
 
 
+def _service_task(task):
+    return task and (task.task_type in ("action", "receipt", "issue", "suggestion") or (
+        task.task_type == "plan" and task.purpose in ("maintenance", "other")
+    ))
+
+
 def draft_access(db, user, customer_id, task_id):
+    if task_id is not None:
+        if not collaboration_access.claims_allow(user, collaboration_access.WRITE):
+            raise PermissionError("没有记录跟进的权限")
+        task = _assigned_task(db, user, customer_id, task_id)
+        customer = db.get(DomesticCustomer, task.customer_id)
+        if customer is not None and customer.status == 1 and _service_task(task):
+            return customer
+        return visibility.ensure_customer_writable(db, user, task.customer_id)
     customer = db.get(DomesticCustomer, customer_id)
-    if task_id is not None and customer is not None and customer.status == 1:
-        _assigned_task(db, user, customer_id, task_id)
-        return
     if customer is not None and visibility.can_record_lost_customer(db, user, customer):
-        return
-    visibility.ensure_customer_writable(db, user, customer_id)
+        return customer
+    return visibility.ensure_customer_writable(db, user, customer_id)
 
 
 def can_record_history(db, user, customer, *, lock=False):
@@ -87,10 +98,7 @@ def confirm_access(db, user, followup, fields):
                            for item in fields.items)):
                 raise PermissionError("非当前跟进人仅可记录流失客户的沟通，不能安排或处理待办")
             return customer, None, True, True
-        service_task = task and (task.task_type in ("action", "receipt", "issue", "suggestion") or (
-            task.task_type == "plan" and task.purpose in ("maintenance", "other")
-        ))
-        if not service_task:
+        if not _service_task(task):
             visibility.ensure_customer_writable(db, user, customer.id, lock=True)
         if (fields.next_date or fields.next_plan or fields.next_method or fields.development_stage
                 or fields.next_steps or fields.disposition or fields.disposition_note or fields.plan_assignee_user_id
