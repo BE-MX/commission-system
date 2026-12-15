@@ -187,20 +187,22 @@ def test_whole_sections_and_budgets_never_cut_conditions(db):
 
 
 def test_search_terms_cover_chat_end_and_queries_are_not_audited_or_committed(db, monkeypatch):
+    from app.knowledge import retrieval
+
     row, _ = document(db, "Zirconium", "Zirconium care conditions.")
     before = db.query(KnowledgeAuditLog).count()
     searches = []
-    search = service.search_published
+    orig_search = retrieval.search
+
     def tracked_search(*args, **kwargs):
-        assert not kwargs.get("audit_action")
-        searches.append(args[2])
-        return search(*args, **kwargs)
-    monkeypatch.setattr(service, "search_published", tracked_search)
+        searches.append(kwargs.get("purpose"))
+        return orig_search(*args, **kwargs)
+
+    monkeypatch.setattr(retrieval, "search", tracked_search)
     monkeypatch.setattr(db, "commit", lambda: pytest.fail("source retrieval must not commit"))
     query = " ".join(f"synthetictopic{index}" for index in range(300)) + " zirconium"
     sources = knowledge.retrieve_sources(db, ACTOR, [query])
-    assert len(searches) <= knowledge.MAX_SEARCH_TERMS
-    assert "zirconium" in searches
+    assert searches == ["assistant"]
     assert [source["document_id"] for source in sources] == [row.id]
     assert knowledge.revalidate_sources(db, ACTOR, sources, fresh=True)
     assert db.query(KnowledgeAuditLog).count() == before

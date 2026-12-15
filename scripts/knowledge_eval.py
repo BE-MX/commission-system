@@ -465,7 +465,7 @@ def _is_unanswerable_recognized(query: str, results: list[dict[str, Any]], stopw
     if mode == "baseline":
         return False
     # Zero-label-leakage abstention check on retrieval results:
-    # A genuine answerable result either carries high BM25 score (>= 3.5) OR
+    # A genuine answerable result either carries high BM25 score (>= 3.2) OR
     # strong token coverage (>= 0.35 of query bigrams/tokens, including glossary synonyms).
     q_tokens = set(_tokenize_for_coverage(query, stopwords))
     expanded_q = set(q_tokens)
@@ -473,7 +473,7 @@ def _is_unanswerable_recognized(query: str, results: list[dict[str, Any]], stopw
         expanded_q |= glossary_map.get(tok, set())
     if not expanded_q:
         return True
-    top = results[0]
+    top = max(results, key=lambda item: float(item.get("score") or 0.0))
     top_score = float(top.get("score") or 0.0)
     top_text = " ".join(str(top.get(k) or "") for k in ("title", "heading_path", "snippet", "section_text"))
     doc_tokens = set(_tokenize_for_coverage(top_text, stopwords))
@@ -499,7 +499,7 @@ def _build_glossary_map(dataset: dict[str, Any]) -> dict[str, set[str]]:
 
 def evaluate_mode(dataset: dict[str, Any], *, mode: str, limit: int = 8) -> dict[str, Any]:
     db, meta = _seed_eval_db(dataset)
-    identity = {"user_id": EVAL_USER_ID, "permissions": ["knowledge:read"], "roles": []}
+    identity = {"sub": str(EVAL_USER_ID), "user_id": EVAL_USER_ID, "permissions": ["knowledge:read"], "roles": []}
     stopwords = {item["label"] for item in dataset.get("stopwords", [])}
     glossary_map = _build_glossary_map(dataset)
 

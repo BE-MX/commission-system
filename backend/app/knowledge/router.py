@@ -40,6 +40,7 @@ def _library(row):
         "name": row.name,
         "description": row.description,
         "category": row.category,
+        "visibility": row.visibility,
         "status": row.status,
     }
 
@@ -87,6 +88,7 @@ def create_library(payload: LibraryCreate, db: Session = Depends(get_db), user: 
         name=payload.name,
         category=payload.category,
         description=payload.description,
+        visibility=payload.visibility,
     )))
 
 
@@ -245,9 +247,39 @@ def reject(approval_id: int, payload: ReviewInput, db: Session = Depends(get_db)
     return ok(_approval(_call(service.reject_request, db, user, approval_id, remark=payload.remark or "")))
 
 
+@router.get("/documents/{document_id}/sections/{section_index}")
+def get_document_section(
+    document_id: int,
+    section_index: int,
+    revision_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_any_permission(*READ)),
+):
+    return ok(_call(service.get_document_section, db, user, document_id, section_index, revision_id=revision_id))
+
+
 @router.get("/search")
-def search(q: str = Query(min_length=1, max_length=128), limit: int = Query(default=20, ge=1, le=20), db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*READ))):
-    return ok(_call(service.search_published, db, user, q, limit=limit))
+def search(
+    q: str = Query(min_length=1, max_length=128),
+    knowledge_type: str | None = Query(default=None, max_length=64),
+    unit_kind: str | None = Query(default=None, max_length=32),
+    audience: str | None = Query(default=None, max_length=32),
+    library_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=20, ge=1, le=20),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_any_permission(*READ)),
+):
+    return ok(_call(
+        service.search_published,
+        db,
+        user,
+        q,
+        limit=limit,
+        knowledge_type=knowledge_type,
+        unit_kind=unit_kind,
+        audience=audience,
+        library_id=library_id,
+    ))
 
 
 @router.get("/ai-profiles")

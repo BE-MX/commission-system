@@ -1,6 +1,6 @@
 """Central knowledge platform-permission and resource-ACL decisions."""
 
-from app.knowledge.models import KnowledgeLibraryMember
+from app.knowledge.models import KnowledgeLibrary, KnowledgeLibraryMember
 
 
 ROLES = {"viewer", "editor", "reviewer", "admin"}
@@ -13,7 +13,9 @@ CAPABILITIES = {
 
 
 def user_id(identity: dict) -> int:
-    return int(identity["sub"])
+    if "sub" in identity:
+        return int(identity["sub"])
+    return int(identity["user_id"])
 
 
 def is_super_admin(identity: dict) -> bool:
@@ -43,7 +45,19 @@ def member_role(db, identity: dict, library_id: int) -> str | None:
         KnowledgeLibraryMember.library_id == library_id,
         KnowledgeLibraryMember.user_id == user_id(identity),
     ).first()
-    return row.role if row else None
+    if row is not None:
+        return row.role
+    if has_platform(identity, "knowledge:read"):
+        lib = db.query(KnowledgeLibrary).filter(
+            KnowledgeLibrary.id == library_id,
+            KnowledgeLibrary.deleted_at.is_(None),
+            KnowledgeLibrary.status == "active",
+            KnowledgeLibrary.managed_by.is_(None),
+            KnowledgeLibrary.visibility == "all_readers",
+        ).first()
+        if lib is not None:
+            return "viewer"
+    return None
 
 
 def can(db, identity: dict, library_id: int, capability: str) -> bool:

@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.core.database import Base
 from app.auth.models import ArkUser, ArkRole, ArkPermission
+from app.system.models import SysDict  # noqa: F401
 from app.announcement import service, rendering, weekly
 from app.announcement.models import AnnouncementConfig, Announcement, AnnouncementMeta, Publication, Delivery, WeeklyReport
 from app.knowledge import service as knowledge
@@ -25,7 +26,7 @@ def doc_json(text):
 def db():
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
     prefixes = ('ark_knowledge_', 'ark_announcement_', 'ark_ai_')
-    names = {'ark_users', 'ark_roles', 'ark_permissions', 'ark_user_roles', 'ark_role_permissions', 'sys_dicts'}
+    names = {'ark_users', 'ark_roles', 'ark_permissions', 'ark_user_roles', 'ark_role_permissions', SysDict.__tablename__}
     tables = [t for t in Base.metadata.sorted_tables if t.name.startswith(prefixes) or t.name in names]
     Base.metadata.create_all(engine, tables=tables)
     with sessionmaker(bind=engine)() as session:

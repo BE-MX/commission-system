@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.models import ArkUser
+from app.core.time import beijing_today
 from app.knowledge import access
 from app.knowledge.content import ContentValidationError, extract_text, validate_content
 from app.knowledge.models import (
     KnowledgeApprovalRequest,
     KnowledgeAuditLog,
+    KnowledgeDisclosure,
     KnowledgeDocument,
     KnowledgeLibrary,
     KnowledgeLibraryMember,
     KnowledgeRevision,
+    KnowledgeRevisionFlag,
+    KnowledgeRevisionMeta,
+    KnowledgeSection,
+    KnowledgeSectionMeta,
     bj_now,
 )
 
@@ -110,11 +118,13 @@ def _clean_title(title: str) -> str:
 
 
 def create_library(
-    db, identity: dict, *, name: str, category: str, description: str | None = None
+    db, identity: dict, *, name: str, category: str, description: str | None = None, visibility: str = "members"
 ) -> KnowledgeLibrary:
     _require_platform(identity, "knowledge:admin")
     if category not in LIBRARY_CATEGORIES:
         raise ValidationError("invalid knowledge library category")
+    if visibility not in {"members", "all_readers"}:
+        raise ValidationError("invalid knowledge library visibility")
     clean_name = name.strip()
     if not clean_name:
         raise ValidationError("library name is required")
@@ -122,6 +132,7 @@ def create_library(
         name=clean_name,
         description=description,
         category=category,
+        visibility=visibility,
         created_by=access.user_id(identity),
     )
     db.add(row)
@@ -130,6 +141,9 @@ def create_library(
         library_id=row.id, user_id=access.user_id(identity), role="admin", created_by=access.user_id(identity)
     ))
     _audit(db, identity, row.id, "create_library", "library", row.id)
+    from app.knowledge import sections
+
+    sections.bump_generation(db)
     db.commit()
     db.refresh(row)
     return row
@@ -143,15 +157,27 @@ def list_libraries(db, identity: dict) -> list[dict]:
     if access.is_super_admin(identity):
         rows = [(library, "admin") for library in query.order_by(KnowledgeLibrary.name).all()]
     else:
-        rows = query.join(KnowledgeLibraryMember).filter(
-            KnowledgeLibraryMember.user_id == access.user_id(identity)
-        ).with_entities(KnowledgeLibrary, KnowledgeLibraryMember.role).order_by(KnowledgeLibrary.name).all()
+        uid = access.user_id(identity)
+        member_rows = query.join(KnowledgeLibraryMember).filter(
+            KnowledgeLibraryMember.user_id == uid
+        ).with_entities(KnowledgeLibrary, KnowledgeLibraryMember.role).all()
+        by_id: dict[int, tuple[KnowledgeLibrary, str]] = {
+            lib.id: (lib, role) for lib, role in member_rows
+        }
+        public_libs = query.filter(
+            KnowledgeLibrary.managed_by.is_(None),
+            KnowledgeLibrary.visibility == "all_readers",
+        ).all()
+        for lib in public_libs:
+            by_id.setdefault(lib.id, (lib, "viewer"))
+        rows = sorted(by_id.values(), key=lambda item: item[0].name)
     return [
         {
             "id": library.id,
             "name": library.name,
             "description": library.description,
             "category": library.category,
+            "visibility": library.visibility,
             "role": role,
             "managed_by": library.managed_by,
         }
@@ -167,6 +193,7 @@ def get_library(db, identity: dict, library_id: int) -> dict:
         "name": row.name,
         "description": row.description,
         "category": row.category,
+        "visibility": row.visibility,
         "role": access.member_role(db, identity, row.id),
         "managed_by": row.managed_by,
     }
@@ -698,41 +725,171 @@ def get_approval_detail(db, identity: dict, approval_id: int) -> dict:
     }
 
 
-def search_published(db, identity: dict, query: str, *, limit: int = 20, audit_action: str | None = None) -> list[dict]:
+def get_document_section(
+    db,
+    identity: dict,
+    document_id: int,
+    section_index: int,
+    *,
+    revision_id: int | None = None,
+) -> dict:
+    """Read a published document section; returns 409 revision_superseded when revision is stale."""
+    _require_platform(identity, "knowledge:read")
+    document = _document(db, identity, document_id, "read")
+    if not document.published_revision_id:
+        raise NotFoundError("published document not found")
+    if revision_id is not None and int(revision_id) != int(document.published_revision_id):
+        raise ConflictError("revision_superseded")
+    flagged = db.query(KnowledgeRevisionFlag.id).filter(
+        KnowledgeRevisionFlag.revision_id == document.published_revision_id,
+        KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+    ).first()
+    if flagged is not None:
+        raise ConflictError("revision_superseded")
+    revision = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == document.published_revision_id).first()
+    if not revision:
+        raise NotFoundError("published document not found")
+
+    sec_row = db.query(KnowledgeSection).filter(
+        KnowledgeSection.revision_id == revision.id,
+        KnowledgeSection.section_index == section_index,
+        KnowledgeSection.chunk_no == 0,
+    ).first()
+    if sec_row is None:
+        from app.knowledge import sections
+
+        sliced = [item for item in sections.slice_document_sections(revision.content_json or {}) if item.chunk_no == 0 and item.section_index == section_index]
+        if not sliced:
+            raise NotFoundError("knowledge section not found")
+        sec_slice = sliced[0]
+        heading_path = sec_slice.heading_path
+        sec_title = sec_slice.title
+        body_text = sec_slice.body_text
+        section_text = sec_slice.section_text
+        content_hash_val = sec_slice.content_hash
+        is_heading_only = sec_slice.is_heading_only
+    else:
+        heading_path = list(sec_row.heading_path or [])
+        sec_title = sec_row.title
+        body_text = sec_row.body_text
+        section_text = sec_row.section_text
+        content_hash_val = sec_row.content_hash
+        is_heading_only = bool(sec_row.is_heading_only)
+
+    rev_meta = db.query(KnowledgeRevisionMeta).filter(KnowledgeRevisionMeta.revision_id == revision.id).first()
+    sec_meta = db.query(KnowledgeSectionMeta).filter(
+        KnowledgeSectionMeta.revision_id == revision.id,
+        KnowledgeSectionMeta.section_index == section_index,
+    ).first()
+    audience = sec_meta.audience if sec_meta else "internal"
+    disc = db.query(KnowledgeDisclosure).filter(
+        KnowledgeDisclosure.revision_id == revision.id,
+        KnowledgeDisclosure.section_index == section_index,
+        KnowledgeDisclosure.status.in_(("active", "needs_review")),
+    ).order_by(KnowledgeDisclosure.id.desc()).first()
+    if disc and disc.status == "active" and disc.content_hash == content_hash_val:
+        customer_status = "approved"
+    elif (disc and disc.status == "needs_review") or audience == "customer_request":
+        customer_status = "pending"
+    else:
+        customer_status = "none"
+
+    return {
+        "document_id": document.id,
+        "revision_id": revision.id,
+        "version_no": revision.version_no,
+        "library_id": document.library_id,
+        "section_index": section_index,
+        "content_hash": content_hash_val,
+        "heading_path": heading_path,
+        "title": revision.title,
+        "section_title": sec_title,
+        "body_text": body_text,
+        "section_text": section_text,
+        "is_heading_only": is_heading_only,
+        "audience": audience,
+        "customer_status": customer_status,
+        "knowledge_type": rev_meta.knowledge_type if rev_meta else "general",
+        "unit_kind": rev_meta.unit_kind if rev_meta else "rule",
+        "authority_level": rev_meta.authority_level if rev_meta else "standard",
+        "valid_from": (sec_meta.valid_from if sec_meta and sec_meta.valid_from is not None else (rev_meta.valid_from if rev_meta else None)),
+        "valid_until": (sec_meta.valid_until if sec_meta and sec_meta.valid_until is not None else (rev_meta.valid_until if rev_meta else None)),
+        "en_text": sec_meta.en_text if sec_meta else None,
+        "is_en_verified": bool(sec_meta.is_en_verified) if sec_meta else False,
+    }
+
+
+def search_published(
+    db,
+    identity: dict,
+    query: str,
+    *,
+    limit: int = 20,
+    audit_action: str | None = None,
+    knowledge_type: str | None = None,
+    unit_kind: str | None = None,
+    audience: str | None = None,
+    library_id: int | None = None,
+) -> list[dict]:
     _require_platform(identity, "knowledge:read")
     clean_query = query.strip()
     if not clean_query:
         return []
     limit = max(1, min(int(limit), 20))
-    rows_query = db.query(KnowledgeDocument, KnowledgeRevision).join(
-        KnowledgeRevision, KnowledgeRevision.id == KnowledgeDocument.published_revision_id
-    ).join(
-        KnowledgeLibrary, KnowledgeLibrary.id == KnowledgeDocument.library_id
-    ).filter(
-        KnowledgeDocument.deleted_at.is_(None),
-        KnowledgeLibrary.deleted_at.is_(None),
-        KnowledgeLibrary.status == "active",
-        or_(KnowledgeRevision.title.contains(clean_query), KnowledgeRevision.content_text.contains(clean_query)),
+    from app.knowledge import retrieval
+
+    filters: dict = {}
+    if knowledge_type:
+        filters["knowledge_type"] = knowledge_type
+    if unit_kind:
+        filters["unit_kind"] = unit_kind
+    if audience:
+        filters["audience"] = audience
+    if library_id is not None:
+        filters["library_id"] = library_id
+
+    purpose = "assistant" if audit_action and "assistant" in audit_action else (
+        "whatsapp" if audit_action and "whatsapp" in audit_action else (audit_action or "workbench")
     )
-    if not access.is_super_admin(identity):
-        rows_query = rows_query.join(
-            KnowledgeLibraryMember,
-            KnowledgeLibraryMember.library_id == KnowledgeDocument.library_id,
-        ).filter(KnowledgeLibraryMember.user_id == access.user_id(identity))
-    rows = rows_query.order_by(KnowledgeDocument.id).limit(limit).all()
-    results = [
-        {
-            "document_id": document.id,
-            "revision_id": revision.id,
-            "library_id": document.library_id,
-            "title": revision.title,
-            "summary": revision.content_text[:240],
-            "version_no": revision.version_no,
-        }
-        for document, revision in rows
-    ]
-    if audit_action:
-        for item in results:
-            _audit(db, identity, item["library_id"], audit_action, "document", item["document_id"], detail={"query": clean_query})
+    raw_hits = retrieval.search(
+        db,
+        identity,
+        clean_query,
+        filters=filters,
+        limit=max(limit * 3, 20),
+        purpose=purpose,
+        include_section_text=False,
+    )
+
+    deduped: list[dict] = []
+    seen_docs: set[int] = set()
+    for item in raw_hits:
+        doc_id = item["document_id"]
+        if doc_id in seen_docs:
+            continue
+        seen_docs.add(doc_id)
+        deduped.append(
+            {
+                **item,
+                "summary": item["snippet"],
+            }
+        )
+        if len(deduped) >= limit:
+            break
+
+    if audit_action and deduped:
+        if purpose in {"whatsapp", "assistant"}:
+            detail = {
+                "query_length": len(clean_query),
+                "query_hash": hashlib.sha256(clean_query.encode("utf-8")).hexdigest(),
+                "result_count": len(deduped),
+            }
+        else:
+            detail = {
+                "query": clean_query[:128],
+                "result_count": len(deduped),
+                "document_ids": [row["document_id"] for row in deduped],
+            }
+        _audit(db, identity, deduped[0]["library_id"], audit_action, "search", None, detail=detail)
         db.commit()
-    return results
+    return deduped

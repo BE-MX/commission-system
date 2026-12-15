@@ -102,8 +102,8 @@
     <el-dialog v-model="searchDialog" title="搜索结果" width="760px">
       <ListPageStatus :paged="false" :error="searchResource.errorMessage.value" :loading="searching" :has-data="searchResource.hasData.value" @retry="searchResource.load()" />
       <el-empty v-if="searchResource.isEmpty.value" description="没有找到已发布内容" />
-      <button v-for="item in searchResults" :key="item.document_id" class="search-result" type="button" @click="openSearchResult(item)">
-        <strong>{{ item.title }}</strong><span>{{ item.summary }}</span>
+      <button v-for="item in searchResults" :key="`${item.document_id}-${item.section_index ?? 0}`" class="search-result" type="button" @click="openSearchResult(item)">
+        <strong>{{ item.title }}</strong><span>{{ item.snippet || item.summary }}</span>
       </button>
     </el-dialog>
 

@@ -4,42 +4,26 @@ No chat text is audited or persisted here. The caller supplies a live identity
 and owns the transaction, including locks held by final source revalidation.
 """
 
-from collections import Counter
-
 from sqlalchemy.orm import lazyload
 
 from app.auth.models import ArkUser
-from app.knowledge import access, service
+from app.core.time import beijing_today
+from app.knowledge import access, retrieval, service
 from app.knowledge.models import (
-    KnowledgeDocument, KnowledgeLibrary, KnowledgeLibraryMember, KnowledgeRevision,
+    KnowledgeDocument,
+    KnowledgeLibrary,
+    KnowledgeLibraryMember,
+    KnowledgeRevision,
+    KnowledgeRevisionFlag,
+    KnowledgeRevisionMeta,
+    KnowledgeSection,
+    KnowledgeSectionMeta,
 )
-from app.knowledge.reply_sources import (
-    _score, content_hash, extract_query_terms, query_terms, sections,
-)
+from app.knowledge.reply_sources import content_hash, sections
 
 
 MAX_SOURCES = 6
 MAX_TEXT_CHARS = 8000
-MAX_SEARCH_TERMS = 32
-MAX_DOCUMENTS = 160
-
-
-def _search_terms(queries: list[str]) -> list[str]:
-    """Combine frequent topics with samples spanning all supplied chat terms.
-
-Every message is tokenized and contributes to ranking; no prefix of the chat
-is silently substituted for the full input. At most 32 lexical database
-searches keep execution bounded even for a long time range.
-    """
-    sequences = [extract_query_terms(query) for query in queries]
-    ordered = list(dict.fromkeys(term for sequence in sequences for term in sequence))
-    if len(ordered) <= MAX_SEARCH_TERMS:
-        return ordered
-    counts = Counter(term for sequence in sequences for term in sequence)
-    positions = {term: index for index, term in enumerate(ordered)}
-    sampled = [ordered[index * (len(ordered) - 1) // 15] for index in range(16)]
-    frequent = sorted(ordered, key=lambda term: (-counts[term], positions[term]))
-    return list(dict.fromkeys(sampled + frequent))[:MAX_SEARCH_TERMS]
 
 
 def _source_id(document_id: int, revision_id: int, section_index: int) -> str:
@@ -49,59 +33,50 @@ def _source_id(document_id: int, revision_id: int, section_index: int) -> str:
 def retrieve_sources(db, actor: dict, queries: list[str]) -> list[dict]:
     """Return at most six complete readable published sections / 8000 chars.
 
-Searches use at most 32 representative terms, 20 results per term, and 160
-full document reads. This is a lexical result set, not exhaustive KB coverage.
+    Uses a single unified retrieval pass instead of multi-round SQL LIKE loops.
+    Pure-read: never audits or commits.
     """
     if not access.has_platform(actor, "knowledge:read"):
         return []
-    terms = query_terms(queries)
-    if not terms:
+    combined_query = "\n".join(q for q in queries if (q or "").strip()).strip()
+    if not combined_query:
         return []
-    found = {}
-    # Ordinary search performs the platform/library filtering; a full resource
-    # read below is still required, since search alone is not an ACL guarantee.
-    for term in _search_terms(queries):
-        for item in service.search_published(db, actor, term, limit=20):
-            found[item["document_id"]] = item
-    # Consider every representative term before capping full document reads;
-    # an early generic topic must not suppress a later topic in the chat.
-    document_ids = sorted(found, key=lambda document_id: (
-        -_score({"title": found[document_id]["title"], "text": found[document_id]["summary"]}, [], terms),
-        document_id,
-    ))[:MAX_DOCUMENTS]
-    candidates = []
-    for document_id in document_ids:
-        try:
-            document = service.get_published_document(db, actor, document_id)
-        except (service.ForbiddenError, service.NotFoundError):
-            # Expected ACL exclusion: do not expose identifiers or titles.
+    hits = retrieval.search(
+        db,
+        actor,
+        combined_query,
+        limit=24,
+        purpose="assistant",
+        include_section_text=True,
+    )
+    selected: list[dict] = []
+    seen_sources: set[tuple[int, int, int]] = set()
+    chars = 0
+    for item in hits:
+        text = item.get("section_text") or ""
+        if not text.strip() or len(text) > MAX_TEXT_CHARS:
             continue
-        for index, text in enumerate(sections(document["content_json"])):
-            if not text.strip() or len(text) > MAX_TEXT_CHARS:
-                continue
-            source = {
-                "source_id": _source_id(document_id, document["revision_id"], index),
-                "document_id": document_id,
-                "revision_id": document["revision_id"],
-                "library_id": document["library_id"],
-                "title": document["title"],
-                "version_no": document["version_no"],
-                "section_index": index,
-                "content_hash": content_hash(text),
-                "text": text,
-            }
-            score = _score(source, [], terms)
-            if score:
-                candidates.append((score, source))
-    selected, chars = [], 0
-    for _, source in sorted(candidates, key=lambda item: (
-        -item[0], item[1]["document_id"], item[1]["section_index"],
-    )):
+        key = (item["document_id"], item["revision_id"], item["section_index"])
+        if key in seen_sources:
+            continue
+        seen_sources.add(key)
         if len(selected) >= MAX_SOURCES:
             break
-        if chars + len(source["text"]) <= MAX_TEXT_CHARS:
-            selected.append(source)
-            chars += len(source["text"])
+        if chars + len(text) <= MAX_TEXT_CHARS:
+            selected.append(
+                {
+                    "source_id": _source_id(item["document_id"], item["revision_id"], item["section_index"]),
+                    "document_id": item["document_id"],
+                    "revision_id": item["revision_id"],
+                    "library_id": item["library_id"],
+                    "title": item["title"],
+                    "version_no": item["version_no"],
+                    "section_index": item["section_index"],
+                    "content_hash": item["content_hash"],
+                    "text": text,
+                }
+            )
+            chars += len(text)
     return selected
 
 
@@ -111,12 +86,18 @@ def _current_read(db, model, *filters):
 
 
 def _refresh_sources(db, actor: dict, sources: list[dict]) -> bool:
+    today = beijing_today()
     user = _current_read(db, ArkUser, ArkUser.id == access.user_id(actor))
     if user is None or not user.is_active or user.deleted_at is not None:
         return False
     for library_id in sorted({source["library_id"] for source in sources}):
         library = _current_read(db, KnowledgeLibrary, KnowledgeLibrary.id == library_id)
-        if library is None or library.deleted_at is not None or library.status != "active":
+        if (
+            library is None
+            or library.deleted_at is not None
+            or library.status != "active"
+            or library.managed_by is not None
+        ):
             return False
         if not access.is_super_admin(actor):
             member = _current_read(
@@ -124,7 +105,8 @@ def _refresh_sources(db, actor: dict, sources: list[dict]) -> bool:
                 KnowledgeLibraryMember.library_id == library_id,
                 KnowledgeLibraryMember.user_id == access.user_id(actor),
             )
-            if member is None or member.role not in access.CAPABILITIES["read"]:
+            can_all_readers = library.visibility == "all_readers" and access.has_platform(actor, "knowledge:read")
+            if (member is None or member.role not in access.CAPABILITIES["read"]) and not can_all_readers:
                 return False
     for source in sorted(sources, key=lambda item: (item["document_id"], item["revision_id"])):
         document = _current_read(db, KnowledgeDocument, KnowledgeDocument.id == source["document_id"])
@@ -136,14 +118,37 @@ def _refresh_sources(db, actor: dict, sources: list[dict]) -> bool:
         revision = _current_read(db, KnowledgeRevision, KnowledgeRevision.id == source["revision_id"])
         if revision is None or revision.document_id != document.id:
             return False
+        flagged = db.query(KnowledgeRevisionFlag.id).filter(
+            KnowledgeRevisionFlag.revision_id == revision.id,
+            KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+        ).first()
+        if flagged is not None:
+            return False
+        rev_meta = db.query(KnowledgeRevisionMeta).filter(
+            KnowledgeRevisionMeta.revision_id == revision.id
+        ).first()
+        if rev_meta is not None:
+            if (rev_meta.valid_from is not None and rev_meta.valid_from > today) or (
+                rev_meta.valid_until is not None and rev_meta.valid_until < today
+            ):
+                return False
+        sec_meta = db.query(KnowledgeSectionMeta).filter(
+            KnowledgeSectionMeta.revision_id == revision.id,
+            KnowledgeSectionMeta.section_index == source["section_index"],
+        ).first()
+        if sec_meta is not None:
+            if (sec_meta.valid_from is not None and sec_meta.valid_from > today) or (
+                sec_meta.valid_until is not None and sec_meta.valid_until < today
+            ):
+                return False
     return True
 
 
 def revalidate_sources(db, actor: dict, sources: list[dict], fresh: bool = False) -> bool:
     """Check metadata-only sources against current ACL, revision and section hash.
 
-``fresh`` locks current authority/resource rows and leaves the caller's
-transaction open. Actor roles and permission codes must already be live.
+    ``fresh`` locks current authority/resource rows and leaves the caller's
+    transaction open. Actor roles and permission codes must already be live.
     """
     if not sources:
         return True
@@ -158,6 +163,7 @@ transaction open. Actor roles and permission codes must already be live.
         return False
     if fresh and not _refresh_sources(db, actor, sources):
         return False
+    today = beijing_today()
     documents = {}
     for source in sources:
         document_id = source["document_id"]
@@ -167,16 +173,52 @@ transaction open. Actor roles and permission codes must already be live.
             except (service.ForbiddenError, service.NotFoundError):
                 return False
         document = documents[document_id]
-        parts = sections(document["content_json"])
         index = source["section_index"]
-        if (document["revision_id"] != source["revision_id"]
-                or document["library_id"] != source["library_id"]
-                or index >= len(parts)
-                or content_hash(parts[index]) != source["content_hash"]):
+        if document["revision_id"] != source["revision_id"] or document["library_id"] != source["library_id"]:
+            return False
+        flagged = db.query(KnowledgeRevisionFlag.id).filter(
+            KnowledgeRevisionFlag.revision_id == document["revision_id"],
+            KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+        ).first()
+        if flagged is not None:
+            return False
+        rev_meta = db.query(KnowledgeRevisionMeta).filter(
+            KnowledgeRevisionMeta.revision_id == document["revision_id"]
+        ).first()
+        if rev_meta is not None and (
+            (rev_meta.valid_from is not None and rev_meta.valid_from > today)
+            or (rev_meta.valid_until is not None and rev_meta.valid_until < today)
+        ):
+            return False
+        sec_meta = db.query(KnowledgeSectionMeta).filter(
+            KnowledgeSectionMeta.revision_id == document["revision_id"],
+            KnowledgeSectionMeta.section_index == index,
+        ).first()
+        if sec_meta is not None and (
+            (sec_meta.valid_from is not None and sec_meta.valid_from > today)
+            or (sec_meta.valid_until is not None and sec_meta.valid_until < today)
+        ):
+            return False
+
+        sec_row = db.query(KnowledgeSection).filter(
+            KnowledgeSection.revision_id == document["revision_id"],
+            KnowledgeSection.section_index == index,
+            KnowledgeSection.chunk_no == 0,
+        ).first()
+        if sec_row is not None:
+            sec_text = sec_row.section_text
+            sec_hash = sec_row.content_hash
+        else:
+            parts = sections(document["content_json"])
+            if index >= len(parts):
+                return False
+            sec_text = parts[index]
+            sec_hash = content_hash(sec_text)
+        if sec_hash != source["content_hash"]:
             return False
         if any(key in source and source[key] != document[key] for key in ("title", "version_no")):
             return False
-        if "text" in source and source["text"] != parts[index]:
+        if "text" in source and source["text"] != sec_text:
             return False
         if "source_id" in source and source["source_id"] != _source_id(document_id, document["revision_id"], index):
             return False

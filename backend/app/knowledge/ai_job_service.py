@@ -104,12 +104,14 @@ def allowed_source_library_ids(
     configured = [row[0] for row in db.query(KnowledgeAiProfileSource.library_id).filter(
         KnowledgeAiProfileSource.profile_id == profile.id
     ).all()]
-    active = {row[0] for row in db.query(KnowledgeLibrary.id).filter(
+    libs = db.query(KnowledgeLibrary).filter(
         KnowledgeLibrary.id.in_(configured or [-1]),
         KnowledgeLibrary.status == "active",
         KnowledgeLibrary.deleted_at.is_(None),
-    ).all()}
-    configured = [library_id for library_id in configured if library_id in active]
+        KnowledgeLibrary.managed_by.is_(None),
+    ).all()
+    active_by_id = {lib.id: lib for lib in libs}
+    configured = [library_id for library_id in configured if library_id in active_by_id]
     if not profile.allow_cross_library:
         configured = [library_id for library_id in configured if library_id == target_library_id]
     if access.is_super_admin(identity):
@@ -118,7 +120,11 @@ def allowed_source_library_ids(
         KnowledgeLibraryMember.user_id == access.user_id(identity),
         KnowledgeLibraryMember.library_id.in_(configured or [-1]),
     ).all()}
-    return [library_id for library_id in configured if library_id in readable]
+    can_read_platform = access.has_platform(identity, "knowledge:read")
+    return [
+        library_id for library_id in configured
+        if library_id in readable or (can_read_platform and active_by_id[library_id].visibility == "all_readers")
+    ]
 
 
 def retrieve_sources(
@@ -130,12 +136,51 @@ def retrieve_sources(
     title: str,
     content_text: str,
 ) -> list[dict]:
-    """Rank published revisions inside the authorized configured source set."""
+    """Rank published revisions inside the authorized configured source set using unified retrieval."""
     allowed_ids = allowed_source_library_ids(db, identity, profile, target_library_id)
     if not allowed_ids:
         return []
-    terms = _keywords(title, content_text)
-    query = db.query(KnowledgeDocument, KnowledgeRevision).join(
+    from app.knowledge import retrieval
+
+    combined_query = f"{title}\n{content_text}".strip()
+    if combined_query and retrieval.tokenize_text(combined_query):
+        hits = retrieval.search(
+            db,
+            identity,
+            combined_query,
+            filters={"library_ids": allowed_ids},
+            limit=max(profile.retrieval_limit * 4, 20),
+            purpose="ai_job",
+            include_section_text=False,
+        )
+        best_by_rev: dict[int, dict] = {}
+        for hit in hits:
+            rev_id = hit["revision_id"]
+            int_score = max(1, int(round(float(hit["score"]) * 100)))
+            prev = best_by_rev.get(rev_id)
+            if prev is None or int_score > prev["score"]:
+                best_by_rev[rev_id] = {
+                    "library_id": hit["library_id"],
+                    "document_id": hit["document_id"],
+                    "revision_id": rev_id,
+                    "title": hit["title"],
+                    "score": int_score,
+                }
+        if not best_by_rev:
+            return []
+        revs = {
+            rev.id: rev.content_text
+            for rev in db.query(KnowledgeRevision).filter(KnowledgeRevision.id.in_(list(best_by_rev))).all()
+        }
+        ranked = [
+            {**item, "content_text": revs.get(rev_id, "")}
+            for rev_id, item in best_by_rev.items()
+        ]
+        ranked.sort(key=lambda item: (-item["score"], item["document_id"]))
+        return ranked[:profile.retrieval_limit]
+
+    # Empty-query fallback: return active non-flagged published revisions in allowed_ids
+    rows = db.query(KnowledgeDocument, KnowledgeRevision).join(
         KnowledgeRevision,
         KnowledgeRevision.id == KnowledgeDocument.published_revision_id,
     ).join(
@@ -146,29 +191,18 @@ def retrieve_sources(
         KnowledgeDocument.deleted_at.is_(None),
         KnowledgeLibrary.deleted_at.is_(None),
         KnowledgeLibrary.status == "active",
-    )
-    if terms:
-        filters = []
-        for term in terms[:12]:
-            filters.extend((KnowledgeRevision.title.contains(term), KnowledgeRevision.content_text.contains(term)))
-        query = query.filter(or_(*filters))
-    rows = query.order_by(KnowledgeDocument.id.desc()).limit(200).all()
-    ranked: list[dict] = []
-    for document, revision in rows:
-        haystack = f"{revision.title}\n{revision.content_text}".lower()
-        score = sum((3 if term.lower() in revision.title.lower() else 1) * haystack.count(term.lower()) for term in terms)
-        if not terms:
-            score = 1
-        ranked.append({
+    ).order_by(KnowledgeDocument.id.desc()).limit(profile.retrieval_limit).all()
+    return [
+        {
             "library_id": document.library_id,
             "document_id": document.id,
             "revision_id": revision.id,
             "title": revision.title,
             "content_text": revision.content_text,
-            "score": score,
-        })
-    ranked.sort(key=lambda item: (-item["score"], item["document_id"]))
-    return ranked[:profile.retrieval_limit]
+            "score": 1,
+        }
+        for document, revision in rows
+    ]
 
 
 def ai_runtime_fingerprints(preset, provider) -> tuple[str, str]:

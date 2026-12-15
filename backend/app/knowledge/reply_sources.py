@@ -13,7 +13,7 @@ from datetime import date
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
-from app.knowledge import service
+from app.knowledge import retrieval, service
 from app.knowledge.content import extract_text
 from app.core.time import beijing_today
 
@@ -164,9 +164,14 @@ def retrieve_reply_sources(db, identity: dict, bindings: list[SourceBinding], qu
     chars = sum(len(source["text"]) for source in selected)
     if len(selected) > 6 or chars > 6000:
         return [], False
-    terms = query_terms(queries)
-    focus = query_terms([focus_query])
-    # Small corpus: title-weighted lexical scoring after Chinese/alias planning.
+    stopwords = retrieval.load_stopwords(db) if db is not None else frozenset()
+    glossary = retrieval.load_glossary(db, stopwords) if db is not None else {}
+    base_terms = retrieval.tokenize_text(" ".join(queries), stopwords)
+    focus_base = retrieval.tokenize_text(focus_query, stopwords)
+    all_terms = retrieval._expand_query_terms(list(dict.fromkeys(base_terms + focus_base)), glossary)
+    focus_terms = retrieval._expand_query_terms(focus_base, glossary)
+    # Candidate pool stays strictly restricted to authorized disclosure bindings;
+    # unified retrieval scoring handles tokenization, code tokens, and glossary aliases.
     candidates = []
     required_keys = {(item.document_id, item.section_index) for item in mandatory}
     for binding in bindings:
@@ -175,9 +180,14 @@ def retrieve_reply_sources(db, identity: dict, bindings: list[SourceBinding], qu
         source = resolve_binding(db, identity, binding, documents=documents, audit=audit)
         if source is None:
             continue
-        score = _score(source, binding.aliases, terms | focus)
+        score = retrieval.score_binding_text(
+            source["text"], source["title"], binding.aliases, all_terms, stopwords=stopwords
+        )
         if score:
-            candidates.append((_score(source, binding.aliases, focus), score, source))
+            focus_score = retrieval.score_binding_text(
+                source["text"], source["title"], binding.aliases, focus_terms, stopwords=stopwords
+            )
+            candidates.append((focus_score, score, source))
     # Relevant answer evidence gets a slot before stylistic examples; otherwise
     # long method paragraphs can crowd out the product answer the customer needs.
     for _, _, source in sorted(candidates, key=lambda item: (item[2]["purpose"] != "method", item[0], item[1]), reverse=True):

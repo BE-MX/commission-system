@@ -201,6 +201,7 @@ def test_library_category_is_required_and_department_round_trips():
             "name": "Department library",
             "description": None,
             "category": "department",
+            "visibility": "members",
             "role": "admin",
             "managed_by": None,
         }]

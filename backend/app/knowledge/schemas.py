@@ -10,6 +10,7 @@ class LibraryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     category: Literal["company", "department", "personal"]
     description: str | None = Field(default=None, max_length=512)
+    visibility: Literal["members", "all_readers"] = "members"
 
 
 class MemberInput(BaseModel):
