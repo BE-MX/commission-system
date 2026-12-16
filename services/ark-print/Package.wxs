@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Package Name="方舟打印助手" Manufacturer="LeShine" Version="1.0.0" Language="2052"
+  <Package Name="方舟打印助手" Manufacturer="LeShine" Version="1.1.0" Language="2052"
            UpgradeCode="D2A19F46-0176-4D06-9999-A05BF471CF31" Scope="perMachine" Codepage="936">
     <SummaryInformation Description="方舟打印助手" Manufacturer="LeShine" Codepage="936"/>
     <MajorUpgrade DowngradeErrorMessage="本机已安装更高版本的方舟打印助手。" Schedule="afterInstallExecute"/>

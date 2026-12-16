@@ -35,9 +35,13 @@ def check(carrier, program):
                 while True:
                     line = proc.stdout.readline().strip()
                     if not line:
-                        raise RuntimeError("Assistant test process exited early")
+                        raise RuntimeError(f"Assistant exited after {calls}")
                     if line == "OK":
                         break
+                    if line == "ISSUE":
+                        flow.issue(client, flow.draft(client))
+                        print("READY", file=proc.stdin, flush=True)
+                        continue
                     path, key, body = line.split(" ")
                     assert path.startswith("/api/print-assistant/")
                     calls.append(path.rsplit("/", 1)[1])
@@ -45,8 +49,9 @@ def check(carrier, program):
                         "Content-Type": "application/json"}, content=base64.b64decode(body))
                     print(reply.status_code, base64.b64encode(reply.content).decode(), file=proc.stdin, flush=True)
                 assert proc.wait(timeout=10) == 0
-                assert set(calls) == {"status", "heartbeat", "claim", "finish", "cancel", "pause"}
-                print(carrier, len(calls), "ASGI requests; 1 synthetic job completed and 1 cancelled")
+                assert set(calls) == {"status", "heartbeat", "claim", "finish", "cancel", "pause",
+                                      "channels", "channel", "rotate", "route"}
+                print(carrier, len(calls), "ASGI requests; 2 synthetic jobs on separate printers completed and 1 cancelled")
             finally:
                 if proc.poll() is None:
                     proc.kill()

@@ -91,6 +91,14 @@ def detail(db, invoice_id, claims):
     rows = _history(db, invoice, settings.SHIPPING_SANDBOX)
     jobs = history.last_jobs(db, [r.id for r in rows])
     entries = [history.describe(row, jobs.get(row.id)) for row in rows]
+    target = print_queue.destination(db, carrier) if carrier and not settings.SHIPPING_SANDBOX else None
+    pending = [item for item in entries if item["print_status"] == "pending"]
+    codes = {item["print_channel"] for item in pending}
+    if target:
+        codes.add(target)
+    printers = print_queue.printers(db, codes)
+    for item in pending:
+        item["printer"] = printers.get(item["print_channel"], "")
     latest = rows[0] if rows else None
     draft = build_draft(db, invoice, carrier, settings)
     if latest and latest.status == "failed" and latest.source_version == edit_version(invoice):
@@ -99,7 +107,7 @@ def detail(db, invoice_id, claims):
         "carrier": carrier or "", "invoice_no": invoice.invoice_no, "source_address": invoice.delivery_address or "",
         "revision": _revision(invoice, settings.SHIPPING_SANDBOX, latest),
         "draft": draft, "sandbox": settings.SHIPPING_SANDBOX,
-        "printer": print_queue.binding(db, carrier) if carrier and not settings.SHIPPING_SANDBOX else "",
+        "printer": printers.get(target, ""),
         "blocking_reason": _blocker(invoice, carrier, settings),
         "shipment": entries[0] if entries else None, "shipments": entries,
     }

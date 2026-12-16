@@ -35,23 +35,9 @@ namespace ArkPrint
             Label("Connection").Text = !Ready ? "请先在「连接设置」中完成配置。" :
                 (Connected ? (snapshot.Sandbox ? "已连接测试环境" : "已连接正式环境") : "尚未连接方舟") + "    " + saved.Url;
             Label("BindingInfo").Text = service == "未安装" ? "未找到 Windows 服务，请重新运行安装程序。" :
-                !Ready ? "" : saved.Local ? Channel(saved.Carrier) + "    " + saved.Printer +
-                (saved.Paused ? "    本机已暂停接单" : snapshot.Holds.ContainsKey(saved.Carrier) && snapshot.Holds[saved.Carrier] ?
-                    "    渠道已暂停接单" : "") : "本机管理打印服务，不接收打印任务。";
+                !Ready || saved.Local ? "" : "本机管理打印服务，不接收打印任务。";
             Show("BindingInfo", Label("BindingInfo").Text != "");
-            Show("LocalActions", Ready && saved.Local);
-            Action("Pause").Content = saved.Paused ? "恢复本机接单" : "暂停本机接单";
-            Show("Channels", Ready && saved.Server);
-            foreach (string name in new[] { "Dhl", "Fedex" })
-            {
-                bool hold;
-                string key = name.ToUpperInvariant();
-                bool known = snapshot.Holds.TryGetValue(key, out hold);
-                Label(name + "Status").Text = Channel(key) + "    " + (!known ? "状态未知" : hold ? "已暂停" : "已启用");
-                Label(name + "Status").Foreground = Color(!known ? "Muted" : hold ? "Warn" : "OK");
-                Action(name).Content = hold ? "恢复" : "暂停";
-                Action(name).IsEnabled = Ready && saved.Server && known;
-            }
+            RenderChannels();
             ListDevices();
             ListJobs();
         }
@@ -151,11 +137,12 @@ namespace ArkPrint
             public Brush Tone { get; set; }
             public long Id { get { return Job.Id; } }
             public string Carrier { get { return Channel(Job.Carrier); } }
+            public string PrintChannel { get { return Job.Channel; } }
             public string TrackingNo { get { return Job.TrackingNo; } }
             public string DeviceName { get { return Job.DeviceName; } }
             public string UpdatedAt { get { return Job.UpdatedAt; } }
             public string Error { get { return Job.Error; } }
-            public string SearchText { get { return String.Join(" ", Id, Carrier, TrackingNo, DeviceName, Job.Printer); } }
+            public string SearchText { get { return String.Join(" ", Id, Carrier, PrintChannel, TrackingNo, DeviceName, Job.Printer); } }
             public string State
             {
                 get

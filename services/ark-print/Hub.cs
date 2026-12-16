@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace ArkPrint
@@ -21,6 +22,9 @@ namespace ArkPrint
         public Payload data { get; set; }
         internal sealed class Payload
         {
+            public List<ChannelRow> channels { get; set; }
+            public Dictionary<string,string> routes { get; set; }
+            public string key { get; set; }
             public bool sandbox { get; set; }
             public List<Node> devices { get; set; }
             public List<Order> jobs { get; set; }
@@ -35,7 +39,7 @@ namespace ArkPrint
         internal sealed class Order
         {
             public long id;
-            public string carrier, tracking_no, printer, status, error, created_at, updated_at, device_name;
+            public string channel, carrier, tracking_no, printer, status, error, created_at, updated_at, device_name;
         }
         internal sealed class Ticket
         {
@@ -72,17 +76,39 @@ namespace ArkPrint
             }
         }
 
+        static string Failure(int status, string body)
+        {
+            // Do not echo validation inputs, credentials or arbitrary proxy responses.
+            if (body.Length < 2048 && status >= 400 && status < 500)
+            {
+                try
+                {
+                    var error = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(body);
+                    object value;
+                    if (error != null && error.TryGetValue("detail", out value) && value is string &&
+                        Regex.IsMatch((string)value, @"\A[一-鿿，。、：！？（）]{1,120}\z")) return (string)value;
+                }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+            }
+            return Explain(status);
+        }
+
         internal virtual Wire.Payload Post(string action, Dictionary<string,object> extra = null)
         {
             var c = P.Settings;
             var args = extra ?? new Dictionary<string,object>();
-            args["role"] = Role;
-            args["device_id"] = c.DeviceId;
-            args["device_name"] = c.DeviceName;
-            args["version"] = "1.0.0";
-            args["printer"] = Role == "SERVER" ? "" : c.Printer;
-            args["paused"] = Role != "SERVER" && c.Paused;
-            args["error"] = Error;
+            if (action != "channels")
+            {
+                var row = Role == "SERVER" ? null : c.Bindings.Find(item => item.Code == Role);
+                args["role"] = Role;
+                args["device_id"] = c.DeviceId;
+                args["device_name"] = c.DeviceName;
+                args["version"] = "1.1.0";
+                args["printer"] = row == null ? "" : row.Printer;
+                args["paused"] = row != null && row.Paused;
+                args["error"] = Error;
+            }
             var json = new JavaScriptSerializer { MaxJsonLength = 13 * 1024 * 1024 };
             try
             {
@@ -93,8 +119,9 @@ namespace ArkPrint
                     using (var resp = Client.SendAsync(req).GetAwaiter().GetResult())
                     {
                         int status = (int)resp.StatusCode;
-                        if (status != 200) throw new HubError(status, Explain(status) + "（HTTP " + status + "）");
-                        var reply = json.Deserialize<Wire>(resp.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                        var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        if (status != 200) throw new HubError(status, Failure(status, body) + "（HTTP " + status + "）");
+                        var reply = json.Deserialize<Wire>(body);
                         if (reply == null || reply.code != 200 || reply.data == null)
                             throw new HubError(0, "服务器回执不完整，请核对接口地址和版本。");
                         return reply.data;
@@ -120,13 +147,15 @@ namespace ArkPrint
             if (data.devices == null || data.jobs == null || data.paused == null)
                 throw new HubError(0, "打印服务返回的状态不完整，请检查版本。");
             var result = new Snapshot { Sandbox = data.sandbox, Holds = data.paused };
+            if (data.channels != null) result.Channels = data.channels;
+            if (data.routes != null) result.Routes = data.routes;
             foreach (var row in data.devices) result.Devices.Add(new DeviceRow {
                 DeviceId = row.device_id, DeviceName = row.device_name, Role = row.role,
                 Printer = row.printer ?? "", Error = row.error ?? "", Online = row.online, Assigned = row.assigned,
                 Paused = row.paused, LastSeen = Beijing(row.last_seen)
             });
             foreach (var row in data.jobs) result.Jobs.Add(new JobRow {
-                Id = row.id, Carrier = row.carrier, TrackingNo = row.tracking_no ?? "",
+                Id = row.id, Channel = row.channel ?? row.carrier, Carrier = row.carrier, TrackingNo = row.tracking_no ?? "",
                 Printer = row.printer ?? "", Status = row.status, Error = row.error ?? "",
                 CreatedAt = Beijing(row.created_at), UpdatedAt = Beijing(row.updated_at), DeviceName = row.device_name ?? ""
             });

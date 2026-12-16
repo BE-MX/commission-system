@@ -27,11 +27,12 @@ namespace ArkPrint
             public int Claims, Reports, Beats;
             public bool Lost, Sent, Offline;
             public Wire.Ticket Next;
-            public Stub(Profile p) : base(p, p.Settings.Carrier) { }
+            public Action OnClaim = () => { };
+            public Stub(Profile p) : base(p, p.Settings.Bindings[0].Code) { }
             internal override Wire.Payload Post(string action, Dictionary<string,object> args = null)
             {
                 var response = new Wire.Payload();
-                if (action == "claim") { Claims++; response.job = Next; Next = null; }
+                if (action == "claim") { Claims++; OnClaim(); response.job = Next; Next = null; }
                 if (action == "heartbeat") Beats++;
                 if (action == "finish")
                 {
@@ -57,54 +58,62 @@ namespace ArkPrint
             Device.SelfTest();
             Console.WriteLine("PDFium and GDI in-memory tests passed");
             var c = Bridge.Load();
-            c.Paused = false;
-            c.Printer = "4BARCODE 4B-2074A";
+            var binding = new PrinterBinding { Code = "DHL", Printer = "4BARCODE 4B-2074A" };
+            c.Bindings.Add(binding);
             var key = Guid.NewGuid().ToString("N");
             Reject(() => Profile.Origin("http://office"));
             Reject(() => Profile.Origin("https://example.org/subdir"));
             Reject(() => Profile.Origin("https://user@example.org"));
-            Reject(() => Bridge.Save(c, "", "short"));
-            Bridge.Save(c,"",key);
-            Assert(Bridge.Load().HasPrinterKey && !Bridge.Load().HasServerKey);
+            var keys = new Dictionary<string,string> { {"DHL",key} };
+            Reject(() => Bridge.Save(c, "", new Dictionary<string,string> { {"DHL","short"} }));
+            Store.Put("Config", new { Settings = new { Carrier = "DHL", Printer = binding.Printer, Paused = true,
+                DeviceId = c.DeviceId }, PrinterKey = key, Revision = "old" });
+            Assert(Bridge.Load().Bindings[0].Paused && Profile.Current().Key("DHL") == key);
+            Bridge.Save(c,"",null);
+            Assert(Profile.Current().Key("DHL") == key && Bridge.Load().DeviceId == c.DeviceId);
+            Bridge.Save(c,"",keys);
+            Assert(Bridge.Load().Bindings[0].HasKey && !Bridge.Load().HasServerKey);
             Assert(!Encoding.UTF8.GetString(Store.Memory["Config"]).Contains(key));
             var other = Bridge.Load();
-            other.Carrier = "FEDEX";
-            Reject(() => Profile.Compose(other,"",""));
+            other.Bindings[0].Code = "FEDEX";
+            Reject(() => Profile.Compose(other,"",null));
             other = Bridge.Load();
             other.Url = "https://example.org";
-            Reject(() => Profile.Compose(other,"",""));
+            Reject(() => Profile.Compose(other,"",null));
             var p = Profile.Current();
             var stub = new Stub(p) { Next = Label(), Lost = true };
             int printed = 0;
             var w = new Worker { Connect = (cfg,role) => stub, Inspect = name => "",
-                Spool = (data,printer,title,valid) => { Assert(printer==c.Printer && valid()); printed++; } };
-            Reject(() => w.Tick(p));
+                Spool = (data,printer,title,valid) => { Assert(printer==binding.Printer && valid()); printed++; } };
+            Reject(() => w.Tick(p, "DHL"));
             Assert(printed == 1 && stub.Beats==1 && stub.Reports==1 && stub.Sent);
-            Assert(Store.Get<Receipt>("Receipt").Sent);
-            Reject(() => Bridge.Save(other,"",key));
+            Assert(Store.Get<Receipt>("Receipt.DHL").Sent);
+            Store.Put("Receipt", Store.Get<Receipt>("Receipt.DHL"));
+            Store.Put("Receipt.DHL", null);
+            Reject(() => Bridge.Save(other,"",keys));
             stub.Lost = false;
             var restarted = new Worker { Connect = w.Connect, Inspect = w.Inspect, Spool = w.Spool };
-            restarted.Tick(p);
+            restarted.Tick(p, "DHL");
             Assert(stub.Reports==2 && printed==1 && Store.Get<Receipt>("Receipt")==null);
             int oldClaims = stub.Claims;
-            p.Settings.Paused = true;
-            restarted.Tick(p);
+            p.Settings.Bindings[0].Paused = true;
+            restarted.Tick(p, "DHL");
             Assert(oldClaims == stub.Claims);
-            p.Settings.Paused = false;
+            p.Settings.Bindings[0].Paused = false;
             restarted.Inspect = name => "Offline";
-            Reject(() => restarted.Tick(p));
+            Reject(() => restarted.Tick(p, "DHL"));
             Assert(oldClaims == stub.Claims);
             restarted.Inspect = w.Inspect;
             stub.Next = Label();
             restarted.Spool = (data,printer,title,valid) => { throw new InvalidOperationException("Spool error"); };
-            Reject(() => restarted.Tick(p));
+            Reject(() => restarted.Tick(p, "DHL"));
             Assert(!stub.Sent && stub.Reports==3 && printed==1);
             stub.Offline = true;
-            Reject(() => restarted.Tick(p));
+            Reject(() => restarted.Tick(p, "DHL"));
             stub.Offline = false;
             stub.Next = Label();
             stub.Next.pdf = "Invalid";
-            Reject(() => restarted.Tick(p));
+            Reject(() => restarted.Tick(p, "DHL"));
             Assert(!stub.Sent && stub.Reports==4 && printed==1);
             stub.Next = Label();
             long elapsed = 0;
@@ -115,8 +124,65 @@ namespace ArkPrint
                 Assert(!valid());
                 throw new InvalidOperationException("expired");
             };
-            Reject(() => restarted.Tick(p));
+            Reject(() => restarted.Tick(p, "DHL"));
             Assert(!stub.Sent && stub.Reports == 5);
+            c.Bindings.Add(new PrinterBinding { Code = "WH-2", Printer = "Second USB" });
+            keys["WH-2"] = key;
+            Reject(() => Bridge.Save(c, "", keys));
+            keys["WH-2"] = Guid.NewGuid().ToString("N");
+            Bridge.Save(c, "", keys);
+            p = Profile.Current();
+            Assert(p.Key("DHL") == key && p.Key("WH-2") == keys["WH-2"]);
+            c.Bindings.Add(binding);
+            Reject(() => Bridge.Save(c, "", keys));
+            c.Bindings.RemoveAt(2);
+            stub.Next = Label();
+            stub.Lost = true;
+            Reject(() => w.Tick(p, "DHL"));
+            var second = new Stub(p) { Next = Label() };
+            var peer = new Worker { Connect = (cfg,role) => second, Inspect = w.Inspect,
+                Spool = (data,printer,title,valid) => { Assert(printer=="Second USB" && valid()); printed++; } };
+            peer.Tick(p, "WH-2");
+            Assert(second.Sent && printed == 3 && Store.Get<Receipt>("Receipt.DHL").Sent);
+            Assert(Store.Get<Receipt>("Receipt.WH-2") == null);
+            second.Next = Label();
+            peer.Spool = (data,printer,title,valid) => {
+                c.Bindings[0].Paused = true;
+                Bridge.Save(c, "", null);
+                Assert(valid());
+                c.Bindings[1].Paused = true;
+                Bridge.Save(c, "", null);
+                Assert(!valid());
+                throw new InvalidOperationException("Paused");
+            };
+            Reject(() => peer.Tick(p, "WH-2"));
+            Assert(!second.Sent && second.Reports == 2);
+            c.Bindings.RemoveAt(0);
+            Reject(() => Bridge.Save(c, "", keys));
+            stub.Lost = false;
+            w.Tick(p, "DHL");
+            Assert(printed == 3 && Store.Get<Receipt>("Receipt.DHL") == null);
+            Bridge.Save(c, "", null);
+            Assert(!Profile.Current().Keys.ContainsKey("DHL"));
+            binding.Paused = false;
+            c.Bindings.Add(binding);
+            Bridge.Save(c, "", keys);
+            stub.Next = Label();
+            stub.Lost = true;
+            stub.OnClaim = () => {
+                c.Bindings.Remove(binding);
+                Bridge.Save(c, "", null);
+            };
+            Reject(() => w.Tick(Profile.Current(), "DHL"));
+            Assert(!Profile.Current().Keys.ContainsKey("DHL") && !stub.Sent && printed == 3);
+            Assert(!Store.Get<Receipt>("Receipt.DHL").Sent);
+            Reject(() => Bridge.Save(c, "", null));
+            binding.Paused = true;
+            c.Bindings.Add(binding);
+            Bridge.Save(c, "", keys);
+            stub.Lost = false;
+            w.Tick(Profile.Current(), "DHL");
+            Assert(Store.Get<Receipt>("Receipt.DHL") == null && printed == 3);
             var wire = new JavaScriptSerializer().Deserialize<Wire>(
                 "{\"code\":200,\"data\":{\"devices\":[{\"online\":true}],\"jobs\":[{\"id\":4294967297}],\"paused\":{\"DHL\":false}}}");
             Assert(wire.data.devices[0].online && wire.data.jobs[0].id==4294967297L && !wire.data.paused["DHL"]);

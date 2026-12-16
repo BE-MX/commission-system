@@ -2,15 +2,19 @@
 
 ## 方舟打印助手
 
-前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。请求均携带 role（SERVER / DHL / FEDEX）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务已变化，503 表示配置或渠道未初始化。
+前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。除 `/channels` 外，请求携带 role（管理端 SERVER 或打印渠道代码）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务或渠道状态冲突，422 不回显原始输入，503 表示配置或渠道未初始化。
 
 | 路径 | 角色 | 行为 |
 | --- | --- | --- |
-| /status | 全部 | 只读。返回 sandbox、devices（含 assigned 和 online）、paused、jobs。管理端查看全部，打印端仅本渠道。包含未完成任务及最近 50 条历史。 |
+| /channels | 全部 | 空对象请求。返回 channels 数组，含 code、name、paused、builtin。管理端查看全部，打印密钥仅识别本渠道。 |
+| /channel | 管理端 | 传 code、name 和布尔 create。代码以大写字母开头，最多 8 位，可含大写字母、数字、下划线和短横线，保留 SERVER。名称 1～48 字。新增时默认暂停，仅此时返回一次 key。改名时不变更代码和密钥。 |
+| /rotate | 管理端 | 传 code。仅限已暂停且无打印中任务的自定义渠道，清除接单设备和旧心跳，旧密钥失效，返回一次新 key。 |
+| /route | 管理端 | 传承运商 carrier（DHL 或 FEDEX）和未暂停的目标渠道 channel。仅影响后续入队，包括重印。 |
+| /status | 全部 | 返回 sandbox、devices（含 assigned 和 online）、paused、channels、routes（承运商到渠道的映射）、jobs（carrier 为承运商，channel 为入队渠道）。管理端查看全部，打印端仅本渠道。包含未完成任务及最近 50 条历史。 |
 | /heartbeat | 全部 | 登记设备与状态，维护可接单设备和超时结果。 |
 | /claim | 打印端 | 只有当前接单设备可领任务。job 为空或包含 id、pdf（Base64）和本次领取的 receipt。测试环境不发正式票。 |
 | /finish | 打印端 | 携带 id、receipt、sent、message。要求原设备和打印机一致。同结果回传幂等，超时或冲突须人工核对。 |
-| /pause | 管理端 | 传 carrier 和布尔 hold，暂停或恢复指定渠道后续领取。 |
+| /pause | 管理端 | 传渠道代码 carrier 和布尔 hold，暂停或恢复指定渠道后续领取。 |
 | /cancel | 管理端 | 传 id，仅取消 pending 的排队任务，保留运单。 |
 
 ## 订单发票物流面单
@@ -19,7 +23,7 @@
 
 | 方法 | 相对路径 | 说明 |
 | --- | --- | --- |
-| GET | 根路径 | 返回当前环境、承运商、订单号、原始地址、寄递草稿、阻止原因、打印机、版本 revision、最新运单 shipment 和历史 shipments。 |
+| GET | 根路径 | 返回当前环境、承运商、订单号、原始地址、寄递草稿、阻止原因、打印机、版本 revision、最新运单 shipment 和历史 shipments。顶层 printer 用于新建单，各运单的 print_channel 标识最近一次任务的渠道，printer 在排队时表示该渠道当前就绪的打印机，领取后表示实际领取的打印机。 |
 | POST | 根路径 | 提交核对后的草稿、revision、previous_id（首票为 null）。包含收寄人、日期、服务、厘米尺寸、公斤毛重、币种、商品行。渠道按发票决定。返回最新详情，须核对 shipment.status。 |
 | GET | /preview/{page}?shipment_id=… | 从第 1 页起读取 PNG 面单。 |
 | GET | /label?shipment_id=… | 下载这票的完整 PDF。 |
