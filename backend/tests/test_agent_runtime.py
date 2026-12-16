@@ -2010,7 +2010,8 @@ def test_agent_model_gateway_clamps_output_to_remaining_run_budget(db, monkeypat
     run = _run(db, _session(db))
     claim = _claim(db)
     _start(db, run.id, claim)
-    run.prompt_tokens = 10_000
+    profile = db.get(models.AgentProfile, run.profile_id)
+    run.prompt_tokens = int(profile.limits_json["max_total_tokens"]) - 2_000
     db.commit()
     monkeypatch.setattr(agent_service.httpx, "Client", _FakeModelClient)
     stream, _model = agent_service.prepare_agent_chat(
