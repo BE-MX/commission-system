@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import date
 import hashlib
+import json
 
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
@@ -701,6 +703,134 @@ def _published_rev_meta_and_flags_check(db, revision: KnowledgeRevision, today: 
     return rev_meta, (rev_meta.knowledge_type if rev_meta else "general")
 
 
+def _section_is_valid_on(smeta: KnowledgeSectionMeta | None, today: date) -> bool:
+    if smeta is None:
+        return True
+    if smeta.valid_from is not None and smeta.valid_from > today:
+        return False
+    if smeta.valid_until is not None and smeta.valid_until < today:
+        return False
+    return True
+
+
+def _json_utf8_len(payload: dict) -> int:
+    return len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"))
+
+
+def _trim_str_to_utf8(value: str, budget_bytes: int) -> str:
+    if not value or budget_bytes <= 0:
+        return ""
+    encoded = value.encode("utf-8")
+    if len(encoded) <= budget_bytes:
+        return value
+    suffix = "…"
+    target = max(0, budget_bytes - len(suffix.encode("utf-8")))
+    lo, hi = 0, len(value)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(value[:mid].encode("utf-8")) <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    return value[:lo] + suffix if target > 0 else ""
+
+
+def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> dict:
+    """Bound an MCP / OpenClaw knowledge payload cleanly under a UTF-8 byte ceiling."""
+    if _json_utf8_len(payload) <= max_bytes:
+        return payload
+    out = copy.deepcopy(payload)
+    if "libraries" in out and isinstance(out["libraries"], list):
+        out["truncated"] = True
+        for lib in out["libraries"]:
+            for node in lib.get("nodes") or []:
+                node.pop("sections", None)
+        while _json_utf8_len(out) > max_bytes and out["libraries"]:
+            last_lib = out["libraries"][-1]
+            nodes = last_lib.get("nodes") or []
+            doc_idx = next(
+                (i for i in range(len(nodes) - 1, -1, -1) if nodes[i].get("node_type") == "document"),
+                None,
+            )
+            if doc_idx is not None:
+                nodes.pop(doc_idx)
+                if not any(n.get("node_type") == "document" for n in nodes):
+                    out["libraries"].pop()
+            else:
+                out["libraries"].pop()
+        return out
+
+    if "items" in out and isinstance(out["items"], list):
+        out["truncated"] = True
+        while _json_utf8_len(out) > max_bytes and out["items"]:
+            drop_idx = next(
+                (
+                    i
+                    for i in range(len(out["items"]) - 1, -1, -1)
+                    if not out["items"][i].get("is_redline_companion") and out["items"][i].get("audience") != "redline"
+                ),
+                None,
+            )
+            if drop_idx is None:
+                break
+            out["items"].pop(drop_idx)
+        for item in out["items"]:
+            item.pop("section_text", None)
+            if isinstance(item.get("snippet"), str):
+                item["snippet"] = item["snippet"][:180]
+        while _json_utf8_len(out) > max_bytes and out["items"]:
+            out["items"].pop()
+        kept_refs = {item.get("evidence_ref") for item in out["items"] if item.get("evidence_ref")}
+        if isinstance(out.get("redlines"), list):
+            out["redlines"] = [r for r in out["redlines"] if r.get("evidence_ref") in kept_refs]
+        if isinstance(out.get("evidence_refs"), list):
+            out["evidence_refs"] = [ref for ref in out["evidence_refs"] if ref.get("evidence_ref") in kept_refs]
+        if "count" in out:
+            out["count"] = len(out["items"])
+        return out
+
+    if "section" in out and isinstance(out["section"], dict):
+        out["truncated"] = True
+        sec = out["section"]
+        companions = sec.get("redline_companions") if isinstance(sec.get("redline_companions"), list) else []
+        for comp in companions:
+            if isinstance(comp.get("section_text"), str) and len(comp["section_text"]) > 300:
+                comp["section_text"] = _trim_str_to_utf8(comp["section_text"], 300)
+        while _json_utf8_len(out) > max_bytes and companions:
+            companions.pop()
+        kept_refs = {sec.get("evidence_ref")} | {c.get("evidence_ref") for c in companions}
+        if isinstance(out.get("redlines"), list):
+            out["redlines"] = list(companions)
+        if isinstance(out.get("evidence_refs"), list):
+            out["evidence_refs"] = [r for r in out["evidence_refs"] if r.get("evidence_ref") in kept_refs]
+        if isinstance(sec.get("evidence_refs"), list):
+            sec["evidence_refs"] = [r for r in sec["evidence_refs"] if r.get("evidence_ref") in kept_refs]
+        for field in ("section_text", "body_text"):
+            if _json_utf8_len(out) > max_bytes and isinstance(sec.get(field), str) and sec[field]:
+                overflow = _json_utf8_len(out) - max_bytes
+                cur_bytes = len(sec[field].encode("utf-8"))
+                sec[field] = _trim_str_to_utf8(sec[field], max(128, cur_bytes - overflow - 16))
+        return out
+
+    if "document" in out and isinstance(out["document"], dict):
+        out["truncated"] = True
+        doc = out["document"]
+        doc["truncated"] = True
+        if _json_utf8_len(out) > max_bytes and doc.get("content_json") is not None:
+            doc["content_json"] = None
+        for content_key in ("content", "content_text"):
+            if _json_utf8_len(out) > max_bytes and isinstance(doc.get(content_key), str) and doc[content_key]:
+                overflow = _json_utf8_len(out) - max_bytes
+                cur_bytes = len(doc[content_key].encode("utf-8"))
+                doc[content_key] = _trim_str_to_utf8(doc[content_key], max(0, cur_bytes - overflow - 32))
+        if isinstance(doc.get("sections_outline"), list):
+            while _json_utf8_len(out) > max_bytes and doc["sections_outline"]:
+                doc["sections_outline"].pop()
+        return out
+
+    return out
+
+
 def get_published_document(
     db,
     identity: dict,
@@ -709,12 +839,15 @@ def get_published_document(
     audit_action: str | None = None,
     exclude_managed: bool = False,
     outline_only: bool = False,
+    require_library_category: str | None = None,
 ) -> dict:
     _require_platform(identity, "knowledge:read")
     document = _document(db, identity, document_id, "read")
     library = db.get(KnowledgeLibrary, document.library_id)
     if exclude_managed and (library is None or library.managed_by is not None):
         raise ForbiddenError("managed library excluded")
+    if require_library_category and (library is None or library.category != require_library_category):
+        raise ForbiddenError("restricted library category")
     if not document.published_revision_id:
         raise NotFoundError("published document not found")
     revision = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == document.published_revision_id).first()
@@ -743,6 +876,8 @@ def get_published_document(
     if sec_rows:
         for sec in sec_rows:
             smeta = sec_metas.get(sec.section_index)
+            if not _section_is_valid_on(smeta, today):
+                continue
             sections_outline.append({
                 "section_index": sec.section_index,
                 "heading_path": list(sec.heading_path or []),
@@ -756,6 +891,8 @@ def get_published_document(
             if sl.chunk_no != 0:
                 continue
             smeta = sec_metas.get(sl.section_index)
+            if not _section_is_valid_on(smeta, today):
+                continue
             sections_outline.append({
                 "section_index": sl.section_index,
                 "heading_path": list(sl.heading_path or []),
@@ -924,6 +1061,7 @@ def get_document_section(
     *,
     revision_id: int | None = None,
     exclude_managed: bool = False,
+    require_library_category: str | None = None,
     audit_action: str | None = None,
 ) -> dict:
     """Read a published document section; returns 409 revision_superseded when revision is stale."""
@@ -932,6 +1070,8 @@ def get_document_section(
     library = db.get(KnowledgeLibrary, document.library_id)
     if exclude_managed and (library is None or library.managed_by is not None):
         raise ForbiddenError("managed library excluded")
+    if require_library_category and (library is None or library.category != require_library_category):
+        raise ForbiddenError("restricted library category")
     if not document.published_revision_id:
         raise NotFoundError("published document not found")
     if revision_id is not None and int(revision_id) != int(document.published_revision_id):
@@ -1032,14 +1172,17 @@ def get_document_section(
 
     redline_companions: list[dict] = []
     redline_indices = sorted(
-        idx for idx, m in all_sec_metas.items()
-        if idx != section_index
-        and m.audience == "redline"
-        and (m.valid_from is None or m.valid_from <= today)
-        and (m.valid_until is None or m.valid_until >= today)
+        (
+            idx for idx, m in all_sec_metas.items()
+            if idx != section_index
+            and m.audience == "redline"
+            and (m.valid_from is None or m.valid_from <= today)
+            and (m.valid_until is None or m.valid_until >= today)
+        ),
+        key=lambda idx: (abs(idx - section_index), idx),
     )
     if redline_indices:
-        from app.knowledge import sections
+        from app.knowledge import retrieval, sections
 
         rl_rows = {
             r.section_index: r
@@ -1058,6 +1201,8 @@ def get_document_section(
             rl_src = rl_rows.get(ridx) or rl_slices.get(ridx)
             if rl_src is None or rl_src.is_heading_only:
                 continue
+            if len(redline_companions) >= retrieval.MAX_REDLINE_COMPANIONS:
+                break
             rl_ref = f"knowledge:{document.id}:{revision.id}:{ridx}"
             redline_companions.append({
                 "document_id": document.id,
@@ -1165,7 +1310,7 @@ def search_sections(
         filters=filters,
         limit=safe_top_k,
         purpose="agent",
-        include_section_text=True,
+        include_section_text=False,
         include_managed=False,
     )
 

@@ -34,6 +34,7 @@ from app.customer.models import (
     CustomerProfileVersion,
     CustomerSourceRecord,
 )
+from app.customer.workbench_models import CustomerDelegation  # noqa: F401
 from app.knowledge import (
     ai_prompt_service,
     catalog,
@@ -165,7 +166,7 @@ def test_kh7_seed_dicts_idempotent_preserves_admin_edits_and_runtime_options(db)
     assert resp_r.status_code == 200
     assert resp_r.json()["data"]["owners"] == []
 
-    # AI prompt injects runtime DB enum domains instead of hardcoded strings
+    # AI prompt omits unused knowledge_taxonomy_domains bloat
     lib = service.create_library(
         db,
         _actor(admin.id, "knowledge:admin"),
@@ -189,17 +190,9 @@ def test_kh7_seed_dicts_idempotent_preserves_admin_edits_and_runtime_options(db)
         mode="format",
         config_snapshot={"format_prompt": "保持原文"},
     )
-    messages = ai_prompt_service.build_messages(
-        fake_job,
-        rev,
-        [],
-        enum_domains=metadata_service.load_prompt_enum_domains(db),
-    )
+    messages = ai_prompt_service.build_messages(fake_job, rev, [])
     payload = json.loads(messages[0]["content"].split("\n", 1)[1])
-    assert any(
-        item["label"] == "海外市场调研（管理员修订）"
-        for item in payload["knowledge_taxonomy_domains"]["knowledge_type"]
-    )
+    assert "knowledge_taxonomy_domains" not in payload
 
 
 def test_kh7_meta_validation_disclosure_enrichment_and_pending_fork_flags(db):
@@ -546,12 +539,13 @@ def test_kh3_mcp_and_sales_automation_section_retrieval_and_references(db, monke
     # MCP search returns Genius Weft section + redline companion, excludes managed & restricted
     mcp_res = json.loads(mcp_knowledge_tools._search(db, reader_id, "Genius Weft"))
     assert mcp_res["ok"] is True
-    assert all(item["document_id"] != fx["managed_doc"].id for item in mcp_res["items"])
-    assert all(item["document_id"] != fx["priv_doc"].id for item in mcp_res["items"])
-    assert any(item["audience"] == "redline" for item in mcp_res["redlines"])
+    mcp_data = mcp_res["data"]
+    assert all(item["document_id"] != fx["managed_doc"].id for item in mcp_data["items"])
+    assert all(item["document_id"] != fx["priv_doc"].id for item in mcp_data["items"])
+    assert any(item["audience"] == "redline" for item in mcp_data["redlines"])
     doc1_pub_rev = fx["doc1"].published_revision_id
     expected_ref = f"knowledge:{fx['doc1'].id}:{doc1_pub_rev}:0"
-    assert any(ref["evidence_ref"] == expected_ref for ref in mcp_res["evidence_refs"])
+    assert any(ref["evidence_ref"] == expected_ref for ref in mcp_data["evidence_refs"])
 
     # MCP document & section reject managed library & non-ACL private library
     assert json.loads(mcp_knowledge_tools._get_document(db, reader_id, fx["managed_doc"].id))["ok"] is False
@@ -559,13 +553,13 @@ def test_kh3_mcp_and_sales_automation_section_retrieval_and_references(db, monke
     assert json.loads(mcp_knowledge_tools._get_section(db, reader_id, fx["managed_doc"].id, 0))["ok"] is False
 
     outline_doc = json.loads(mcp_knowledge_tools._get_document(db, reader_id, fx["doc1"].id, outline_only=True))
-    assert outline_doc["ok"] is True and outline_doc["document"]["content"] == ""
-    assert len(outline_doc["document"]["sections_outline"]) == 2
+    assert outline_doc["ok"] is True and outline_doc["data"]["document"]["content"] == ""
+    assert len(outline_doc["data"]["document"]["sections_outline"]) == 2
 
     sec_res = json.loads(mcp_knowledge_tools._get_section(db, reader_id, fx["doc1"].id, 0))
     assert sec_res["ok"] is True
-    assert sec_res["section"]["evidence_ref"] == expected_ref
-    assert len(sec_res["redlines"]) == 1
+    assert sec_res["data"]["section"]["evidence_ref"] == expected_ref
+    assert len(sec_res["data"]["redlines"]) == 1
 
     # Sales automation REST endpoints (/agent/knowledge/*) + _validate_knowledge_references
     app = FastAPI()
@@ -1406,5 +1400,801 @@ def test_kh4_admin_visibility_diagnosis_endpoint(db):
     assert profiles_by_key["customer_order_copilot"]["has_full_doc_tool"] is False
     assert "list_knowledge_catalog" in profiles_by_key["customer_order_copilot"]["knowledge_tools"]
     assert len(data["channels"]) == 5
+
+
+def test_b1_v6_profiles_budget_accommodates_real_mcp_tools(db, monkeypatch):
+    import asyncio
+    from decimal import Decimal
+    from app.ai import agent_service
+    from app.ai.models import AiPreset, AiProvider
+    from app.mcp.server import mcp
+
+    settings = type(
+        "Settings",
+        (),
+        {
+            "AGENT_RUNTIME_ENABLED": True,
+            "AGENT_RUNTIME_DSH_ENABLED": True,
+            "AGENT_RUNTIME_COPILOT_ENABLED": True,
+            "AGENT_RUNTIME_REPURCHASE_ENABLED": True,
+            "AGENT_RUNTIME_SALES_SHADOW_ENABLED": True,
+            "AGENT_RUNTIME_WEB_SEARCH_ENABLED": True,
+            "AGENT_RUNTIME_MAX_ACTIVE_PER_USER": 4,
+            "AGENT_RUNTIME_MAX_STEPS_PER_RUN": 20,
+            "AGENT_RUNTIME_RUN_TIMEOUT_SECONDS": 600,
+            "AGENT_RUNTIME_WORKER_LEASE_SECONDS": 180,
+            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 500_000,
+            "AGENT_RUNTIME_RUN_TOKEN_SECRET": "test-b1-secret-at-least-32-characters",
+            "JWT_SECRET_KEY": "test-b1-jwt-secret-at-least-32-characters",
+            "JWT_ALGORITHM": "HS256",
+        },
+    )()
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(agent_service, "get_settings", lambda: settings)
+
+    runtime_seed.seed_default_profiles(db)
+    owner = _create_user(db, "b1-owner", "B1 Owner")
+    cust = CustomerAccount(
+        customer_code="C-B1-01",
+        display_name="B1 Customer",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    provider = AiProvider(name="b1-p", provider_type="direct", api_base="https://models.example/v1", api_type="openai", is_enabled=True)
+    db.add(provider)
+    db.flush()
+    for p_name in ("agent_runtime_copilot", "agent_runtime_repurchase", "agent_runtime_sales_shadow"):
+        if db.query(AiPreset).filter(AiPreset.preset_name == p_name).one_or_none() is None:
+            db.add(AiPreset(preset_name=p_name, provider_id=provider.id, model="deepseek-chat", system_prompt="", parameters={"max_tokens": 2500}, is_enabled=True))
+    db.commit()
+
+    real_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": t.name,
+                "description": t.description or "",
+                "parameters": t.inputSchema or {"type": "object", "properties": {}},
+            },
+        }
+        for t in asyncio.run(mcp.list_tools())
+    ]
+    tools_by_name = {item["function"]["name"]: item for item in real_tools}
+
+    for idx, profile_spec in enumerate(runtime_seed.PROFILE_SEEDS):
+        profile_key = profile_spec["profile_key"]
+        profile = runtime_service.get_active_profile(db, profile_key)
+        allowlist = list(profile.tool_allowlist or [])
+        assert set(allowlist) <= set(tools_by_name), f"{profile_key} tools missing from MCP server"
+        effective_tools = [tools_by_name[name] for name in allowlist]
+        run = runtime_models.AgentRun(
+            id=1 + idx,
+            session_id=1 + idx,
+            profile_id=profile.id,
+            owner_user_id=owner.id,
+            idempotency_key=f"b1-{profile_key}",
+            trigger_type="user",
+            source_runtime=profile.runtime,
+            mode=profile.mode,
+            status="running",
+            input_json={"customer_id": cust.id, "question": "Analyze customer and cite policy"},
+            context_snapshot={},
+            prompt_tokens=0,
+            completion_tokens=0,
+            cost_usd=Decimal("0"),
+            steps_used=0,
+        )
+        desired_output = int((profile.limits_json or {}).get("max_output_tokens") or 0)
+        governed_messages = [
+            {"role": "system", "content": profile.system_prompt},
+            {"role": "user", "content": "请给出带企业知识与客户事实依据的分析。"},
+        ]
+        allowed_output, reserved_tokens, estimated_prompt = agent_service._reserve_budget(
+            db,
+            run,
+            profile,
+            messages=governed_messages,
+            tools=effective_tools,
+            desired_output_tokens=desired_output,
+        )
+        assert allowed_output >= min(desired_output, 1500), f"{profile_key} output budget too small: {allowed_output}"
+        assert reserved_tokens <= int(profile.limits_json["max_total_tokens"])
+        assert estimated_prompt < int(profile.limits_json["max_total_tokens"]) - desired_output
+
+
+def test_b2_v6_delegation_readiness_and_guard_accept_knowledge_tools(db, monkeypatch):
+    from app.ai.models import AiPreset, AiProvider
+    from app.core.config import get_settings
+    from app.customer import delegation_guard_service, delegation_service
+    from app.customer.pcw_models import CustomerWorkItem
+
+    settings = get_settings()
+    for key, value in {
+        "AGENT_RUNTIME_ENABLED": True,
+        "AGENT_RUNTIME_COPILOT_ENABLED": True,
+        "AGENT_RUNTIME_DSH_ENABLED": True,
+        "AGENT_RUNTIME_WORKER_TOKEN_HASHES_JSON": '{"worker-b2":"' + "b" * 64 + '"}',
+        "AGENT_RUNTIME_WORKER_RUNTIMES_JSON": '{"worker-b2":["dsh"]}',
+        "AGENT_RUNTIME_RUN_TOKEN_SECRET": "test-b2-secret-at-least-32-characters",
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+
+    runtime_seed.seed_default_profiles(db)
+    owner = _create_user(db, "b2-owner", "B2 Owner")
+    role = ArkRole(name="b2_delegation_role", label="B2 Role")
+    db.add(role)
+    db.flush()
+    perms = ["customer:read", "customer_pcw:read", "customer_pcw:write", "agent_runtime:invoke", "knowledge:read"]
+    for code in perms:
+        p = db.query(ArkPermission).filter(ArkPermission.code == code).one_or_none()
+        if p is None:
+            p = ArkPermission(code=code, module=code.split(":")[0], action=code.split(":")[1], label=code)
+            db.add(p)
+            db.flush()
+        db.add(ArkRolePermission(role_id=role.id, permission_id=p.id))
+    db.add(ArkUserRole(user_id=owner.id, role_id=role.id))
+
+    cust = CustomerAccount(
+        customer_code="C-B2-01",
+        display_name="B2 Customer",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    db.add(CustomerAssignment(
+        customer_id=cust.id,
+        user_id=owner.id,
+        assignment_role="primary",
+        assignment_status="active",
+        assignment_source="manual",
+        effective_from=datetime(2026, 8, 1),
+        operated_by=owner.id,
+    ))
+    work_item = CustomerWorkItem(
+        customer_id=cust.id,
+        business_key="inquiry_sla:b2:1",
+        business_cycle="cycle-1",
+        work_type="inquiry",
+        title="B2 delegation readiness check",
+    )
+    db.add(work_item)
+    provider = AiProvider(name="b2-p", provider_type="direct", api_base="https://models.example/v1", api_type="openai", is_enabled=True)
+    db.add(provider)
+    db.flush()
+    if db.query(AiPreset).filter(AiPreset.preset_name == "agent_runtime_copilot").one_or_none() is None:
+        db.add(AiPreset(preset_name="agent_runtime_copilot", provider_id=provider.id, model="deepseek-chat", system_prompt="", parameters={"max_tokens": 2500}, is_enabled=True))
+    db.commit()
+
+    ready = delegation_service.readiness(db)
+    assert ready["status"] == "ready", f"unexpected gaps: {ready['gaps']}"
+    assert "缺少只读准备型 Agent 配置" not in ready["gaps"]
+
+    user = {"sub": str(owner.id), "permissions": perms, "roles": [role.name]}
+    created = delegation_service.create_delegation(
+        db,
+        user,
+        work_item.id,
+        {"goal": "Prepare reply using knowledge + customer facts", "scope": "prepare", "expected_item_version": work_item.row_version},
+        "b2-delegate-key-0001",
+    )
+    assert created["delegation"]["state"] == "active"
+    run = db.get(runtime_models.AgentRun, created["delegation"]["last_run_id"])
+    assert run is not None
+    delegation_guard_service.guard_run(db, run)
+    delegation_guard_service.guard_runtime_run(db, run)
+
+
+def test_b3_artifact_adoption_passes_delegated_identity_for_knowledge(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(evidence_validation, "beijing_today", lambda: date(2026, 12, 15))
+
+    runtime_seed.seed_default_profiles(db)
+    fx = _setup_kh3_knowledge_corpus(db)
+    sales_user = fx["reader"]
+
+    role = ArkRole(name="b3_agent_user", label="B3 Role")
+    db.add(role)
+    db.flush()
+    for code in ("agent_runtime:invoke", "customer:read", "knowledge:read"):
+        p = db.query(ArkPermission).filter(ArkPermission.code == code).one_or_none()
+        if p is None:
+            p = ArkPermission(code=code, module=code.split(":")[0], action=code.split(":")[1], label=code)
+            db.add(p)
+            db.flush()
+        db.add(ArkRolePermission(role_id=role.id, permission_id=p.id))
+    db.add(ArkUserRole(user_id=sales_user.id, role_id=role.id))
+
+    cust = CustomerAccount(
+        customer_code="C-B3-01",
+        display_name="B3 Salon",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    cpv = CustomerProfileVersion(
+        customer_id=cust.id,
+        version_no=1,
+        profile_schema_version="customer_profile_v1",
+        canonicalization_version="jcs_v1",
+        input_seq=1,
+        profile_json={"identity": {"display_name": "B3 Salon"}},
+        section_hashes={},
+        section_data_as_of={},
+        evidence_fact_ids=[],
+        change_summary={"changes": []},
+        compiler_version="test",
+        profile_fingerprint=f"{cust.id:064x}",
+        data_as_of=datetime(2026, 8, 1),
+        compiled_at=datetime(2026, 8, 1),
+    )
+    db.add(cpv)
+    db.flush()
+    cust.current_profile_version_id = cpv.id
+    db.add(CustomerAssignment(
+        customer_id=cust.id,
+        user_id=sales_user.id,
+        assignment_role="primary",
+        assignment_status="active",
+        assignment_source="manual",
+        effective_from=datetime(2026, 8, 1),
+        operated_by=sales_user.id,
+    ))
+    src = CustomerSourceRecord(
+        customer_id=cust.id,
+        source_system="website",
+        source_account_key="global",
+        authority_level="official_company",
+        source_entity_type="company_page",
+        external_record_id="b3-src-1",
+        external_record_key_hash="4" * 64,
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        payload_schema_version="company_page_v1",
+        payload_json={"value": "B3 buyer"},
+        content_hash="5" * 64,
+        captured_at=datetime(2026, 8, 1),
+        processing_status="processed",
+    )
+    db.add(src)
+    db.flush()
+    fact = CustomerFact(
+        customer_id=cust.id,
+        subject_type="customer",
+        fact_key="business.industry",
+        value_type="string",
+        value_json={"value": "Hair salon"},
+        fact_layer="source",
+        verification_status="verified",
+        confidence=0.95,
+        confidence_method_version="test",
+        confidence_components_json={},
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        source_record_id=src.id,
+        evidence_json={"source_record_ids": [src.id]},
+        fact_fingerprint="6" * 64,
+        observed_at=datetime(2026, 8, 1),
+    )
+    db.add(fact)
+    db.commit()
+
+    fake_settings = type(
+        "Settings",
+        (),
+        {
+            "AGENT_RUNTIME_ENABLED": True,
+            "AGENT_RUNTIME_DSH_ENABLED": True,
+            "AGENT_RUNTIME_COPILOT_ENABLED": True,
+            "AGENT_RUNTIME_REPURCHASE_ENABLED": True,
+            "AGENT_RUNTIME_SALES_SHADOW_ENABLED": False,
+            "AGENT_RUNTIME_WEB_SEARCH_ENABLED": False,
+            "AGENT_RUNTIME_MAX_ACTIVE_PER_USER": 4,
+            "AGENT_RUNTIME_MAX_STEPS_PER_RUN": 12,
+            "AGENT_RUNTIME_RUN_TIMEOUT_SECONDS": 300,
+            "AGENT_RUNTIME_WORKER_LEASE_SECONDS": 180,
+            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 200_000,
+            "AGENT_RUNTIME_RUN_TOKEN_SECRET": "test-b3-secret-at-least-32-characters",
+            "JWT_SECRET_KEY": "test-b3-jwt-secret-at-least-32-characters",
+            "JWT_ALGORITHM": "HS256",
+            "AGENT_RUNTIME_WORKER_RUNTIMES_JSON": '{"dsh-worker-b3":["dsh"]}',
+        },
+    )()
+    from app.agent_runtime import token_service
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(runtime_worker, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(token_service, "get_settings", lambda: fake_settings)
+
+    sec_info = service.get_document_section(db, fx["reader_id"], fx["doc1"].id, 0, exclude_managed=True)
+    fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
+
+    session = runtime_service.create_session(
+        db,
+        {"profile_key": "customer_order_copilot", "title": "B3", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=sales_user.id,
+    )
+    run = runtime_service.create_run(
+        db,
+        session.id,
+        {"idempotency_key": "b3-run-1", "input": {"question": "建议方案", "customer_id": cust.id}, "business_ref_type": "customer", "business_ref_id": str(cust.id)},
+        user_id=sales_user.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["b3_agent_user"],
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-b3", runtimes=["dsh"])
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-b3",
+        lease_token=claim["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=claim["next_sequence_no"], event_id="b3-start", event_type="run.started", actor_type="runtime", payload={}),
+            WorkerEventInput(sequence_no=claim["next_sequence_no"] + 1, event_id="b3-t1-req", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-fact", "tool_name": "get_customer_facts"}),
+            WorkerEventInput(
+                sequence_no=claim["next_sequence_no"] + 2,
+                event_id="b3-t1-ok",
+                event_type="tool.succeeded",
+                actor_type="tool",
+                payload={"call_id": "t-fact", "output": {"evidence_refs": [{"evidence_ref": f"fact:{fact.id}", "evidence_content_hash": fact_hash, "customer_id": cust.id, "profile_version": 1, "freshness": "current"}]}},
+            ),
+            WorkerEventInput(sequence_no=claim["next_sequence_no"] + 3, event_id="b3-t2-req", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-kn", "tool_name": "get_knowledge_section"}),
+            WorkerEventInput(sequence_no=claim["next_sequence_no"] + 4, event_id="b3-t2-ok", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t-kn", "output": {"evidence_refs": sec_info["evidence_refs"]}}),
+        ],
+    )
+    fact_ev = {"claim_id": "c-f", "tool_call_id": "t-fact", "source": "get_customer_facts", "evidence_ref": f"fact:{fact.id}", "evidence_content_hash": fact_hash, "customer_id": cust.id, "profile_version": 1, "freshness": "current"}
+    kn_ev = {"claim_id": "c-k", "tool_call_id": "t-kn", "source": "get_knowledge_section", "evidence_ref": sec_info["evidence_ref"], "evidence_content_hash": sec_info["content_hash"], "audience": "customer_request", "authority_level": "policy", "freshness": "current"}
+    _, artifacts = runtime_worker.complete_run(
+        db,
+        run.id,
+        worker_id="dsh-worker-b3",
+        lease_token=claim["lease_token"],
+        runtime_run_id="b3-complete",
+        artifacts=[
+            ArtifactInput(
+                artifact_type="copilot_answer",
+                title="B3 Artifact",
+                content={
+                    "summary": "Summary",
+                    "key_findings": [{"text": "Finding", "evidence_call_ids": ["t-fact", "t-kn"]}],
+                    "risks": [],
+                    "recommended_actions": [],
+                    "evidence": [fact_ev, kn_ev],
+                    "open_questions": [],
+                },
+                evidence=[fact_ev, kn_ev],
+            )
+        ],
+        steps_used=2,
+        prompt_tokens=20,
+        completion_tokens=10,
+        cost_usd=Decimal("0"),
+    )
+    adopted = artifact_service.decide_artifact(
+        db,
+        artifact_id=artifacts[0].id,
+        user_id=sales_user.id,
+        decision="accepted",
+        note="adopt with knowledge",
+        can_read_all=False,
+    )
+    assert adopted.decision_status == "accepted"
+
+
+def test_b4_pending_draft_on_published_doc_keeps_knowledge_citation_valid(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(evidence_validation, "beijing_today", lambda: date(2026, 12, 15))
+
+    fx = _setup_kh3_knowledge_corpus(db)
+    sec_info = service.get_document_section(db, fx["reader_id"], fx["doc1"].id, 0, exclude_managed=True)
+
+    # Save and submit a v2 draft on already-published doc1 -> doc1.status == "pending", published_revision_id stays v1
+    service.save_document(
+        db,
+        fx["admin_id"],
+        fx["doc1"].id,
+        title=fx["doc1"].title,
+        content={"type": "doc", "content": [_heading(1, "草稿更新"), _para("v2 pending update")]},
+    )
+    service.submit_document(db, fx["admin_id"], fx["doc1"].id)
+    db.commit()
+    db.refresh(fx["doc1"])
+    assert fx["doc1"].status == "pending"
+    assert fx["doc1"].published_revision_id is not None
+
+    cust = CustomerAccount(
+        customer_code="C-B4-01",
+        display_name="B4 Salon",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    src = CustomerSourceRecord(
+        customer_id=cust.id,
+        source_system="website",
+        source_account_key="global",
+        authority_level="official_company",
+        source_entity_type="company_page",
+        external_record_id="b4-src-1",
+        external_record_key_hash="7" * 64,
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        payload_schema_version="company_page_v1",
+        payload_json={"value": "B4 buyer"},
+        content_hash="8" * 64,
+        captured_at=datetime(2026, 8, 1),
+        processing_status="processed",
+    )
+    db.add(src)
+    db.flush()
+    fact = CustomerFact(
+        customer_id=cust.id,
+        subject_type="customer",
+        fact_key="business.industry",
+        value_type="string",
+        value_json={"value": "Salon"},
+        fact_layer="source",
+        verification_status="verified",
+        confidence=0.95,
+        confidence_method_version="test",
+        confidence_components_json={},
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        source_record_id=src.id,
+        evidence_json={"source_record_ids": [src.id]},
+        fact_fingerprint="9" * 64,
+        observed_at=datetime(2026, 8, 1),
+    )
+    db.add(fact)
+    db.commit()
+
+    fact_ev = {
+        "claim_id": "c-f",
+        "tool_call_id": "t-fact",
+        "source": "get_customer_facts",
+        "evidence_ref": f"fact:{fact.id}",
+        "evidence_content_hash": fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint),
+        "customer_id": cust.id,
+        "profile_version": 1,
+        "freshness": "current",
+    }
+    kn_ev = {
+        "claim_id": "c-k",
+        "tool_call_id": "t-kn",
+        "source": "get_knowledge_section",
+        "evidence_ref": sec_info["evidence_ref"],
+        "evidence_content_hash": sec_info["content_hash"],
+    }
+    errs = evidence_validation.validate_ark_claim_evidence(
+        db,
+        citations=[fact_ev, kn_ev],
+        customer_id=cust.id,
+        profile_version=1,
+        max_classification="restricted_internal",
+        max_visibility="customer_team",
+        delegated_identity=fx["reader_id"],
+    )
+    assert errs == []
+
+
+def test_b5_mcp_knowledge_tools_canonical_envelope_and_worker_event(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+
+    runtime_seed.seed_default_profiles(db)
+    fx = _setup_kh3_knowledge_corpus(db)
+    reader_id = fx["reader_id"]
+
+    cat_payload = json.loads(mcp_knowledge_tools._catalog(db, reader_id))
+    assert cat_payload["ok"] is True
+    assert isinstance(cat_payload.get("data"), dict)
+    assert cat_payload["data"]["evidence_refs"] == []
+
+    search_payload = json.loads(mcp_knowledge_tools._search(db, reader_id, "Genius Weft"))
+    assert search_payload["ok"] is True
+    assert isinstance(search_payload.get("data"), dict)
+    assert len(search_payload["data"]["evidence_refs"]) >= 1
+
+    sec_payload = json.loads(mcp_knowledge_tools._get_section(db, reader_id, fx["doc1"].id, 0))
+    assert sec_payload["ok"] is True
+    assert isinstance(sec_payload.get("data"), dict)
+    assert len(sec_payload["data"]["evidence_refs"]) == 2
+    assert any(r["evidence_ref"] == sec_payload["data"]["section"]["evidence_ref"] for r in sec_payload["data"]["evidence_refs"])
+
+    doc_payload = json.loads(mcp_knowledge_tools._get_document(db, reader_id, fx["doc1"].id, outline_only=True))
+    assert doc_payload["ok"] is True
+    assert isinstance(doc_payload.get("data"), dict)
+    assert doc_payload["data"]["evidence_refs"] == []
+
+    # Real MCP tool outputs must validate under WorkerEventInput and record onto an AgentRun
+    sales_user = fx["reader"]
+    role = ArkRole(name="b5_agent_user", label="B5 Role")
+    db.add(role)
+    db.flush()
+    for code in ("agent_runtime:invoke", "customer:read", "knowledge:read"):
+        p = db.query(ArkPermission).filter(ArkPermission.code == code).one_or_none()
+        if p is None:
+            p = ArkPermission(code=code, module=code.split(":")[0], action=code.split(":")[1], label=code)
+            db.add(p)
+            db.flush()
+        db.add(ArkRolePermission(role_id=role.id, permission_id=p.id))
+    db.add(ArkUserRole(user_id=sales_user.id, role_id=role.id))
+    cust = CustomerAccount(
+        customer_code="C-B5-01",
+        display_name="B5 Salon",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    db.add(CustomerAssignment(
+        customer_id=cust.id,
+        user_id=sales_user.id,
+        assignment_role="primary",
+        assignment_status="active",
+        assignment_source="manual",
+        effective_from=datetime(2026, 8, 1),
+        operated_by=sales_user.id,
+    ))
+    db.commit()
+
+    fake_settings = type(
+        "Settings",
+        (),
+        {
+            "AGENT_RUNTIME_ENABLED": True,
+            "AGENT_RUNTIME_DSH_ENABLED": True,
+            "AGENT_RUNTIME_COPILOT_ENABLED": True,
+            "AGENT_RUNTIME_REPURCHASE_ENABLED": True,
+            "AGENT_RUNTIME_SALES_SHADOW_ENABLED": False,
+            "AGENT_RUNTIME_WEB_SEARCH_ENABLED": False,
+            "AGENT_RUNTIME_MAX_ACTIVE_PER_USER": 4,
+            "AGENT_RUNTIME_MAX_STEPS_PER_RUN": 12,
+            "AGENT_RUNTIME_RUN_TIMEOUT_SECONDS": 300,
+            "AGENT_RUNTIME_WORKER_LEASE_SECONDS": 180,
+            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 200_000,
+            "AGENT_RUNTIME_RUN_TOKEN_SECRET": "test-b5-secret-at-least-32-characters",
+            "JWT_SECRET_KEY": "test-b5-jwt-secret-at-least-32-characters",
+            "JWT_ALGORITHM": "HS256",
+            "AGENT_RUNTIME_WORKER_RUNTIMES_JSON": '{"dsh-worker-b5":["dsh"]}',
+        },
+    )()
+    from app.agent_runtime import token_service
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(runtime_worker, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(token_service, "get_settings", lambda: fake_settings)
+
+    session = runtime_service.create_session(
+        db,
+        {"profile_key": "customer_order_copilot", "title": "B5", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=sales_user.id,
+    )
+    run = runtime_service.create_run(
+        db,
+        session.id,
+        {"idempotency_key": "b5-run-1", "input": {"question": "目录", "customer_id": cust.id}, "business_ref_type": "customer", "business_ref_id": str(cust.id)},
+        user_id=sales_user.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["b5_agent_user"],
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-b5", runtimes=["dsh"])
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-b5",
+        lease_token=claim["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=claim["next_sequence_no"], event_id="b5-start", event_type="run.started", actor_type="runtime", payload={}),
+            WorkerEventInput(sequence_no=claim["next_sequence_no"] + 1, event_id="b5-cat-req", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-cat", "tool_name": "list_knowledge_catalog"}),
+            WorkerEventInput(sequence_no=claim["next_sequence_no"] + 2, event_id="b5-cat-ok", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t-cat", "output": cat_payload["data"]}),
+        ],
+    )
+    assert db.query(runtime_models.AgentEvent).filter_by(run_id=run.id, event_type="tool.succeeded").count() == 1
+
+
+def test_b11_b12_catalog_specs_logs_and_permissions(db, monkeypatch, caplog, capsys):
+    import logging
+    from app.invoice import catalog_specs
+
+    assert catalog_specs.can_read_spec_vocabulary({"roles": [], "permissions": ["knowledge:read"]}) is False
+    assert catalog_specs.can_read_spec_vocabulary({"roles": [], "permissions": ["invoice:read"]}) is True
+
+    monkeypatch.setattr(catalog_specs, "sa_inspect", lambda *_a, **_kw: type("I", (), {"has_table": lambda *_: False})())
+    monkeypatch.setattr("app.whatsapp_translation.reply_catalog.catalog_rules", lambda *_a: (_ for _ in ()).throw(RuntimeError("boom-rules")))
+    monkeypatch.setattr(catalog_specs, "_lookup_specs_unlocked", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom-lookup")))
+
+    with caplog.at_level(logging.WARNING):
+        res = catalog_specs.list_catalog_spec_vocabulary(
+            db,
+            {"roles": [], "permissions": ["invoice:read"]},
+            terms=["Genius"],
+        )
+    assert res["status"] == "unavailable"
+    assert res["series_rules"] == []
+    assert "catalog_rules failed" in caplog.text
+    assert "_lookup_specs_unlocked failed" in caplog.text
+    out = capsys.readouterr().out
+    assert "[catalog_specs] catalog_rules failed" in out
+    assert "[catalog_specs] okki_products spec lookup failed" in out
+
+
+def test_b13_b14_mcp_openclaw_caps_outline_validity_catalog_cache_and_dt_tz(db, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+
+    admin = _create_user(db, "b14-admin", "管理员")
+    sales = _create_user(db, "b14-sales", "销售")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    sales_id = _actor(sales.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="原始公司库名", category="company", visibility="all_readers")
+    dept_lib = service.create_library(db, admin_id, name="部门私有库", category="department", visibility="members")
+    service.replace_members(db, admin_id, dept_lib.id, [{"user_id": sales.id, "role": "viewer"}])
+
+    # Company doc with >5 sections & many redlines + 1 expired section + 1 future section
+    blocks = []
+    for i in range(6):
+        blocks.append(_heading(1, f"红线 {i}"))
+        blocks.append(_para(f"B13DenseToken 红线约束规则 {i} " + ("长文本内容" * 40)))
+    blocks.extend([
+        _heading(1, "有效条款"),
+        _para("B13DenseToken 正常可执行回答。"),
+        _heading(1, "已过期节标题"),
+        _para("B13DenseToken 过期条款内容。"),
+        _heading(1, "未生效节标题"),
+        _para("B13DenseToken 未来条款内容。"),
+    ])
+    doc = service.create_document(db, admin_id, comp_lib.id, title="综合政策", content={"type": "doc", "content": blocks})
+    sec_meta_payload = [{"section_index": i, "audience": "redline"} for i in range(6)]
+    sec_meta_payload.append({"section_index": 7, "valid_until": "2026-12-01"})
+    sec_meta_payload.append({"section_index": 8, "valid_from": "2026-12-30"})
+    metadata_service.put_revision_meta(db, admin_id, doc.draft_revision_id, {"sections": sec_meta_payload})
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    dept_doc = service.create_document(
+        db,
+        admin_id,
+        dept_lib.id,
+        title="部门文档",
+        content={"type": "doc", "content": [_heading(1, "部门章"), _para("仅部门可见")]},
+    )
+    service.submit_document(db, admin_id, dept_doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # B14.5: catalog no longer shadows built-in `list`
+    assert not hasattr(catalog, "list")
+
+    # B14.4: catalog cache refreshes on library rename
+    cat1 = catalog.list_catalog(db, sales_id)
+    assert cat1["libraries"][0]["name"] == "原始公司库名"
+    comp_lib.name = "重命名公司库"
+    db.flush()
+    cat2 = catalog.list_catalog(db, sales_id)
+    assert cat2["libraries"][0]["name"] == "重命名公司库"
+
+    # B14.6: outline_only excludes expired/not-yet-valid section titles
+    pub = service.get_published_document(db, sales_id, doc.id, outline_only=True)
+    outline_titles = [s["title"] for s in pub["sections_outline"]]
+    assert "有效条款" in outline_titles
+    assert "已过期节标题" not in outline_titles
+    assert "未生效节标题" not in outline_titles
+
+    # B13: MCP search_knowledge & get_knowledge_section cap redlines <= 3 and total bytes <= 12000
+    raw_search = mcp_knowledge_tools._search(db, sales_id, "B13DenseToken", 10)
+    assert len(raw_search.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES + 64
+    s_data = json.loads(raw_search)["data"]
+    assert len(s_data["redlines"]) <= 3
+    assert all("section_text" not in item for item in s_data["items"])
+
+    raw_sec = mcp_knowledge_tools._get_section(db, sales_id, doc.id, 6)
+    assert len(raw_sec.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES + 64
+    assert len(json.loads(raw_sec)["data"]["redlines"]) <= 3
+
+    # B1 + catalog _agent_run max_docs cap
+    run_identity = {**sales_id, "_agent_run": {"run_id": 1}}
+    run_cat = json.loads(mcp_knowledge_tools._catalog(db, run_identity, max_docs=200))
+    assert run_cat["ok"] is True
+
+    # B14.1 & B14.2: OpenClaw /documents/{id} & /sections forbid department library without writing audit rows!
+    from app.knowledge.models import KnowledgeAuditLog
+    app = FastAPI()
+    app.include_router(sales_agent_router.router, prefix="/api/sales-automation")
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[require_sales_agent] = lambda: {**sales_id, "permissions": ["sales_automation:invoke", "knowledge:read"]}
+    sa_client = TestClient(app)
+    try:
+        audit_before = db.query(KnowledgeAuditLog).count()
+        assert sa_client.get(f"/api/sales-automation/agent/knowledge/sections?document_id={dept_doc.id}&section_index=0").status_code == 403
+        assert sa_client.get(f"/api/sales-automation/agent/knowledge/documents/{dept_doc.id}").status_code == 403
+        assert db.query(KnowledgeAuditLog).count() == audit_before
+
+        oc_search = sa_client.get("/api/sales-automation/agent/knowledge/search", params={"q": "B13DenseToken"})
+        assert oc_search.status_code == 200
+        assert len(oc_search.content) <= 16_500
+    finally:
+        sa_client.close()
+
+    # B14.13: _parse_dt_opt converts offsets to UTC+8 naive regardless of host timezone
+    monkeypatch.setenv("TZ", "America/New_York")
+    if hasattr(time, "tzset"):
+        time.tzset()
+    try:
+        assert metadata_service._parse_dt_opt("2026-08-01T10:30:00Z") == datetime(2026, 8, 1, 18, 30, 0)
+        assert metadata_service._parse_dt_opt("2026-08-01T10:30:00+02:00") == datetime(2026, 8, 1, 16, 30, 0)
+        aware_ny = datetime(2026, 8, 1, 6, 0, 0, tzinfo=ZoneInfo("America/New_York"))
+        assert metadata_service._parse_dt_opt(aware_ny) == datetime(2026, 8, 1, 18, 0, 0)
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        if hasattr(time, "tzset"):
+            time.tzset()
+
+    # B14.14: validate knowledge_type against active sys_dict
+    seed_knowledge_hub_dicts_in_db(db)
+    db.commit()
+    with pytest.raises(service.ValidationError, match="knowledge_type"):
+        metadata_service.put_revision_meta(db, admin_id, doc.published_revision_id, {"knowledge_type": "invalid_type_xyz"})
+    # Disabled sys_dict type is also rejected
+    row_m = db.query(SysDict).filter(SysDict.type == "knowledge_type", SysDict.code == "market").one()
+    row_m.is_active = False
+    db.commit()
+    with pytest.raises(service.ValidationError, match="knowledge_type"):
+        metadata_service.put_revision_meta(db, admin_id, doc.published_revision_id, {"knowledge_type": "market"})
+
+
 
 

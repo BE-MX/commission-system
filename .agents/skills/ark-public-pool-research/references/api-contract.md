@@ -2,7 +2,7 @@
 
 Use only these `ark-sales` tools for public-pool-style research:
 
-- `ark_search_knowledge(query, limit)` and `ark_get_knowledge_document(document_id)` read ACL-authorized published company knowledge.
+- `ark_list_knowledge_catalog(...)`, `ark_search_knowledge(query, limit)` (`/agent/knowledge/search` returns `{items, redlines, evidence_refs, generation}`), `ark_get_knowledge_section(document_id, section_index, revision_id?)`, and `ark_get_knowledge_document(document_id, outline_only?)` read ACL-authorized published non-managed company knowledge.
 - `ark_list_research_tasks(page, page_size)` lists claimable unified tasks.
 - `ark_get_research_task_context(research_task_id)` returns the Ark `customer_id`, frozen input hash, task type, tier, policy, and research rules.
 - `ark_claim_research_task(research_task_id)` acquires an in-process lease and server-owned Run.

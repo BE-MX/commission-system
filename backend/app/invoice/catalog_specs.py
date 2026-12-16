@@ -1,5 +1,6 @@
 """Bounded active-catalog specifications; no price, stock or customer lookup."""
 
+import logging
 import re
 from typing import Any
 
@@ -8,12 +9,9 @@ from app.core.config import get_settings
 from app.invoice import product_service
 from app.system.models import SysDict
 
+logger = logging.getLogger("commission.invoice.catalog_specs")
 
 _SPEC_VOCAB_PERMISSIONS = frozenset({
-    "knowledge:read",
-    "knowledge:write",
-    "knowledge:review",
-    "knowledge:admin",
     "invoice:read",
     "invoice:write",
     "invoice_price:read",
@@ -104,7 +102,9 @@ def list_catalog_spec_vocabulary(
     try:
         rules = catalog_rules(get_settings())
         series_rules = [{"terms": list(rule.terms), "trigger": rule.trigger} for rule in rules]
-    except Exception:
+    except Exception as exc:
+        logger.warning("list_catalog_spec_vocabulary catalog_rules failed: %s", exc)
+        print(f"[catalog_specs] catalog_rules failed: {exc}", flush=True)
         series_rules = []
 
     product_lines: list[dict[str, str]] = []
@@ -135,7 +135,9 @@ def list_catalog_spec_vocabulary(
                 "matches": [_strip_sensitive_spec_fields(m) for m in (raw_spec.get("matches") or [])],
                 "truncated": bool(raw_spec.get("truncated")),
             }
-        except Exception:
+        except Exception as exc:
+            logger.warning("list_catalog_spec_vocabulary _lookup_specs_unlocked failed: %s", exc)
+            print(f"[catalog_specs] okki_products spec lookup failed: {exc}", flush=True)
             spec_result["status"] = "unavailable"
     elif bind is not None:
         try:
@@ -166,7 +168,9 @@ def list_catalog_spec_vocabulary(
                     "available_lengths": sorted({normalized_length(r.size) for r in rows[:50] if r.size}),
                     "truncated": len(rows) > 50,
                 }
-        except Exception:
+        except Exception as exc:
+            logger.warning("list_catalog_spec_vocabulary catalog_products lookup failed: %s", exc)
+            print(f"[catalog_specs] catalog_products spec lookup failed: {exc}", flush=True)
             spec_result["status"] = "vocabulary_only"
 
     return {

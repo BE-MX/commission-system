@@ -145,7 +145,6 @@ def execute_claimed_job(job_id: int, lease_token: str) -> None:
                     job,
                     base,
                     source_rows,
-                    enum_domains=metadata_service.load_prompt_enum_domains(db),
                 ),
                 caller_module="knowledge_ai_optimization",
                 caller_user_id=job.owner_user_id, snapshot_mode="metadata",

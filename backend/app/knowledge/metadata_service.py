@@ -6,6 +6,7 @@ from datetime import date, datetime, time
 from typing import Any
 
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import OperationalError
 
 from app.auth.models import ArkUser
 from app.core.time import beijing_now, to_beijing_naive
@@ -394,6 +395,24 @@ def _parse_dt_opt(raw: Any) -> datetime | None:
     return to_beijing_naive(datetime.fromisoformat(text))
 
 
+def _allowed_knowledge_types(db) -> set[str]:
+    try:
+        rows = (
+            db.query(SysDict.code, SysDict.is_active)
+            .filter(SysDict.type == "knowledge_type")
+            .all()
+        )
+        if rows:
+            return {code for code, is_active in rows if code and is_active} | {"general"}
+    except OperationalError:
+        pass
+    from app.bootstrap.seed_knowledge_hub import KNOWLEDGE_HUB_DICT_SEEDS
+
+    return {
+        row[1] for row in KNOWLEDGE_HUB_DICT_SEEDS if row[0] == "knowledge_type"
+    } | {"general"}
+
+
 def put_revision_meta(
     db,
     identity: dict,
@@ -419,6 +438,12 @@ def put_revision_meta(
         ).first()
         if pending is not None and pending.status == "pending" and pending.revision_id == revision.id:
             raise service.ConflictError("cannot edit metadata of pending approval revision")
+
+    validated_ktype: str | None = None
+    if "knowledge_type" in payload and payload["knowledge_type"] is not None:
+        validated_ktype = str(payload["knowledge_type"]).strip() or "general"
+        if validated_ktype not in _allowed_knowledge_types(db):
+            raise service.ValidationError("invalid knowledge_type")
 
     forked = False
     target_rev = revision
@@ -451,8 +476,8 @@ def put_revision_meta(
         )
         db.add(rev_meta)
 
-    if "knowledge_type" in payload and payload["knowledge_type"] is not None:
-        rev_meta.knowledge_type = str(payload["knowledge_type"]).strip() or "general"
+    if validated_ktype is not None:
+        rev_meta.knowledge_type = validated_ktype
     if "unit_kind" in payload and payload["unit_kind"] is not None:
         rev_meta.unit_kind = str(payload["unit_kind"]).strip() or "rule"
     if "applicability" in payload:

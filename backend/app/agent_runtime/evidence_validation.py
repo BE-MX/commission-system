@@ -326,7 +326,6 @@ def _validate_knowledge_citations(
             doc is None
             or doc.deleted_at is not None
             or doc.node_type != "document"
-            or doc.status != "published"
             or doc.published_revision_id != rev_id
         ):
             errors.append(f"Ark knowledge evidence {index + 1} document or published revision is inactive")

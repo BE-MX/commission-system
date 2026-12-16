@@ -10,8 +10,12 @@ from app.customer.workbench_models import CustomerDelegation
 from app.customer.work_item_service import item_access
 
 
-PREPARATION_TOOLS = frozenset({"get_customer_profile", "get_customer_facts", "get_customer_orders",
-    "search_customer_messages", "get_customer_actions", "get_customer_evidence", "get_customer_source_chunks"})
+PREPARATION_TOOLS = frozenset({
+    "get_customer_profile", "get_customer_facts", "get_customer_orders",
+    "search_customer_messages", "get_customer_actions", "get_customer_evidence",
+    "get_customer_source_chunks",
+    "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
+})
 
 
 def live_delegation_user(db, user_id, snapshot=None, *, lock=False):

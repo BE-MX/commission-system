@@ -59,7 +59,7 @@ def test_metadata_409_pending_auto_fork_published_and_en_verified_reset(db, monk
     r_meta = client.put(
         f"/api/knowledge/revisions/{rev1_id}/meta",
         json={
-            "knowledge_type": "product_spec",
+            "knowledge_type": "product",
             "unit_kind": "rule",
             "authority_level": "policy",
             "sections": [
@@ -80,7 +80,7 @@ def test_metadata_409_pending_auto_fork_published_and_en_verified_reset(db, monk
     # 1. Pending approval revision rejects metadata writes with 409
     pending_edit = client.put(
         f"/api/knowledge/revisions/{rev1_id}/meta",
-        json={"knowledge_type": "sales_sop"},
+        json={"knowledge_type": "sop"},
     )
     assert pending_edit.status_code == 409
 
@@ -91,13 +91,13 @@ def test_metadata_409_pending_auto_fork_published_and_en_verified_reset(db, monk
     # 2. Writing metadata on published revision auto-forks a new draft revision and can submit without body edits
     forked = client.put(
         f"/api/knowledge/revisions/{rev1_id}/meta",
-        json={"knowledge_type": "oem_policy", "valid_until": "2028-12-31"},
+        json={"knowledge_type": "terms", "valid_until": "2028-12-31"},
     )
     assert forked.status_code == 200, forked.text
     fork_data = forked.json()["data"]
     assert fork_data["forked"] is True
     assert fork_data["revision_id"] != rev1_id
-    assert fork_data["knowledge_type"] == "oem_policy"
+    assert fork_data["knowledge_type"] == "terms"
     assert fork_data["sections"][0]["is_en_verified"] is True  # unchanged text hash keeps verified flag
 
     app2 = service.submit_document(db, admin, doc.id)

@@ -207,7 +207,7 @@ async def test_mcp_server_registers_commerce_lookup_tools():
     assert {"get_standard_price", "find_product", "list_product_catalog_specs"} <= names
 
 
-def test_list_product_catalog_specs_allows_knowledge_reader_without_leaking_prices(db):
+def test_list_product_catalog_specs_requires_spec_permission_without_leaking_prices(db):
     from app.bootstrap.seed_knowledge_hub import seed_knowledge_hub_dicts_in_db
     from app.mcp.price_tools import _list_product_catalog_specs
 
@@ -217,7 +217,7 @@ def test_list_product_catalog_specs_allows_knowledge_reader_without_leaking_pric
     denied = json.loads(
         _list_product_catalog_specs(
             db,
-            {"sub": "2", "permissions": ["customer:read"], "roles": []},
+            {"sub": "2", "permissions": ["knowledge:read"], "roles": []},
         )
     )
     assert denied["ok"] is False
@@ -225,7 +225,7 @@ def test_list_product_catalog_specs_allows_knowledge_reader_without_leaking_pric
     allowed = json.loads(
         _list_product_catalog_specs(
             db,
-            {"sub": "2", "permissions": ["knowledge:read"], "roles": []},
+            {"sub": "2", "permissions": ["invoice:read"], "roles": []},
         )
     )
     assert allowed["ok"] is True

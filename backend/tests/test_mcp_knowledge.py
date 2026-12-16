@@ -33,8 +33,8 @@ def test_mcp_search_caps_limit_and_uses_section_retrieval_service(monkeypatch):
     payload = json.loads(_search(object(), identity, "制度", 999))
 
     assert payload["ok"] is True
-    assert payload["count"] == 1
-    assert payload["evidence_refs"][0]["evidence_ref"] == "knowledge:8:10:0"
+    assert payload["data"]["count"] == 1
+    assert payload["data"]["evidence_refs"][0]["evidence_ref"] == "knowledge:8:10:0"
     assert captured == {"query": "制度", "top_k": 20, "audit_action": "mcp_search", "identity": identity}
 
 
@@ -57,14 +57,16 @@ def test_mcp_get_returns_plain_text_not_editor_json_and_supports_outline_only(mo
     monkeypatch.setattr("app.mcp.knowledge_tools.service.get_published_document", fake_get_published)
     payload = json.loads(_get_document(object(), {"sub": "2"}, 7))
     assert payload["ok"] is True
-    assert payload["document"]["content"] == "只返回纯文本"
-    assert payload["document"]["outline_only"] is False
-    assert "content_json" not in payload["document"]
+    doc_data = payload["data"]["document"]
+    assert doc_data["content"] == "只返回纯文本"
+    assert doc_data["outline_only"] is False
+    assert payload["data"]["evidence_refs"] == []
+    assert "content_json" not in doc_data
 
     outline_payload = json.loads(_get_document(object(), {"sub": "2"}, 7, outline_only=True))
     assert outline_payload["ok"] is True
-    assert outline_payload["document"]["content"] == ""
-    assert outline_payload["document"]["outline_only"] is True
+    assert outline_payload["data"]["document"]["content"] == ""
+    assert outline_payload["data"]["document"]["outline_only"] is True
     assert calls[0] == (7, "mcp_read", True, False)
     assert calls[1] == (7, "mcp_read", True, True)
 
@@ -86,8 +88,8 @@ def test_mcp_catalog_and_section_delegate_cleanly(monkeypatch):
     )
     cat = json.loads(_catalog(object(), {"sub": "2"}))
     sec = json.loads(_get_section(object(), {"sub": "2"}, 9, 1))
-    assert cat["ok"] is True and cat["generation"] == 5
-    assert sec["ok"] is True and sec["evidence_refs"][0]["evidence_ref"] == "knowledge:9:10:1"
+    assert cat["ok"] is True and cat["data"]["generation"] == 5 and cat["data"]["evidence_refs"] == []
+    assert sec["ok"] is True and sec["data"]["evidence_refs"][0]["evidence_ref"] == "knowledge:9:10:1"
 
 
 @pytest.mark.asyncio

@@ -182,13 +182,13 @@ def _research_context(db: Session, task_id: int, *, private_lease=False) -> dict
 def get_agent_knowledge_catalog(
     knowledge_types: list[str] | None = Query(default=None),
     markets: list[str] | None = Query(default=None),
-    include_sections: bool = Query(default=True),
+    include_sections: bool = Query(default=False),
     max_docs: int = Query(default=200, ge=1, le=200),
     cursor: str | None = Query(default=None, max_length=32),
     db: Session = Depends(get_db),
     agent=Depends(require_sales_agent),
 ):
-    return ok(_knowledge_call(
+    data = _knowledge_call(
         knowledge_catalog.list_catalog,
         db,
         agent,
@@ -198,7 +198,8 @@ def get_agent_knowledge_catalog(
         include_sections=include_sections,
         max_docs=max_docs,
         cursor=cursor,
-    ))
+    )
+    return ok(knowledge_service.fit_agent_knowledge_payload(data, max_bytes=24_000))
 
 
 @router.get("/agent/knowledge/search")
@@ -210,7 +211,7 @@ def search_agent_knowledge(
     knowledge_types: Annotated[list[str] | None, Query()] = None,
     markets: Annotated[list[str] | None, Query()] = None,
 ):
-    return ok(_knowledge_call(
+    data = _knowledge_call(
         knowledge_service.search_sections,
         db,
         agent,
@@ -220,7 +221,8 @@ def search_agent_knowledge(
         markets=markets,
         top_k=limit,
         audit_action="sales_agent_knowledge_search",
-    ))
+    )
+    return ok(knowledge_service.fit_agent_knowledge_payload(data, max_bytes=16_000))
 
 
 @router.get("/agent/knowledge/sections")
@@ -239,11 +241,11 @@ def get_agent_knowledge_section(
         section_index,
         revision_id=revision_id,
         exclude_managed=True,
+        require_library_category="company",
         audit_action="sales_agent_knowledge_read",
     )
-    if row.get("library_category") != "company":
-        raise HTTPException(403, "agent只能读取公司级知识库段落")
-    return ok(row)
+    fitted = knowledge_service.fit_agent_knowledge_payload({"section": row}, max_bytes=16_000)
+    return ok(fitted["section"])
 
 
 @router.get("/agent/knowledge/documents/{document_id}")
@@ -253,7 +255,7 @@ def get_agent_knowledge_document(
     agent=Depends(require_sales_agent),
     outline_only: Annotated[bool, Query()] = False,
 ):
-    return ok(_knowledge_call(
+    row = _knowledge_call(
         knowledge_service.get_published_document,
         db,
         agent,
@@ -261,7 +263,10 @@ def get_agent_knowledge_document(
         audit_action="sales_agent_knowledge_read",
         exclude_managed=True,
         outline_only=outline_only,
-    ))
+        require_library_category="company",
+    )
+    fitted = knowledge_service.fit_agent_knowledge_payload({"document": row}, max_bytes=32_000)
+    return ok(fitted["document"])
 
 
 @router.get("/agent/research-tasks")

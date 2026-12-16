@@ -10,41 +10,42 @@ from app.core.database import SessionLocal
 from app.knowledge import catalog, service
 from app.mcp.auth import MCPAuthError, require_identity
 
+MAX_MCP_KNOWLEDGE_BYTES = 12_000
+MAX_MCP_DOCUMENT_BYTES = 24_000
+AGENT_RUN_CATALOG_MAX_DOCS = 30
+
 
 class KnowledgeCatalogInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    library_ids: list[int] | None = Field(default=None, max_length=20, description="可选限定知识库 ID 列表")
-    knowledge_types: list[str] | None = Field(default=None, max_length=12, description="可选 12 类知识编码过滤")
-    markets: list[str] | None = Field(default=None, max_length=12, description="可选适用市场过滤")
-    include_sections: bool = Field(default=True, description="是否返回文档段落大纲")
-    max_docs: int = Field(default=200, ge=1, le=200, description="最多返回文档数（默认 200）")
-    cursor: str | None = Field(default=None, max_length=32, description="分页游标（上一次返回的 next_cursor）")
+    library_ids: list[int] | None = Field(default=None, max_length=20, description="库ID筛选")
+    knowledge_types: list[str] | None = Field(default=None, max_length=12, description="分类编码")
+    markets: list[str] | None = Field(default=None, max_length=12, description="市场筛选")
+    include_sections: bool = Field(default=False, description="含段落大纲")
+    max_docs: int = Field(default=200, ge=1, le=200, description="文档上限")
+    cursor: str | None = Field(default=None, max_length=32, description="分页游标")
 
 
 class KnowledgeSearchInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    query: str = Field(min_length=1, max_length=128, description="知识库检索关键词")
-    limit: int = Field(default=8, ge=1, le=20, description="返回主检索条数，最多 20 条")
-    library_ids: list[int] | None = Field(default=None, max_length=20, description="可选知识库 ID 列表")
-    knowledge_types: list[str] | None = Field(default=None, max_length=12, description="可选 12 类知识编码过滤")
-    audiences: list[str] | None = Field(default=None, max_length=4, description="可选受众过滤: internal/customer_request/redline")
-    markets: list[str] | None = Field(default=None, max_length=12, description="可选适用市场过滤")
+    query: str = Field(min_length=1, max_length=128, description="检索词")
+    limit: int = Field(default=8, ge=1, le=20, description="条数<=20")
+    library_ids: list[int] | None = Field(default=None, max_length=20, description="库ID筛选")
+    knowledge_types: list[str] | None = Field(default=None, max_length=12, description="分类编码")
+    audiences: list[str] | None = Field(default=None, max_length=4, description="受众筛选")
+    markets: list[str] | None = Field(default=None, max_length=12, description="市场筛选")
 
 
 class KnowledgeSectionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    document_id: int = Field(gt=0, description="目录或检索返回的 document_id")
-    section_index: int = Field(ge=0, description="段落编号 section_index")
-    revision_id: int | None = Field(default=None, gt=0, description="可选校验修订号；已过期将返回 revision_superseded")
+    document_id: int = Field(gt=0, description="文档ID")
+    section_index: int = Field(ge=0, description="段落号")
+    revision_id: int | None = Field(default=None, gt=0, description="修订号")
 
 
 class KnowledgeDocumentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    document_id: int = Field(gt=0, description="catalog 或 search_knowledge 返回的 document_id")
-    outline_only: bool = Field(
-        default=False,
-        description="是否只返回标题与段落大纲；默认 false 保持全文兼容，建议优先使用 list_knowledge_catalog 与 get_knowledge_section",
-    )
+    document_id: int = Field(gt=0, description="文档ID")
+    outline_only: bool = Field(default=False, description="仅大纲")
 
 
 @contextmanager
@@ -60,6 +61,10 @@ def _json(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, default=str)
 
 
+def _ok(data: dict) -> str:
+    return _json({"ok": True, "data": data})
+
+
 def _catalog(
     db,
     identity: dict,
@@ -67,11 +72,14 @@ def _catalog(
     library_ids: list[int] | None = None,
     knowledge_types: list[str] | None = None,
     markets: list[str] | None = None,
-    include_sections: bool = True,
+    include_sections: bool = False,
     max_docs: int = 200,
     cursor: str | None = None,
 ) -> str:
     try:
+        effective_max_docs = int(max_docs)
+        if identity.get("_agent_run"):
+            effective_max_docs = min(effective_max_docs, AGENT_RUN_CATALOG_MAX_DOCS)
         data = catalog.list_catalog(
             db,
             identity,
@@ -79,10 +87,11 @@ def _catalog(
             knowledge_types=knowledge_types,
             markets=markets,
             include_sections=include_sections,
-            max_docs=max_docs,
+            max_docs=effective_max_docs,
             cursor=cursor,
         )
-        return _json({"ok": True, **data})
+        data.setdefault("evidence_refs", [])
+        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES))
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -110,14 +119,15 @@ def _search(
             top_k=min(max(int(limit), 1), 20),
             audit_action="mcp_search",
         )
-        return _json({
-            "ok": True,
+        data = {
             "count": len(res["items"]),
             "items": res["items"],
             "redlines": res["redlines"],
             "evidence_refs": res["evidence_refs"],
             "generation": res["generation"],
-        })
+            "truncated": bool(res.get("truncated", False)),
+        }
+        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES))
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -140,12 +150,12 @@ def _get_section(
             exclude_managed=True,
             audit_action="mcp_read",
         )
-        return _json({
-            "ok": True,
+        data = {
             "section": row,
             "redlines": row.get("redline_companions", []),
             "evidence_refs": row.get("evidence_refs", []),
-        })
+        }
+        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES))
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -160,8 +170,7 @@ def _get_document(db, identity: dict, document_id: int, *, outline_only: bool = 
             exclude_managed=True,
             outline_only=outline_only,
         )
-        return _json({
-            "ok": True,
+        data = {
             "document": {
                 "document_id": row["document_id"],
                 "revision_id": row.get("revision_id"),
@@ -171,7 +180,9 @@ def _get_document(db, identity: dict, document_id: int, *, outline_only: bool = 
                 "outline_only": bool(row.get("outline_only")),
                 "sections_outline": row.get("sections_outline", []),
             },
-        })
+            "evidence_refs": [],
+        }
+        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_DOCUMENT_BYTES))
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -180,7 +191,7 @@ def register_knowledge_tools(mcp) -> None:
     @mcp.tool(
         name="list_knowledge_catalog",
         annotations={
-            "title": "浏览企业知识目录与段落大纲",
+            "title": "浏览知识目录",
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
@@ -188,7 +199,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def list_knowledge_catalog(params: KnowledgeCatalogInput, ctx: Context) -> str:
-        """列出当前账号有权访问的已发布、非托管知识库目录、分类计数与段落大纲；推荐先看目录再按段精确读取。"""
+        """列出有权限的已发布知识目录。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="list_knowledge_catalog")
@@ -208,7 +219,7 @@ def register_knowledge_tools(mcp) -> None:
     @mcp.tool(
         name="search_knowledge",
         annotations={
-            "title": "按段落检索企业知识库",
+            "title": "检索知识段落",
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
@@ -216,7 +227,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def search_knowledge(params: KnowledgeSearchInput, ctx: Context) -> str:
-        """按段落检索当前账号有权访问的已发布企业知识（排除托管库），伴随置顶返回红线约束与 evidence_refs。"""
+        """按段落检索已发布知识与红线。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="search_knowledge")
@@ -236,7 +247,7 @@ def register_knowledge_tools(mcp) -> None:
     @mcp.tool(
         name="get_knowledge_section",
         annotations={
-            "title": "读取企业知识指定段落",
+            "title": "读取知识段落",
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
@@ -244,7 +255,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def get_knowledge_section(params: KnowledgeSectionInput, ctx: Context) -> str:
-        """精确读取指定已发布非托管文档的单个段落全文、同文档红线约束及可引用 evidence_refs。"""
+        """读取指定段落正文与红线。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="get_knowledge_section")
@@ -261,7 +272,7 @@ def register_knowledge_tools(mcp) -> None:
     @mcp.tool(
         name="get_knowledge_document",
         annotations={
-            "title": "读取企业知识文档",
+            "title": "读取知识文档",
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
@@ -269,7 +280,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def get_knowledge_document(params: KnowledgeDocumentInput, ctx: Context) -> str:
-        """读取外部调用方有权访问的单个已发布非托管文档纯文本（建议优先使用 list_knowledge_catalog 与 get_knowledge_section；传 outline_only=true 可仅取大纲）。"""
+        """读取指定已发布文档纯文本或大纲。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="get_knowledge_document")

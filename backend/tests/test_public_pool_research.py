@@ -754,8 +754,8 @@ def test_agent_knowledge_search_and_read_delegate_to_published_acl_service(db, m
             "evidence_refs": [{"evidence_ref": "knowledge:7:9:0"}],
         }
 
-    def fake_get(session, agent, document_id, *, audit_action, exclude_managed, outline_only):
-        calls.append((session, agent, document_id, audit_action, exclude_managed, outline_only))
+    def fake_get(session, agent, document_id, *, audit_action, exclude_managed, outline_only, require_library_category=None):
+        calls.append((session, agent, document_id, audit_action, exclude_managed, outline_only, require_library_category))
         return {"document_id": document_id, "revision_id": 9, "version_no": 3, "outline_only": outline_only}
 
     monkeypatch.setattr(knowledge_service, "search_sections", fake_search_sections)
@@ -768,7 +768,7 @@ def test_agent_knowledge_search_and_read_delegate_to_published_acl_service(db, m
     assert read["data"]["revision_id"] == 9
     assert read["data"]["outline_only"] is True
     assert calls[0][-1] == "sales_agent_knowledge_search"
-    assert calls[1][-3:] == ("sales_agent_knowledge_read", True, True)
+    assert calls[1][-4:] == ("sales_agent_knowledge_read", True, True, "company")
 
 
 def test_research_knowledge_references_are_exact_version_and_acl_checked(db, monkeypatch):

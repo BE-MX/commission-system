@@ -1381,7 +1381,7 @@ def test_p3_withdraw_fallback_uses_approval_time_and_workbench_vs_agent_managed_
         client_outsider.close()
 
     mcp_payload = json.loads(mcp_knowledge_tools._search(db, member, "ManagedAnnNeedle", 5))
-    assert mcp_payload["ok"] is True and mcp_payload["count"] == 0
+    assert mcp_payload["ok"] is True and mcp_payload["data"]["count"] == 0
     assert assistant_knowledge.retrieve_sources(db, {**member, "user_id": identity.user_id}, ["ManagedAnnNeedle"]) == []
 
 

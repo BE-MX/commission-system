@@ -302,7 +302,8 @@ def decide_artifact(
             errors = validate_ark_claim_evidence(db, citations=artifact.evidence_json or [],
                 customer_id=customer_id, profile_version=profile_version,
                 max_classification=policy.get("max_data_classification", "internal_business"),
-                max_visibility=policy.get("max_visibility_scope", "customer_team"))
+                max_visibility=policy.get("max_visibility_scope", "customer_team"),
+                delegated_identity=delegated_run_identity(db, run))
             if errors:
                 raise ConflictError("成果证据已变化: " + "; ".join(errors))
     artifact.decision_status = decision

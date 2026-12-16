@@ -24,7 +24,7 @@ from app.knowledge.models import (
 
 _MAX_CACHE_ENTRIES = 64
 _CATALOG_LOCK = threading.Lock()
-_CATALOG_CACHE: OrderedDict[tuple[str, int, str, int], dict[str, Any]] = OrderedDict()
+_CATALOG_CACHE: OrderedDict[tuple[str, int, str, int, str, str], dict[str, Any]] = OrderedDict()
 
 
 def reset_catalog_cache() -> None:
@@ -32,7 +32,7 @@ def reset_catalog_cache() -> None:
         _CATALOG_CACHE.clear()
 
 
-def _cache_get(key: tuple[str, int, str, int]) -> dict[str, Any] | None:
+def _cache_get(key: tuple[str, int, str, int, str, str]) -> dict[str, Any] | None:
     with _CATALOG_LOCK:
         entry = _CATALOG_CACHE.get(key)
         if entry is not None:
@@ -40,7 +40,7 @@ def _cache_get(key: tuple[str, int, str, int]) -> dict[str, Any] | None:
         return entry
 
 
-def _cache_put(key: tuple[str, int, str, int], value: dict[str, Any]) -> None:
+def _cache_put(key: tuple[str, int, str, int, str, str], value: dict[str, Any]) -> None:
     with _CATALOG_LOCK:
         _CATALOG_CACHE[key] = value
         _CATALOG_CACHE.move_to_end(key)
@@ -57,7 +57,14 @@ def _date_in_range(valid_from: date | None, valid_until: date | None, today: dat
 
 
 def _library_snapshot(db: Session, library: KnowledgeLibrary, *, generation: int, today: date) -> dict[str, Any]:
-    key = (retrieval._engine_uid(db), generation, today.isoformat(), library.id)
+    key = (
+        retrieval._engine_uid(db),
+        generation,
+        today.isoformat(),
+        library.id,
+        str(library.name or ""),
+        str(library.visibility or ""),
+    )
     cached = _cache_get(key)
     if cached is not None:
         return cached
@@ -316,7 +323,5 @@ def list_catalog(
         "type_counts": type_counts,
         "truncated": truncated,
         "next_cursor": next_cursor,
+        "evidence_refs": [],
     }
-
-
-list = list_catalog
