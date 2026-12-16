@@ -957,6 +957,25 @@ def _trim_text_field_with_flag(entry: dict, key: str, budget_bytes: int) -> bool
     return True
 
 
+def _shrink_section_text_field(
+    out: dict,
+    sec: dict,
+    field: str,
+    flag_key: str,
+    max_bytes: int,
+) -> None:
+    while _json_utf8_len(out) > max_bytes and isinstance(sec.get(field), str) and sec[field]:
+        overflow = _json_utf8_len(out) - max_bytes
+        cur_bytes = len(sec[field].encode("utf-8"))
+        target_bytes = max(0, cur_bytes - max(overflow, 16) - 16)
+        trimmed = _trim_str_to_utf8(sec[field], target_bytes)
+        sec[flag_key] = True
+        if trimmed == sec[field] or target_bytes == 0:
+            sec[field] = ""
+            break
+        sec[field] = trimmed
+
+
 def _cap_redline_list(
     redline_list: list[dict],
     *,
@@ -1243,10 +1262,17 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             return out
 
         out["truncated"] = True
-        if isinstance(sec.get("body_text"), str) and sec["body_text"]:
+        if isinstance(sec.get("body_text"), str) and sec["body_text"] and sec.get("section_text"):
             sec["body_text"] = ""
+        if _json_utf8_len(out) <= max_bytes:
+            return out
 
-        if _json_utf8_len(out) > max_bytes and sec.get("audience") == "redline":
+        # Trim or drop translated en_text before touching the Chinese body.
+        _shrink_section_text_field(out, sec, "en_text", "en_text_truncated", max_bytes)
+        if _json_utf8_len(out) <= max_bytes:
+            return out
+
+        if sec.get("audience") == "redline":
             tight_rl_budget = min(int(max_bytes * 0.25), 1_500)
             for rl_container in (out.get("redlines"), sec.get("redline_companions")):
                 if isinstance(rl_container, list) and rl_container:
@@ -1256,16 +1282,29 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                         total_budget_bytes=tight_rl_budget,
                     )
 
-        while _json_utf8_len(out) > max_bytes and isinstance(sec.get("section_text"), str) and sec["section_text"]:
-            overflow = _json_utf8_len(out) - max_bytes
-            cur_bytes = len(sec["section_text"].encode("utf-8"))
-            target_bytes = max(0, cur_bytes - max(overflow, 16) - 16)
-            trimmed = _trim_str_to_utf8(sec["section_text"], target_bytes)
-            sec["section_text_truncated"] = True
-            if trimmed == sec["section_text"]:
-                sec["section_text"] = ""
-                break
-            sec["section_text"] = trimmed
+        _shrink_section_text_field(out, sec, "section_text", "section_text_truncated", max_bytes)
+        if _json_utf8_len(out) <= max_bytes:
+            return out
+
+        sec.pop("heading_path", None)
+        if isinstance(sec.get("section_title"), str) and len(sec["section_title"]) > 80:
+            sec["section_title"] = sec["section_title"][:80].rstrip() + "…"
+        if isinstance(sec.get("title"), str) and len(sec["title"]) > 80:
+            sec["title"] = sec["title"][:80].rstrip() + "…"
+        if _json_utf8_len(out) > max_bytes:
+            for rl_container in (sec.get("redline_companions"), out.get("redlines")):
+                if isinstance(rl_container, list) and rl_container:
+                    _cap_redline_list(
+                        rl_container,
+                        per_item_bytes=min(REDLINE_SECTION_TEXT_MAX_BYTES, max(256, max_bytes // 4)),
+                        total_budget_bytes=max(256, max_bytes // 3),
+                    )
+        for rl_container in (sec.get("redline_companions"), out.get("redlines")):
+            while _json_utf8_len(out) > max_bytes and isinstance(rl_container, list) and rl_container:
+                rl_container.pop()
+                if rl_container is out.get("redlines"):
+                    out["omitted_redlines"] = int(out.get("omitted_redlines") or 0) + 1
+        _shrink_section_text_field(out, sec, "section_text", "section_text_truncated", max_bytes)
         return out
 
     if "document" in out and isinstance(out["document"], dict):

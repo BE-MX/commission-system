@@ -3511,7 +3511,8 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
             {"evidence_ref": "knowledge:1:1:0", "content_hash": "a" * 64},
         ],
     }
-    fitted_sec = service.fit_agent_knowledge_payload(sec_payload, max_bytes=4000)
+    fitted_sec = service.fit_agent_knowledge_payload(sec_payload, max_bytes=4500)
+    assert len(json.dumps(fitted_sec, ensure_ascii=False).encode("utf-8")) <= 4500
     assert len(fitted_sec["redlines"]) == 1
     assert trailing_cond in fitted_sec["redlines"][0]["section_text"]
     assert trailing_cond in fitted_sec["section"]["redline_companions"][0]["section_text"]
@@ -5912,6 +5913,123 @@ def test_r5_item1_many_redline_hits_slim_entries_top3_text_and_min_regulars(db, 
             if not it.get("is_redline_companion") and it.get("audience") != "redline"
         ]
         assert len(kept_regs_c2) >= 3
+
+
+def test_r5_item2_section_read_trims_en_text_before_chinese_body(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+
+    admin = _create_user(db, "r5-i2-admin", "管理员")
+    reader = _create_user(db, "r5-i2-reader", "读者")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    reader_id = _actor(reader.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="R5 英文超长裁剪测试库", category="company", visibility="all_readers")
+
+    def _publish_sec(title: str, zh_body: str, en_text: str):
+        doc = service.create_document(
+            db,
+            admin_id,
+            comp_lib.id,
+            title=title,
+            content={"type": "doc", "content": [_heading(1, f"{title} 条款"), _para(zh_body)]},
+        )
+        metadata_service.put_revision_meta(
+            db,
+            admin_id,
+            doc.draft_revision_id,
+            {
+                "knowledge_type": "sop",
+                "sections": [{"section_index": 0, "audience": "customer_request", "en_text": en_text}],
+            },
+        )
+        service.submit_document(db, admin_id, doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+        return doc
+
+    # (a) ~1.5 KB Chinese body + 15,000-char en_text -> <= 12,000 B, Chinese body intact, en_text trimmed
+    zh_end_a = "R5_ZH_END_A"
+    zh_body_a = ("R5EnTrimA 售后核验流程：收到买家退货申请后须核对签收单、批次号与完整开箱视频。" * 13) + zh_end_a
+    assert 1_400 <= len(zh_body_a.encode("utf-8")) <= 1_700
+    en_15k = ("English customer policy detail for hair extensions orders. " * 260)[:15_000]
+    doc_a = _publish_sec("R5 场景A", zh_body_a, en_15k)
+
+    # (b) ~6 KB Chinese body + 8,000-char en_text -> <= 12,000 B, full 6 KB Chinese body intact, en_text trimmed
+    zh_end_b = "R5_ZH_END_B"
+    zh_body_b = ("R5EnTrimB 外贸定制发块交付及质量异议标准作业指导细则说明。" * 76) + zh_end_b
+    assert 5_800 <= len(zh_body_b.encode("utf-8")) <= 6_300
+    en_8k = ("English standard operating guidance for salon orders. " * 160)[:8_000]
+    doc_b = _publish_sec("R5 场景B", zh_body_b, en_8k)
+
+    # (c) ~13.5 KB Chinese body + 8,000-char en_text -> en_text dropped first, then Chinese body trimmed to fit <= 12,000 B
+    zh_end_c = "R5_ZH_END_C"
+    zh_body_c = ("R5EnTrimC 超长中文技术标准与交付条款规范说明。" * 210) + zh_end_c
+    assert len(zh_body_c.encode("utf-8")) >= 13_000
+    doc_c = _publish_sec("R5 场景C", zh_body_c, en_8k)
+
+    # (d) OpenClaw /agent/knowledge/sections (~2 KB Chinese body + 18,000-char en_text)
+    zh_end_d = "R5_ZH_END_D"
+    zh_body_d = ("R5EnTrimD 对客回复与售后核验规范说明。" * 35) + zh_end_d
+    assert 1_800 <= len(zh_body_d.encode("utf-8")) <= 2_200
+    en_18k = ("English extended policy details for overseas salons. " * 360)[:18_000]
+    doc_d = _publish_sec("R5 场景D", zh_body_d, en_18k)
+    db.commit()
+
+    raw_a = mcp_knowledge_tools._get_section(db, reader_id, doc_a.id, 0)
+    assert len(raw_a.encode("utf-8")) <= 12_000
+    data_a = json.loads(raw_a)["data"]
+    sec_a = data_a["section"]
+    assert data_a["truncated"] is True
+    assert zh_end_a in sec_a["section_text"]
+    assert not sec_a.get("section_text_truncated")
+    assert sec_a.get("en_text_truncated") is True
+    assert len(sec_a["en_text"]) < 15_000
+
+    raw_b = mcp_knowledge_tools._get_section(db, reader_id, doc_b.id, 0)
+    assert len(raw_b.encode("utf-8")) <= 12_000
+    data_b = json.loads(raw_b)["data"]
+    sec_b = data_b["section"]
+    assert data_b["truncated"] is True
+    assert zh_end_b in sec_b["section_text"]
+    assert not sec_b.get("section_text_truncated")
+    assert sec_b.get("en_text_truncated") is True
+    assert len(sec_b["en_text"]) < 8_000
+
+    raw_c = mcp_knowledge_tools._get_section(db, reader_id, doc_c.id, 0)
+    assert len(raw_c.encode("utf-8")) <= 12_000
+    data_c = json.loads(raw_c)["data"]
+    sec_c = data_c["section"]
+    assert data_c["truncated"] is True
+    assert sec_c["en_text"] == ""
+    assert sec_c.get("en_text_truncated") is True
+    assert sec_c.get("section_text_truncated") is True
+    assert len(sec_c["section_text"].encode("utf-8")) >= 9_000
+
+    app = FastAPI()
+    app.include_router(sales_agent_router.router, prefix="/api/sales-automation")
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[require_sales_agent] = lambda: {
+        **reader_id,
+        "permissions": ["sales_automation:invoke", "knowledge:read"],
+    }
+    sa_client = TestClient(app)
+    try:
+        http_res = sa_client.get(
+            "/api/sales-automation/agent/knowledge/sections",
+            params={"document_id": doc_d.id, "section_index": 0},
+        )
+        assert http_res.status_code == 200
+        http_sec = http_res.json()["data"]
+        http_bytes = len(json.dumps(http_sec, ensure_ascii=False).encode("utf-8"))
+        assert http_bytes <= 16_000
+        assert zh_end_d in http_sec["section_text"]
+        assert not http_sec.get("section_text_truncated")
+        assert http_sec.get("en_text_truncated") is True
+        assert len(http_sec["en_text"]) < 18_000
+    finally:
+        sa_client.close()
 
 
 

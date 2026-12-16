@@ -246,7 +246,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def search_knowledge(params: KnowledgeSearchInput, ctx: Context) -> str:
-        """按段落检索已发布知识与红线（红线正文仅在 data.redlines 返回；若带 section_text_truncated=true，请调用 get_knowledge_section 读取全文）。"""
+        """按段落检索已发布知识与红线（红线精简返回于 data.redlines，前 3 条含 section_text、其余含 snippet 与 section_text_truncated=true，极端超限附 omitted_redlines；请对带 section_text_truncated=true 的段落调用 get_knowledge_section 读取全文）。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="search_knowledge")
@@ -274,7 +274,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def get_knowledge_section(params: KnowledgeSectionInput, ctx: Context) -> str:
-        """读取指定段落完整正文与同文档红线（当 search_knowledge 返回 section_text_truncated=true 时调用以取单段全文）。"""
+        """读取指定段落完整正文与同文档红线（当 search_knowledge 返回 section_text_truncated=true 时调用以取单段全文；整包超限时优先裁剪英文 en_text 并标 en_text_truncated=true，再裁剪中文正文并标 section_text_truncated=true）。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="get_knowledge_section")
