@@ -2,7 +2,7 @@
 from copy import deepcopy
 from decimal import Decimal
 
-from tests.test_invoice_deletion import execute, invoice, live, no_network, receipt, user  # noqa: F401
+from tests.test_invoice_deletion import execute, invoice, live, no_network, provider, receipt, user  # noqa: F401
 from app.invoice import lifecycle_remote
 from app.receipt import remote
 
