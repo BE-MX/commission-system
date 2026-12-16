@@ -16,7 +16,7 @@ SKILL_MD = (
 # 两边真实共有的门禁标记（prompt 为中文、SKILL.md 为英文，只取字面共有的）
 _SHARED_GATE_MARKERS = ("NOT READY TO SEND", "ready")
 # preset 侧输出契约键（SKILL.md 不要求字面出现，防的是 prompt 自身漂移）
-_PROMPT_ONLY_MARKERS = ("claims", "meaning_summary", "risk_flags", "missing_requirements")
+_PROMPT_ONLY_MARKERS = ("claims", "evidence_ref", "knowledge_constraints", "meaning_summary", "risk_flags", "missing_requirements")
 # SKILL.md 侧方法源锚点
 _SKILL_ONLY_MARKERS = ("evidence ledger", "allowed wording")
 

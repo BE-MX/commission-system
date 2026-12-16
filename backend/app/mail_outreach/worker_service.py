@@ -170,7 +170,7 @@ def _precheck(db, mailbox, message, job):
             message.contact_id, message.contact_point_id, exclude_job_id=job.id)
         reasons.extend(eligibility["missing"])
         from app.mail_outreach.context_service import verify_cited_knowledge_live
-        snapshot = build_outreach_snapshot(db, access, user=user)
+        snapshot = build_outreach_snapshot(db, access, user=user, include_knowledge=False)
         frozen = revision.evidence_snapshot_json or {}
         actual_facts = {x["fact_id"]: x["fact_fingerprint"] for x in snapshot["evidence"]}
         if (frozen.get("profile_version_id") != snapshot["current_profile_version_id"]

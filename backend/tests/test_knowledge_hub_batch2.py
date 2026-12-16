@@ -1057,7 +1057,7 @@ def test_kh4_mail_outreach_excludes_managed_and_rechecks_only_cited_sections(db,
     from app.mail_outreach import approval_service, generation_service, worker_service
     from app.mail_outreach.context_service import build_outreach_snapshot, verify_cited_knowledge_live
     from app.mail_outreach.errors import MailOutreachError
-    from app.mail_outreach.models import MailOutreachSendJob
+    from app.mail_outreach.models import MailOutreachMessage, MailOutreachRevision, MailOutreachSendJob
     from app.mail_outreach.schemas import ApproveRequest
     from app.mail_outreach.worker_schemas import HeartbeatRequest
     from tests.mail_outreach_helpers import make_mailbox, seed_graph
@@ -2194,6 +2194,659 @@ def test_b13_b14_mcp_openclaw_caps_outline_validity_catalog_cache_and_dt_tz(db, 
     db.commit()
     with pytest.raises(service.ValidationError, match="knowledge_type"):
         metadata_service.put_revision_meta(db, admin_id, doc.published_revision_id, {"knowledge_type": "market"})
+
+
+def _seed_mail_outreach_knowledge_fixture(db, *, query_token: str = "B6OutreachToken"):
+    from tests.mail_outreach_helpers import seed_graph
+
+    graph = seed_graph(db)
+    graph.fact.value_json = {"focus": query_token}
+    role = ArkRole(name=f"mo-role-{query_token}", label="销售")
+    db.add(role)
+    db.flush()
+    for code in ("mail_outreach:write", "knowledge:read", "customer:write", "customer:read_all"):
+        perm_row = db.query(ArkPermission).filter(ArkPermission.code == code).first()
+        if perm_row is None:
+            mod, act = code.split(":", 1)
+            perm_row = ArkPermission(code=code, module=mod, action=act, label=code, kind="action")
+            db.add(perm_row)
+            db.flush()
+        db.add(ArkRolePermission(role_id=role.id, permission_id=perm_row.id))
+    db.add(ArkUserRole(user_id=graph.user.id, role_id=role.id))
+
+    admin = _create_user(db, f"mo-adm-{query_token}", "知识管理员")
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    sales_id = _actor(graph.user.id, "knowledge:read", "mail_outreach:write", "customer:write", "customer:read_all")
+    comp_lib = service.create_library(db, admin_id, name=f"公司库-{query_token}", category="company", visibility="all_readers")
+    return graph, admin_id, sales_id, comp_lib
+
+
+def test_b6_mail_outreach_metadata_only_redline_blocks_approval_and_presend(db, monkeypatch):
+    from app.mail_outreach import approval_service, generation_service, worker_service
+    from app.mail_outreach.context_service import build_outreach_snapshot, verify_cited_knowledge_live
+    from app.mail_outreach.errors import MailOutreachError
+    from app.mail_outreach.models import MailOutreachMessage, MailOutreachRevision, MailOutreachSendJob
+    from app.mail_outreach.schemas import ApproveRequest
+    from app.mail_outreach.worker_schemas import HeartbeatRequest
+    from tests.mail_outreach_helpers import make_mailbox
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="B6RedlineMeta")
+    doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="B6 样品政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "样品抵扣"),
+                _para("B6RedlineMeta 首单达到 30 套可抵扣样品费"),
+                _heading(1, "常规包装"),
+                _para("B6RedlineMeta 默认中性包装发货"),
+            ],
+        },
+    )
+    metadata_service.put_revision_meta(
+        db,
+        admin_id,
+        doc.draft_revision_id,
+        {"sections": [{"section_index": 0, "audience": "customer_request"}]},
+    )
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    snap = build_outreach_snapshot(db, graph.access, sales_id, query_hint="B6RedlineMeta")
+    sec0 = next(it for it in snap["knowledge_items"] if it["document_id"] == doc.id and it["section_index"] == 0)
+    assert sec0["audience"] == "customer_request"
+
+    def _chat_ok(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Sample credit offer",
+                "body_text": "Hi Jane, we can apply sample fee credit on qualifying orders.",
+                "language": "en",
+                "meaning_summary": "说明样品抵扣规则。",
+                "angle": "样品",
+                "cta": "确认需求",
+                "claims": [
+                    {"claim": "客户从事发制品", "fact_id": graph.fact.id, "knowledge_version_id": None, "section_index": None, "evidence_ref": None},
+                    {
+                        "claim": "首单达标可抵扣样品费",
+                        "fact_id": None,
+                        "knowledge_version_id": sec0["knowledge_version_id"],
+                        "section_index": 0,
+                        "evidence_ref": sec0["evidence_ref"],
+                    },
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 1,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_ok)
+    draft = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="b6-draft-001",
+    )
+    frozen_snap = draft["current_revision"]["evidence_snapshot"]
+    assert frozen_snap["cited_knowledge_sections"][0]["audience"] == "customer_request"
+    assert verify_cited_knowledge_live(db, sales_id, frozen_snap) is True
+
+    # Approve before metadata change so we also test worker pre-send authorize check
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+    approved = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        draft["id"],
+        ApproveRequest(
+            revision_id=draft["current_revision"]["id"],
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=draft["current_revision"]["content_sha256"],
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1),
+            reason="核对无误",
+        ),
+    )
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "MAIL_OUTREACH_SEND_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "MAIL_OUTREACH_ALLOWED_RECIPIENTS", "jane@acme.com")
+    worker_service.heartbeat(db, "worker-1", mailbox.id, HeartbeatRequest(sender_email=mailbox.sender_email, auth_status="active"))
+    claimed = worker_service.claim(db, "worker-1", mailbox.id)
+
+    # Metadata-only fork: same body content_hash, but section 0 is switched to audience="redline"
+    forked = metadata_service.put_revision_meta(
+        db,
+        admin_id,
+        doc.published_revision_id,
+        {"sections": [{"section_index": 0, "audience": "redline"}]},
+    )
+    assert forked["forked"] is True
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # Live re-check MUST fail even though content_hash did not change!
+    assert verify_cited_knowledge_live(db, sales_id, frozen_snap) is False
+
+    # Pre-send worker authorize MUST block with knowledge_changed
+    job = db.get(MailOutreachSendJob, approved["job"]["id"])
+    with pytest.raises(MailOutreachError) as send_exc:
+        worker_service.authorize(db, "worker-1", job.id, claimed["fencing_token"])
+    assert send_exc.value.error_code == "send_precheck_failed"
+    assert "knowledge_changed" in send_exc.value.message
+
+    # Fresh approval on a draft citing that frozen snapshot MUST also fail with knowledge_changed
+    approval_service.revoke(db, graph.access, sales_id, draft["id"], "recheck")
+    re_draft = generation_service.create_human_revision(
+        db, graph.access, sales_id, draft["id"], {"subject": "Sample credit offer updated"},
+    )
+    assert "claim_evidence_dropped" in [f["code"] for f in re_draft["current_revision"]["risk_flags"]]
+    # Even directly testing approval with old frozen snapshot rejects via verify_cited_knowledge_live
+    draft_msg = db.get(MailOutreachMessage, draft["id"])
+    draft_rev = db.get(MailOutreachRevision, draft["current_revision"]["id"])
+    draft_msg.current_revision_id = draft_rev.id
+    draft_msg.status = "draft"
+    db.flush()
+    with pytest.raises(MailOutreachError) as app_exc:
+        approval_service.approve(
+            db,
+            graph.access,
+            sales_id,
+            draft["id"],
+            ApproveRequest(
+                revision_id=draft_rev.id,
+                mailbox_binding_id=mailbox.id,
+                expected_content_sha256=draft_rev.content_sha256,
+                scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+                reason="retry",
+            ),
+        )
+    assert app_exc.value.error_code == "knowledge_changed"
+
+
+def test_b7_mail_outreach_claim_evidence_ref_and_revision_only_behaviour(db, monkeypatch):
+    from app.mail_outreach import generation_service
+    from app.mail_outreach.context_service import build_outreach_snapshot, verify_cited_knowledge_live
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="B7ClaimRef")
+    doc_multi = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="B7 多段文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "B7ClaimRef 首单规则"),
+                _para("B7ClaimRef 首单至少 20 件起订"),
+                _heading(1, "B7ClaimRef 发货规则"),
+                _para("B7ClaimRef 常规 3 个工作日发出"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_multi.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    snap = build_outreach_snapshot(db, graph.access, sales_id, query_hint="B7ClaimRef")
+    doc_items = [it for it in snap["knowledge_items"] if it["document_id"] == doc_multi.id]
+    assert len(doc_items) == 2
+    rev_id = doc_items[0]["knowledge_version_id"]
+
+    # 1. Ambiguous revision-only claim (no evidence_ref / section_index when >1 section in snapshot) is dropped
+    def _chat_rev_only(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Order terms",
+                "body_text": "Hi Jane, sharing our order rules.",
+                "language": "en",
+                "meaning_summary": "只传修订号。",
+                "angle": "合作",
+                "cta": "确认",
+                "claims": [
+                    {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+                    {"claim": "模糊修订引用", "fact_id": None, "knowledge_version_id": rev_id},
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 1,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_rev_only)
+    ambig_draft = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="b7-ambig-001",
+    )
+    assert "claim_evidence_dropped" in [f["code"] for f in ambig_draft["current_revision"]["risk_flags"]]
+    assert ambig_draft["current_revision"]["evidence_snapshot"]["cited_knowledge_sections"] == []
+
+    # 2. Explicit evidence_ref binds only that section (editing sibling section does NOT invalidate)
+    sec0 = next(it for it in doc_items if it["section_index"] == 0)
+
+    def _chat_ref(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Exact ref offer",
+                "body_text": "Hi Jane, MOQ starts from 20 pcs.",
+                "language": "en",
+                "meaning_summary": "精确引用第 0 段。",
+                "angle": "合作",
+                "cta": "确认",
+                "claims": [
+                    {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+                    {"claim": "首单 20 件起订", "fact_id": None, "knowledge_version_id": None, "evidence_ref": sec0["evidence_ref"]},
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 2,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_ref)
+    exact_draft = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="b7-exact-002",
+    )
+    cited = exact_draft["current_revision"]["evidence_snapshot"]["cited_knowledge_sections"]
+    assert len(cited) == 1
+    assert cited[0]["section_index"] == 0
+    assert cited[0]["knowledge_version_id"] == rev_id
+
+    # Edit sibling section 1 only
+    service.save_document(
+        db,
+        admin_id,
+        doc_multi.id,
+        title="B7 多段文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "B7ClaimRef 首单规则"),
+                _para("B7ClaimRef 首单至少 20 件起订"),
+                _heading(1, "B7ClaimRef 发货规则"),
+                _para("B7ClaimRef 改为 5 个工作日发出"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_multi.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+    assert verify_cited_knowledge_live(db, sales_id, exact_draft["current_revision"]["evidence_snapshot"]) is True
+
+    # 3. Single-section unique snapshot hit with revision-only claim normalizes to that sole section
+    doc_single = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="B7 单段命中",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "唯一命中段"),
+                _para("B7UniqueSoleToken 专属手工钩织质保"),
+                _heading(1, "无关附注"),
+                _para("其他内部仓库流程"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_single.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+    graph.fact.value_json = {"focus": "B7UniqueSoleToken"}
+    db.flush()
+    snap_single = build_outreach_snapshot(db, graph.access, sales_id)
+    sole_rev_id = next(it["knowledge_version_id"] for it in snap_single["knowledge_items"] if it["document_id"] == doc_single.id)
+
+    def _chat_single_rev(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Craft warranty",
+                "body_text": "Hi Jane, we provide hand-tied craft warranty.",
+                "language": "en",
+                "meaning_summary": "单段唯一命中。",
+                "angle": "品质",
+                "cta": "回复",
+                "claims": [
+                    {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+                    {"claim": "手工钩织质保", "fact_id": None, "knowledge_version_id": sole_rev_id},
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 3,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_single_rev)
+    single_draft = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="b7-single-003",
+    )
+    assert "claim_evidence_dropped" not in [f["code"] for f in single_draft["current_revision"]["risk_flags"]]
+    sole_cited = single_draft["current_revision"]["evidence_snapshot"]["cited_knowledge_sections"]
+    assert len(sole_cited) == 1 and sole_cited[0]["section_index"] == 0
+
+
+def test_b8_mail_outreach_manual_edit_validates_unchanged_claims_with_frozen_sections(db, monkeypatch):
+    from app.mail_outreach import approval_service, generation_service
+    from app.mail_outreach.schemas import ApproveRequest
+    from tests.mail_outreach_helpers import make_mailbox
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="B8FrozenEdit")
+    doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="B8 手工钩织政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "核心工艺"),
+                _para("B8FrozenEdit 瑞士蕾丝采用手工单根钩织工艺"),
+                _heading(1, "备注"),
+                _para("普通出货备注"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    from app.mail_outreach.context_service import build_outreach_snapshot
+    snap = build_outreach_snapshot(db, graph.access, sales_id, query_hint="B8FrozenEdit")
+    sec0 = next(it for it in snap["knowledge_items"] if it["document_id"] == doc.id and it["section_index"] == 0)
+
+    def _chat_b8(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Swiss Lcae introduction for Acme",
+                "body_text": "Hi Jane, our Swiss lace uses hand-knotted craft.",
+                "language": "en",
+                "meaning_summary": "介绍手工钩织工艺。",
+                "angle": "工艺",
+                "cta": "约沟通",
+                "claims": [
+                    {"claim": "客户从事发制品", "fact_id": graph.fact.id, "knowledge_version_id": None},
+                    {
+                        "claim": "瑞士蕾丝采用手工单根钩织",
+                        "fact_id": None,
+                        "knowledge_version_id": sec0["knowledge_version_id"],
+                        "section_index": 0,
+                        "evidence_ref": sec0["evidence_ref"],
+                    },
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 1,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_b8)
+    draft = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="b8-draft-001",
+    )
+
+    # 1. Edit sibling section 1 of the cited doc (produces rev 2) AND flood retrieval with 10 higher-scoring docs
+    #    so the cited doc falls completely out of fresh top-8 retrieval!
+    service.save_document(
+        db,
+        admin_id,
+        doc.id,
+        title="B8 手工钩织政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "核心工艺"),
+                _para("B8FrozenEdit 瑞士蕾丝采用手工单根钩织工艺"),
+                _heading(1, "备注"),
+                _para("已修改的备注段内容"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    for idx in range(10):
+        flood_doc = service.create_document(
+            db,
+            admin_id,
+            comp_lib.id,
+            title=f"B8FrozenEdit 热门指南 {idx}",
+            content={"type": "doc", "content": [_heading(1, f"B8FrozenEdit {idx}"), _para("B8FrozenEdit " * 8)]},
+        )
+        service.submit_document(db, admin_id, flood_doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # 2. Salesperson fixes typo in subject ("Lcae" -> "Lace") without modifying claims
+    edited = generation_service.create_human_revision(
+        db,
+        graph.access,
+        sales_id,
+        draft["id"],
+        {"subject": "Swiss Lace introduction for Acme"},
+    )
+    edit_rev = edited["current_revision"]
+    assert edit_rev["subject"] == "Swiss Lace introduction for Acme"
+    assert [f["code"] for f in edit_rev["risk_flags"]] == []
+    assert len(edit_rev["claims"]) == 2
+    assert len(edit_rev["evidence_snapshot"]["cited_knowledge_sections"]) == 1
+    assert edit_rev["evidence_snapshot"]["cited_knowledge_sections"][0]["document_id"] == doc.id
+
+    # Approval still succeeds cleanly
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+    approved = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        draft["id"],
+        ApproveRequest(
+            revision_id=edit_rev["id"],
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=edit_rev["content_sha256"],
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+            reason="拼写修正",
+        ),
+    )
+    assert approved["message_status"] == "approved"
+
+
+def test_b9_mail_outreach_separates_redline_constraints_and_drops_redline_claims(db, monkeypatch):
+    from app.mail_outreach import generation_service
+    from app.mail_outreach.context_service import build_outreach_snapshot
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="B9RedlineSplit")
+    doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="B9 发制品口径",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "红线禁止承诺"),
+                _para("B9RedlineSplit 严禁向客户承诺 48 小时必达或免退货费"),
+                _heading(1, "对外标准卖点"),
+                _para("B9RedlineSplit 采用 100% 真人发丝并支持色板比对"),
+            ],
+        },
+    )
+    metadata_service.put_revision_meta(
+        db,
+        admin_id,
+        doc.draft_revision_id,
+        {"sections": [
+            {"section_index": 0, "audience": "redline"},
+            {"section_index": 1, "audience": "customer_request"},
+        ]},
+    )
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    snap = build_outreach_snapshot(db, graph.access, sales_id, query_hint="B9RedlineSplit")
+    assert all(it["audience"] != "redline" for it in snap["knowledge_items"])
+    assert any(it["section_index"] == 1 for it in snap["knowledge_items"])
+    assert len(snap["knowledge_constraints"]) == 1
+    redline_item = snap["knowledge_constraints"][0]
+    assert redline_item["audience"] == "redline"
+    assert redline_item["section_index"] == 0
+
+    captured_prompt = {}
+
+    def _chat_redline_claim(db_arg, **kwargs):
+        captured_prompt.update(json.loads(kwargs["messages"][0]["content"]))
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Fast delivery offer",
+                "body_text": "Hi Jane, we guarantee 48h delivery.",
+                "language": "en",
+                "meaning_summary": "误用红线作为对外承诺。",
+                "angle": "交期",
+                "cta": "下单",
+                "claims": [
+                    {"claim": "客户从事发制品", "fact_id": graph.fact.id, "knowledge_version_id": None},
+                    {
+                        "claim": "支持 48 小时必达",
+                        "fact_id": None,
+                        "knowledge_version_id": redline_item["knowledge_version_id"],
+                        "section_index": 0,
+                        "evidence_ref": redline_item["evidence_ref"],
+                    },
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 1,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_redline_claim)
+    draft = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="b9-redline-001",
+    )
+    assert all(it["audience"] != "redline" for it in captured_prompt["knowledge_items"])
+    assert len(captured_prompt["knowledge_constraints"]) == 1
+    assert "claim_evidence_dropped" in [f["code"] for f in draft["current_revision"]["risk_flags"]]
+    assert all(c.get("evidence_ref") != redline_item["evidence_ref"] for c in draft["current_revision"]["claims"])
+    assert draft["current_revision"]["evidence_snapshot"]["cited_knowledge_sections"] == []
+
+
+def test_b14_mail_outreach_empty_cited_sections_fail_closed_and_worker_skips_retrieval(db, monkeypatch):
+    from app.mail_outreach import approval_service, worker_service
+    from app.mail_outreach.context_service import verify_cited_knowledge_live
+    from app.mail_outreach.models import MailOutreachMessage, MailOutreachRevision, MailOutreachSendJob
+    from app.mail_outreach.schemas import ApproveRequest
+    from app.mail_outreach.worker_schemas import HeartbeatRequest
+    from tests.mail_outreach_helpers import make_draft, make_mailbox
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="B14EmptyCited")
+    doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="B14 政策",
+        content={"type": "doc", "content": [_heading(1, "规则"), _para("B14EmptyCited 条款")]},
+    )
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    assert verify_cited_knowledge_live(
+        db,
+        sales_id,
+        {"cited_knowledge_sections": [], "knowledge_version_ids": [doc.published_revision_id]},
+    ) is False
+    assert verify_cited_knowledge_live(
+        db,
+        sales_id,
+        {"cited_knowledge_sections": [], "knowledge_version_ids": []},
+    ) is True
+
+    # Worker pre-send recheck must NOT run an unused knowledge retrieval per mail
+    message, revision = make_draft(db, graph)
+    revision.evidence_snapshot_json = {
+        "profile_version_id": graph.profile.id,
+        "fact_fingerprints": [],
+        "cited_knowledge_sections": [],
+        "knowledge_version_ids": [],
+        "contact_point_id": graph.point.id,
+        "email": "jane@acme.com",
+    }
+    db.flush()
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+    approved = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        message.id,
+        ApproveRequest(
+            revision_id=revision.id,
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=revision.content_sha256,
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1),
+            reason="ok",
+        ),
+    )
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "MAIL_OUTREACH_SEND_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "MAIL_OUTREACH_ALLOWED_RECIPIENTS", "jane@acme.com")
+    worker_service.heartbeat(db, "worker-1", mailbox.id, HeartbeatRequest(sender_email=mailbox.sender_email, auth_status="active"))
+    claimed = worker_service.claim(db, "worker-1", mailbox.id)
+
+    monkeypatch.setattr(
+        retrieval,
+        "search",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("worker precheck must not run retrieval.search")),
+    )
+    job = db.get(MailOutreachSendJob, approved["job"]["id"])
+    auth_payload = worker_service.authorize(db, "worker-1", job.id, claimed["fencing_token"])
+    assert auth_payload["to"] == "jane@acme.com"
+
 
 
 

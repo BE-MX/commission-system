@@ -107,6 +107,7 @@ def build_outreach_snapshot(
     user: dict | None = None,
     *,
     query_hint: str | None = None,
+    include_knowledge: bool = True,
 ) -> dict:
     """组装触达安全快照；所有查询过 access.allowed_classifications() 投影。"""
     customer_id = access.customer_id
@@ -227,6 +228,14 @@ def build_outreach_snapshot(
                 "value_json": value, "verification_status": fact.verification_status,
                 "source_url": sources[fact.source_record_id].source_url if fact.source_record_id in sources else None,
                 "language_tag": customer.default_language, "timezone": customer.timezone, "country_code": customer.primary_country_code})
+    if user and include_knowledge:
+        knowledge_items, knowledge_constraints = _company_knowledge_and_constraints(
+            db,
+            user,
+            query_text=_outreach_query_text(query_hint, customer, contacts, rel_by_contact, facts),
+        )
+    else:
+        knowledge_items, knowledge_constraints = [], []
     return {
         "customer_id": customer.id,
         "display_name": customer.display_name,
@@ -261,11 +270,8 @@ def build_outreach_snapshot(
             if fact.source_record_id in sources else None,
         } for fact in facts],
         "contact_candidates": recipient_candidates,
-        "knowledge_items": _company_knowledge(
-            db,
-            user,
-            query_text=_outreach_query_text(query_hint, customer, contacts, rel_by_contact, facts),
-        ) if user else [],
+        "knowledge_items": knowledge_items,
+        "knowledge_constraints": knowledge_constraints,
         "captured_at": beijing_now().isoformat(),
     }
 
@@ -294,15 +300,20 @@ def _format_knowledge_section_item(
         "content_hash": content_hash,
         "evidence_ref": f"knowledge:{document_id}:{revision_id}:{section_index}",
         "heading_path": heading_path or [],
-        "audience": audience,
+        "audience": audience or "internal",
         "customer_status": customer_status,
         "title": title,
         "content_text": (text or "")[:4000],
     }
 
 
-def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list[dict]:
-    """Only active non-managed company libraries pass ACL; return relevant section-level items."""
+def _company_knowledge_and_constraints(
+    db: Session,
+    user: dict,
+    *,
+    query_text: str = "",
+) -> tuple[list[dict], list[dict]]:
+    """Only active non-managed company libraries pass ACL; separate redline constraints from usable items."""
     from app.knowledge import access as knowledge_access, retrieval, sections
     from app.knowledge.models import (
         KnowledgeDocument,
@@ -314,7 +325,7 @@ def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list
     )
 
     if not knowledge_access.has_platform(user, "knowledge:read"):
-        return []
+        return [], []
     libraries = db.query(KnowledgeLibrary).filter(
         KnowledgeLibrary.category == "company",
         KnowledgeLibrary.status == "active",
@@ -323,11 +334,25 @@ def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list
     ).all()
     allowed = [library.id for library in libraries if knowledge_access.can(db, user, library.id, "read")]
     if not allowed:
-        return []
+        return [], []
 
     max_items = 8
     items: list[dict] = []
-    seen_keys: set[tuple[int, int, int]] = set()
+    constraints: list[dict] = []
+    seen_items: set[tuple[int, int, int]] = set()
+    seen_constraints: set[tuple[int, int, int]] = set()
+
+    def _record_section(entry: dict, *, is_redline: bool) -> None:
+        key = (entry["document_id"], entry["knowledge_version_id"], entry["section_index"])
+        if is_redline:
+            if key not in seen_constraints and len(constraints) < max_items:
+                seen_constraints.add(key)
+                constraints.append(entry)
+        else:
+            if key not in seen_items and len(items) < max_items:
+                seen_items.add(key)
+                items.append(entry)
+
     clean_query = (query_text or "").strip()
     if clean_query and retrieval.tokenize_text(clean_query):
         hits = retrieval.search(
@@ -341,29 +366,30 @@ def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list
             include_managed=False,
         )
         for hit in hits:
-            key = (hit["document_id"], hit["revision_id"], hit["section_index"])
-            if key in seen_keys:
-                continue
             text = hit.get("section_text") or hit.get("snippet") or ""
             if not text.strip():
                 continue
-            seen_keys.add(key)
-            items.append(_format_knowledge_section_item(
-                library_id=hit["library_id"],
-                document_id=hit["document_id"],
-                revision_id=hit["revision_id"],
-                section_index=hit["section_index"],
-                content_hash=hit["content_hash"],
-                title=hit["title"],
-                text=text,
-                heading_path=hit.get("heading_path") or [],
-                audience=hit.get("audience"),
-                customer_status=hit.get("customer_status"),
-            ))
-            if len(items) >= max_items:
-                return items
+            audience = hit.get("audience") or "internal"
+            is_redline = audience == "redline" or bool(hit.get("is_redline_companion"))
+            if is_redline:
+                audience = "redline"
+            _record_section(
+                _format_knowledge_section_item(
+                    library_id=hit["library_id"],
+                    document_id=hit["document_id"],
+                    revision_id=hit["revision_id"],
+                    section_index=hit["section_index"],
+                    content_hash=hit["content_hash"],
+                    title=hit["title"],
+                    text=text,
+                    heading_path=hit.get("heading_path") or [],
+                    audience=audience,
+                    customer_status=hit.get("customer_status"),
+                ),
+                is_redline=is_redline,
+            )
         if items:
-            return items
+            return items, constraints
 
     today = beijing_today()
     rows = (
@@ -406,19 +432,23 @@ def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list
                     continue
                 if not (sec.section_text or "").strip():
                     continue
-                items.append(_format_knowledge_section_item(
-                    library_id=doc.library_id,
-                    document_id=doc.id,
-                    revision_id=revision.id,
-                    section_index=sec.section_index,
-                    content_hash=sec.content_hash,
-                    title=revision.title,
-                    text=sec.section_text,
-                    heading_path=sec.heading_path or [],
-                    audience=meta.audience if meta is not None else "internal",
-                ))
+                audience = meta.audience if meta is not None and meta.audience else "internal"
+                _record_section(
+                    _format_knowledge_section_item(
+                        library_id=doc.library_id,
+                        document_id=doc.id,
+                        revision_id=revision.id,
+                        section_index=sec.section_index,
+                        content_hash=sec.content_hash,
+                        title=revision.title,
+                        text=sec.section_text,
+                        heading_path=sec.heading_path or [],
+                        audience=audience,
+                    ),
+                    is_redline=(audience == "redline"),
+                )
                 if len(items) >= max_items:
-                    return items
+                    return items, constraints
             continue
 
         base_slices = [
@@ -430,35 +460,49 @@ def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list
                 meta = sec_meta_map.get(sl.section_index)
                 if not _meta_dates_valid(meta, today) or not (sl.section_text or "").strip():
                     continue
-                items.append(_format_knowledge_section_item(
-                    library_id=doc.library_id,
-                    document_id=doc.id,
-                    revision_id=revision.id,
-                    section_index=sl.section_index,
-                    content_hash=sl.content_hash,
-                    title=revision.title,
-                    text=sl.section_text,
-                    heading_path=sl.heading_path or [],
-                    audience=meta.audience if meta is not None else "internal",
-                ))
+                audience = meta.audience if meta is not None and meta.audience else "internal"
+                _record_section(
+                    _format_knowledge_section_item(
+                        library_id=doc.library_id,
+                        document_id=doc.id,
+                        revision_id=revision.id,
+                        section_index=sl.section_index,
+                        content_hash=sl.content_hash,
+                        title=revision.title,
+                        text=sl.section_text,
+                        heading_path=sl.heading_path or [],
+                        audience=audience,
+                    ),
+                    is_redline=(audience == "redline"),
+                )
                 if len(items) >= max_items:
-                    return items
+                    return items, constraints
         elif (revision.content_text or "").strip():
             meta = sec_meta_map.get(0)
             if _meta_dates_valid(meta, today):
-                items.append(_format_knowledge_section_item(
-                    library_id=doc.library_id,
-                    document_id=doc.id,
-                    revision_id=revision.id,
-                    section_index=0,
-                    content_hash=_sha256_text(revision.content_text),
-                    title=revision.title,
-                    text=revision.content_text,
-                    heading_path=[],
-                    audience=meta.audience if meta is not None else "internal",
-                ))
+                audience = meta.audience if meta is not None and meta.audience else "internal"
+                _record_section(
+                    _format_knowledge_section_item(
+                        library_id=doc.library_id,
+                        document_id=doc.id,
+                        revision_id=revision.id,
+                        section_index=0,
+                        content_hash=_sha256_text(revision.content_text),
+                        title=revision.title,
+                        text=revision.content_text,
+                        heading_path=[],
+                        audience=audience,
+                    ),
+                    is_redline=(audience == "redline"),
+                )
                 if len(items) >= max_items:
-                    return items
+                    return items, constraints
+    return items, constraints
+
+
+def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list[dict]:
+    """Return usable non-redline company knowledge sections for callers expecting a flat list."""
+    items, _constraints = _company_knowledge_and_constraints(db, user, query_text=query_text)
     return items
 
 
@@ -478,13 +522,19 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
     frozen = evidence_snapshot or {}
     today = beijing_today()
     if "cited_knowledge_sections" in frozen:
-        cited = frozen.get("cited_knowledge_sections") or []
-        if not cited:
-            return True
+        raw_cited = frozen.get("cited_knowledge_sections")
+        if not isinstance(raw_cited, list):
+            return False
+        if not raw_cited:
+            return not bool(frozen.get("knowledge_version_ids"))
+        cited = raw_cited
         if not user or not knowledge_access.has_platform(user, "knowledge:read"):
             return False
         for item in cited:
             if not isinstance(item, dict):
+                return False
+            frozen_audience = item.get("audience")
+            if frozen_audience == "redline":
                 return False
             doc_id = item.get("document_id")
             if type(doc_id) is not int or doc_id <= 0:
@@ -525,14 +575,24 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
             if not _meta_dates_valid(rev_meta, today):
                 return False
 
+            sec_meta_map = {
+                row.section_index: row
+                for row in db.query(KnowledgeSectionMeta).filter(
+                    KnowledgeSectionMeta.revision_id == pub_rev_id
+                ).all()
+            }
+
+            def _section_audience_ok(sec_idx: int) -> bool:
+                meta = sec_meta_map.get(sec_idx)
+                live_audience = meta.audience if meta is not None and meta.audience else "internal"
+                if live_audience == "redline":
+                    return False
+                if frozen_audience is not None and live_audience != frozen_audience:
+                    return False
+                return True
+
             expected_hash = item.get("content_hash")
             if expected_hash:
-                sec_meta_map = {
-                    row.section_index: row
-                    for row in db.query(KnowledgeSectionMeta).filter(
-                        KnowledgeSectionMeta.revision_id == pub_rev_id
-                    ).all()
-                }
                 base_rows = db.query(KnowledgeSection).filter(
                     KnowledgeSection.revision_id == pub_rev_id,
                     KnowledgeSection.chunk_no == 0,
@@ -541,6 +601,7 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
                     matched = any(
                         row.content_hash == expected_hash
                         and _meta_dates_valid(sec_meta_map.get(row.section_index), today)
+                        and _section_audience_ok(row.section_index)
                         for row in base_rows
                     )
                 else:
@@ -552,12 +613,14 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
                         matched = any(
                             sl.content_hash == expected_hash
                             and _meta_dates_valid(sec_meta_map.get(sl.section_index), today)
+                            and _section_audience_ok(sl.section_index)
                             for sl in base_slices
                         )
                     elif (revision.content_text or "").strip():
                         matched = (
                             _sha256_text(revision.content_text) == expected_hash
                             and _meta_dates_valid(sec_meta_map.get(0), today)
+                            and _section_audience_ok(0)
                         )
                     else:
                         matched = False
@@ -566,6 +629,10 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
             else:
                 if pub_rev_id != item.get("knowledge_version_id"):
                     return False
+                raw_sec_idx = item.get("section_index")
+                if isinstance(raw_sec_idx, int):
+                    if not _meta_dates_valid(sec_meta_map.get(raw_sec_idx), today) or not _section_audience_ok(raw_sec_idx):
+                        return False
         return True
 
     legacy_ids = frozen.get("knowledge_version_ids") or []
