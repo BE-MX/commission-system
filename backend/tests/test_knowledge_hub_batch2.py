@@ -3623,6 +3623,22 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
         assert run.prompt_tokens + run.completion_tokens <= 200_000
 
 
+def test_r3_item5_allowed_knowledge_types_logs_operational_error(caplog, capsys):
+    import logging
+    from sqlalchemy.exc import OperationalError
+
+    class _BrokenDb:
+        def query(self, *_args, **_kwargs):
+            raise OperationalError("SELECT sys_dict", {}, Exception("no such table: sys_dict"))
+
+    with caplog.at_level(logging.WARNING, logger="commission.knowledge.metadata"):
+        allowed = metadata_service._allowed_knowledge_types(_BrokenDb())
+    assert "general" in allowed
+    assert "product" in allowed
+    assert "Failed to query sys_dict knowledge_type" in caplog.text
+    assert "[knowledge.metadata] sys_dict knowledge_type query failed" in capsys.readouterr().out
+
+
 
 
 

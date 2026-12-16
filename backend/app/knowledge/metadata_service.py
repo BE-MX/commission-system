@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time
+import logging
 from typing import Any
 
 from sqlalchemy import inspect as sa_inspect, or_
@@ -20,6 +21,8 @@ from app.knowledge.models import (
     KnowledgeSectionMeta,
 )
 from app.system.models import SysDict
+
+logger = logging.getLogger("commission.knowledge.metadata")
 
 AUDIENCES = frozenset({"internal", "customer_request", "redline"})
 AUTHORITY_LEVELS = frozenset({"policy", "sop", "experience", "standard"})
@@ -443,8 +446,12 @@ def _allowed_knowledge_types(db) -> set[str]:
         )
         if rows:
             return {code for code, is_active in rows if code and is_active} | {"general"}
-    except OperationalError:
-        pass
+    except OperationalError as exc:
+        logger.warning("Failed to query sys_dict knowledge_type; using seed fallback: %s", exc)
+        print(
+            f"[knowledge.metadata] sys_dict knowledge_type query failed, using seed fallback: {exc}",
+            flush=True,
+        )
     from app.bootstrap.seed_knowledge_hub import KNOWLEDGE_HUB_DICT_SEEDS
 
     return {
