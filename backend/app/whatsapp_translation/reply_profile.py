@@ -229,6 +229,17 @@ def _load_db_disclosures(db) -> list[SourceBinding]:
         if converted is not None:
             result.append(converted)
 
+    if sections.has_skipped_mandatory(db):
+        max_doc_id = max((b.document_id for b in result), default=0)
+        result.append(
+            _mandatory_fail_closed_sentinel(
+                document_id=max_doc_id + 1,
+                revision_id=1,
+                section_index=0,
+                policy_version="hub-import-incomplete",
+            )
+        )
+
     return result
 
 
@@ -332,12 +343,15 @@ def source_profile(settings, db=None):
                     }
                 )
             else:
-                base[match_idx] = ov.model_copy(
-                    update={
-                        "revision_id": target_rev_id,
-                        "section_index": target_sec_idx,
-                    }
-                )
+                updates = {
+                    "revision_id": target_rev_id,
+                    "section_index": target_sec_idx,
+                }
+                if matched.mandatory:
+                    updates["mandatory"] = True
+                if matched.disclosure_status != "active" and ov.disclosure_status == "active":
+                    updates["disclosure_status"] = matched.disclosure_status
+                base[match_idx] = ov.model_copy(update=updates)
         return parse_bindings([b.model_dump(mode='json') for b in base])
     except (ValueError, TypeError):
         raise error('reply_configuration_invalid', 503) from None

@@ -1,6 +1,7 @@
 """Tests for KH-6 revision withdraw, revert, taint management, and read-only impact view."""
 
 from datetime import datetime
+import json
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -157,7 +158,7 @@ def test_withdraw_skips_tainted_prior_revision_and_drops_to_draft_when_no_clean_
     assert retrieval.search(db, admin, "BadV2UniquePhrase", limit=5) == []
 
 
-def test_withdraw_mandatory_disclosure_fails_closed_when_fallback_hash_absent(db, monkeypatch):
+def test_withdraw_mandatory_disclosure_fails_closed_when_fallback_hash_absent(db, monkeypatch, tmp_path):
     identity, _, library, _, _, settings = seed_reply(db, monkeypatch)
     admin = {
         "sub": str(identity.user_id),
@@ -176,10 +177,9 @@ def test_withdraw_mandatory_disclosure_fails_closed_when_fallback_hash_absent(db
     r2 = service.save_document(db, admin, doc.id, title="售后红线", content=_doc_json("红线", v2_text))
     req2 = service.submit_document(db, admin, doc.id)
     service.approve_request(db, admin, req2.id)
-    disclosure_service.import_disclosures_from_profile(
-        db,
-        admin,
-        [{
+    profile_path = tmp_path / "withdraw_fallback.json"
+    profile_path.write_text(
+        json.dumps([{
             "document_id": doc.id,
             "revision_id": r2.id,
             "section_index": 0,
@@ -187,8 +187,11 @@ def test_withdraw_mandatory_disclosure_fails_closed_when_fallback_hash_absent(db
             "purpose": "constraint",
             "mandatory": True,
             "shareable_text": False,
-        }],
+        }]),
+        encoding="utf-8",
     )
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(profile_path))
+    disclosure_service.import_disclosures_from_profile(db, admin)
     monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", "")
     monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_BINDINGS", [])
 

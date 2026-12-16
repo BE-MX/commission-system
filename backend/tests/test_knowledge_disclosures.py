@@ -1,11 +1,14 @@
 """Comprehensive tests for KH-5 disclosures, hash inheritance, fail-closed bindings, price authority, and metadata."""
 
 from datetime import date, datetime
+import json
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
 from app.auth.dependencies import get_current_user
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.knowledge import disclosure_service, metadata_service, router, service
 from app.knowledge.models import (
@@ -117,8 +120,8 @@ def test_metadata_409_pending_auto_fork_published_and_en_verified_reset(db, monk
     client.close()
 
 
-def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, monkeypatch):
-    identity, _, library, _, _, _ = seed_reply(db, monkeypatch)
+def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, monkeypatch, tmp_path):
+    identity, _, library, _, _, settings = seed_reply(db, monkeypatch)
     reviewer_only = {
         "sub": str(identity.user_id),
         "roles": [],
@@ -157,10 +160,9 @@ def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, mon
 
     # Import using shifted wrong section_index; hash lookup must resolve exact index 0 and mark active,
     # while unfound hash becomes needs_review
-    imp = disclosure_service.import_disclosures_from_profile(
-        db,
-        dual_admin,
-        bindings_data=[
+    profile_path = tmp_path / "import_hash_lookup.json"
+    profile_path.write_text(
+        json.dumps([
             {
                 "document_id": doc.id,
                 "revision_id": rev1_id,
@@ -179,8 +181,11 @@ def test_import_by_hash_lookup_inheritance_and_same_screen_dual_approval(db, mon
                 "purpose": "constraint",
                 "mandatory": True,
             },
-        ],
+        ]),
+        encoding="utf-8",
     )
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(profile_path))
+    imp = disclosure_service.import_disclosures_from_profile(db, dual_admin)
     assert imp["active"] == 1
     assert imp["needs_review"] == 1
     imported_rows = db.query(KnowledgeDisclosure).filter(

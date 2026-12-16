@@ -105,7 +105,6 @@ class DisclosureBlockInput(BaseModel):
 
 class DisclosureImportInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    bindings: list[dict[str, Any]] | None = None
 
 
 class WithdrawInput(BaseModel):

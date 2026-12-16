@@ -351,7 +351,11 @@ def delete_node(db, identity: dict, document_id: int) -> dict:
     nodes = [target, *(node for node in library_nodes if node.id in target_ids and node.id != target.id)]
     summary = _soft_delete_nodes(db, identity, target.id, nodes, f"delete_{target.node_type}")
     from app.knowledge import sections
+    from app.knowledge.models import KnowledgeDisclosure
 
+    doc_ids = [n.id for n in nodes if n.node_type == "document"]
+    if doc_ids and db.query(KnowledgeDisclosure.id).filter(KnowledgeDisclosure.document_id.in_(doc_ids)).limit(1).first() is not None:
+        sections.bump_disclosures_version(db)
     sections.bump_generation(db)
     db.commit()
     return summary
@@ -377,7 +381,11 @@ def delete_library(db, identity: dict, library_id: int) -> dict:
         key: value for key, value in summary.items() if key != "id"
     })
     from app.knowledge import sections
+    from app.knowledge.models import KnowledgeDisclosure
 
+    doc_ids = [n.id for n in nodes if n.node_type == "document"]
+    if doc_ids and db.query(KnowledgeDisclosure.id).filter(KnowledgeDisclosure.document_id.in_(doc_ids)).limit(1).first() is not None:
+        sections.bump_disclosures_version(db)
     sections.bump_generation(db)
     db.commit()
     for storage_path in asset_paths:
@@ -930,7 +938,9 @@ def search_published(
 
     deduped: list[dict] = []
     seen_docs: set[int] = set()
-    for item in raw_hits:
+    primary_hits = [item for item in raw_hits if not item.get("is_redline_companion")]
+    companion_hits = [item for item in raw_hits if item.get("is_redline_companion")]
+    for item in [*primary_hits, *companion_hits]:
         doc_id = item["document_id"]
         if doc_id in seen_docs:
             continue

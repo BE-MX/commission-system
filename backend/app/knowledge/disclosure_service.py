@@ -21,6 +21,8 @@ from app.knowledge.models import (
     KnowledgeLibrary,
     KnowledgeLibraryMember,
     KnowledgeRevision,
+    KnowledgeRevisionFlag,
+    KnowledgeRevisionMeta,
     KnowledgeSection,
     KnowledgeSectionMeta,
 )
@@ -57,6 +59,36 @@ def _parse_date_opt(raw: Any) -> date | None:
 def _section_map(db, document: KnowledgeDocument, revision: KnowledgeRevision) -> dict[int, KnowledgeSection]:
     rows = sections.ensure_revision_sections(db, document, revision)
     return {row.section_index: row for row in rows if row.chunk_no == 0}
+
+
+def _readonly_section_map(db, revision: KnowledgeRevision) -> dict[int, KnowledgeSection | sections.SectionSlice]:
+    rows = (
+        db.query(KnowledgeSection)
+        .filter(
+            KnowledgeSection.revision_id == revision.id,
+            KnowledgeSection.chunk_no == 0,
+        )
+        .order_by(KnowledgeSection.section_index.asc())
+        .all()
+    )
+    if rows:
+        return {row.section_index: row for row in rows}
+    if (
+        db.query(KnowledgeRevisionMeta.id)
+        .filter(
+            KnowledgeRevisionMeta.revision_id == revision.id,
+            KnowledgeRevisionMeta.has_empty_sections.is_(True),
+        )
+        .limit(1)
+        .first()
+        is not None
+    ):
+        return {}
+    return {
+        item.section_index: item
+        for item in sections.slice_document_sections(revision.content_json or {})
+        if item.chunk_no == 0
+    }
 
 
 def _resolve_profile_path(raw_path: Path | str) -> Path:
@@ -201,12 +233,31 @@ def _upsert_disclosure_row(
     return row
 
 
+def _record_import_skip(
+    skipped_entries: list[dict[str, Any]],
+    mandatory_skipped_entries: list[dict[str, Any]],
+    *,
+    index: int,
+    mandatory: bool,
+    reason: str,
+    document_id: int | None = None,
+) -> None:
+    record: dict[str, Any] = {
+        "index": index,
+        "mandatory": bool(mandatory),
+        "reason": reason,
+    }
+    if document_id is not None:
+        record["document_id"] = document_id
+    skipped_entries.append(record)
+    if mandatory:
+        mandatory_skipped_entries.append(record)
+
+
 def import_disclosures_from_profile(
     db,
     identity: dict,
-    bindings_data: list[dict[str, Any]] | None = None,
     *,
-    profile_path: Path | str | None = None,
     commit: bool = True,
 ) -> dict[str, Any]:
     """Import WHATSAPP_REPLY_SOURCE_PROFILE entries idempotently by content_hash and upsert."""
@@ -214,69 +265,110 @@ def import_disclosures_from_profile(
 
     require_disclosure_review(identity)
     actor_id = access.user_id(identity)
-    if bindings_data is None:
-        raw_path = profile_path or get_settings().WHATSAPP_REPLY_SOURCE_PROFILE
-        if not raw_path or not str(raw_path).strip():
-            raise service.ValidationError("WHATSAPP_REPLY_SOURCE_PROFILE is not configured")
-        target_path = _resolve_profile_path(raw_path)
-        try:
-            if target_path.stat().st_size > 2_000_000:
-                raise service.ValidationError("disclosure profile file too large")
-            loaded = json.loads(target_path.read_text(encoding="utf-8"))
-        except service.ValidationError:
-            raise
-        except (OSError, ValueError) as exc:
-            raise service.ValidationError(f"unable to read disclosure profile: {exc}") from exc
-        if not isinstance(loaded, list):
-            raise service.ValidationError("disclosure profile must be a JSON array")
-        bindings_data = loaded
+    raw_path = get_settings().WHATSAPP_REPLY_SOURCE_PROFILE
+    if not raw_path or not str(raw_path).strip():
+        raise service.ValidationError("WHATSAPP_REPLY_SOURCE_PROFILE is not configured")
+    target_path = _resolve_profile_path(raw_path)
+    try:
+        if target_path.stat().st_size > 2_000_000:
+            raise service.ValidationError("disclosure profile file too large")
+        loaded = json.loads(target_path.read_text(encoding="utf-8"))
+    except service.ValidationError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise service.ValidationError(f"unable to read disclosure profile: {exc}") from exc
+    if not isinstance(loaded, list):
+        raise service.ValidationError("disclosure profile must be a JSON array")
+    if not loaded:
+        raise service.ValidationError("disclosure profile is empty")
+    bindings_data = loaded
 
     now = beijing_now()
     skipped_entries: list[dict[str, Any]] = []
+    mandatory_skipped_entries: list[dict[str, Any]] = []
     stats: dict[str, Any] = {
         "total": 0,
         "active": 0,
         "needs_review": 0,
         "blocked": 0,
         "skipped": 0,
+        "mandatory_skipped": 0,
         "skipped_entries": skipped_entries,
+        "mandatory_skipped_entries": mandatory_skipped_entries,
+        "import_completed": False,
     }
 
     parsed_by_doc_rev: dict[tuple[int, int], tuple[KnowledgeDocument | None, list[KnowledgeSection], list[dict[str, Any]]]] = {}
     for entry_idx, entry in enumerate(bindings_data):
         stats["total"] += 1
         if not isinstance(entry, dict):
-            skipped_entries.append({"index": entry_idx, "reason": "invalid_entry_type"})
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=False,
+                reason="invalid_entry_type",
+            )
             continue
+        is_mandatory = bool(entry.get("mandatory", False))
         try:
             doc_id = int(entry["document_id"])
             legacy_rev_id = int(entry["revision_id"])
             legacy_sec_idx = int(entry["section_index"])
             target_hash = str(entry["content_hash"]).strip()
         except (KeyError, TypeError, ValueError):
-            skipped_entries.append({"index": entry_idx, "reason": "missing_or_invalid_identifiers"})
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=is_mandatory,
+                reason="missing_or_invalid_identifiers",
+            )
             continue
 
         if doc_id <= 0 or legacy_rev_id <= 0 or legacy_sec_idx < 0 or len(target_hash) != 64:
-            skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "invalid_identifiers"})
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=is_mandatory,
+                document_id=doc_id,
+                reason="invalid_identifiers",
+            )
             continue
 
         raw_purpose = str(entry.get("purpose") or "").strip()
         if raw_purpose not in VALID_RAW_PURPOSES:
-            skipped_entries.append({
-                "index": entry_idx,
-                "document_id": doc_id,
-                "reason": f"unknown_purpose:{raw_purpose}",
-            })
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=is_mandatory,
+                document_id=doc_id,
+                reason=f"unknown_purpose:{raw_purpose}",
+            )
             continue
 
-        is_mandatory = bool(entry.get("mandatory", False))
         is_shareable = bool(entry.get("shareable_text", False))
         if is_mandatory and raw_purpose not in {"constraint", "blocked"}:
-            skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "mandatory_non_constraint"})
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=is_mandatory,
+                document_id=doc_id,
+                reason="mandatory_non_constraint",
+            )
             continue
         if is_shareable and raw_purpose != "public_fact":
-            skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "shareable_non_public_fact"})
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=is_mandatory,
+                document_id=doc_id,
+                reason="shareable_non_public_fact",
+            )
             continue
 
         effective_purpose = (
@@ -286,7 +378,14 @@ def import_disclosures_from_profile(
         try:
             valid_until = _parse_date_opt(entry.get("valid_until"))
         except ValueError:
-            skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "invalid_valid_until"})
+            _record_import_skip(
+                skipped_entries,
+                mandatory_skipped_entries,
+                index=entry_idx,
+                mandatory=is_mandatory,
+                document_id=doc_id,
+                reason="invalid_valid_until",
+            )
             continue
 
         doc = db.query(KnowledgeDocument).filter(
@@ -299,16 +398,37 @@ def import_disclosures_from_profile(
             resolved_rev_id = doc.published_revision_id
             pub_rev = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == resolved_rev_id).first()
             if pub_rev is None:
-                skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "published_revision_missing"})
+                _record_import_skip(
+                    skipped_entries,
+                    mandatory_skipped_entries,
+                    index=entry_idx,
+                    mandatory=is_mandatory,
+                    document_id=doc_id,
+                    reason="published_revision_missing",
+                )
                 continue
             has_published = True
             sec_rows = [s for s in sections.ensure_revision_sections(db, doc, pub_rev) if s.chunk_no == 0]
         else:
             if db.query(KnowledgeDocument.id).filter(KnowledgeDocument.id == doc_id).first() is None:
-                skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "document_not_found"})
+                _record_import_skip(
+                    skipped_entries,
+                    mandatory_skipped_entries,
+                    index=entry_idx,
+                    mandatory=is_mandatory,
+                    document_id=doc_id,
+                    reason="document_not_found",
+                )
                 continue
             if db.query(KnowledgeRevision.id).filter(KnowledgeRevision.id == legacy_rev_id).first() is None:
-                skipped_entries.append({"index": entry_idx, "document_id": doc_id, "reason": "revision_not_found"})
+                _record_import_skip(
+                    skipped_entries,
+                    mandatory_skipped_entries,
+                    index=entry_idx,
+                    mandatory=is_mandatory,
+                    document_id=doc_id,
+                    reason="revision_not_found",
+                )
                 continue
             resolved_rev_id = legacy_rev_id
 
@@ -359,11 +479,14 @@ def import_disclosures_from_profile(
             if len(matches) == 1:
                 resolved_sec_idx = matches[0].section_index
                 if resolved_sec_idx in claimed_indices:
-                    skipped_entries.append({
-                        "index": item["index"],
-                        "document_id": doc_id,
-                        "reason": "duplicate_hash_target",
-                    })
+                    _record_import_skip(
+                        skipped_entries,
+                        mandatory_skipped_entries,
+                        index=item["index"],
+                        mandatory=item["is_mandatory"],
+                        document_id=doc_id,
+                        reason="duplicate_hash_target",
+                    )
                     continue
                 claimed_indices.add(resolved_sec_idx)
                 status = "blocked" if item["raw_purpose"] == "blocked" else "active"
@@ -437,8 +560,16 @@ def import_disclosures_from_profile(
             stats[status] += 1
 
     stats["skipped"] = len(skipped_entries)
+    stats["mandatory_skipped"] = len(mandatory_skipped_entries)
+    imported_rows = stats["active"] + stats["needs_review"] + stats["blocked"]
+    import_completed = len(mandatory_skipped_entries) == 0 and imported_rows > 0
+    stats["import_completed"] = import_completed
     db.flush()
-    sections.mark_disclosures_imported(db)
+    sections.set_disclosures_import_state(
+        db,
+        imported=import_completed,
+        has_skipped_mandatory=len(mandatory_skipped_entries) > 0,
+    )
     sections.bump_disclosures_version(db)
     sections.bump_generation(db)
     if commit:
@@ -454,6 +585,23 @@ def _effective_disclosure_purpose(old: KnowledgeDisclosure) -> str:
     return "public_fact"
 
 
+def _prior_disclosure_status(
+    old: KnowledgeDisclosure,
+    latest_audit_by_id: dict[int, str],
+    tainted_rev_ids: set[int],
+) -> str:
+    if old.status == "blocked" or old.purpose == "blocked":
+        return "blocked"
+    if old.status != "retired":
+        return str(old.status)
+    last_action = latest_audit_by_id.get(old.id)
+    if last_action == "block_disclosure":
+        return "blocked"
+    if old.revision_id in tainted_rev_ids or last_action == "return_disclosure" or old.approved_by is None:
+        return "needs_review"
+    return "active"
+
+
 def _compute_publish_plan(
     db,
     document: KnowledgeDocument,
@@ -461,8 +609,8 @@ def _compute_publish_plan(
     prev_revision_id: int | None,
 ) -> list[dict[str, Any]]:
     """Build deterministic hash inheritance & customer_request plan without index guessing."""
-    new_secs = _section_map(db, document, new_revision)
-    hash_to_secs: dict[str, list[KnowledgeSection]] = {}
+    new_secs = _readonly_section_map(db, new_revision)
+    hash_to_secs: dict[str, list[KnowledgeSection | sections.SectionSlice]] = {}
     for sl in new_secs.values():
         hash_to_secs.setdefault(sl.content_hash, []).append(sl)
 
@@ -483,22 +631,78 @@ def _compute_publish_plan(
             KnowledgeDisclosure.revision_id == prev_revision_id,
             KnowledgeDisclosure.status.in_(("active", "needs_review", "returned", "blocked")),
         ).order_by(KnowledgeDisclosure.id.asc()).all()
+    else:
+        latest_mandatory_rev_id = (
+            db.query(KnowledgeDisclosure.revision_id)
+            .filter(
+                KnowledgeDisclosure.document_id == document.id,
+                KnowledgeDisclosure.is_mandatory.is_(True),
+                KnowledgeDisclosure.revision_id != new_revision.id,
+            )
+            .order_by(
+                KnowledgeDisclosure.updated_at.desc(),
+                KnowledgeDisclosure.revision_id.desc(),
+                KnowledgeDisclosure.id.desc(),
+            )
+            .limit(1)
+            .scalar()
+        )
+        if latest_mandatory_rev_id is not None:
+            prior_disclosures = (
+                db.query(KnowledgeDisclosure)
+                .filter(
+                    KnowledgeDisclosure.document_id == document.id,
+                    KnowledgeDisclosure.revision_id == latest_mandatory_rev_id,
+                    KnowledgeDisclosure.is_mandatory.is_(True),
+                )
+                .order_by(KnowledgeDisclosure.id.asc())
+                .all()
+            )
+
+    latest_audit_by_id: dict[int, str] = {}
+    tainted_rev_ids: set[int] = set()
+    retired_ids = [int(r.id) for r in prior_disclosures if r.status == "retired"]
+    if retired_ids:
+        for log in (
+            db.query(KnowledgeAuditLog)
+            .filter(
+                KnowledgeAuditLog.object_type == "disclosure",
+                KnowledgeAuditLog.object_id.in_(retired_ids),
+                KnowledgeAuditLog.action.in_(("approve_disclosure", "return_disclosure", "block_disclosure")),
+            )
+            .order_by(KnowledgeAuditLog.id.desc())
+            .all()
+        ):
+            if log.object_id is not None and log.object_id not in latest_audit_by_id:
+                latest_audit_by_id[int(log.object_id)] = log.action
+        retired_rev_ids = sorted({int(r.revision_id) for r in prior_disclosures if r.status == "retired"})
+        tainted_rev_ids = {
+            int(row[0])
+            for row in db.query(KnowledgeRevisionFlag.revision_id)
+            .filter(
+                KnowledgeRevisionFlag.revision_id.in_(retired_rev_ids),
+                KnowledgeRevisionFlag.flag == "tainted",
+            )
+            .all()
+        }
 
     matched_items: dict[int, dict[str, Any]] = {}
     unmatched_olds: list[KnowledgeDisclosure] = []
 
     # Pass 1: unique content_hash matches inherit onto their exact new section_index
     for old in prior_disclosures:
+        eff_old_status = _prior_disclosure_status(old, latest_audit_by_id, tainted_rev_ids)
         matches = hash_to_secs.get(old.content_hash, [])
         if len(matches) == 1 and matches[0].section_index not in covered_sec_indices:
             target_sec = matches[0]
             covered_sec_indices.add(target_sec.section_index)
-            next_status = "blocked" if old.status == "blocked" else (
-                "active" if old.status == "active" else "needs_review"
+            next_status = "blocked" if eff_old_status == "blocked" else (
+                "active" if eff_old_status == "active" else "needs_review"
             )
             matched_items[old.id] = {
                 "kind": "inherited_unchanged",
                 "old_disclosure": old,
+                "eff_old_status": eff_old_status,
                 "section": target_sec,
                 "section_index": target_sec.section_index,
                 "content_hash": target_sec.content_hash,
@@ -511,16 +715,19 @@ def _compute_publish_plan(
     # Unmatched (0 or >1 hash hits) NEVER guess an unrelated section: keep synthetic unmapped index
     next_unmapped_idx = max([*new_secs.keys(), *covered_sec_indices], default=-1) + 1
     for old in unmatched_olds:
+        eff_old_status = _prior_disclosure_status(old, latest_audit_by_id, tainted_rev_ids)
         unmapped_idx = next_unmapped_idx
         next_unmapped_idx += 1
+        next_status = "blocked" if eff_old_status == "blocked" else "needs_review"
         matched_items[old.id] = {
             "kind": "mandatory_recheck" if old.is_mandatory else "content_changed",
             "old_disclosure": old,
+            "eff_old_status": eff_old_status,
             "section": None,
             "section_index": unmapped_idx,
             "content_hash": old.content_hash,
-            "next_status": "blocked" if old.status == "blocked" else "needs_review",
-            "needs_attention": old.status != "blocked",
+            "next_status": next_status,
+            "needs_attention": next_status != "blocked",
         }
 
     for old in prior_disclosures:

@@ -91,8 +91,8 @@ export function listDisclosures(params = {}, config = {}) {
   return knowledgeClient.get('/disclosures', { params, showLoading: false, suppressToast: true, ...config })
 }
 
-export function importDisclosures(bindings = null) {
-  return knowledgeClient.post('/disclosures/import', bindings ? { bindings } : {})
+export function importDisclosures() {
+  return knowledgeClient.post('/disclosures/import', {})
 }
 
 export function approveDisclosure(disclosureId, data) {

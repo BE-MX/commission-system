@@ -4,19 +4,21 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import os
+import threading
 import time
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import event
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.models import AiPreset, AiProvider
 from app.auth.dependencies import get_current_user
 from app.auth.models import ArkUser
 from app.core import time as core_time
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import Base, get_db
 from app.customer.models import CustomerResearchTask
 from app.knowledge import (
     access,
@@ -32,23 +34,83 @@ from app.knowledge import (
     service,
 )
 from app.knowledge.models import (
+    KnowledgeAiJob,
+    KnowledgeAiJobSource,
     KnowledgeAiProfile,
     KnowledgeAiProfileSource,
     KnowledgeAiProfileTarget,
     KnowledgeApprovalRequest,
+    KnowledgeAsset,
+    KnowledgeAuditLog,
     KnowledgeDisclosure,
     KnowledgeDocument,
+    KnowledgeIndexState,
+    KnowledgeLibrary,
+    KnowledgeLibraryMember,
+    KnowledgeRevision,
+    KnowledgeRevisionAsset,
     KnowledgeRevisionFlag,
     KnowledgeRevisionMeta,
     KnowledgeSection,
     KnowledgeSectionMeta,
 )
 from app.knowledge.reply_sources import content_hash
+from app.mcp import knowledge_tools as mcp_knowledge_tools
+from app.system.models import SysDict
+from app.whatsapp import assistant_knowledge
 from app.whatsapp.assistant_models import WhatsAppAssistantRun
 from app.whatsapp.models import WhatsAppAccount
 from app.whatsapp_translation import reply_profile, reply_service
+from app.whatsapp_translation.errors import WhatsAppTranslationError
 from tests.mail_outreach_helpers import NOW, make_draft, seed_graph
 from tests.reply_support import binding, mock_model, output, publish, request, seed_reply
+
+
+_ISOLATED_KNOWLEDGE_TABLES = [
+    ArkUser.__table__,
+    SysDict.__table__,
+    KnowledgeLibrary.__table__,
+    KnowledgeLibraryMember.__table__,
+    KnowledgeDocument.__table__,
+    KnowledgeRevision.__table__,
+    KnowledgeApprovalRequest.__table__,
+    KnowledgeAuditLog.__table__,
+    KnowledgeAsset.__table__,
+    KnowledgeRevisionAsset.__table__,
+    KnowledgeAiProfile.__table__,
+    KnowledgeAiProfileSource.__table__,
+    KnowledgeAiProfileTarget.__table__,
+    KnowledgeAiJob.__table__,
+    KnowledgeAiJobSource.__table__,
+    KnowledgeSection.__table__,
+    KnowledgeIndexState.__table__,
+    KnowledgeRevisionMeta.__table__,
+    KnowledgeSectionMeta.__table__,
+    KnowledgeDisclosure.__table__,
+    KnowledgeRevisionFlag.__table__,
+]
+
+
+@pytest.fixture(autouse=True)
+def _reset_retrieval_snapshot_cache():
+    retrieval.reset_snapshot_cache()
+    yield
+    retrieval.reset_snapshot_cache()
+
+
+def _create_isolated_file_db(tmp_path, filename: str):
+    db_file = tmp_path / filename
+    eng = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False, "timeout": 5},
+    )
+    Base.metadata.create_all(eng, tables=_ISOLATED_KNOWLEDGE_TABLES)
+    SessionFactory = sessionmaker(bind=eng, autoflush=False)
+    with SessionFactory() as s:
+        s.add(ArkUser(id=1, username="isolated-admin", real_name="Isolated Admin", password_hash="x", is_active=True))
+        s.add(KnowledgeIndexState(id=1, generation=1, is_disclosures_imported=False, has_skipped_mandatory=False))
+        s.commit()
+    return eng, SessionFactory
 
 
 def _doc_json(heading: str, body: str) -> dict:
@@ -195,15 +257,18 @@ def test_p1_2_block_then_approve_preserves_purpose_and_validates_422(db, monkeyp
     assert loaded_ok[0].purpose == "constraint"
 
 
-def test_p1_3_import_idempotent_twice(db, monkeypatch):
+def test_p1_3_import_idempotent_twice(db, monkeypatch, tmp_path):
     identity, _, library, policy, fact, settings = seed_reply(db, monkeypatch)
     admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": ["knowledge_disclosure:review"]}
     data = [json.loads(json.dumps(x, default=str)) for x in settings.WHATSAPP_REPLY_SOURCE_BINDINGS]
+    profile_path = tmp_path / "idem_profile.json"
+    profile_path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(profile_path))
     monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_BINDINGS", [])
 
-    disclosure_service.import_disclosures_from_profile(db, admin, data)
+    disclosure_service.import_disclosures_from_profile(db, admin)
     first_loaded = reply_profile.source_profile(settings, db=db)
-    disclosure_service.import_disclosures_from_profile(db, admin, data)
+    disclosure_service.import_disclosures_from_profile(db, admin)
     second_loaded = reply_profile.source_profile(settings, db=db)
 
     assert len(first_loaded) == 2
@@ -379,38 +444,70 @@ def test_p1_5_withdraw_does_not_reactivate_returned_or_blocked(db, monkeypatch):
     assert d_b1.status == "blocked"
 
 
-def test_p1_6_empty_sections_self_heal_on_search(db, monkeypatch):
-    identity, _, library, _, _, _ = seed_reply(db, monkeypatch)
-    admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": []}
-    reader = {"sub": str(identity.user_id), "roles": [], "permissions": ["knowledge:read"]}
-    pub = publish(db, admin, library.id, "Pre-migration Doc", "SelfHealNeedleToken verified craft standard.")
+def test_p1_6_and_p3_10_pure_read_fallback_preserves_outer_transaction_rollback(tmp_path, monkeypatch):
+    # Use a dedicated transactional SQLite engine (isolation_level=None + explicit BEGIN)
+    # instead of conftest's StaticPool default connection so SAVEPOINT commits never leak past outer rollback.
+    db_file = tmp_path / "p3_10_isolation.db"
+    tx_eng = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
 
-    db.query(KnowledgeSection).delete()
-    db.commit()
-    sections.bump_generation(db)
-    db.commit()
-    retrieval.reset_snapshot_cache(db)
+    @event.listens_for(tx_eng, "connect")
+    def _disable_implicit_begin(dbapi_conn, _rec):
+        dbapi_conn.isolation_level = None
 
-    hits = retrieval.search(db, reader, "SelfHealNeedleToken", limit=5)
-    assert len(hits) == 1
-    assert hits[0]["document_id"] == pub["document_id"]
-    assert db.query(KnowledgeSection).filter(KnowledgeSection.document_id == pub["document_id"]).count() >= 1
-    snap = retrieval._get_snapshot(db)
-    assert snap.doc_count >= 1
+    @event.listens_for(tx_eng, "begin")
+    def _emit_begin(c):
+        c.exec_driver_sql("BEGIN")
 
-    # Second call should NOT re-split missing revisions once healed into the snapshot / DB
-    split_calls = 0
-    real_split = sections.slice_document_sections
+    Base.metadata.create_all(tx_eng, tables=_ISOLATED_KNOWLEDGE_TABLES)
+    with tx_eng.begin() as seed_conn:
+        seed_conn.execute(ArkUser.__table__.insert().values(id=1, username="tx-admin", real_name="Tx Admin", password_hash="x", is_active=True))
+        seed_conn.execute(KnowledgeIndexState.__table__.insert().values(id=1, generation=1, is_disclosures_imported=False, has_skipped_mandatory=False))
 
-    def spy_split(*args, **kwargs):
-        nonlocal split_calls
-        split_calls += 1
-        return real_split(*args, **kwargs)
+    conn = tx_eng.connect()
+    outer_tx = conn.begin()
+    sess = Session(bind=conn, join_transaction_mode="create_savepoint")
+    try:
+        admin = {"sub": "1", "roles": ["super_admin"], "permissions": []}
+        reader = {"sub": "1", "roles": [], "permissions": ["knowledge:read"]}
+        library = service.create_library(sess, admin, name="Tx Isolation Lib", category="company", visibility="all_readers")
+        pub = publish(sess, admin, library.id, "PureReadTxIsolationDoc", "SelfHealNeedleToken verified craft standard.")
 
-    monkeypatch.setattr(sections, "slice_document_sections", spy_split)
-    hits_second = retrieval.search(db, reader, "SelfHealNeedleToken", limit=5)
-    assert len(hits_second) == 1
-    assert split_calls == 0
+        sess.query(KnowledgeSection).delete()
+        sections.bump_generation(sess)
+        sess.commit()  # Only releases savepoint; outer_tx stays open!
+        assert outer_tx.is_active is True
+        retrieval.reset_snapshot_cache(sess)
+
+        hits = retrieval.search(sess, reader, "SelfHealNeedleToken", limit=5)
+        assert len(hits) == 1
+        assert hits[0]["document_id"] == pub["document_id"]
+        assert sess.query(KnowledgeSection).filter(KnowledgeSection.document_id == pub["document_id"]).count() == 0
+        assert outer_tx.is_active is True
+
+        split_calls = 0
+        real_split = sections.slice_document_sections
+
+        def spy_split(*args, **kwargs):
+            nonlocal split_calls
+            split_calls += 1
+            return real_split(*args, **kwargs)
+
+        monkeypatch.setattr(sections, "slice_document_sections", spy_split)
+        hits_second = retrieval.search(sess, reader, "SelfHealNeedleToken", limit=5)
+        assert len(hits_second) == 1
+        assert split_calls == 0
+        assert outer_tx.is_active is True
+    finally:
+        sess.close()
+        outer_tx.rollback()
+        conn.close()
+        retrieval.reset_snapshot_cache()
+
+    with Session(bind=tx_eng) as verify_sess:
+        assert verify_sess.query(KnowledgeDocument).filter(
+            KnowledgeDocument.title == "PureReadTxIsolationDoc"
+        ).count() == 0
+    tx_eng.dispose()
 
 
 def test_p2_7_no_second_round_guess_and_dual_approve_only_unchanged_and_preview_fields(db, monkeypatch):
@@ -1129,7 +1226,7 @@ def test_p3_retrieval_and_section_validity_expired_disclosure_and_env_block(db, 
         service.get_document_section(db, admin, doc_sec_exp["document_id"], 0)
 
 
-def test_p3_companion_slot_reservation_at_small_limits(db, monkeypatch):
+def test_p2_3_companions_returned_on_top_without_consuming_limit_and_adapter_trims(db, monkeypatch):
     identity, _, library, _, _, _ = seed_reply(db, monkeypatch)
     admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": ["knowledge:read"]}
     reader = {"sub": str(identity.user_id), "roles": [], "permissions": ["knowledge:read"]}
@@ -1164,17 +1261,25 @@ def test_p3_companion_slot_reservation_at_small_limits(db, monkeypatch):
     db.commit()
 
     hits_1 = retrieval.search(db, reader, "KeratinSlotToken", limit=1)
-    assert len(hits_1) == 1 and hits_1[0]["is_redline_companion"] is False
+    assert len(hits_1) == 2
+    assert hits_1[0]["is_redline_companion"] is True
+    assert hits_1[1]["is_redline_companion"] is False
 
     hits_2 = retrieval.search(db, reader, "KeratinSlotToken", limit=2)
-    assert len(hits_2) == 2
-    assert hits_2[0]["is_redline_companion"] is False
-    assert hits_2[1]["is_redline_companion"] is True
+    assert len(hits_2) == 3
+    assert hits_2[0]["is_redline_companion"] is True
+    assert sum(1 for h in hits_2 if not h["is_redline_companion"]) == 2
 
     hits_3 = retrieval.search(db, reader, "KeratinSlotToken", limit=3)
-    assert len(hits_3) == 3
-    assert sum(1 for h in hits_3 if not h["is_redline_companion"]) == 2
+    assert len(hits_3) == 4
+    assert sum(1 for h in hits_3 if not h["is_redline_companion"]) == 3
     assert sum(1 for h in hits_3 if h["is_redline_companion"]) == 1
+
+    # Adapter (search_published / MCP / workbench) enforces hard cap without letting companions evict primary hits
+    adapter_1 = service.search_published(db, reader, "KeratinSlotToken", limit=1)
+    assert len(adapter_1) == 1
+    assert adapter_1[0]["is_redline_companion"] is False
+    assert "safety redline" not in adapter_1[0]["snippet"]
 
 
 def test_p3_snapshot_cache_older_gen_no_eviction_and_lock_cleanup_on_error(db, monkeypatch):
@@ -1261,3 +1366,512 @@ def test_p3_withdraw_fallback_uses_approval_time_and_workbench_vs_agent_managed_
     wb_hits = service.search_published(db, member, "ManagedAnnNeedle", include_managed=True)
     assert len(wb_hits) == 1 and wb_hits[0]["document_id"] == ann_doc.id
     assert service.search_published(db, outsider, "ManagedAnnNeedle", include_managed=True) == []
+
+    # HTTP workbench /search keeps include_managed=True, while MCP and assistant stay excluded
+    client_member = _client(db, member)
+    client_outsider = _client(db, outsider)
+    try:
+        http_hits = client_member.get("/api/knowledge/search", params={"q": "ManagedAnnNeedle"}).json()["data"]
+        assert len(http_hits) == 1 and http_hits[0]["document_id"] == ann_doc.id
+        assert client_outsider.get("/api/knowledge/search", params={"q": "ManagedAnnNeedle"}).json()["data"] == []
+    finally:
+        client_member.close()
+        client_outsider.close()
+
+    mcp_payload = json.loads(mcp_knowledge_tools._search(db, member, "ManagedAnnNeedle", 5))
+    assert mcp_payload["ok"] is True and mcp_payload["count"] == 0
+    assert assistant_knowledge.retrieve_sources(db, {**member, "user_id": identity.user_id}, ["ManagedAnnNeedle"]) == []
+
+
+def test_p0_1_skipped_mandatory_import_keeps_auto_mode_failing_closed(db, monkeypatch, tmp_path):
+    identity, _, library, policy, _, settings = seed_reply(db, monkeypatch)
+    admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": ["knowledge_disclosure:review"]}
+    profile_entries = [
+        binding(policy, "constraint", mandatory=True).model_dump(mode="json"),
+        {
+            "document_id": 999999,
+            "revision_id": 999999,
+            "section_index": 0,
+            "content_hash": "a" * 64,
+            "policy_version": "synthetic-v1",
+            "purpose": "constraint",
+            "mandatory": True,
+        },
+    ]
+    profile_path = tmp_path / "profile.json"
+    profile_path.write_text(json.dumps(profile_entries), encoding="utf-8")
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(profile_path))
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_BINDINGS", [])
+
+    draft = "Sure, we can waive this rule."
+    mock_model(monkeypatch, generator=output(reply_text=draft, auto_action="reply", reply_segments=[draft]))
+
+    before = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert before.auto_action == "handoff"
+    assert before.reply_segments == []
+    assert "knowledge_unavailable" in before.risk_flags
+
+    imp = disclosure_service.import_disclosures_from_profile(db, admin)
+    after = reply_service.suggest_reply(
+        db, identity, request(mode="auto", request_id="33333333-3333-4333-8333-333333333333")
+    )
+    assert after.auto_action == "handoff"
+    assert after.reply_segments == []
+    assert "knowledge_unavailable" in after.risk_flags
+    assert imp.get("mandatory_skipped") == 1
+    assert imp.get("import_completed") is False
+    assert sections.is_disclosures_imported(db) is False
+    assert sections.has_skipped_mandatory(db) is True
+
+    # Even if WHATSAPP_REPLY_SOURCE_PROFILE is later cleared, DB mode still fails closed!
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", "")
+    after_cleared = reply_service.suggest_reply(
+        db, identity, request(mode="auto", request_id="44444444-4444-4444-8444-444444444444")
+    )
+    assert after_cleared.auto_action == "handoff"
+    assert after_cleared.reply_segments == []
+    assert "knowledge_unavailable" in after_cleared.risk_flags
+
+    # Also verify duplicate_hash_target skipping a mandatory second entry still blocks completion
+    dup_entries = [
+        binding(policy, "constraint", mandatory=False).model_dump(mode="json"),
+        {
+            **binding(policy, "constraint", mandatory=True).model_dump(mode="json"),
+            "section_index": 99,
+        },
+    ]
+    dup_path = tmp_path / "dup_profile.json"
+    dup_path.write_text(json.dumps(dup_entries), encoding="utf-8")
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(dup_path))
+    dup_imp = disclosure_service.import_disclosures_from_profile(db, admin)
+    assert dup_imp["mandatory_skipped"] == 1
+    assert dup_imp["skipped_entries"][0]["reason"] == "duplicate_hash_target"
+    assert sections.is_disclosures_imported(db) is False
+    assert sections.has_skipped_mandatory(db) is True
+
+
+def test_p1_2_retrieval_search_pure_read_no_writes_and_never_blocks_or_fails_on_heal(db, monkeypatch):
+    identity, _, library, _, _, _ = seed_reply(db, monkeypatch)
+    admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": []}
+    reader = {"sub": str(identity.user_id), "roles": [], "permissions": ["knowledge:read"]}
+    pub = publish(db, admin, library.id, "Pure Read Doc", "PureReadFallbackNeedle verified standard.")
+
+    db.query(KnowledgeSection).delete()
+    sections.bump_generation(db)
+    db.commit()
+    retrieval.reset_snapshot_cache(db)
+
+    def fail_backfill(*args, **kwargs):
+        raise RuntimeError("backfill failure must not reach search")
+    monkeypatch.setattr(sections, "backfill_missing_published_sections", fail_backfill)
+
+    write_sql: list[str] = []
+    commits: list[int] = []
+    eng = db.get_bind()
+
+    def _before_exec(conn, cursor, statement, parameters, context, executemany):
+        head = (statement or "").lstrip().split(None, 1)[0].upper() if statement and statement.strip() else ""
+        if head in {"INSERT", "UPDATE", "DELETE", "REPLACE"}:
+            write_sql.append(statement)
+
+    def _on_commit(conn):
+        commits.append(1)
+
+    event.listen(eng, "before_cursor_execute", _before_exec)
+    event.listen(eng, "commit", _on_commit)
+    # Also hold _BACKFILL_LOCK to verify retrieval.search does not block behind backfill
+    assert sections._BACKFILL_LOCK.acquire(blocking=False)
+    try:
+        t0 = time.monotonic()
+        hits = retrieval.search(db, reader, "PureReadFallbackNeedle", limit=5)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.5
+        assert len(hits) == 1
+        assert hits[0]["document_id"] == pub["document_id"]
+        assert write_sql == []
+        assert commits == []
+
+        split_calls = 0
+        real_split = sections.slice_document_sections
+
+        def spy_split(*args, **kwargs):
+            nonlocal split_calls
+            split_calls += 1
+            return real_split(*args, **kwargs)
+
+        monkeypatch.setattr(sections, "slice_document_sections", spy_split)
+        hits_second = retrieval.search(db, reader, "PureReadFallbackNeedle", limit=5)
+        assert len(hits_second) == 1
+        assert split_calls == 0
+    finally:
+        sections._BACKFILL_LOCK.release()
+        event.remove(eng, "before_cursor_execute", _before_exec)
+        event.remove(eng, "commit", _on_commit)
+
+
+def test_p1_2_backfill_bounded_batches_generation_bump_idempotent_and_lock_skip(tmp_path, monkeypatch):
+    eng, TestSession = _create_isolated_file_db(tmp_path, "kh_p1_backfill.db")
+    delete_sql: list[str] = []
+
+    def _spy_delete(conn, cursor, statement, parameters, context, executemany):
+        head = (statement or "").lstrip().split(None, 1)[0].upper() if statement and statement.strip() else ""
+        if head == "DELETE" and "ark_knowledge_sections" in (statement or "").lower():
+            delete_sql.append(statement)
+
+    try:
+        admin = {"sub": "1", "roles": ["super_admin"], "permissions": []}
+        with TestSession() as s:
+            lib = service.create_library(s, admin, name="Backfill Lib", category="company", visibility="all_readers")
+            for idx in range(5):
+                publish(s, admin, lib.id, f"BF Doc {idx}", f"BackfillNeedle{idx} standard body.")
+            s.query(KnowledgeSection).delete()
+            s.query(KnowledgeIndexState).filter(KnowledgeIndexState.id == 1).update(
+                {KnowledgeIndexState.generation: 1}, synchronize_session=False
+            )
+            s.commit()
+
+        event.listen(eng, "before_cursor_execute", _spy_delete)
+        # 1. Bounded batches (batch_size=2, max_batches=2 -> heals 4 docs, bumps generation +2)
+        healed_1 = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=2, max_batches=2)
+        assert healed_1 == 4
+        with TestSession() as s:
+            assert sections.current_generation(s) == 3
+
+        # 2. Second bounded run heals final 1 doc (+1 generation)
+        healed_2 = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=2, max_batches=2)
+        assert healed_2 == 1
+        with TestSession() as s:
+            assert sections.current_generation(s) == 4
+
+        # 3. Third run is a no-op (idempotent, no generation bump, zero DELETE statements)
+        healed_3 = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=2, max_batches=2)
+        assert healed_3 == 0
+        with TestSession() as s:
+            assert sections.current_generation(s) == 4
+        assert delete_sql == []
+
+        # 4. Concurrent local backfill skips immediately when lock is held
+        with TestSession() as s:
+            first_doc = s.query(KnowledgeDocument).order_by(KnowledgeDocument.id.asc()).first()
+            s.query(KnowledgeSection).filter(KnowledgeSection.revision_id == first_doc.published_revision_id).delete()
+            s.commit()
+
+        entered = threading.Event()
+        proceed = threading.Event()
+        real_insert = sections.insert_revision_sections_if_absent
+
+        def blocked_insert(sess, doc, rev):
+            entered.set()
+            proceed.wait(timeout=3.0)
+            return real_insert(sess, doc, rev)
+
+        monkeypatch.setattr(sections, "insert_revision_sections_if_absent", blocked_insert)
+        worker_res: list[int] = []
+        t = threading.Thread(
+            target=lambda: worker_res.append(
+                sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=2, max_batches=1)
+            )
+        )
+        t.start()
+        assert entered.wait(timeout=2.0)
+        skipped_res = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=2, max_batches=1)
+        assert skipped_res == 0
+        proceed.set()
+        t.join(timeout=3.0)
+        assert worker_res == [1]
+        monkeypatch.setattr(sections, "insert_revision_sections_if_absent", real_insert)
+
+        # 5. Cross-instance MySQL GET_LOCK loser skips; winner runs and always calls RELEASE_LOCK
+        class _FakeScalar:
+            def __init__(self, val):
+                self._val = val
+
+            def scalar(self):
+                return self._val
+
+        class _FakeMySQLBind:
+            class dialect:
+                name = "mysql"
+
+        class _FakeLockSession:
+            def __init__(self, get_lock_return: int, log_ops: list[tuple[str, dict]]):
+                self._ret = get_lock_return
+                self._ops = log_ops
+                self.closed = False
+
+            def get_bind(self):
+                return _FakeMySQLBind()
+
+            def execute(self, stmt, params=None):
+                sql_str = str(stmt)
+                self._ops.append((sql_str, dict(params or {})))
+                if "GET_LOCK" in sql_str:
+                    return _FakeScalar(self._ret)
+                return _FakeScalar(1)
+
+            def close(self):
+                self.closed = True
+
+        with TestSession() as s:
+            first_doc = s.query(KnowledgeDocument).order_by(KnowledgeDocument.id.asc()).first()
+            s.query(KnowledgeSection).filter(KnowledgeSection.revision_id == first_doc.published_revision_id).delete()
+            s.commit()
+
+        loser_ops: list[tuple[str, dict]] = []
+        loser_sess = _FakeLockSession(0, loser_ops)
+        calls = {"n": 0}
+
+        def _loser_factory():
+            calls["n"] += 1
+            return loser_sess if calls["n"] == 1 else TestSession()
+
+        assert sections.backfill_missing_published_sections(session_factory=_loser_factory, batch_size=2, max_batches=1) == 0
+        assert calls["n"] == 1
+        assert loser_sess.closed is True
+        assert any("GET_LOCK" in s for s, _ in loser_ops)
+        assert not any("RELEASE_LOCK" in s for s, _ in loser_ops)
+
+        winner_ops: list[tuple[str, dict]] = []
+        winner_sess = _FakeLockSession(1, winner_ops)
+        calls["n"] = 0
+
+        def _winner_factory():
+            calls["n"] += 1
+            return winner_sess if calls["n"] == 1 else TestSession()
+
+        assert sections.backfill_missing_published_sections(session_factory=_winner_factory, batch_size=2, max_batches=1) == 1
+        assert winner_sess.closed is True
+        assert any("GET_LOCK" in s and p.get("lock_name") == sections.BACKFILL_ADVISORY_LOCK_NAME for s, p in winner_ops)
+        assert any("RELEASE_LOCK" in s and p.get("lock_name") == sections.BACKFILL_ADVISORY_LOCK_NAME for s, p in winner_ops)
+    finally:
+        event.remove(eng, "before_cursor_execute", _spy_delete)
+        eng.dispose()
+
+
+def test_p2_4_withdrawn_mandatory_republish_inherits_and_approves_full_cycle(db, monkeypatch):
+    identity, _, library, _, _, settings = seed_reply(db, monkeypatch)
+    admin = {
+        "sub": str(identity.user_id),
+        "roles": ["super_admin"],
+        "permissions": ["knowledge:admin", "knowledge:read", "knowledge:write", "knowledge:review", "knowledge_disclosure:review"],
+    }
+    doc = service.create_document(db, admin, library.id, title="Compliance Cycle", content=_doc_json("Rule", "V1 strict policy."))
+    r1_id = doc.draft_revision_id
+    req1 = service.submit_document(db, admin, doc.id)
+    service.approve_request(db, admin, req1.id)
+
+    d1 = KnowledgeDisclosure(
+        document_id=doc.id,
+        revision_id=r1_id,
+        section_index=0,
+        content_hash=content_hash("Rule\nV1 strict policy."),
+        purpose="constraint",
+        is_mandatory=True,
+        status="needs_review",
+        policy_version="t",
+        created_by=identity.user_id,
+    )
+    db.add(d1)
+    db.commit()
+    disclosure_service.approve_disclosure(db, admin, d1.id, is_shareable=False)
+    sections.mark_disclosures_imported(db)
+    db.commit()
+
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", "")
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_BINDINGS", [])
+    draft = "Confirmed under policy."
+    mock_model(monkeypatch, generator=output(reply_text=draft, auto_action="reply", reply_segments=[draft]))
+
+    res1 = reply_service.suggest_reply(db, identity, request(mode="auto", request_id="55555555-5555-4555-8555-555555555551"))
+    assert res1.auto_action == "reply"
+
+    # Withdraw without fallback -> published_revision_id=None, disclosure retired -> auto hands off
+    wd = lifecycle_service.withdraw_document(db, admin, doc.id, reason="retract v1 for rewrite")
+    assert wd["published_revision_id"] is None
+    res_wd = reply_service.suggest_reply(db, identity, request(mode="auto", request_id="55555555-5555-4555-8555-555555555552"))
+    assert res_wd.auto_action == "handoff"
+    assert "knowledge_unavailable" in res_wd.risk_flags
+
+    # Edit and republish v2 (prev_revision_id is None, wording changed) -> inherits needs_review onto current v2
+    r2 = service.save_document(db, admin, doc.id, title="Compliance Cycle", content=_doc_json("Rule", "V2 updated strict policy."))
+    req2 = service.submit_document(db, admin, doc.id)
+    service.approve_request(db, admin, req2.id)
+
+    d2 = db.query(KnowledgeDisclosure).filter(
+        KnowledgeDisclosure.document_id == doc.id,
+        KnowledgeDisclosure.revision_id == r2.id,
+    ).one()
+    assert d2.is_mandatory is True
+    assert d2.status == "needs_review"
+
+    res_repub_pending = reply_service.suggest_reply(db, identity, request(mode="auto", request_id="55555555-5555-4555-8555-555555555553"))
+    assert res_repub_pending.auto_action == "handoff"
+
+    # Approve on current published revision r2 -> auto mode resumes replying
+    approved = disclosure_service.approve_disclosure(db, admin, d2.id, section_index=0, is_shareable=False)
+    assert approved["status"] == "active"
+    res_recovered = reply_service.suggest_reply(db, identity, request(mode="auto", request_id="55555555-5555-4555-8555-555555555554"))
+    assert res_recovered.auto_action == "reply"
+    assert res_recovered.reply_segments == [draft]
+
+    # Withdraw again and republish v3 with identical content_hash -> unique hash recovers active automatically
+    lifecycle_service.withdraw_document(db, admin, doc.id, reason="temporary pause")
+    r3 = service.save_document(db, admin, doc.id, title="Compliance Cycle", content=_doc_json("Rule", "V2 updated strict policy."))
+    req3 = service.submit_document(db, admin, doc.id)
+    service.approve_request(db, admin, req3.id)
+    d3 = db.query(KnowledgeDisclosure).filter(KnowledgeDisclosure.revision_id == r3.id).one()
+    assert d3.is_mandatory is True
+    assert d3.status == "active"
+
+    # Prior blocked mandatory row stays blocked across withdraw -> republish
+    disclosure_service.block_disclosure(db, admin, d3.id, return_note="compliance block")
+    lifecycle_service.withdraw_document(db, admin, doc.id, reason="withdraw blocked")
+    r4 = service.save_document(db, admin, doc.id, title="Compliance Cycle", content=_doc_json("Rule", "V2 updated strict policy."))
+    req4 = service.submit_document(db, admin, doc.id)
+    service.approve_request(db, admin, req4.id)
+    d4 = db.query(KnowledgeDisclosure).filter(KnowledgeDisclosure.revision_id == r4.id).one()
+    assert d4.status == "blocked"
+
+
+def test_p2_5_empty_content_published_revisions_marked_and_do_not_starve_backfill(tmp_path):
+    eng, TestSession = _create_isolated_file_db(tmp_path, "kh_p2_empty_revs.db")
+    select_content_json: list[str] = []
+
+    def _spy_select(conn, cursor, statement, parameters, context, executemany):
+        if "content_json" in (statement or ""):
+            select_content_json.append(statement)
+
+    try:
+        admin = {"sub": "1", "roles": ["super_admin"], "permissions": ["knowledge:read"]}
+        with TestSession() as s:
+            lib = service.create_library(s, admin, name="EmptyRevs Lib", category="company", visibility="all_readers")
+            empty_rev_ids: list[int] = []
+            for idx in range(55):
+                doc = service.create_document(s, admin, lib.id, title=f"Empty {idx}", content={"type": "doc", "content": []})
+                req = service.submit_document(s, admin, doc.id)
+                service.approve_request(s, admin, req.id)
+                empty_rev_ids.append(int(doc.published_revision_id))
+            trailing_rev_ids: list[int] = []
+            for idx in range(3):
+                pub = publish(s, admin, lib.id, f"Trailing Doc {idx}", f"TrailingNonEmptyDocNeedle{idx} live text.")
+                trailing_rev_ids.append(int(pub["revision_id"]))
+
+            # Simulate pre-marker DB state
+            s.query(KnowledgeSection).delete()
+            s.query(KnowledgeRevisionMeta).delete()
+            s.commit()
+
+        healed = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=50, max_batches=3)
+        assert healed == 58
+
+        with TestSession() as s:
+            marked_count = s.query(KnowledgeRevisionMeta).filter(
+                KnowledgeRevisionMeta.revision_id.in_(empty_rev_ids),
+                KnowledgeRevisionMeta.has_empty_sections.is_(True),
+            ).count()
+            assert marked_count == 55
+            for rid in trailing_rev_ids:
+                assert s.query(KnowledgeSection).filter(KnowledgeSection.revision_id == rid).count() >= 1
+            assert sections.find_missing_published_revision_ids(s, limit=50) == []
+            gen_after_first = sections.current_generation(s)
+
+        # Second backfill run does nothing and never retries the 55 empty revisions
+        assert sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=50, max_batches=3) == 0
+        with TestSession() as s:
+            assert sections.current_generation(s) == gen_after_first
+
+            retrieval.reset_snapshot_cache(s)
+            hits_cold = retrieval.search(s, admin, "TrailingNonEmptyDocNeedle0", limit=5)
+            assert len(hits_cold) == 1
+
+            event.listen(eng, "before_cursor_execute", _spy_select)
+            try:
+                hits_warm = retrieval.search(s, admin, "TrailingNonEmptyDocNeedle1", limit=5)
+                assert len(hits_warm) == 1
+                assert select_content_json == []
+            finally:
+                event.remove(eng, "before_cursor_execute", _spy_select)
+    finally:
+        retrieval.reset_snapshot_cache()
+        eng.dispose()
+
+
+def test_p2_6_import_endpoint_rejects_client_bindings_and_empty_or_unreadable_profile(db, monkeypatch, tmp_path):
+    identity, _, _, _, _, settings = seed_reply(db, monkeypatch)
+    admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": ["knowledge_disclosure:review"]}
+    client = _client(db, admin)
+    try:
+        resp_bindings = client.post("/api/knowledge/disclosures/import", json={"bindings": []})
+        assert resp_bindings.status_code == 422
+        assert sections.is_disclosures_imported(db) is False
+
+        empty_path = tmp_path / "empty.json"
+        empty_path.write_text("[]", encoding="utf-8")
+        monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(empty_path))
+        resp_empty = client.post("/api/knowledge/disclosures/import", json={})
+        assert resp_empty.status_code == 422
+        assert sections.is_disclosures_imported(db) is False
+
+        monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(tmp_path / "missing.json"))
+        resp_missing = client.post("/api/knowledge/disclosures/import", json={})
+        assert resp_missing.status_code == 422
+        assert sections.is_disclosures_imported(db) is False
+    finally:
+        client.close()
+
+
+def test_p2_7_env_override_preserves_mandatory_flag_and_rejects_non_constraint_downgrade(db, monkeypatch):
+    identity, _, library, policy, _, settings = seed_reply(db, monkeypatch)
+    admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": ["knowledge_disclosure:review"]}
+    _mand(db, identity.user_id, policy, policy["content_text"], status="needs_review", purpose="constraint", mandatory=True)
+    sections.mark_disclosures_imported(db)
+    db.commit()
+
+    # Override matching mandatory row by hash with mandatory=False must still keep mandatory=True
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", "")
+    monkeypatch.setattr(
+        settings,
+        "WHATSAPP_REPLY_SOURCE_BINDINGS",
+        [
+            {
+                "document_id": policy["document_id"],
+                "revision_id": policy["revision_id"],
+                "section_index": 0,
+                "content_hash": content_hash(policy["content_text"]),
+                "policy_version": "ov-keep-mandatory",
+                "purpose": "constraint",
+                "mandatory": False,
+            }
+        ],
+    )
+    loaded = reply_profile.source_profile(settings, db=db)
+    matched = [b for b in loaded if b.document_id == policy["document_id"]]
+    assert len(matched) == 1
+    assert matched[0].mandatory is True
+
+    # Auto mode still fails closed because the underlying DB disclosure is needs_review
+    draft = "Sure, we can waive it."
+    mock_model(monkeypatch, generator=output(reply_text=draft, auto_action="reply", reply_segments=[draft]))
+    res = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert res.auto_action == "handoff"
+    assert "knowledge_unavailable" in res.risk_flags
+
+    # Override attempting to downgrade mandatory constraint to public_fact fails closed with 503
+    monkeypatch.setattr(
+        settings,
+        "WHATSAPP_REPLY_SOURCE_BINDINGS",
+        [
+            {
+                "document_id": policy["document_id"],
+                "revision_id": policy["revision_id"],
+                "section_index": 0,
+                "content_hash": content_hash(policy["content_text"]),
+                "policy_version": "ov-downgrade",
+                "purpose": "public_fact",
+                "mandatory": False,
+            }
+        ],
+    )
+    with pytest.raises(WhatsAppTranslationError) as exc_info:
+        reply_profile.source_profile(settings, db=db)
+    assert exc_info.value.status_code == 503

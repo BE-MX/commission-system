@@ -9,7 +9,7 @@ import {
   listDisclosures,
   returnDisclosure,
 } from '@/api/knowledge'
-import { confirmAction, msgError, msgSuccessText } from '@/utils/feedback'
+import { confirmAction, msgError, msgSuccessText, msgWarning } from '@/utils/feedback'
 import {
   DISCLOSURE_COLUMN_DEFS,
   DISCLOSURE_STATUS_OPTIONS,
@@ -160,7 +160,11 @@ export function useDisclosureReview() {
       const resp = await importDisclosures()
       const data = resp?.data || {}
       const skippedText = data.skipped ? `，跳过 ${data.skipped}` : ''
-      msgSuccessText(`已按哈希反查导入 ${data.total || 0} 条（生效 ${data.active || 0}，待审 ${data.needs_review || 0}${skippedText}）`)
+      if (data.mandatory_skipped > 0) {
+        msgWarning(`已导入 ${data.total || 0} 条，但有 ${data.mandatory_skipped} 条必带红线被跳过，已阻止切换至数据库授权模式以保持失败关闭`)
+      } else {
+        msgSuccessText(`已按哈希反查导入 ${data.total || 0} 条（生效 ${data.active || 0}，待审 ${data.needs_review || 0}${skippedText}）`)
+      }
       await listPageState.handleReset()
     } finally {
       submitting.value = false

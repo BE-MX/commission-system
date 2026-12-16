@@ -1967,7 +1967,7 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 | GET | `/documents/{id}/sections/{index}?revision_id=` | 任一 `knowledge:*` | 读取单段结构化信息；若指定 `revision_id` 已非当前发布修订则返回 409 `revision_superseded` |
 | GET/PUT | `/revisions/{id}/meta` | `knowledge:write` | 读取或更新修订与段落元数据；已发布修订写入会自动 fork 新草稿，待审修订写入返回 409 |
 | GET | `/disclosures?status=&document_id=&include_retired=&page=&page_size=` | `knowledge_disclosure:review` | 分页查询有权限知识库下的对客授权列表（默认隐藏 `retired`，支持检索与服务端排序） |
-| POST | `/disclosures/import` | `knowledge_disclosure:review` | 按 `content_hash` 导入阶段配置授权条目 |
+| POST | `/disclosures/import` | `knowledge_disclosure:review` | 仅从服务端 `WHATSAPP_REPLY_SOURCE_PROFILE` 按 `content_hash` 导入配置条目；任一必带红线被跳过或配置为空时拒绝置入完成标记并保持失败关闭 |
 | POST | `/disclosures/{id}/approve` | `knowledge_disclosure:review` | 核准对客口径（`is_shareable`、`has_price_authority`、`aliases`、`valid_until`、`applicability`） |
 | POST | `/disclosures/{id}/return` · `/block` | `knowledge_disclosure:review` | 带意见退回修改，或熔断禁止外发 |
 | POST | `/documents/{id}/withdraw` | `knowledge:admin` + 库 admin | 下架当前发布修订，自动回退至上一未下架且未污染的已批准修订（或退回 draft）、恢复/继承授权、取消挂起审批并递增检索代次 |

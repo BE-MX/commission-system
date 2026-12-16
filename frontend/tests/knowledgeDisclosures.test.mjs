@@ -83,3 +83,26 @@ test('KnowledgeApprovalDialog shows snippet and flags; Workbench stays concise w
     assert.doesNotMatch(content, /--(?:surface-subtle|surface-card|text-regular)\b/, `${file} uses nonexistent token`)
   }
 })
+
+test('importDisclosures sends no client bindings and no read-only knowledge view calls revision meta', () => {
+  const apiSrc = fs.readFileSync(path.join(SRC_ROOT, 'api/knowledge.js'), 'utf8')
+  const compSrc = fs.readFileSync(path.join(SRC_ROOT, 'views/knowledge/composables/useDisclosureReview.js'), 'utf8')
+  assert.match(apiSrc, /export function importDisclosures\(\)\s*\{\s*return knowledgeClient\.post\('\/disclosures\/import',\s*\{\}\)/)
+  assert.doesNotMatch(apiSrc, /bindings/)
+  assert.match(compSrc, /mandatory_skipped/)
+
+  const knowledgeDir = path.join(SRC_ROOT, 'views/knowledge')
+  const stack = [knowledgeDir]
+  while (stack.length) {
+    const cur = stack.pop()
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(full)
+      } else if (/\.(vue|js)$/.test(entry.name)) {
+        const text = fs.readFileSync(full, 'utf8')
+        assert.doesNotMatch(text, /getRevisionMeta|\/revisions\/[^'"]*\/meta/, `${full} must not call /revisions/{id}/meta without write guard`)
+      }
+    }
+  }
+})

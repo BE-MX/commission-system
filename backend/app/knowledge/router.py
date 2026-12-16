@@ -1,6 +1,6 @@
 """Authorized HTTP endpoints for the native knowledge base."""
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -346,11 +346,12 @@ def list_disclosures(
 
 @router.post("/disclosures/import")
 def import_disclosures(
-    payload: DisclosureImportInput = DisclosureImportInput(),
+    payload: DisclosureImportInput | None = Body(default=None),
     db: Session = Depends(get_db),
     user: dict = Depends(require_permission("knowledge_disclosure:review")),
 ):
-    return ok(_call(disclosure_service.import_disclosures_from_profile, db, user, payload.bindings))
+    _ = payload
+    return ok(_call(disclosure_service.import_disclosures_from_profile, db, user))
 
 
 @router.post("/disclosures/{disclosure_id}/approve")
