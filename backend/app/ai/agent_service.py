@@ -14,6 +14,8 @@ from app.core.time import beijing_now, utc_now_naive
 import hashlib
 import json
 import logging
+import math
+import re
 import time
 from typing import Iterator
 
@@ -52,6 +54,7 @@ _SERVER_PARAMETER_KEYS = {
     "reasoning_effort",
 }
 _RUNNABLE_STATUSES = {RunStatus.RUNNING.value, RunStatus.WAITING_INPUT.value}
+_RUN_TASK_ID_RE = re.compile(r"^agent-run-(\d+)(?:-|$)")
 
 
 def _sha(value: str) -> str:
@@ -188,12 +191,125 @@ def _verify_evaluation_contract(db: Session, run: AgentRun) -> None:
         raise ConflictError("标准评测契约已变更，该 Run 不得继续执行或混入当前 cohort")
 
 
-def _reserve_budget(
-    db: Session, run: AgentRun, profile: AgentProfile,
-    *, messages: list[dict], tools: list[dict], desired_output_tokens: int,
-) -> tuple[int, int, int]:
+def _estimate_prompt_bytes(messages: list[dict], tools: list[dict]) -> int:
+    estimate_payload = json.dumps(
+        {"messages": messages, "tools": tools}, ensure_ascii=False, sort_keys=True, default=str,
+    ).encode("utf-8")
+    # UTF-8 bytes are a conservative tokenizer-independent upper bound for
+    # prompt tokens. Reserve before the request so concurrent calls cannot overshoot.
+    return max(1, len(estimate_payload))
+
+
+def _parse_max_daily_share(profile: AgentProfile) -> float | None:
+    limits = profile.limits_json or {}
+    raw = limits.get("max_daily_share")
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ConflictError("Agent Profile max_daily_share 必须在 (0, 1] 范围内")
+    try:
+        share = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ConflictError("Agent Profile max_daily_share 必须在 (0, 1] 范围内") from exc
+    if not math.isfinite(share) or share <= 0 or share > 1:
+        raise ConflictError("Agent Profile max_daily_share 必须在 (0, 1] 范围内")
+    return share
+
+
+def _extract_log_run_id(task_id: str | None, usage_detail: dict | None) -> int | None:
+    if isinstance(usage_detail, dict):
+        raw_run_id = usage_detail.get("run_id")
+        if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool) and raw_run_id > 0:
+            return raw_run_id
+    if isinstance(task_id, str):
+        match = _RUN_TASK_ID_RE.match(task_id)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _daily_used_tokens(
+    db: Session,
+    *,
+    current_run: AgentRun,
+    current_profile: AgentProfile,
+    today: datetime,
+    share: float | None,
+) -> tuple[int, int]:
+    rows = db.query(
+        AiCallLog.task_id,
+        AiCallLog.preset_name,
+        AiCallLog.usage_detail,
+        AiCallLog.tokens_used,
+    ).filter(
+        AiCallLog.caller_module == "agent_runtime",
+        AiCallLog.created_at >= today,
+        # Error/timeout requests may still have reached the provider. Their
+        # conservative reservation remains a charge unless the stale-pending
+        # cleanup above can prove that no final accounting was recorded.
+        AiCallLog.tokens_used.isnot(None),
+    ).all()
+    global_used = sum(int(tokens_used or 0) for _, _, _, tokens_used in rows)
+    if share is None or not rows:
+        return global_used, 0
+
+    extracted = [
+        (_extract_log_run_id(task_id, usage_detail), preset_name, usage_detail, int(tokens_used or 0))
+        for task_id, preset_name, usage_detail, tokens_used in rows
+    ]
+    run_profile_map: dict[int, str] = {}
+    if current_run.id is not None:
+        run_profile_map[int(current_run.id)] = current_profile.profile_key
+    lookup_run_ids = {
+        run_id for run_id, _, _, _ in extracted if run_id is not None and run_id not in run_profile_map
+    }
+    if lookup_run_ids:
+        for rid, pkey in (
+            db.query(AgentRun.id, AgentProfile.profile_key)
+            .join(AgentProfile, AgentProfile.id == AgentRun.profile_id)
+            .filter(AgentRun.id.in_(lookup_run_ids))
+            .all()
+        ):
+            run_profile_map[int(rid)] = pkey
+
+    unresolved_presets = {
+        preset_name
+        for run_id, preset_name, usage_detail, _ in extracted
+        if (run_id is None or run_id not in run_profile_map)
+        and not (isinstance(usage_detail, dict) and isinstance(usage_detail.get("profile_key"), str) and usage_detail["profile_key"])
+        and preset_name
+    }
+    unique_preset_map: dict[str, str] = {}
+    if unresolved_presets:
+        by_preset: dict[str, set[str]] = {}
+        for m_preset, pkey in (
+            db.query(AgentProfile.model_preset, AgentProfile.profile_key)
+            .filter(AgentProfile.model_preset.in_(unresolved_presets))
+            .distinct()
+            .all()
+        ):
+            by_preset.setdefault(m_preset, set()).add(pkey)
+        for m_preset, pkeys in by_preset.items():
+            if len(pkeys) == 1:
+                unique_preset_map[m_preset] = next(iter(pkeys))
+
+    profile_used = 0
+    for run_id, preset_name, usage_detail, tokens in extracted:
+        if run_id is not None and run_id in run_profile_map:
+            row_profile_key = run_profile_map[run_id]
+        elif isinstance(usage_detail, dict) and isinstance(usage_detail.get("profile_key"), str) and usage_detail["profile_key"]:
+            row_profile_key = usage_detail["profile_key"]
+        else:
+            row_profile_key = unique_preset_map.get(preset_name or "")
+        if row_profile_key == current_profile.profile_key:
+            profile_used += tokens
+    return global_used, profile_used
+
+
+def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -> int:
     settings = get_settings()
-    stale_before = beijing_now() - timedelta(seconds=settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS * 2)
+    now = beijing_now()
+    stale_before = now - timedelta(seconds=settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS * 2)
     stale = db.query(AiCallLog).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.status == "pending",
@@ -202,7 +318,7 @@ def _reserve_budget(
     for item in stale:
         accounting_stage = (item.usage_detail or {}).get("accounting_stage")
         item.status = "timeout"
-        item.finished_at = beijing_now()
+        item.finished_at = now
         item.cost_status = "failed"
         item.error_code = "STALE_RESERVATION_RELEASED"
         if accounting_stage == "reserved":
@@ -221,25 +337,32 @@ def _reserve_budget(
         AiCallLog.task_id.like(f"agent-run-{run.id}-%"),
     ).count():
         raise ConflictError("Agent Run 已有进行中的模型请求")
-    today = beijing_now().replace(hour=0, minute=0, second=0, microsecond=0)
-    used_today = db.query(func.coalesce(func.sum(AiCallLog.tokens_used), 0)).filter(
-        AiCallLog.caller_module == "agent_runtime",
-        AiCallLog.created_at >= today,
-        # Error/timeout requests may still have reached the provider. Their
-        # conservative reservation remains a charge unless the stale-pending
-        # cleanup above can prove that no final accounting was recorded.
-        AiCallLog.tokens_used.isnot(None),
-    ).scalar() or 0
+
+    share = _parse_max_daily_share(profile)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    global_used, profile_used = _daily_used_tokens(
+        db, current_run=run, current_profile=profile, today=today, share=share,
+    )
+    global_budget = int(settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET)
+    daily_available = global_budget - global_used
+    if share is not None:
+        profile_cap = math.floor(global_budget * share)
+        daily_available = min(daily_available, profile_cap - profile_used)
     run_limit = int((profile.limits_json or {}).get("max_total_tokens") or 0)
-    estimate_payload = json.dumps(
-        {"messages": messages, "tools": tools}, ensure_ascii=False, sort_keys=True, default=str,
-    ).encode("utf-8")
-    # UTF-8 bytes are a conservative tokenizer-independent upper bound for
-    # prompt tokens. Reserve before the request so concurrent calls cannot overshoot.
-    estimated_prompt = max(1, len(estimate_payload))
-    daily_remaining = settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET - int(used_today) - estimated_prompt
-    run_remaining = run_limit - run.prompt_tokens - run.completion_tokens - estimated_prompt if run_limit else daily_remaining
-    allowed_output = min(desired_output_tokens, daily_remaining, run_remaining)
+    run_available = (
+        run_limit - int(run.prompt_tokens or 0) - int(run.completion_tokens or 0)
+        if run_limit else daily_available
+    )
+    return min(daily_available, run_available)
+
+
+def _reserve_budget(
+    db: Session, run: AgentRun, profile: AgentProfile,
+    *, messages: list[dict], tools: list[dict], desired_output_tokens: int,
+) -> tuple[int, int, int]:
+    available = _available_token_budget(db, run, profile)
+    estimated_prompt = _estimate_prompt_bytes(messages, tools)
+    allowed_output = min(desired_output_tokens, available - estimated_prompt)
     if allowed_output <= 0:
         raise ConflictError("Agent Run Token 预算已用尽")
     return allowed_output, estimated_prompt + allowed_output, estimated_prompt
@@ -339,6 +462,8 @@ def prepare_agent_chat(
         tokens_used=reserved_tokens,
         usage_detail={
             "accounting_stage": "reserved",
+            "run_id": run.id,
+            "profile_key": profile.profile_key,
             "reserved_tokens": reserved_tokens,
             "reserved_prompt_tokens": reserved_prompt_tokens,
             "reserved_completion_tokens": allowed_output,
@@ -482,6 +607,7 @@ def prepare_agent_chat(
             if current_log is not None:
                 snap_log_id = current_log.id
                 snap_usage_detail = {
+                    **(current_log.usage_detail or {}),
                     **usage,
                     "finish_reason": finish_reason,
                     "accounting_stage": "finalized",

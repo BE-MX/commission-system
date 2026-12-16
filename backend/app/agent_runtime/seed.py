@@ -191,7 +191,7 @@ PROFILE_SEEDS = [
             "get_customer_actions", "get_customer_evidence",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 6, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 140000},
+        "limits_json": {"max_steps": 6, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 140000, "max_daily_share": 0.5},
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,
