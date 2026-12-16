@@ -2,20 +2,28 @@
 
 ## 方舟打印助手
 
-前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。除 `/channels` 外，请求携带 role（管理端 SERVER 或打印渠道代码）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务或渠道状态冲突，422 不回显原始输入，503 表示配置或渠道未初始化。
+前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。除 `/channels`、`/source`、`/submit`、`/result` 外，请求携带 role（管理端 SERVER 或打印渠道代码）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务或渠道状态冲突，422 不回显原始输入，503 表示配置或渠道未初始化。
 
 | 路径 | 角色 | 行为 |
 | --- | --- | --- |
-| /channels | 全部 | 空对象请求。返回 channels 数组，含 code、name、paused、builtin。管理端查看全部，打印密钥仅识别本渠道。 |
-| /channel | 管理端 | 传 code、name 和布尔 create。代码以大写字母开头，最多 8 位，可含大写字母、数字、下划线和短横线，保留 SERVER。名称 1～48 字。新增时默认暂停，仅此时返回一次 key。改名时不变更代码和密钥。 |
+| /channels | 管理端、打印端 | 空对象请求。返回 channels 数组，含 code、name、paused、builtin。测试站专用渠道另有 test_source=true。管理端查看全部，打印密钥仅识别本渠道。 |
+| /channel | 管理端 | 传 code、name 和布尔 create。代码以大写字母开头，最多 8 位，可含大写字母、数字、下划线和短横线，保留 SERVER。名称 1～48 字。新增时默认暂停，返回一次 key。仅新增时可传 test_source=true，额外返回独立的 submit_key，测试专用用途不可更改。改名时不变更代码和密钥。 |
 | /rotate | 管理端 | 传 code。仅限已暂停且无打印中任务的自定义渠道，清除接单设备和旧心跳，旧密钥失效，返回一次新 key。 |
-| /route | 管理端 | 传承运商 carrier（DHL 或 FEDEX）和未暂停的目标渠道 channel。仅影响后续入队，包括重印。 |
-| /status | 全部 | 返回 sandbox、devices（含 assigned 和 online）、paused、channels、routes（承运商到渠道的映射）、jobs（carrier 为承运商，channel 为入队渠道）。管理端查看全部，打印端仅本渠道。包含未完成任务及最近 50 条历史。 |
-| /heartbeat | 全部 | 登记设备与状态，维护可接单设备和超时结果。 |
+| /route | 管理端 | 传承运商 carrier（DHL 或 FEDEX）和未暂停的快递渠道 channel。不能指向测试专用渠道。仅影响后续入队，包括重印。 |
+| /status | 管理端、打印端 | 返回 sandbox、devices（含 assigned 和 online）、paused、channels、routes（承运商到渠道的映射）、jobs（carrier 为承运商，channel 为入队渠道）。管理端查看全部，打印端仅本渠道。包含未完成任务及最近 50 条历史。 |
+| /heartbeat | 管理端、打印端 | 登记设备与状态，维护可接单设备和超时结果。 |
 | /claim | 打印端 | 只有当前接单设备可领任务。job 为空或包含 id、pdf（Base64）和本次领取的 receipt。测试环境不发正式票。 |
 | /finish | 打印端 | 携带 id、receipt、sent、message。要求原设备和打印机一致。同结果回传幂等，超时或冲突须人工核对。 |
 | /pause | 管理端 | 传渠道代码 carrier 和布尔 hold，暂停或恢复指定渠道后续领取。 |
 | /cancel | 管理端 | 传 id，仅取消 pending 的排队任务，保留运单。 |
+| /rotate-source | 管理端 | 传 code。仅限已暂停、无待领和在途任务的测试专用渠道，返回一次新 submit_key，不影响打印端密钥。 |
+| /source | 测试站提交密钥 | 空对象，只读返回 channel、paused、ready。就绪要求打印端版本至少 1.2.0、已接管、未暂停、在线无错误、无未完成任务。 |
+| /submit | 测试站提交密钥 | 传 reference（32 位小写十六进制）和 pdf（Base64）。渠道由密钥决定，禁止指定渠道或设备。相同编号及内容返回原记录，内容冲突返回 409。 |
+| /result | 测试站提交密钥 | 传 reference，建议同时传原文件 sha256（64 位小写十六进制）。摘要不一致返回 409，任务不存在或不属于当前渠道返回 404。 |
+
+`/submit` 和 `/result` 的 data 仅含 id、reference、channel、status。提交密钥不得用于管理、打印端、员工登录，打印端密钥也不能提交。每个渠道一次只处理一单。PDF 限 8 MiB、1 至 12 页、短边 20 至 112 毫米、长边不超过 160 毫米、300 dpi 共不超过 2700 万像素。中心保留纸张尺寸，将内容等比缩小后在预留区域加 TEST 标记，重建纯图像 PDF。内容异常返回 422，处理繁忙返回 429。
+
+测试渠道领取结果另含 `job.test_source=true`，状态列表采用 `carrier=TEST` 和 `TEST-` 开头的标识。沙箱只禁止正式承运商面单，测试标签能实际打印。中心等待领取 2 分钟、领取后等待回执 7 分钟。超时未确认须人工核对。详见[接入说明](invoice-shipping.md#统一打印中心接入仓库测试站)。
 
 ## 订单发票物流面单
 

@@ -47,6 +47,7 @@ class Rotate(Device):
 class Channel(Rotate):
     name: str = Field(min_length=1, max_length=48)
     create: bool
+    test_source: bool = False
 
 
 class Route(Device):
@@ -105,8 +106,10 @@ def authorize(body, identity, *, manager=None):
 def heartbeat(db, body):
     carrier = body.role if body.role != "SERVER" else None
     with db.begin():
-        if not get_settings().SHIPPING_SANDBOX:
-            print_queue.expire(db, carrier)
+        print_queue.expire(db, carrier)
+    if carrier not in CARRIERS:
+        with db.begin():
+            print_queue.expire_test(db, carrier)
     with db.begin():
         channel = print_queue.lock_binding(db, body) if carrier else None
         device = db.get(PrintDevice, (body.role, body.device_id), with_for_update=True)
@@ -118,7 +121,8 @@ def heartbeat(db, body):
         device.error, device.is_paused, device.version = body.error, body.paused, body.version
         if channel is not None and channel.device_id != device.device_id and print_queue.ready(device, now):
             owner = db.get(PrintDevice, (carrier, channel.device_id)) if channel.device_id else None
-            if not print_queue.ready(owner, now):
+            ready = print_queue.test_ready if channel.submit_key_hash else print_queue.ready
+            if ready(device, now) and not ready(owner, now):
                 channel.device_id = device.device_id
 
 
@@ -140,7 +144,26 @@ def _issue_key(channel):
     return {"key": key}
 
 
+def _submit_key(channel):
+    key = "src_" + token_hex(32)
+    channel.submit_key_hash = sha256(key.encode()).hexdigest()
+    return {"submit_key": key}
+
+
+def rotate_source(db, body):
+    with db.begin():
+        channel = print_queue.lock_channel(db, body.code)
+        if not channel.submit_key_hash:
+            raise HTTPException(409, "只有专用测试渠道可重置提交密钥。")
+        if not channel.is_paused or print_queue.outstanding(db, body.code):
+            raise HTTPException(409, "请先暂停渠道并处理所有等待或打印中的任务。")
+        _changed(channel, body)
+        return _submit_key(channel)
+
+
 def save_channel(db, body):
+    if body.test_source and not body.create:
+        raise HTTPException(409, "不能将已有渠道改为测试渠道。请新增专用渠道。")
     if body.code == "SERVER":
         raise HTTPException(422, "SERVER 为管理端保留代码。")
     try:
@@ -151,6 +174,8 @@ def save_channel(db, body):
                 channel = PrintChannel(carrier=body.code, is_paused=True)
                 db.add(channel)
                 result = _issue_key(channel)
+                if body.test_source:
+                    result.update(_submit_key(channel))
             else:
                 channel = print_queue.lock_channel(db, body.code)
                 result = {}
@@ -178,6 +203,8 @@ def route(db, body):
     with db.begin():
         # Consistent order also allows swapping the two built-in destinations.
         locked = {code: print_queue.lock_channel(db, code) for code in sorted({body.carrier, body.channel})}
+        if locked[body.channel].submit_key_hash:
+            raise HTTPException(409, "测试专用渠道不能接收正式面单。")
         if locked[body.channel].is_paused:
             raise HTTPException(409, "请先恢复目标渠道，再切换打印渠道。")
         source = locked[body.carrier]
@@ -194,7 +221,8 @@ def channels(db, identity):
 
 def describe(rows):
     return [{"code": code, "name": row.display_name or ("FedEx" if code == "FEDEX" else code),
-             "paused": row.is_paused, "builtin": code in CARRIERS} for code, row in rows.items()]
+             "paused": row.is_paused, "builtin": code in CARRIERS,
+             **({"test_source": True} if row.submit_key_hash else {})} for code, row in rows.items()]
 
 
 def status(db, identity):
@@ -208,20 +236,20 @@ def status(db, identity):
         devices = devices.where(PrintDevice.role == identity)
     jobs = []
     sandbox = get_settings().SHIPPING_SANDBOX
-    if not sandbox:
-        query = select(PrintJob, Shipment.carrier, Shipment.tracking_no).join(Shipment).where(
-            Shipment.sandbox.is_(False))
-        if identity != "SERVER":
-            query = query.where(print_queue.for_channel(identity))
-        pending = query.where(PrintJob.status.in_(("pending", "printing"))).order_by(PrintJob.id)
-        recent = query.where(PrintJob.status.in_(("sent", "failed", "cancelled"))).order_by(PrintJob.id.desc()).limit(50)
-        for batch in (pending, recent):
-            jobs.extend({
-                "id": job.id, "carrier": carrier, "channel": job.channel_code or carrier,
-                "tracking_no": tracking or "", "printer": job.printer or "",
-                "status": job.status, "error": job.error or "", "device_name": job.device_name or "",
-                "created_at": to_beijing_time(job.created_at), "updated_at": to_beijing_time(job.updated_at),
-            } for job, carrier, tracking in db.execute(batch))
+    query = select(PrintJob, Shipment.carrier, Shipment.tracking_no).outerjoin(Shipment)
+    test = PrintJob.external_ref.is_not(None) & PrintJob.shipment_id.is_(None)
+    query = query.where(test if sandbox else test | Shipment.sandbox.is_(False))
+    if identity != "SERVER":
+        query = query.where(print_queue.for_channel(identity))
+    pending = query.where(PrintJob.status.in_(("pending", "printing"))).order_by(PrintJob.id)
+    recent = query.where(PrintJob.status.in_(("sent", "failed", "cancelled"))).order_by(PrintJob.id.desc()).limit(50)
+    for batch in (pending, recent):
+        jobs.extend({
+            "id": job.id, "carrier": carrier or "TEST", "channel": job.channel_code or carrier,
+            "tracking_no": "TEST-" + job.external_ref[:12] if job.external_ref else tracking or "",
+            "printer": job.printer or "", "status": job.status, "error": job.error or "", "device_name": job.device_name or "",
+            "created_at": to_beijing_time(job.created_at), "updated_at": to_beijing_time(job.updated_at),
+        } for job, carrier, tracking in db.execute(batch))
     return {
         "sandbox": sandbox, "jobs": jobs,
         "channels": describe(visible), "routes": destinations,

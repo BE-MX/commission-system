@@ -38,7 +38,7 @@ namespace ArkPrint
                 string error = Device.Check(row.Printer);
                 if (!String.IsNullOrEmpty(error)) throw new InvalidOperationException(row.Code + " 服务器连接正常。" + error);
             }
-            return "连接成功，" + (s.Sandbox ? "测试环境，不下发正式面单。" : "正式环境。") +
+            return "连接成功，" + (s.Sandbox ? "物流测试模式，正式面单停发，测试站任务仍会实际出纸。" : "正式环境。") +
                 (p.Settings.Local ? "本机打印机检查通过。" : "");
         }
 
@@ -111,14 +111,16 @@ namespace ArkPrint
             return rows;
         }
 
-        public static string Channel(string code, string name, bool create)
+        public static Wire.Payload Channel(string code, string name, bool create, bool testSource = false)
         {
-            return Manage("channel", new Dictionary<string,object> { {"code",code}, {"name",name}, {"create",create} }).key ?? "";
+            var args = new Dictionary<string,object> { {"code",code}, {"name",name}, {"create",create} };
+            if (create && testSource) args["test_source"] = true;
+            return Manage("channel", args);
         }
 
-        public static string Rotate(string code)
+        public static Wire.Payload Rotate(string code, bool source)
         {
-            return Manage("rotate", new Dictionary<string,object> { {"code",code} }).key;
+            return Manage(source ? "rotate-source" : "rotate", new Dictionary<string,object> { {"code",code} });
         }
 
         public static void Route(string carrier, string channel)
@@ -133,14 +135,20 @@ namespace ArkPrint
 
         public static void Cancel(long id) { Manage("cancel", new Dictionary<string,object> { {"id", id} }); }
 
-        public static string[] Printers() { return Device.ListPrinters(); }
+        public static Device.PrinterScan Printers() { return Device.ListPrinters(); }
+
+        internal static string SavedPrinter(string printer)
+        {
+            var saved = Profile.Current();
+            var row = saved == null || !saved.Settings.Local ? null : saved.Settings.Bindings.Find(binding =>
+                String.Equals(binding.Printer, printer, StringComparison.OrdinalIgnoreCase));
+            if (row == null) throw new InvalidOperationException("请先保存当前打印机设置。");
+            return row.Printer;
+        }
 
         public static void TestPage(string printer)
         {
-            var saved = Profile.Current();
-            if (saved == null || !saved.Settings.Local || !saved.Settings.Bindings.Exists(row => row.Printer == printer))
-                throw new InvalidOperationException("请先保存当前打印机设置。");
-            Device.TestPage(printer);
+            Device.TestPage(SavedPrinter(printer));
         }
 
         public static string ServiceState()

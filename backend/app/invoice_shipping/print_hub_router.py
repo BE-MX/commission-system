@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.response import ok
 from app.invoice.read_authority import PRIVATE_HEADERS
-from app.invoice_shipping import print_hub as hub, print_queue
+from app.invoice_shipping import print_center, print_hub as hub, print_queue
 
 
 class PrivateRoute(APIRoute):
@@ -27,11 +27,41 @@ class PrivateRoute(APIRoute):
 router = APIRouter(route_class=PrivateRoute)
 
 
-def _require_assistant(request: Request, response: Response, db: Session = Depends(get_db)):
+def _bearer(request: Request, response: Response):
     response.headers.update(PRIVATE_HEADERS)
     if request.url.scheme != "https":
         raise HTTPException(403, "请使用 HTTPS 连接方舟打印助手。")
-    return hub.authenticate(db, request.headers.get("authorization", ""))
+    return request.headers.get("authorization", "")
+
+
+def _require_assistant(authorization=Depends(_bearer), db: Session = Depends(get_db)):
+    return hub.authenticate(db, authorization)
+
+
+# Machine credentials are intentionally disjoint from employee and printer roles.
+def _require_source(authorization=Depends(_bearer), db: Session = Depends(get_db)):
+    return print_center.authenticate(db, authorization)
+
+
+@router.post("/source")
+def source(body: hub.Discovery, identity=Depends(_require_source), db: Session = Depends(get_db)):
+    return ok(print_center.source(db, identity))
+
+
+@router.post("/submit")
+def submit(body: print_center.Submission, identity=Depends(_require_source), db: Session = Depends(get_db)):
+    return ok(print_center.submit(db, identity, body))
+
+
+@router.post("/result")
+def result(body: print_center.ResultLookup, identity=Depends(_require_source), db: Session = Depends(get_db)):
+    return ok(print_center.result(db, identity, body))
+
+
+@router.post("/rotate-source")
+def rotate_source(body: hub.Rotate, role=Depends(_require_assistant), db: Session = Depends(get_db)):
+    hub.authorize(body, role, manager=True)
+    return ok(hub.rotate_source(db, body))
 
 
 @router.post("/channels")

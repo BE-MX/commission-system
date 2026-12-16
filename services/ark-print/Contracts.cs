@@ -17,6 +17,8 @@ namespace ArkPrint
         public string Name { get; set; }
         public bool Paused { get; set; }
         public bool Builtin { get; set; }
+        public bool test_source { get; set; }
+        public bool CanRoute(string current) { return !Paused && !test_source && Code != current; }
     }
 
     internal sealed class Config

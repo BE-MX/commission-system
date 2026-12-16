@@ -119,6 +119,9 @@ class TestSchedulerRegistration:
         monkeypatch.setattr(get_settings(), "SHIPPING_SANDBOX", sandbox)
         scheduler = AsyncIOScheduler()
         _register_jobs(scheduler, outbound_mode="legacy")
+        from app.invoice_shipping.print_queue import expire_center_labels
+        center = scheduler.get_job("print_center_test_timeout")
+        assert center.func is expire_center_labels and center.trigger.interval.total_seconds() == 60
         timeout = scheduler.get_job("invoice_shipping_print_timeout")
         assert scheduler.get_job("invoice_shipping_print") is None
         if sandbox:
@@ -175,6 +178,7 @@ class TestSchedulerRegistration:
             policies.assert_called_once_with(scheduler)
             ids = {j.id for j in scheduler.get_jobs()}
             assert ids == {
+                "print_center_test_timeout",
                 "design_shoot_reminder",
                 "shipping_daily_report",
                 "staging_scan",

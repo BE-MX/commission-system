@@ -1,0 +1,10 @@
+{
+  "source_origin": "https://maxmoudemacbook-air.local:18443",
+  "source_instance": "mac-test-qr",
+  "source_channel": "QR1",
+  "source_ca_file": "Ark-Test-CA.cer",
+  "source_key_file": "QR1.key",
+  "target_origin": "https://lan.leshine.cloud",
+  "target_channel": "QR1",
+  "target_key_file": "center-submit.key"
+}

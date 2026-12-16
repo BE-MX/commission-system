@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Package Name="方舟打印助手" Manufacturer="LeShine" Version="1.1.0" Language="2052"
+  <Package Name="方舟打印助手" Manufacturer="LeShine" Version="1.2.0" Language="2052"
            UpgradeCode="D2A19F46-0176-4D06-9999-A05BF471CF31" Scope="perMachine" Codepage="936">
     <SummaryInformation Description="方舟打印助手" Manufacturer="LeShine" Codepage="936"/>
     <MajorUpgrade DowngradeErrorMessage="本机已安装更高版本的方舟打印助手。" Schedule="afterInstallExecute"/>
@@ -25,7 +25,7 @@
         <Component Id="Worker" Guid="C5F7CF43-9F2C-45B7-9711-650AC0C30A82">
           <File Id="ServiceExe" Source="ArkPrint.Service.exe" KeyPath="yes" />
           <ServiceInstall Id="InstallPrint" Type="ownProcess" Name="ArkPrint" DisplayName="方舟打印助手"
-               Description="同步方舟运单队列和设备状态，按本机渠道打印并回传结果。" Start="auto"
+               Description="同步方舟打印队列和设备状态，按本机渠道打印并回传结果。" Start="auto"
                Account="NT AUTHORITY\LocalService" ErrorControl="normal" Vital="yes">
             <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
               ThirdFailureActionType="restart" RestartServiceDelayInSeconds="30" ResetPeriodInDays="1"/>

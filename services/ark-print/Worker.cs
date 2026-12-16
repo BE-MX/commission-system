@@ -78,10 +78,12 @@ namespace ArkPrint
             Store.Put("Receipt." + row.Code, r);
             try
             {
+                // Leave a minute for the receipt before the hub's 7/10 minute deadlines.
+                long limit = (job.test_source ? 360L : 540L) * System.Diagnostics.Stopwatch.Frequency;
                 Func<bool> valid = () => {
                     var current = Profile.Current();
                     long age = Clock() - started;
-                    return age >= 0 && age < 540L * System.Diagnostics.Stopwatch.Frequency &&
+                    return age >= 0 && age < limit &&
                         !Stopping() && current != null && current.Settings.Url == c.Url &&
                         current.Settings.DeviceId == c.DeviceId && current.Settings.Local &&
                         current.Settings.Bindings.Exists(item => item.Code == row.Code &&

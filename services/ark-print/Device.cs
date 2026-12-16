@@ -27,8 +27,7 @@ namespace ArkPrint
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct PortInfo2
         {
-            public string Name, Monitor;
-            public IntPtr Description;
+            public string Name, Monitor, Description;
             public uint Type, Reserved;
         }
 
@@ -41,9 +40,9 @@ namespace ArkPrint
         [DllImport("winspool.drv", CharSet = CharSet.Unicode)]
         private static extern bool EnumPorts(string server, int level, IntPtr buffer, int size, out int needed, out int count);
 
-        private static HashSet<string> LocalPorts()
+        private static Dictionary<string, PortInfo2> LocalPorts()
         {
-            var ports = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ports = new Dictionary<string, PortInfo2>(StringComparer.OrdinalIgnoreCase);
             int size, count;
             EnumPorts(null, 2, IntPtr.Zero, 0, out size, out count);
             if (size <= 0) return ports;
@@ -55,32 +54,57 @@ namespace ArkPrint
                 for (int i = 0; i < count; ++i)
                 {
                     var port = (PortInfo2)Marshal.PtrToStructure(IntPtr.Add(memory, i * step), typeof(PortInfo2));
-                    switch ((port.Monitor ?? "").ToLowerInvariant())
-                    {
-                        case "usb monitor":
-                        case "standard tcp/ip port":
-                        case "wsd port monitor":
-                            ports.Add(port.Name);
-                            break;
-                    }
+                    if (!String.IsNullOrWhiteSpace(port.Name)) ports[port.Name] = port;
                 }
                 return ports;
             }
             finally { Marshal.FreeHGlobal(memory); }
         }
 
-        private static bool Physical(string name, PrinterInfo2 info, HashSet<string> local)
+        private static bool SupportedPort(PrinterInfo2 info, Dictionary<string, PortInfo2> local)
+        {
+            const uint redirected = 4;
+            PortInfo2 port;
+            if (!local.TryGetValue(info.Port, out port) || (port.Type & redirected) != 0) return false;
+            string monitor = (port.Monitor ?? "").Trim().ToLowerInvariant();
+            if (monitor == "usb monitor" || monitor == "standard tcp/ip port" || monitor == "wsd port monitor")
+                return true;
+
+            // Local Monitor accepts arbitrary file destinations. A USB-looking name
+            // alone is not proof of hardware. Check the monitor or device description.
+            const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            if (!Regex.IsMatch(info.Port, @"\Ausb[0-9]{3,}:?\z", options) ||
+                Regex.IsMatch(monitor, @"\Alocal (monitor|port)\z|本地端口|file|文件|pdf|xps|fax|onenote|传真|virtual|虚拟", options))
+                return false;
+            string description = (port.Description ?? "").Trim();
+            // Windows calls real USB queues "USB 虚拟打印机端口". Some label
+            // drivers instead report the model, with spaces removed.
+            if (Regex.IsMatch(description, "file|文件|pdf|xps|fax|onenote|传真", options)) return false;
+            return monitor.Contains("usb") || description.StartsWith("USB ", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(description.Replace(" ", ""), info.Driver.Replace(" ", ""), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string Exclusion(string name, PrinterInfo2 info, Dictionary<string, PortInfo2> local)
         {
             const uint network = 0x10, fax = 0x4000, redirected = 0x8000;
-            if (name != info.Name || (info.Attributes & (fax | redirected)) != 0 ||
-                String.IsNullOrWhiteSpace(info.Driver) || String.IsNullOrWhiteSpace(info.Port) ||
-                Regex.IsMatch(info.Driver, "pdf|xps|fax|onenote|document writer|virtual|虚拟|传真", RegexOptions.IgnoreCase) ||
-                Regex.IsMatch(info.Port, @"[,\\/]|^(?:file|portprompt|nul):?$", RegexOptions.IgnoreCase)) return false;
+            const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            if (!String.Equals(name, info.Name, StringComparison.OrdinalIgnoreCase))
+                return "Windows 返回的打印队列名称不一致，请刷新列表。";
+            if ((info.Attributes & redirected) != 0) return "远程桌面重定向设备，请在连接打印机的电脑上配置。";
+            if (String.IsNullOrWhiteSpace(info.Driver) || String.IsNullOrWhiteSpace(info.Port))
+                return "Windows 未返回驱动或端口，请检查驱动安装。";
+            if ((info.Attributes & fax) != 0 || Regex.IsMatch(info.Driver,
+                "pdf|xps|fax|onenote|document writer|virtual|虚拟|传真", options))
+                return "虚拟打印机或传真设备，不能用于面单打印。";
+            if (info.Port.Contains(",")) return "已启用打印机池，请为面单选择单独的打印队列。";
+            if (Regex.IsMatch(info.Port, @"[\\/]|^(?:file|portprompt|nul):?$", options))
+                return "文件或路径端口，不能用于面单打印。";
             // The monitor on a shared printer belongs to the remote host.
-            if ((info.Attributes & network) != 0 || name.StartsWith(@"\\", StringComparison.Ordinal))
-                return Regex.IsMatch(info.Port, @"\A(?:(?:ip_)?\d{1,3}(?:\.\d{1,3}){3}(?:_\d+)?|wsd-[\w-]+|(?:usb|lpt|ne)\d+:?)\z",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            return local.Contains(info.Port);
+            bool shared = (info.Attributes & network) != 0 || name.StartsWith(@"\\", StringComparison.Ordinal);
+            bool supported = shared ? Regex.IsMatch(info.Port,
+                @"\A(?:(?:ip_)?\d{1,3}(?:\.\d{1,3}){3}(?:_\d+)?|wsd-[\w-]+|(?:usb|lpt|ne)\d+:?)\z", options)
+                : SupportedPort(info, local);
+            return supported ? "" : "无法确认是实体打印端口，请核对 Windows 打印机属性中的端口。";
         }
 
         private static bool ReadQueue(string name, out PrinterInfo2 info)
@@ -118,19 +142,36 @@ namespace ArkPrint
             return "";
         }
 
-        public static string[] ListPrinters()
+        internal sealed class PrinterScan
+        {
+            internal readonly List<string> Available = new List<string>();
+            internal readonly List<string> Excluded = new List<string>();
+        }
+
+        public static PrinterScan ListPrinters()
         {
             try
             {
-                var result = new List<string>();
+                var result = new PrinterScan();
                 var ports = LocalPorts();
                 foreach (string name in PrinterSettings.InstalledPrinters)
                 {
                     PrinterInfo2 info;
-                    if (ReadQueue(name, out info) && Physical(name, info, ports)) result.Add(name);
+                    string reason = ReadQueue(name, out info) ? Exclusion(name, info, ports)
+                        : "无法读取打印队列，请检查连接和打印权限。";
+                    if (reason.Length == 0) result.Available.Add(name);
+                    else
+                    {
+                        string port = info.Port ?? "";
+                        string label = Regex.IsMatch(port, @"\A[\w.:-]{1,64}\z") ? "（" + port + "）" : "";
+                        PortInfo2 source;
+                        if (label != "" && ports.TryGetValue(port, out source) && !String.IsNullOrWhiteSpace(source.Monitor))
+                            label += "  " + source.Monitor;
+                        result.Excluded.Add(name + label + "  " + reason);
+                    }
                 }
-                result.Sort(StringComparer.CurrentCultureIgnoreCase);
-                return result.ToArray();
+                result.Available.Sort(StringComparer.CurrentCultureIgnoreCase);
+                return result;
             }
             catch (Exception) { throw new DeviceError("无法读取打印机列表，请检查 Windows 打印服务。"); }
         }
@@ -143,10 +184,11 @@ namespace ArkPrint
                 // Never open an arbitrary UNC path or substitute the default printer.
                 foreach (string name in PrinterSettings.InstalledPrinters)
                 {
-                    if (name != printer) continue;
+                    if (!String.Equals(name, printer, StringComparison.OrdinalIgnoreCase)) continue;
                     PrinterInfo2 info;
                     if (!ReadQueue(name, out info)) return "无法连接打印机，请检查共享连接和打印权限。";
-                    if (!Physical(name, info, LocalPorts())) return "请选择实体打印机，无法确认当前打印机的端口或驱动。";
+                    string reason = Exclusion(name, info, LocalPorts());
+                    if (reason.Length > 0) return reason;
                     return Status(info.Attributes, info.Status);
                 }
                 return "找不到已选打印机，请检查安装情况或重新选择。";
