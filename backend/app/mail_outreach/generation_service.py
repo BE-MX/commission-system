@@ -477,6 +477,8 @@ def _match_frozen_cited_sections(frozen_sections: list[dict], claim: dict) -> li
     ev_ref = claim.get("evidence_ref")
     rev_id = claim.get("knowledge_version_id")
     sec_idx = claim.get("section_index")
+    if not ev_ref and (rev_id is None or sec_idx is None):
+        return []
     matched: list[dict] = []
     for sec in frozen_sections:
         if not isinstance(sec, dict):
@@ -485,10 +487,7 @@ def _match_frozen_cited_sections(frozen_sections: list[dict], claim: dict) -> li
         if ev_ref:
             if sec_ref == ev_ref:
                 matched.append(sec)
-        elif rev_id is not None and sec_idx is not None:
-            if sec.get("knowledge_version_id") == rev_id and sec.get("section_index") == sec_idx:
-                matched.append(sec)
-        elif rev_id is not None and sec.get("knowledge_version_id") == rev_id:
+        elif sec.get("knowledge_version_id") == rev_id and sec.get("section_index") == sec_idx:
             matched.append(sec)
     return matched
 
@@ -795,14 +794,11 @@ def create_human_revision(
                 not isinstance(c, dict)
                 or (
                     _claim_signature(c) not in prior_sigs
-                    and (c.get("knowledge_version_id") is not None or c.get("evidence_ref") is not None or c.get("section_index") is not None)
-                )
-                or (
-                    _claim_signature(c) in prior_sigs
-                    and c.get("knowledge_version_id") is not None
-                    and c.get("evidence_ref") is None
-                    and c.get("section_index") is None
-                    and not (has_frozen_sections and _match_frozen_cited_sections(frozen_sections, c))
+                    and (
+                        c.get("knowledge_version_id") is not None
+                        or c.get("evidence_ref") is not None
+                        or c.get("section_index") is not None
+                    )
                 )
                 for c in raw_claims
             )
@@ -866,7 +862,7 @@ def create_human_revision(
                                 continue
                             carried_cited_sections.extend(matched_frozen)
                             claims.append(dict(item))
-                        elif ev_ref is None and sec_idx is None:
+                        elif not ev_ref and sec_idx is None:
                             if (
                                 type(rev_id) is not int
                                 or rev_id not in frozen_rev_ids
@@ -877,27 +873,8 @@ def create_human_revision(
                                     "detail": "claim 引用了快照外或无权访问的证据，已剔除",
                                 })
                                 continue
-                            snap_candidates = [
-                                k for k in (snapshot.get("knowledge_items") or [])
-                                if k.get("knowledge_version_id") == rev_id and k.get("audience") != "redline"
-                            ]
-                            if len(snap_candidates) == 1:
-                                sole = snap_candidates[0]
-                                upgraded = dict(item)
-                                upgraded["section_index"] = sole["section_index"]
-                                upgraded["evidence_ref"] = sole["evidence_ref"]
-                                carried_cited_sections.append({
-                                    "library_id": sole["library_id"],
-                                    "document_id": sole["document_id"],
-                                    "knowledge_version_id": sole["knowledge_version_id"],
-                                    "section_index": sole.get("section_index"),
-                                    "content_hash": sole.get("content_hash"),
-                                    "audience": sole.get("audience") or "internal",
-                                })
-                                claims.append(upgraded)
-                            else:
-                                carried_legacy_rev_ids.add(rev_id)
-                                claims.append(dict(item))
+                            carried_legacy_rev_ids.add(rev_id)
+                            claims.append(dict(item))
                         else:
                             claim_flags.append({
                                 "code": "claim_evidence_dropped",
@@ -947,8 +924,7 @@ def create_human_revision(
             claims=None,
         )
         if carried_legacy_rev_ids and not merged_cited:
-            # Preserve legacy revision-level contract when unchanged legacy claims
-            # cannot map cleanly to a unique non-redline section in the snapshot.
+            # Preserve the revision-level contract for unchanged legacy claims.
             next_snapshot.pop("cited_knowledge_sections", None)
             next_snapshot["knowledge_version_ids"] = sorted(carried_legacy_rev_ids)
         else:

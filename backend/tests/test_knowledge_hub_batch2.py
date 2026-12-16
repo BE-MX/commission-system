@@ -3182,7 +3182,7 @@ def test_r3_item1_legacy_mail_draft_edit_and_mixed_verification(db):
         )
     assert exc_withdrawn.value.error_code == "knowledge_changed"
 
-    # 2. Legacy draft whose X maps to exactly ONE non-redline section in snapshot upgrades on edit
+    # 2. Legacy draft whose X maps to one section in retrieval snapshot still keeps revision-level contract on edit
     graph.fact.value_json = {"focus": "R3SingleUpgradeToken"}
     db.flush()
     rev_single = doc_single.published_revision_id
@@ -3208,11 +3208,11 @@ def test_r3_item1_legacy_mail_draft_edit_and_mixed_verification(db):
         {"subject": "Single New"},
     )
     edit_single_rev = edited_single["current_revision"]
-    upgraded_claim = edit_single_rev["claims"][1]
-    assert upgraded_claim["section_index"] == 0
-    assert upgraded_claim["evidence_ref"] == f"knowledge:{doc_single.id}:{rev_single}:0"
-    assert len(edit_single_rev["evidence_snapshot"]["cited_knowledge_sections"]) == 1
-    assert edit_single_rev["evidence_snapshot"]["cited_knowledge_sections"][0]["section_index"] == 0
+    carried_claim = edit_single_rev["claims"][1]
+    assert "section_index" not in carried_claim
+    assert "evidence_ref" not in carried_claim
+    assert "cited_knowledge_sections" not in edit_single_rev["evidence_snapshot"]
+    assert edit_single_rev["evidence_snapshot"]["knowledge_version_ids"] == [rev_single]
     approved_single = approval_service.approve(
         db,
         graph.access,
@@ -3223,7 +3223,7 @@ def test_r3_item1_legacy_mail_draft_edit_and_mixed_verification(db):
             mailbox_binding_id=mailbox.id,
             expected_content_sha256=edit_single_rev["content_sha256"],
             scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
-            reason="单段升级批准",
+            reason="旧版契约保持可审批",
         ),
     )
     assert approved_single["message_status"] == "approved"
@@ -3637,6 +3637,154 @@ def test_r3_item5_allowed_knowledge_types_logs_operational_error(caplog, capsys)
     assert "product" in allowed
     assert "Failed to query sys_dict knowledge_type" in caplog.text
     assert "[knowledge.metadata] sys_dict knowledge_type query failed" in capsys.readouterr().out
+
+
+def test_r4_item1_legacy_mail_claim_blocks_when_unretrieved_section_changes_or_turns_redline(db):
+    from app.mail_outreach import approval_service, generation_service
+    from app.mail_outreach.context_service import verify_cited_knowledge_live
+    from app.mail_outreach.errors import MailOutreachError
+    from app.mail_outreach.schemas import ApproveRequest
+    from tests.mail_outreach_helpers import make_draft, make_mailbox
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="R4LegacySecA")
+
+    def _make_two_sec_doc(title: str):
+        doc = service.create_document(
+            db,
+            admin_id,
+            comp_lib.id,
+            title=title,
+            content={
+                "type": "doc",
+                "content": [
+                    _heading(1, "首段产品说明"),
+                    _para("R4LegacySecA 瑞士蕾丝网帽透气轻薄"),
+                    _heading(1, "次段质保条款"),
+                    _para("大货订单提供十二个月钩织质保服务"),
+                ],
+            },
+        )
+        service.submit_document(db, admin_id, doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+        return doc
+
+    doc_a = _make_two_sec_doc("R4 旧版文档A")
+    doc_b = _make_two_sec_doc("R4 旧版文档B")
+    db.commit()
+
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+    rev_a = doc_a.published_revision_id
+    rev_b = doc_b.published_revision_id
+
+    def _edit_legacy_draft(rev_id: int, label: str):
+        legacy_claims = [
+            {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+            {"claim": "提供十二个月质保", "fact_id": None, "knowledge_version_id": rev_id},
+        ]
+        msg, rev1 = make_draft(db, graph, subject=f"{label} Old", body_text="Body text", claims=legacy_claims)
+        rev1.evidence_snapshot_json = {
+            "profile_version_id": graph.profile.id,
+            "fact_fingerprints": [{"fact_id": graph.fact.id, "fact_fingerprint": graph.fact.fact_fingerprint}],
+            "knowledge_version_ids": [rev_id],
+            "contact_point_id": graph.point.id,
+            "email": "jane@acme.com",
+        }
+        db.flush()
+        edited = generation_service.create_human_revision(
+            db,
+            graph.access,
+            sales_id,
+            msg.id,
+            {"subject": f"{label} New"},
+        )
+        return msg, edited["current_revision"]
+
+    msg_a_ok, edit_a_ok_rev = _edit_legacy_draft(rev_a, "DocAOk")
+    msg_a, edit_a_rev = _edit_legacy_draft(rev_a, "DocA")
+    msg_b, edit_b_rev = _edit_legacy_draft(rev_b, "DocB")
+
+    # Unchanged knowledge stays approvable
+    assert verify_cited_knowledge_live(db, sales_id, edit_a_ok_rev["evidence_snapshot"]) is True
+    approved = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        msg_a_ok.id,
+        ApproveRequest(
+            revision_id=edit_a_ok_rev["id"],
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=edit_a_ok_rev["content_sha256"],
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+            reason="知识未变可审批",
+        ),
+    )
+    assert approved["message_status"] == "approved"
+
+    # Scenario (a): publish a new revision of doc_a changing ONLY unretrieved Section B (index 1)
+    service.save_document(
+        db,
+        admin_id,
+        doc_a.id,
+        title="R4 旧版文档A",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "首段产品说明"),
+                _para("R4LegacySecA 瑞士蕾丝网帽透气轻薄"),
+                _heading(1, "次段质保条款"),
+                _para("大货订单改为仅提供三个月有限质保"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_a.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    assert verify_cited_knowledge_live(db, sales_id, edit_a_rev["evidence_snapshot"]) is False
+    with pytest.raises(MailOutreachError) as exc_a:
+        approval_service.approve(
+            db,
+            graph.access,
+            sales_id,
+            msg_a.id,
+            ApproveRequest(
+                revision_id=edit_a_rev["id"],
+                mailbox_binding_id=mailbox.id,
+                expected_content_sha256=edit_a_rev["content_sha256"],
+                scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+                reason="B段正文变更应阻断",
+            ),
+        )
+    assert exc_a.value.error_code == "knowledge_changed"
+
+    # Scenario (b): metadata fork turns unretrieved Section B (index 1) on doc_b into redline
+    metadata_service.put_revision_meta(
+        db,
+        admin_id,
+        rev_b,
+        {"sections": [{"section_index": 0, "audience": "internal"}, {"section_index": 1, "audience": "redline"}]},
+    )
+    service.submit_document(db, admin_id, doc_b.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    assert verify_cited_knowledge_live(db, sales_id, edit_b_rev["evidence_snapshot"]) is False
+    with pytest.raises(MailOutreachError) as exc_b:
+        approval_service.approve(
+            db,
+            graph.access,
+            sales_id,
+            msg_b.id,
+            ApproveRequest(
+                revision_id=edit_b_rev["id"],
+                mailbox_binding_id=mailbox.id,
+                expected_content_sha256=edit_b_rev["content_sha256"],
+                scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+                reason="B段转红线应阻断",
+            ),
+        )
+    assert exc_b.value.error_code == "knowledge_changed"
+
 
 
 
