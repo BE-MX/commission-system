@@ -319,18 +319,41 @@ def allocated(info):
     return info.st_blocks * 512
 
 
+def cleanup_uid():
+    import pwd
+    return pwd.getpwnam('ubuntu').pw_uid
+
+
+def directory_problem(info, uid):
+    # Unlink requires access to the parent, even for a read-only file.
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError('Directory replaced during scan')
+    if info.st_uid != uid:
+        return '目录不属于清理账号 ubuntu'
+    if info.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+        return '清理账号 ubuntu 缺少目录读、写或进入权限'
+    return None
+
+
 def scan_trees(rows, refs, estimate=False):
     # One pass over all worktrees. Track owners until the last link is seen.
     shared = {}
     sizes = collections.Counter()
+    uid = cleanup_uid()
+    parent_problem = directory_problem(BASE.lstat(), uid)
     for index, rev in enumerate(rows):
         root = BASE / rev
         if not SHA.fullmatch(rev) or root.is_symlink() or not root.is_dir():
             continue
         modules = str(root / 'colorwork-workbench/node_modules') + os.sep
         bit = 1 << index
+        if parent_problem:
+            refs[rev].add(parent_problem + '（checkouts）')
 
         def visit(folder):
+            problem = directory_problem(os.lstat(folder), uid)
+            if problem:
+                refs[rev].add(problem)
             with os.scandir(folder) as entries:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
@@ -502,6 +525,8 @@ def remove_one(rev, snapshot):
                 or rows[rev]['identity'] != snapshot[rev]['identity']):
             raise RuntimeError('Protected or changed since scan')
         scan_trees({rev: rows[rev]}, refs)
+        if refs[rev]:
+            raise RuntimeError('Protected during directory scan: ' + '、'.join(sorted(refs[rev])))
         if check_clean(rev):
             raise RuntimeError('Protected or dirty')
         runtime_references(refs)
@@ -570,6 +595,9 @@ def preview(estimate):
     inventory_done = time.monotonic()
     references(refs)
     links_done = time.monotonic()
+    # Detect inaccessible directories before git status runs as ubuntu.
+    sizes = scan_trees(rows, refs, estimate)
+    trees_done = time.monotonic()
     errors = 0
     for rev, row in rows.items():
         if not row['reasons']:
@@ -582,8 +610,6 @@ def preview(estimate):
                 emit(action='check_failed', revision=rev, **details(error))
                 errors += 1
     checks_done = time.monotonic()
-    sizes = scan_trees(rows, refs, estimate)
-    trees_done = time.monotonic()
     validate_snapshot(rows)
     runtime_references(refs)
     if estimate:
@@ -597,7 +623,7 @@ def preview(estimate):
         else:
             emit(action='keep' if reasons else 'candidate', revision=rev, created=row['created'], reasons=reasons)
     emit(action='timing', inventory=inventory_done - start, references=links_done - inventory_done,
-         checks=checks_done - links_done, trees=trees_done - checks_done, final=time.monotonic() - trees_done)
+         checks=checks_done - trees_done, trees=trees_done - links_done, final=time.monotonic() - checks_done)
     emit(action='finished', candidates=sum(not r['reasons'] for r in rows.values()), errors=errors,
          estimated_bytes=released(rows, sizes) if estimate else None)
     return int(bool(errors))

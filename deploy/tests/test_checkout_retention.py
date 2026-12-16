@@ -19,6 +19,25 @@ import checkout_retention as retention
 A, B, C = [char * 40 for char in 'abc']
 
 
+@pytest.fixture(autouse=True)
+def local_cleanup_account(monkeypatch, tmp_path):
+    uid = tmp_path.stat().st_uid
+    monkeypatch.setattr(retention, 'cleanup_uid', lambda: uid)
+
+
+@pytest.mark.parametrize('owner,mode,reason', [
+    (0, 0o755, '不属于'), (0, 0o777, '不属于'),
+    (1000, 0o555, '缺少'), (1000, 0o600, '缺少'), (1000, 0o300, '缺少'),
+    (1000, 0o700, None),
+])
+def test_directory_permissions(owner, mode, reason):
+    problem = retention.directory_problem(SimpleNamespace(st_uid=owner, st_mode=0o040000 | mode), 1000)
+    if reason:
+        assert reason in problem
+    else:
+        assert problem is None
+
+
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     base = tmp_path / '.deploy_state/checkouts'
@@ -372,6 +391,30 @@ def test_linux_references_and_removal(repository, monkeypatch, capsys, lock_duri
     (root / 'proc/self/mountinfo').touch()
     unit = root / 'root/.config/systemd/user/test.service'
     snapshot = retention.batch_snapshot()
+    cache = modules / 'nested/__pycache__'
+    cache.mkdir(parents=True)
+    bytecode = cache / 'module.pyc'
+    bytecode.touch(mode=0o400)
+    cache.chmod(0o555)
+    try:
+        assert retention.preview(True) == 0
+        output = capsys.readouterr().out
+        assert '保留,old,' + rev + ',清理账号 ubuntu 缺少' in output
+        with pytest.raises(RuntimeError, match='清理账号 ubuntu 缺少'):
+            retention.remove_one(rev, snapshot)
+        assert bytecode.exists() and retention.matching_git(path) and not list(retention.AUDIT.iterdir())
+    finally:
+        cache.chmod(0o755)
+    if os.getuid() == 0:
+        os.chown(cache, 65534, -1)
+        try:
+            assert retention.preview(True) == 0
+            assert '保留,old,' + rev + ',目录不属于' in capsys.readouterr().out
+            with pytest.raises(RuntimeError, match='目录不属于'):
+                retention.remove_one(rev, snapshot)
+            assert bytecode.exists() and not list(retention.AUDIT.iterdir())
+        finally:
+            os.chown(cache, 0, -1)
     unit.write_text('WorkingDirectory=' + str(path))
     with pytest.raises(RuntimeError, match='In use'):
         retention.remove_one(rev, snapshot)
