@@ -45,7 +45,7 @@ export function assertOrderUnchanged(original, fresh, invoiceNo, invoiceRemark) 
 }
 
 function identifier(value) {
-  if ((typeof value === 'number' && !Number.isSafeInteger(value)) || !/^\d+$/.test(String(value))) {
+  if (!['number','string'].includes(typeof value) || (typeof value === 'number' && !Number.isSafeInteger(value)) || !/^\d+$/.test(String(value))) {
     throw new Error('Invalid outbound snapshot identifier');
   }
   const result = BigInt(String(value)).toString();
@@ -56,7 +56,7 @@ function identifier(value) {
 // Compare decimal text exactly: formatting may differ, monetary precision may not.
 function decimal(value) {
   const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(value));
-  if (!match || !Number.isFinite(Number(value))) throw new Error('Invalid outbound snapshot number');
+  if (!['number','string'].includes(typeof value) || !match || !Number.isFinite(Number(value))) throw new Error('Invalid outbound snapshot number');
   const exponent = Number(match[4] || 0);
   if (Math.abs(exponent) > 100) throw new Error('Invalid outbound snapshot number');
   const digits = match[2] + (match[3] || '');
@@ -106,7 +106,7 @@ export function buildPayload(order, invoiceNo, invoiceRemark) {
 // No order_id filter exists on the OKKI list API. Scan all updates since the
 // order was created, then inspect the actual record_list associations. An older
 // outbound edited to link this order also has an update time inside this window.
-export async function findExisting(order, api, knownIds = []) {
+export async function findExisting(order, api, knownIds = [], strict = false) {
   for (const id of knownIds) {
     const detail = await api('/v1/invoices/outbound/info?outbound_invoice_id=' + id);
     if (!Array.isArray(detail.record_list)) throw new Error('Outbound detail missing record_list');
@@ -115,34 +115,113 @@ export async function findExisting(order, api, knownIds = []) {
       return {outbound_invoice_id: id, serial_id: detail.serial_id};
     }
   }
-  if (!/^\d{4}-\d{2}-\d{2}/.test(order.create_time || '')) throw new Error('Missing authoritative order creation time');
-  const start = order.create_time.slice(0, 10) + ' 00:00:00';
-  const seen = new Set();
-  for (let page = 1; page <= 500; page++) {
-    const qs = new URLSearchParams({count: '100', start_index: String(page), time_type: '1', start_time: start, removed: '0'});
-    const data = await api('/v1/invoices/outbound/list?' + qs);
-    if (!Array.isArray(data.list) || !Number.isFinite(Number(data.count))) throw new Error('Invalid outbound list response');
-    if (data.list.length === 0) {
-      if (seen.size < Number(data.count)) throw new Error('Incomplete outbound pagination');
-      return null;
+  const ids = await activeIds(order, api);
+  for (const [id,row] of ids) {
+    const detail = await api('/v1/invoices/outbound/info?outbound_invoice_id=' + id);
+    if (strict) validateAssociation(detail,id);
+    if (!Array.isArray(detail.record_list)) throw new Error('Outbound detail missing record_list');
+    if (detail.record_list.some(r => String(r.order_id) === String(order.order_id))) {
+      assertSingleOrder(detail, order);
+      return { outbound_invoice_id: row.outbound_invoice_id, serial_id: row.serial_id };
     }
-    let fresh = 0;
-    for (const row of data.list) {
-      if (!row.outbound_invoice_id) throw new Error('Outbound list missing ID');
-      const id = String(row.outbound_invoice_id);
-      if (seen.has(id)) continue;
-      seen.add(id); fresh++;
-      const detail = await api('/v1/invoices/outbound/info?outbound_invoice_id=' + id);
-      if (!Array.isArray(detail.record_list)) throw new Error('Outbound detail missing record_list');
-      if (detail.record_list.some(r => String(r.order_id) === String(order.order_id))) {
-        assertSingleOrder(detail, order);
-        return { outbound_invoice_id: row.outbound_invoice_id, serial_id: row.serial_id };
-      }
-    }
-    if (!fresh) throw new Error('Outbound pagination repeated');
-    if (seen.size >= Number(data.count)) return null;
   }
-  throw new Error('Outbound scan limit exceeded; no creation attempted');
+  return null;
+}
+
+async function activeIds(order, api, limit=Infinity) {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(order.create_time || '')) throw Error('Missing authoritative order creation time');
+  const start = order.create_time.slice(0, 10) + ' 00:00:00';
+  const ids = new Map();
+  let expected;
+  for (let page = 1; page <= 500; page++) {
+    const qs = new URLSearchParams({count:'100', start_index:String(page), time_type:'1', start_time:start, removed:'0'});
+    const data = await api('/v1/invoices/outbound/list?' + qs);
+    if (!Array.isArray(data.list) || !/^\d+$/.test(String(data.count)) ||
+        (expected !== undefined && expected !== Number(data.count))) throw Error('Invalid outbound list response');
+    expected = Number(data.count);
+    if (expected > limit) throw Error('Active list exceeds verification budget');
+    for (const row of data.list) {
+      const id = identifier(row.outbound_invoice_id);
+      if (ids.has(id)) throw Error('Outbound pagination repeated');
+      ids.set(id,row);
+    }
+    if (ids.size === expected) return ids;
+    if (!data.list.length || ids.size > expected) break;
+  }
+  throw Error('Incomplete outbound pagination');
+}
+
+function validateAssociation(detail,id) {
+  if (String(detail?.outbound_invoice_id) !== id || !Array.isArray(detail.record_list) ||
+      !detail.record_list.length || detail.record_list.some(row => !/^\d+$/.test(String(row.order_id)))) {
+    throw Error('Incomplete outbound association');
+  }
+}
+
+function verifySnapshot(detail, payload, orderId) {
+  assertSingleOrder(detail,{order_id:orderId});
+  if (payload.status !== 1 || String(detail.status) !== '1' ||
+      identifier(payload.invoice_warehouse_id) !== '8193514242746' ||
+      identifier(detail.invoice_warehouse_info?.id) !== String(payload.invoice_warehouse_id) ||
+      identifier(detail.company_info?.id) !== identifier(payload.company_id) ||
+      detail.serial_id !== payload.serial_id || !remarksMatch(detail.remark,payload.remark) ||
+      (detail.removed != null && Number(detail.removed) !== 0)) throw Error('Outbound header differs');
+  verifyLines(detail.record_list,payload.record_list,orderId);
+}
+
+function verifyLines(actual,expected,orderId) {
+  const signatures = rows => {
+    const seen = new Set();
+    return rows.map(row => {
+      const id = identifier(row.order_record_id);
+      if ((row.remove != null && Number(row.remove)!==0) || seen.has(id) || identifier(row.order_id) !== orderId ||
+          !(Number(row.outbound_count)>0)) throw Error('Invalid outbound line');
+      seen.add(id);
+      return [id,identifier(row.product_id),identifier(row.sku_id),decimal(row.outbound_count),decimal(row.sale_price)];
+    }).sort(([a],[b])=>a.localeCompare(b));
+  };
+  if (JSON.stringify(signatures(actual)) !== JSON.stringify(signatures(expected)))
+    throw Error('Outbound lines differ');
+}
+
+function orderDigest(order,payload) {
+  const snapshot = orderSnapshot(order,payload.serial_id,payload.remark);
+  return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+}
+
+// Never call createOne here. A missing document is not permission to submit.
+export async function verifySubmitted(api, orderId, payload, expectedOrderDigest) {
+  const order = await api('/v1/invoices/order/info?order_id=' + orderId);
+  if (identifier(order.order_id) !== orderId || (order.removed != null && Number(order.removed)!==0))
+    throw Error('Order identity changed');
+  if (expectedOrderDigest !== undefined && orderDigest(order,payload)!==expectedOrderDigest)
+    throw Error('Submitted order changed');
+  const current = buildPayload(order,payload.serial_id,payload.remark);
+  if (identifier(current.company_id)!==identifier(payload.company_id)) throw Error('Order customer changed');
+  verifyLines(current.record_list,payload.record_list,orderId);
+  const maxDocuments = 120;
+  const ids = [...(await activeIds(order,api,maxDocuments)).keys()];
+  let match;
+  for (let i=0;i<ids.length;i+=4) {
+    const batch = ids.slice(i,i+4);
+    const details = await Promise.all(batch.map(id=>api('/v1/invoices/outbound/info?outbound_invoice_id='+id)));
+    for (const [index,detail] of details.entries()) {
+      validateAssociation(detail,batch[index]);
+      if (!detail.record_list.some(row=>String(row.order_id)===orderId)) continue;
+      if (match) throw Error('Multiple active outbounds');
+      verifySnapshot(detail,payload,orderId);
+      match = detail;
+    }
+  }
+  if (!match) throw Error('No active outbound');
+  const finalIds = await activeIds(order,api,maxDocuments);
+  if (finalIds.size !== ids.length || ids.some(id=>!finalIds.has(id))) throw Error('Active outbounds changed');
+  const detail = await api('/v1/invoices/outbound/info?' + new URLSearchParams({serial_id:payload.serial_id}));
+  validateAssociation(detail,String(match.outbound_invoice_id));
+  verifySnapshot(detail,payload,orderId);
+  const fresh = await api('/v1/invoices/order/info?order_id=' + orderId);
+  assertOrderUnchanged(order,fresh,payload.serial_id,payload.remark);
+  return detail;
 }
 
 // OKKI push upserts by serial_id even when outbound_invoice_id is omitted.
@@ -263,11 +342,11 @@ export async function createOne(orderId, options) {
   }
 }
 
-async function createOneAttempt(orderId, {api, directory, invoiceNo, invoiceRemark, dryRun = false, knownIds = [], beforeSubmit, regeneration = false, reservations}) {
+async function createOneAttempt(orderId, {api, directory, invoiceNo, invoiceRemark, dryRun = false, knownIds = [], beforeSubmit, regeneration = false, reservations, onVacant, syncLogId}) {
   if (!/^\d+$/.test(orderId)) throw new Error('Invalid order ID');
   const order = await api('/v1/invoices/order/info?order_id=' + orderId);
   if (String(order.order_id) !== orderId) throw new Error('Order ID mismatch');
-  const existing = await findExisting(order, api, knownIds);
+  const existing = await findExisting(order, api, knownIds, Boolean(onVacant));
   if (existing) return recoverExisting(existing, order, {api, directory, invoiceNo, invoiceRemark});
   const ledger = path.join(directory, 'logs', 'created-outbound.jsonl');
   if (fs.existsSync(ledger)) {
@@ -281,6 +360,7 @@ async function createOneAttempt(orderId, {api, directory, invoiceNo, invoiceRema
   const intents = path.join(directory, 'logs', 'ark-outbound-intents');
   const baseIntent = path.join(intents, orderId + '.json');
   const {intent, retry} = nextSubmissionIntent(baseIntent, orderId);
+  if (onVacant && !retry && selection.serial === invoiceNo) onVacant();
   if (retry || reservations) {
     let shortages;
     try { shortages = await stockShortages(payload, api, reservations ? await reservations(payload) : new Map()); }
@@ -297,7 +377,8 @@ async function createOneAttempt(orderId, {api, directory, invoiceNo, invoiceRema
     let fd;
     try { fd = fs.openSync(intent, 'wx', 0o600); }
     catch (error) { if (error.code === 'EEXIST') error.uncertain = true; throw error; }
-    try { fs.writeFileSync(fd, JSON.stringify({order_id: orderId, started_at: now(), payload})); fs.fsyncSync(fd); }
+    try { fs.writeFileSync(fd, JSON.stringify({order_id: orderId, started_at: now(), sync_log_id: syncLogId,
+      order_digest: syncLogId ? orderDigest(order,payload) : undefined, payload})); fs.fsyncSync(fd); }
     finally { fs.closeSync(fd); }
     // Once intent is durable, every ambiguous failure is quarantined, never retried.
     try {
@@ -326,10 +407,10 @@ async function createOneAttempt(orderId, {api, directory, invoiceNo, invoiceRema
   }
 }
 
-export async function requestOkki(auth, base, route, payload, fetchImpl = fetch) {
+export async function requestOkki(auth, base, route, payload, fetchImpl = fetch, readAttempts = 2) {
   assertLegacyTransactions();
   // Read failures may be transient. Never retry a POST whose acceptance is unknown.
-  for (let attempt = 0; attempt < (payload ? 1 : 2); attempt++) {
+  for (let attempt = 0; attempt < (payload ? 1 : readAttempts); attempt++) {
     try {
       const token = await auth.getAccessToken();
       const response = await fetchImpl(base + route, {method: payload ? 'POST' : 'GET',
@@ -352,7 +433,7 @@ export async function requestOkki(auth, base, route, payload, fetchImpl = fetch)
       }
       return data.data;
     } catch (error) {
-      if (payload || attempt === 1) throw error;
+      if (payload || attempt+1 >= readAttempts) throw error;
     }
   }
   throw new Error('OKKI read retry exhausted');
@@ -465,12 +546,16 @@ async function main() {
   } : undefined;
   const result = await createOne(process.argv[2], {api, directory, ...invoice, knownIds,
     dryRun: !process.argv.includes('--run'), beforeSubmit, regeneration: Boolean(generation),
+    syncLogId: claimedSyncLogId,
+    onVacant: process.send ? () => process.send({vacant:process.argv[2]}) : undefined,
     reservations: payload => protectedStock(conn, process.argv[2], {
       nativeReader:nativeStockReader(conn, api, process.env.ARK_BUSINESS_DB_NAME),
       keys:new Set(payload.record_list.map(row=>`${row.product_id}:${row.sku_id}`))})});
   if (['existing','created'].includes(result.outcome) && invoiceId) {
-    const detail=await api('/v1/invoices/outbound/info?outbound_invoice_id='+result.outbound_invoice_id);
-    await recordNativeAssociation(conn,invoiceId,process.argv[2],detail,now());
+    try {
+      const detail=await api('/v1/invoices/outbound/info?outbound_invoice_id='+result.outbound_invoice_id);
+      await recordNativeAssociation(conn,invoiceId,process.argv[2],detail,now());
+    } catch (error) { error.uncertain = true; throw error; }
   }
   console.log('ARK_OUTBOUND_RESULT=' + JSON.stringify(result));
   } finally { try { if (releaseExecutor) await releaseExecutor(); } finally { await conn.end(); } }
