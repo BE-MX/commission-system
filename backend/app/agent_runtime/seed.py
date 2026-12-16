@@ -156,6 +156,14 @@ def _cited_statement_array() -> dict:
 #         B_notools = 3,565 B, B_final = 3,924 B;
 #         steps 1..3 settle acc_1..3 = 26,868 tok, step-3 lookahead peak = 110,813 <= 115,000 (~4.2k task_input headroom);
 #         step-4 final reserve = 74,092 <= 115,000, settled total = 42,126.
+#   - sales_discovery_shadow v2 (2 tools: search_web, fetch_public_page; max_steps=20, O=6,000):
+#       short prompt: B_tools = 1,699 B (raw) / 1,719 B (mcp__ark__), B_notools = 576 B, B_final = 967 B;
+#         steps 1..19 settle acc_1..19 = 792,743 tok, step-19 lookahead peak = 1,228,858 <= 1,250,000;
+#         step-20 final reserve = 1,058,110 <= 1,250,000, settled total = 879,549 (350 comp) / 885,199 (O=6,000).
+#       real DSH envelope (with required_output_schema): B_tools = 2,608 B (raw) / 2,628 B (mcp__ark__),
+#         B_notools = 1,485 B, B_final = 1,876 B;
+#         steps 1..19 settle acc_1..19 = 798,500 tok, step-19 lookahead peak = 1,236,130 <= 1,250,000 (~13.9k task_input headroom);
+#         step-20 final reserve = 1,064,776 <= 1,250,000, settled total = 885,609 (350 comp) / 891,259 (O=6,000).
 # Note: `seed_default_profiles` below only logs drift when a version already exists in DB;
 # an existing dev DB seeded with old v6 limits keeps its stored `limits_json` until re-seeded.
 PROFILE_SEEDS = [
@@ -223,16 +231,16 @@ PROFILE_SEEDS = [
     },
     {
         "profile_key": "sales_discovery_shadow",
-        "version": 1,
+        "version": 2,
         "name": "新客户开发 DSH 影子任务",
         "description": "同输入评测 DSH 与 OpenClaw，不写入正式线索",
         "runtime": "dsh",
         "mode": "shadow",
         "model_preset": "agent_runtime_sales_shadow",
         "system_prompt": _SHADOW_PROMPT,
-        "skill_manifest": [{"name": "ark-lead-discovery-shadow", "version": "1"}],
+        "skill_manifest": [{"name": "ark-lead-discovery-shadow", "version": "2"}],
         "tool_allowlist": ["search_web", "fetch_public_page"],
-        "limits_json": {"max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000, "max_total_tokens": 30000},
+        "limits_json": {"max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000, "max_total_tokens": 1250000},
         "policy_json": {
             "read_only": True, "shadow_only": True, "evidence_required": True,
             "artifact_type": "sales_discovery_shadow_result", "max_artifacts": 1,

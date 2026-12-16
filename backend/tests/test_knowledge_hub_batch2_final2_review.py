@@ -1,0 +1,688 @@
+"""Discriminating review-fix tests (Batch 2 Final2: Items 1-5)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime
+from decimal import Decimal
+import json
+
+import pytest
+
+from app.agent_runtime import (
+    evidence_validation,
+    models as runtime_models,
+    orchestration,
+    seed as runtime_seed,
+    service as runtime_service,
+    token_service,
+    worker_service as runtime_worker,
+)
+from app.agent_runtime.schemas import ArtifactInput, WorkerEventInput
+from app.agent_runtime.token_service import decode_run_token
+from app.ai import agent_service
+from app.ai.models import AiCallLog, AiPreset, AiProvider
+from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserRole
+from app.core import time as core_time
+from app.core.config import Settings
+from app.customer.evidence_contract import fact_evidence_content_hash
+from app.customer.models import (
+    CustomerAccount,
+    CustomerAssignment,
+    CustomerFact,
+    CustomerProfileVersion,
+    CustomerSourceRecord,
+)
+from app.invoice import pdf_font as _pdf_font  # noqa: F401
+from app.knowledge import catalog, retrieval
+from app.mcp.server import mcp
+
+
+@pytest.fixture(autouse=True)
+def _reset_caches():
+    retrieval.reset_snapshot_cache()
+    catalog.reset_catalog_cache()
+    yield
+    retrieval.reset_snapshot_cache()
+    catalog.reset_catalog_cache()
+
+
+def _runtime_settings(secret_prefix: str = "final2", *, daily_budget: int = 2_000_000) -> Settings:
+    return Settings(
+        _env_file=None,
+        APP_ENV="development",
+        AGENT_RUNTIME_ENABLED=True,
+        AGENT_RUNTIME_DSH_ENABLED=True,
+        AGENT_RUNTIME_COPILOT_ENABLED=True,
+        AGENT_RUNTIME_REPURCHASE_ENABLED=True,
+        AGENT_RUNTIME_SALES_SHADOW_ENABLED=True,
+        AGENT_RUNTIME_WEB_SEARCH_ENABLED=True,
+        AGENT_RUNTIME_REPURCHASE_BATCH_SIZE=20,
+        AGENT_RUNTIME_MAX_ACTIVE_PER_USER=20,
+        AGENT_RUNTIME_MAX_STEPS_PER_RUN=20,
+        AGENT_RUNTIME_RUN_TIMEOUT_SECONDS=600,
+        AGENT_RUNTIME_WORKER_LEASE_SECONDS=180,
+        AGENT_RUNTIME_DAILY_TOKEN_BUDGET=daily_budget,
+        AGENT_RUNTIME_RUN_TOKEN_SECRET=f"{secret_prefix}-run-secret-at-least-32-chars",
+        JWT_SECRET_KEY=f"{secret_prefix}-jwt-secret-at-least-32-chars",
+        JWT_ALGORITHM="HS256",
+        AGENT_RUNTIME_WORKER_RUNTIMES_JSON='{"dsh-worker-final2":["dsh"]}',
+    )
+
+
+def _bind_settings(monkeypatch, settings: Settings) -> None:
+    for mod in (runtime_service, runtime_worker, token_service, agent_service, orchestration):
+        monkeypatch.setattr(mod, "get_settings", lambda: settings)
+
+
+def _create_user(db, username: str, real_name: str = "User") -> ArkUser:
+    row = ArkUser(username=username, real_name=real_name, password_hash="x", is_active=True)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _grant_role(db, user: ArkUser, role_name: str, codes: tuple[str, ...]) -> None:
+    role = db.query(ArkRole).filter(ArkRole.name == role_name).one_or_none()
+    if role is None:
+        role = ArkRole(name=role_name, label=role_name)
+        db.add(role)
+        db.flush()
+    for code in codes:
+        perm = db.query(ArkPermission).filter(ArkPermission.code == code).one_or_none()
+        if perm is None:
+            perm = ArkPermission(code=code, module=code.split(":")[0], action=code.split(":")[1], label=code)
+            db.add(perm)
+            db.flush()
+        exists = db.query(ArkRolePermission).filter(
+            ArkRolePermission.role_id == role.id,
+            ArkRolePermission.permission_id == perm.id,
+        ).one_or_none()
+        if exists is None:
+            db.add(ArkRolePermission(role_id=role.id, permission_id=perm.id))
+    db.add(ArkUserRole(user_id=user.id, role_id=role.id))
+    db.flush()
+
+
+def _seed_presets(db) -> AiProvider:
+    provider = AiProvider(
+        name="final2-provider",
+        provider_type="direct",
+        api_base="https://models.example/v1",
+        api_type="openai",
+        is_enabled=True,
+    )
+    db.add(provider)
+    db.flush()
+    for p_name, max_tok in (
+        ("agent_runtime_copilot", 4000),
+        ("agent_runtime_repurchase", 2500),
+        ("agent_runtime_sales_shadow", 6000),
+    ):
+        if db.query(AiPreset).filter(AiPreset.preset_name == p_name).one_or_none() is None:
+            db.add(AiPreset(
+                preset_name=p_name,
+                provider_id=provider.id,
+                model="deepseek-chat",
+                system_prompt="",
+                parameters={"max_tokens": max_tok},
+                is_enabled=True,
+            ))
+    db.flush()
+    return provider
+
+
+def _setup_customer_with_fact(db, owner: ArkUser, *, suffix: str = "1") -> dict:
+    cust = CustomerAccount(
+        customer_code=f"C-F2-{suffix}",
+        display_name=f"Final2 Salon {suffix}",
+        canonical_company_name=f"Final2 Salon {suffix} LLC",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=90,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    cpv = CustomerProfileVersion(
+        customer_id=cust.id,
+        version_no=1,
+        profile_schema_version="customer_profile_v1",
+        canonicalization_version="jcs_v1",
+        input_seq=0,
+        profile_json={"identity": {"display_name": cust.display_name}},
+        section_hashes={},
+        section_data_as_of={},
+        evidence_fact_ids=[],
+        change_summary={"changes": []},
+        compiler_version="customer_profile_compiler_v1",
+        profile_fingerprint=f"{5000 + int(cust.id):064x}",
+        data_as_of=datetime(2026, 8, 1),
+        compiled_at=datetime(2026, 8, 1),
+    )
+    db.add(cpv)
+    db.flush()
+    cust.current_profile_version_id = cpv.id
+    db.add(CustomerAssignment(
+        customer_id=cust.id,
+        user_id=owner.id,
+        assignment_role="primary",
+        assignment_status="active",
+        assignment_source="manual",
+        effective_from=datetime(2026, 8, 1),
+        operated_by=owner.id,
+    ))
+    src = CustomerSourceRecord(
+        customer_id=cust.id,
+        source_system="okki",
+        source_account_key="tenant",
+        authority_level="verified_platform",
+        source_entity_type="profile",
+        external_record_id=f"src-f2-{suffix}",
+        external_record_key_hash=f"{6000 + int(cust.id):064x}",
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        payload_schema_version="okki_v1",
+        payload_json={"company": cust.display_name},
+        content_hash=f"{7000 + int(cust.id):064x}",
+        captured_at=datetime(2026, 8, 1),
+        processing_status="processed",
+    )
+    db.add(src)
+    db.flush()
+    fact = CustomerFact(
+        customer_id=cust.id,
+        subject_type="customer",
+        fact_key="business.customer_segment",
+        value_type="string",
+        value_json={"value": "发廊客户"},
+        fact_layer="source",
+        verification_status="verified",
+        confidence=0.95,
+        confidence_method_version="test",
+        confidence_components_json={},
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        source_record_id=src.id,
+        evidence_json={"source_record_ids": [src.id]},
+        fact_fingerprint=f"{8000 + int(cust.id):064x}",
+        observed_at=datetime(2026, 8, 1),
+    )
+    db.add(fact)
+    db.flush()
+    return {"customer": cust, "fact": fact}
+
+
+def _real_dsh_tools() -> dict[str, dict]:
+    return {
+        t.name: {
+            "type": "function",
+            "function": {
+                "name": f"mcp__ark__{t.name}",
+                "description": t.description or "",
+                "parameters": t.inputSchema or {"type": "object", "properties": {}},
+            },
+        }
+        for t in asyncio.run(mcp.list_tools())
+    }
+
+
+def _realistic_12kb_web_tool_output() -> str:
+    payload = {
+        "ok": True,
+        "data": {
+            "url": "https://uk-salon-hair.example.co.uk/wholesale",
+            "content_type": "text/html",
+            "truncated": True,
+            "text": "",
+        },
+    }
+    unit = 'Wholesale "Remy" Human Hair Extensions & Lace Front Wigs\nMOQ 10 bundles, London UK.\n'
+    raw = json.dumps(payload, ensure_ascii=False)
+    pad = 11_950 - len(raw.encode("utf-8"))
+    unit_b = len(json.dumps(unit, ensure_ascii=False).encode("utf-8")) - 2
+    payload["data"]["text"] = unit * (pad // unit_b)
+    raw = json.dumps(payload, ensure_ascii=False)
+    assert 11_700 <= len(raw.encode("utf-8")) <= 12_000
+    return raw
+
+
+def _realistic_12kb_customer_tool_output() -> str:
+    payload = {
+        "ok": True,
+        "data": {
+            "items": [{"document_id": i, "snippet": '条款"红线"\n' + "X" * 500} for i in range(10)],
+        },
+    }
+    raw = json.dumps(payload, ensure_ascii=False)
+    pad = 11_950 - len(raw.encode("utf-8"))
+    if pad > 0:
+        unit = '说明"引用"\n'
+        unit_b = len(json.dumps(unit, ensure_ascii=False).encode("utf-8")) - 2
+        payload["data"]["items"][0]["snippet"] += unit * (pad // unit_b)
+    raw = json.dumps(payload, ensure_ascii=False)
+    assert 11_700 <= len(raw.encode("utf-8")) <= 12_000
+    return raw
+
+
+def test_item1_shadow_run_completes_20_steps_with_12kb_json_outputs_and_supersedes_v1(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 16))
+    assert Settings(_env_file=None).AGENT_RUNTIME_SALES_SHADOW_ENABLED is False
+
+    settings = _runtime_settings("item1-shadow")
+    _bind_settings(monkeypatch, settings)
+
+    # Simulate pre-existing deployed v1 row (30,000 cap) before seeding
+    v1_base = next(p for p in runtime_seed.PROFILE_SEEDS if p["profile_key"] == "sales_discovery_shadow")
+    db.add(runtime_models.AgentProfile(
+        **{
+            **v1_base,
+            "version": 1,
+            "skill_manifest": [{"name": "ark-lead-discovery-shadow", "version": "1"}],
+            "limits_json": {"max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000, "max_total_tokens": 30000},
+        },
+        prompt_hash="legacy-shadow-v1",
+        status="active",
+    ))
+    db.commit()
+    runtime_seed.seed_default_profiles(db)
+
+    shadow_active = runtime_service.get_active_profile(db, "sales_discovery_shadow")
+
+    sales = _create_user(db, "item1-sales", "Sales")
+    _grant_role(db, sales, "item1_role", ("agent_runtime:invoke", "sales_automation:read"))
+    _seed_presets(db)
+    db.commit()
+
+    tools_by_name = _real_dsh_tools()
+    eff_tools = [tools_by_name[name] for name in (shadow_active.tool_allowlist or [])]
+    sess = runtime_service.create_session(
+        db,
+        {"profile_key": "sales_discovery_shadow", "title": "Shadow 20-step", "context_type": "search_job", "context_id": "1"},
+        user_id=sales.id,
+        system_initiated=True,
+    )
+    run = runtime_service.create_run(
+        db,
+        sess.id,
+        {
+            "idempotency_key": "item1-shadow-20steps",
+            "input": {"search_job_id": 1},
+            "trigger_type": "shadow",
+            "business_ref_type": "search_job",
+            "business_ref_id": "1",
+        },
+        user_id=sales.id,
+        permissions=["agent_runtime:invoke", "sales_automation:read"],
+        roles=["item1_role"],
+        system_initiated=True,
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+    seq = claim["next_sequence_no"]
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=seq, event_id="s1", event_type="run.started", actor_type="runtime", payload={}),
+        ],
+    )
+    seq += 1
+
+    step_holder = {"prompt": 0, "comp": 0, "body": None}
+
+    class _StepResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            yield f"data: {json.dumps({'id': 'sh', 'choices': [{'delta': {'content': '{}'}, 'finish_reason': 'stop'}]})}"
+            yield f"data: {json.dumps({'id': 'sh', 'choices': [], 'usage': {'prompt_tokens': step_holder['prompt'], 'completion_tokens': step_holder['comp'], 'total_tokens': step_holder['prompt'] + step_holder['comp']}})}"
+            yield "data: [DONE]"
+
+    class _StepClient:
+        def __init__(self, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def stream(self, *_a, **kw):
+            step_holder["body"] = kw.get("json")
+            return _StepResp()
+
+    monkeypatch.setattr(agent_service.httpx, "Client", _StepClient)
+    claims = decode_run_token(claim["run_token"])
+    dsh_envelope = {
+        "task_input": {"search_job_id": 1},
+        "business_ref": {"type": "search_job", "id": "1"},
+        "required_output_schema": shadow_active.output_schema,
+    }
+    messages = [{
+        "role": "user",
+        "content": "完成下面的方舟业务任务。最终只输出一个符合 required_output_schema 的 JSON 对象。\n"
+        + json.dumps(dsh_envelope, ensure_ascii=False, default=str),
+    }]
+    web_12kb = _realistic_12kb_web_tool_output()
+    max_steps = int(shadow_active.limits_json["max_steps"])
+    max_output = int(shadow_active.limits_json["max_output_tokens"])
+    assert max_steps == 20
+
+    for step in range(1, max_steps + 1):
+        est_bytes = agent_service._estimate_prompt_bytes(
+            [{"role": "system", "content": shadow_active.system_prompt}, *messages],
+            eff_tools if step < max_steps else [],
+        )
+        step_holder["prompt"] = (est_bytes + 2) // 3
+        step_holder["comp"] = 350 if step < max_steps else max_output
+        stream, _ = agent_service.prepare_agent_chat(
+            db, claims=claims, messages=messages, tools=eff_tools, tool_choice="auto",
+        )
+        b"".join(stream)
+        if step == 1:
+            assert "tools" in step_holder["body"]
+            assert len(step_holder["body"]["tools"]) == 2
+            runtime_worker.append_worker_events(
+                db,
+                run.id,
+                worker_id="dsh-worker-final2",
+                lease_token=claim["lease_token"],
+                events=[
+                    WorkerEventInput(sequence_no=seq, event_id="t1", event_type="tool.requested", actor_type="tool", payload={"call_id": "web_1", "tool_name": "fetch_public_page"}),
+                    WorkerEventInput(sequence_no=seq + 1, event_id="t2", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "web_1", "output": {"url": "https://uk-salon-hair.example.co.uk/wholesale", "evidence_refs": [{"source_url": "https://uk-salon-hair.example.co.uk/wholesale", "source": "fetch_public_page", "tool_call_id": "web_1"}]}}),
+                ],
+            )
+            seq += 2
+        if step < max_steps:
+            assert "tools" in step_holder["body"]
+            cid = f"call_{step}"
+            messages.append({
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": cid, "type": "function", "function": {"name": "mcp__ark__fetch_public_page", "arguments": "{}"}}],
+            })
+            messages.append({"role": "tool", "tool_call_id": cid, "content": web_12kb})
+        else:
+            assert "tools" not in step_holder["body"]
+
+    completed, artifacts = runtime_worker.complete_run(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        runtime_run_id="shadow-20steps",
+        artifacts=[
+            ArtifactInput(
+                artifact_type="sales_discovery_shadow_result",
+                title="shadow",
+                content={
+                    "candidates": [{
+                        "name": "UK Salon Hair Ltd",
+                        "website": "https://uk-salon-hair.example.co.uk",
+                        "source_url": "https://uk-salon-hair.example.co.uk/wholesale",
+                        "captured_at": "2026-12-16T10:00:00Z",
+                        "source": "fetch_public_page",
+                        "tool_call_id": "web_1",
+                    }],
+                },
+                evidence=[{
+                    "source_url": "https://uk-salon-hair.example.co.uk/wholesale",
+                    "source": "fetch_public_page",
+                    "tool_call_id": "web_1",
+                }],
+            )
+        ],
+        steps_used=max_steps,
+        prompt_tokens=db.get(runtime_models.AgentRun, run.id).prompt_tokens,
+        completion_tokens=db.get(runtime_models.AgentRun, run.id).completion_tokens,
+        cost_usd=Decimal("0"),
+    )
+    assert completed.status == "completed"
+    assert len(artifacts) == 1 and artifacts[0].validation_status == "valid"
+    assert shadow_active.version >= 2
+    assert int(shadow_active.limits_json["max_total_tokens"]) == 1_250_000
+    assert db.query(runtime_models.AgentProfile.status).filter_by(
+        profile_key="sales_discovery_shadow", version=1,
+    ).scalar() == "inactive"
+
+
+def test_item1_all_seeded_profiles_start_step1_with_tools_and_reach_validated_conclusion(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 16))
+    monkeypatch.setattr(evidence_validation, "beijing_today", lambda: date(2026, 12, 16))
+    settings = _runtime_settings("item1-all")
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    user = _create_user(db, "item1-all-user", "User")
+    _grant_role(
+        db,
+        user,
+        "item1_all_role",
+        ("agent_runtime:invoke", "customer:read", "knowledge:read", "sales_automation:read"),
+    )
+    cust_fx = _setup_customer_with_fact(db, user, suffix="all")
+    cust = cust_fx["customer"]
+    fact = cust_fx["fact"]
+    _seed_presets(db)
+    db.commit()
+
+    tools_by_name = _real_dsh_tools()
+    fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
+    fact_ev = {
+        "claim_id": "c-all",
+        "tool_call_id": "t-fact",
+        "source": "get_customer_facts",
+        "evidence_ref": f"fact:{fact.id}",
+        "evidence_content_hash": fact_hash,
+        "customer_id": cust.id,
+        "profile_version": 1,
+        "freshness": "current",
+    }
+
+    active_profiles = runtime_service.list_profiles(db)
+    dsh_profiles = [p for p in active_profiles if p.runtime == "dsh"]
+    assert {p.profile_key for p in dsh_profiles} >= {
+        "customer_order_copilot", "repurchase_risk_analyst", "sales_discovery_shadow",
+    }
+    assert all(p.runtime == "openclaw" for p in active_profiles if p.runtime != "dsh")
+
+    for profile in dsh_profiles:
+        db.query(AiCallLog).delete()
+        db.commit()
+        eff_tools = [tools_by_name[name] for name in (profile.tool_allowlist or [])]
+        is_customer = profile.profile_key in {"customer_order_copilot", "repurchase_risk_analyst"}
+        sess = runtime_service.create_session(
+            db,
+            {
+                "profile_key": profile.profile_key,
+                "title": f"All-{profile.profile_key}",
+                "context_type": "customer" if is_customer else "search_job",
+                "context_id": str(cust.id if is_customer else 1),
+            },
+            user_id=user.id,
+            system_initiated=True,
+        )
+        run = runtime_service.create_run(
+            db,
+            sess.id,
+            {
+                "idempotency_key": f"item1-all-{profile.profile_key}",
+                "input": {"customer_id": cust.id, "question": "分析"} if is_customer else {"search_job_id": 1},
+                "trigger_type": "schedule" if profile.mode == "scheduled" else ("shadow" if profile.mode == "shadow" else "user"),
+                "business_ref_type": "customer" if is_customer else "search_job",
+                "business_ref_id": str(cust.id if is_customer else 1),
+            },
+            user_id=user.id,
+            permissions=["agent_runtime:invoke", "customer:read", "knowledge:read", "sales_automation:read"],
+            roles=["item1_all_role"],
+            system_initiated=profile.mode != "interactive",
+        )
+        db.commit()
+        claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+        seq = claim["next_sequence_no"]
+        ev_payload = (
+            {"evidence_refs": [fact_ev]}
+            if is_customer
+            else {"url": "https://uk-salon-hair.example.co.uk/wholesale", "evidence_refs": [{"source_url": "https://uk-salon-hair.example.co.uk/wholesale", "source": "fetch_public_page", "tool_call_id": "t-fact"}]}
+        )
+        tool_name = "get_customer_facts" if is_customer else "fetch_public_page"
+        runtime_worker.append_worker_events(
+            db,
+            run.id,
+            worker_id="dsh-worker-final2",
+            lease_token=claim["lease_token"],
+            events=[
+                WorkerEventInput(sequence_no=seq, event_id=f"all-{profile.profile_key}-s", event_type="run.started", actor_type="runtime", payload={}),
+            ],
+        )
+        seq += 1
+
+        step_holder = {"prompt": 0, "comp": 0, "body": None}
+
+        class _StepResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_lines(self):
+                yield f"data: {json.dumps({'id': 'all', 'choices': [{'delta': {'content': '{}'}, 'finish_reason': 'stop'}]})}"
+                yield f"data: {json.dumps({'id': 'all', 'choices': [], 'usage': {'prompt_tokens': step_holder['prompt'], 'completion_tokens': step_holder['comp'], 'total_tokens': step_holder['prompt'] + step_holder['comp']}})}"
+                yield "data: [DONE]"
+
+        class _StepClient:
+            def __init__(self, **_kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def stream(self, *_a, **kw):
+                step_holder["body"] = kw.get("json")
+                return _StepResp()
+
+        monkeypatch.setattr(agent_service.httpx, "Client", _StepClient)
+        claims = decode_run_token(claim["run_token"])
+        envelope = {
+            "task_input": {"customer_id": cust.id, "question": "分析"} if is_customer else {"search_job_id": 1},
+            "business_ref": {"type": "customer" if is_customer else "search_job", "id": str(cust.id if is_customer else 1)},
+            "required_output_schema": profile.output_schema,
+        }
+        messages = [{
+            "role": "user",
+            "content": "完成下面的方舟业务任务。最终只输出一个符合 required_output_schema 的 JSON 对象。\n"
+            + json.dumps(envelope, ensure_ascii=False, default=str),
+        }]
+        tool_out_12kb = _realistic_12kb_customer_tool_output() if is_customer else _realistic_12kb_web_tool_output()
+        max_steps = int(profile.limits_json["max_steps"])
+        max_output = int(profile.limits_json["max_output_tokens"])
+        for step in range(1, max_steps + 1):
+            est_bytes = agent_service._estimate_prompt_bytes(
+                [{"role": "system", "content": profile.system_prompt}, *messages],
+                eff_tools if step < max_steps else [],
+            )
+            step_holder["prompt"] = (est_bytes + 2) // 3
+            step_holder["comp"] = 350 if step < max_steps else max_output
+            stream, _ = agent_service.prepare_agent_chat(
+                db, claims=claims, messages=messages, tools=eff_tools, tool_choice="auto",
+            )
+            b"".join(stream)
+            if step == 1:
+                assert "tools" in step_holder["body"], f"{profile.profile_key} lost tools at step 1"
+                assert len(step_holder["body"]["tools"]) == len(eff_tools)
+                runtime_worker.append_worker_events(
+                    db,
+                    run.id,
+                    worker_id="dsh-worker-final2",
+                    lease_token=claim["lease_token"],
+                    events=[
+                        WorkerEventInput(sequence_no=seq, event_id=f"all-{profile.profile_key}-t1", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-fact", "tool_name": tool_name}),
+                        WorkerEventInput(sequence_no=seq + 1, event_id=f"all-{profile.profile_key}-t2", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t-fact", "output": ev_payload}),
+                    ],
+                )
+                seq += 2
+            if step < max_steps:
+                assert "tools" in step_holder["body"]
+                cid = f"c-{step}"
+                messages.append({
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": cid, "type": "function", "function": {"name": f"mcp__ark__{tool_name}", "arguments": "{}"}}],
+                })
+                messages.append({"role": "tool", "tool_call_id": cid, "content": tool_out_12kb})
+            else:
+                assert "tools" not in step_holder["body"]
+
+        if profile.profile_key == "customer_order_copilot":
+            art_type = "copilot_answer"
+            content = {
+                "summary": "客户属于发廊客户",
+                "key_findings": [{"text": "发廊行业", "evidence_call_ids": ["t-fact"]}],
+                "risks": [],
+                "recommended_actions": [{"text": "跟进补货", "evidence_call_ids": ["t-fact"]}],
+                "evidence": [fact_ev],
+                "open_questions": [],
+            }
+            ev_list = [fact_ev]
+        elif profile.profile_key == "repurchase_risk_analyst":
+            art_type = "repurchase_action_card"
+            content = {
+                "action_reason": "发廊客户进入补货窗口",
+                "suggested_next_action": "联系客户确认规格",
+                "suggested_message": "Hi, checking on your next restock.",
+                "evidence": [fact_ev],
+            }
+            ev_list = [fact_ev]
+        else:
+            art_type = "sales_discovery_shadow_result"
+            content = {
+                "candidates": [{
+                    "name": "UK Salon Hair Ltd",
+                    "website": "https://uk-salon-hair.example.co.uk",
+                    "source_url": "https://uk-salon-hair.example.co.uk/wholesale",
+                    "captured_at": "2026-12-16T10:00:00Z",
+                    "source": "fetch_public_page",
+                    "tool_call_id": "t-fact",
+                }],
+            }
+            ev_list = [{"source_url": "https://uk-salon-hair.example.co.uk/wholesale", "source": "fetch_public_page", "tool_call_id": "t-fact"}]
+
+        completed, artifacts = runtime_worker.complete_run(
+            db,
+            run.id,
+            worker_id="dsh-worker-final2",
+            lease_token=claim["lease_token"],
+            runtime_run_id=f"all-{profile.profile_key}",
+            artifacts=[ArtifactInput(artifact_type=art_type, title=profile.profile_key, content=content, evidence=ev_list)],
+            steps_used=max_steps,
+            prompt_tokens=db.get(runtime_models.AgentRun, run.id).prompt_tokens,
+            completion_tokens=db.get(runtime_models.AgentRun, run.id).completion_tokens,
+            cost_usd=Decimal("0"),
+        )
+        assert completed.status == "completed"
+        assert len(artifacts) == 1 and artifacts[0].validation_status == "valid"
