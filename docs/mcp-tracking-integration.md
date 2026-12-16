@@ -43,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File deploy/nginx/install-ark-main-mcp.ps1
 脚本会备份线上 Nginx 主站配置、安装仓库受管的 `/mcp/` 反代片段、执行
 `nginx -t`，校验失败时自动恢复备份，成功后无中断 reload 并探测公网 MCP 初始化响应。
 
-## 三、九个工具
+## 三、十二个业务工具（另含受控 Agent Run 客户与网页工具）
 
 ### 物流（需 `tracking:read` / 录单需 `tracking:write`）
 
@@ -72,19 +72,24 @@ powershell -ExecutionPolicy Bypass -File deploy/nginx/install-ark-main-mcp.ps1
 
 > 素材检索只会返回**你有权限查看**的素材（沿用平台的素材权限设置），标签命中但无权限的会计入 `total_matched` 但不出现在结果里。
 
-### 企业知识库（需 `knowledge:read` + 对应知识库成员权限）
+### 企业知识库（需 `knowledge:read` + 库可读权限）
+
+> **破坏性变更说明（Breaking Change）**：`search_knowledge` 与 `get_knowledge_document` 响应已统一迁移至 `{"ok": true, "data": {...}}`：`search_knowledge` 从旧版文档级 `{"ok": true, "count", "items": [document-level]}` 改为段落级 `{"ok": true, "data": {"count", "items": [section-level], "redlines", "evidence_refs", "generation", "truncated"}}`，其中红线伴随条目（`redlines`）保留完整 `section_text`；详见 [mcp-knowledge-integration.md](mcp-knowledge-integration.md)。
 
 | 工具 | 作用 | 说明 |
 |------|------|------|
-| `search_knowledge` | 检索已发布知识 | 只检索当前账号有库级权限的已发布版本；草稿和待审内容永不返回。单次最多 20 条。 |
-| `get_knowledge_document` | 读取单篇已发布文档 | 只返回标题和正文纯文本，不返回编辑器 JSON、附件或原文件下载地址。 |
+| `list_knowledge_catalog` | 浏览已发布知识目录与大纲 | 返回有权限的已发布非托管库目录、分类计数与可选段落大纲；支持按库、分类、市场筛选及游标分页。 |
+| `search_knowledge` | 按段落检索已发布知识与红线 | 只检索当前账号可读的已发布非托管版本；单次最多 20 条（默认 8），返回 `data.items`、`data.redlines`（保留完整 `section_text`）及 `data.evidence_refs`。 |
+| `get_knowledge_section` | 读取单个已发布段落全文与红线 | 按 `document_id` + `section_index` 读取段落正文、同文档红线伴随及可核验 `evidence_refs`。 |
+| `get_knowledge_document` | 读取单篇已发布文档 | 默认返回标题、大纲和纯文本（`outline_only=true` 可仅取大纲），不返回编辑器 JSON、附件或原文件下载地址。 |
 
-知识库权限以库为主边界。Agent 不能靠传入库 ID 扩权，服务端始终按 token 对应的真实账号计算可见范围。
+知识库权限以库为主边界（成员制库需成员身份，`visibility='all_readers'` 非托管公司库需 `knowledge:read`）。Agent 不能靠传入库 ID 扩权，服务端始终按 token 对应的真实账号计算可见范围。
 
-### 产品与标准价格（需 `invoice_price:read`）
+### 产品与标准价格（`list_product_catalog_specs` 需 `knowledge:read` 或 `invoice:read`；查价需 `invoice_price:read`）
 
 | 工具 | 作用 | 说明 |
 |------|------|------|
+| `list_product_catalog_specs` | 查产品规格词表（不含价格） | 只读返回规范产品系列、长度与单位规格词表，打通知识卖点与标准查价命名。 |
 | `find_product` | 精确匹配产品目录 | 按型号、色号、规格、单位四个维度返回有限候选，不提供整目录导出。 |
 | `get_standard_price` | 查询一个标准价格格 | 按产品系列、长度、克重、色号查询。只返回标准参考价和币种，不接受 `customer_id`，不返回客户价或调价规则。 |
 

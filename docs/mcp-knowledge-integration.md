@@ -6,7 +6,7 @@
 
 ## 一、前置条件
 
-1. **账号权限**：你的平台账号需具备 `knowledge:read` 平台权限（`knowledge:write` / `knowledge:review` / `knowledge:admin` 及超级管理员天然包含），并且是目标知识库的成员（viewer / editor / reviewer / admin 任意库角色均可读）。
+1. **账号权限**：你的平台账号需具备 `knowledge:read` 平台权限（`knowledge:write` / `knowledge:review` / `knowledge:admin` 及超级管理员天然包含），并对目标知识库具备可读权限：成员制库（`visibility='members'`）需加入为成员（viewer / editor / reviewer / admin 任意角色均可），全员可读公司库（`visibility='all_readers'` 且非托管库）具备 `knowledge:read` 即可访问。系统托管库（如公告库 `managed_by IS NOT NULL`）不通过知识 MCP 对外暴露。
 2. **领取个人 access token**：找有 `mcp:admin` 权限的管理员发放。token 一人一个，映射到你的账号，agent 的所有调用都按你的身份鉴权与审计。
 
 管理员发放操作：
@@ -71,56 +71,235 @@ curl -X POST https://leshine.work/mcp/ \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"params":{"query":"退换货流程","limit":10}}}}'
 ```
 
-## 三、两个知识工具
+## 三、四个知识工具
 
-| 工具 | 作用 | 参数 |
-|------|------|------|
-| `search_knowledge` | 检索已发布知识 | `query`（关键词，1–128 字符，必填）；`limit`（1–20，默认 10） |
-| `get_knowledge_document` | 读取单篇已发布文档 | `document_id`（`search_knowledge` 返回的 ID，必填） |
+> **破坏性变更说明（Breaking Change，KH-3）**：企业知识工具已由旧版文档级契约升级为**段落级（section-level）**契约，全部响应统一包裹在 `data` 字段内：
+> - 旧版 `search_knowledge` 返回 `{"ok": true, "count": ..., "items": [<文档级 summary>]}`；
+> - 新版 `search_knowledge` 返回 `{"ok": true, "data": {"count": ..., "items": [<段落级条目>], "redlines": [<红线伴随全文>], "evidence_refs": [...], "generation": ..., "truncated": ...}}`。
+> - 旧版 `get_knowledge_document` 顶层 `{"ok": true, "document": {...}}` 也已迁移至 `{"ok": true, "data": {"document": {...}, "evidence_refs": []}}`。请外部调用方同步更新解析路径。
 
-两个工具均为只读、幂等。返回统一是 JSON 字符串：成功 `{"ok": true, ...}`，失败 `{"ok": false, "error": "..."}`。
+| 工具 | 作用 | 主要参数 |
+|------|------|----------|
+| `list_knowledge_catalog` | 浏览已发布知识目录与大纲 | `library_ids`、`knowledge_types`、`markets`、`include_sections`（默认 `false`）、`max_docs`（1–200，默认 200）、`cursor` |
+| `search_knowledge` | 按段落检索已发布知识与红线 | `query`（1–128 字符，必填）；`limit`（1–20，默认 `8`）；可选 `library_ids`、`knowledge_types`、`audiences`、`markets` |
+| `get_knowledge_section` | 精确读取单个已发布段落全文与同文档红线 | `document_id`（必填）、`section_index`（≥0，必填）、`revision_id`（可选） |
+| `get_knowledge_document` | 读取单篇已发布文档纯文本或大纲 | `document_id`（必填）、`outline_only`（默认 `false`，传 `true` 仅取 `sections_outline`） |
+
+四个工具均为只读、幂等。返回统一为 JSON 字符串：成功 `{"ok": true, "data": {...}}`，失败 `{"ok": false, "error": "..."}`。响应按 UTF-8 字节预算裁剪（目录/检索/段落工具上限 12,000 B，文档工具上限 24,000 B）；裁剪时优先缩减普通条目摘要或裁剪尾部普通条目，**永不截断或丢弃红线伴随全文（`section_text`）**。
+
+### list_knowledge_catalog 返回示例
+
+```json
+{
+  "ok": true,
+  "data": {
+    "generation": 12,
+    "libraries": [
+      {
+        "id": 4,
+        "name": "外贸业务知识库",
+        "category": "company",
+        "visibility": "all_readers",
+        "nodes": [
+          {
+            "id": 101,
+            "document_id": 101,
+            "parent_id": null,
+            "node_type": "document",
+            "title": "海外退换货标准流程",
+            "revision_id": 330,
+            "version_no": 3,
+            "knowledge_type": "aftersales",
+            "unit_kind": "sop",
+            "authority_level": "sop"
+          }
+        ]
+      }
+    ],
+    "type_counts": {"aftersales": 1},
+    "truncated": false,
+    "next_cursor": null,
+    "evidence_refs": []
+  }
+}
+```
 
 ### search_knowledge 返回示例
 
 ```json
 {
   "ok": true,
-  "count": 2,
-  "items": [
-    {
-      "document_id": 101,
-      "revision_id": 330,
-      "library_id": 4,
-      "title": "海外退换货标准流程",
-      "summary": "正文前 240 字摘要……",
-      "version_no": 3
-    }
-  ]
+  "data": {
+    "count": 2,
+    "items": [
+      {
+        "library_id": 4,
+        "library_name": "外贸业务知识库",
+        "library_category": "company",
+        "document_id": 101,
+        "revision_id": 330,
+        "version_no": 3,
+        "section_index": 0,
+        "chunk_no": 0,
+        "content_hash": "a1b2...64hex",
+        "heading_path": ["禁止条款"],
+        "title": "海外退换货标准流程",
+        "section_title": "禁止条款",
+        "snippet": "严禁未经质检签批口头承诺免运费退货……",
+        "section_text": "禁止条款\n严禁未经质检签批口头承诺免运费退货……（红线条目保留完整 section_text）",
+        "score": 8.42,
+        "knowledge_type": "aftersales",
+        "unit_kind": "rule",
+        "audience": "redline",
+        "customer_status": "none",
+        "authority_level": "policy",
+        "review_due": null,
+        "valid_until": null,
+        "disputed": false,
+        "is_redline_companion": true,
+        "evidence_ref": "knowledge:101:330:0"
+      },
+      {
+        "library_id": 4,
+        "library_name": "外贸业务知识库",
+        "library_category": "company",
+        "document_id": 101,
+        "revision_id": 330,
+        "version_no": 3,
+        "section_index": 1,
+        "chunk_no": 0,
+        "content_hash": "c3d4...64hex",
+        "heading_path": ["处理步骤"],
+        "title": "海外退换货标准流程",
+        "section_title": "处理步骤",
+        "snippet": "收到买家退货申请后，先核对签收时间与开箱视频……",
+        "score": 6.15,
+        "knowledge_type": "aftersales",
+        "unit_kind": "sop",
+        "audience": "internal",
+        "customer_status": "none",
+        "authority_level": "sop",
+        "review_due": null,
+        "valid_until": null,
+        "disputed": false,
+        "is_redline_companion": false,
+        "evidence_ref": "knowledge:101:330:1"
+      }
+    ],
+    "redlines": [
+      {
+        "document_id": 101,
+        "revision_id": 330,
+        "section_index": 0,
+        "audience": "redline",
+        "is_redline_companion": true,
+        "section_text": "禁止条款\n严禁未经质检签批口头承诺免运费退货……（红线条目保留完整 section_text）",
+        "evidence_ref": "knowledge:101:330:0"
+      }
+    ],
+    "evidence_refs": [
+      {
+        "evidence_ref": "knowledge:101:330:0",
+        "content_hash": "a1b2...64hex",
+        "evidence_content_hash": "a1b2...64hex",
+        "audience": "redline",
+        "authority_level": "policy",
+        "freshness": "current"
+      },
+      {
+        "evidence_ref": "knowledge:101:330:1",
+        "content_hash": "c3d4...64hex",
+        "evidence_content_hash": "c3d4...64hex",
+        "audience": "internal",
+        "authority_level": "sop",
+        "freshness": "current"
+      }
+    ],
+    "generation": 12,
+    "truncated": false
+  }
 }
 ```
 
-检索逻辑：对**已发布版本**的标题与正文做包含匹配，按文档 ID 排序，最多返回 20 条。
+检索逻辑：基于进程内 BM25 段落索引 + 实时 SQL 存活/权限/有效期过滤，返回普通命中段落（摘要 `snippet`）并置顶伴随召回最多 3 条同文档或同分类红线段落（`redlines`，保留完整 `section_text`），每条均附带可核验的 `evidence_ref`（`knowledge:<doc>:<rev>:<sec>`）与 `content_hash`。
+
+### get_knowledge_section 返回示例
+
+```json
+{
+  "ok": true,
+  "data": {
+    "section": {
+      "document_id": 101,
+      "revision_id": 330,
+      "version_no": 3,
+      "library_id": 4,
+      "library_name": "外贸业务知识库",
+      "library_category": "company",
+      "section_index": 1,
+      "content_hash": "c3d4...64hex",
+      "heading_path": ["处理步骤"],
+      "title": "海外退换货标准流程",
+      "section_title": "处理步骤",
+      "body_text": "收到买家退货申请后，先核对签收时间与开箱视频……",
+      "section_text": "处理步骤\n收到买家退货申请后，先核对签收时间与开箱视频……",
+      "audience": "internal",
+      "customer_status": "none",
+      "knowledge_type": "aftersales",
+      "unit_kind": "sop",
+      "authority_level": "sop",
+      "evidence_ref": "knowledge:101:330:1",
+      "redline_companions": []
+    },
+    "redlines": [],
+    "evidence_refs": [
+      {
+        "evidence_ref": "knowledge:101:330:1",
+        "content_hash": "c3d4...64hex",
+        "evidence_content_hash": "c3d4...64hex",
+        "audience": "internal",
+        "authority_level": "sop",
+        "freshness": "current"
+      }
+    ]
+  }
+}
+```
 
 ### get_knowledge_document 返回示例
 
 ```json
 {
   "ok": true,
-  "document": {
-    "document_id": 101,
-    "title": "海外退换货标准流程",
-    "content": "正文纯文本全文……",
-    "version_no": 3
+  "data": {
+    "document": {
+      "document_id": 101,
+      "revision_id": 330,
+      "title": "海外退换货标准流程",
+      "content": "正文纯文本全文……（outline_only=true 时为空字符串）",
+      "version_no": 3,
+      "outline_only": false,
+      "sections_outline": [
+        {
+          "section_index": 0,
+          "heading_path": ["禁止条款"],
+          "title": "禁止条款",
+          "audience": "redline",
+          "content_hash": "a1b2...64hex"
+        }
+      ]
+    },
+    "evidence_refs": []
   }
 }
 ```
 
-只返回标题和正文纯文本，不返回编辑器 JSON、附件或原文件下载地址。
+只返回标题、大纲与正文纯文本，不返回编辑器 JSON、附件或原文件下载地址。
 
 ### 典型对话流程
 
-1. "帮我查一下知识库里退换货是怎么规定的" → agent 调 `search_knowledge` 拿到候选列表；
-2. "把第一篇完整内容给我" → agent 用 `document_id` 调 `get_knowledge_document` 取全文。
+1. "帮我查一下知识库里退换货是怎么规定的" → agent 先调 `list_knowledge_catalog`（了解目录）或 `search_knowledge`（拿到段落候选、红线约束与 `evidence_ref`）；
+2. "把第 2 段的完整规定展开给我" → agent 用 `document_id` + `section_index` 调 `get_knowledge_section` 精确取该段全文及同文档红线；仅需整篇浏览时再调 `get_knowledge_document`。
 
 ## 四、权限边界与安全
 
