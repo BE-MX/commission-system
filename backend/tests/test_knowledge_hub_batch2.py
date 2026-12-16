@@ -2139,7 +2139,12 @@ def test_b13_b14_mcp_openclaw_caps_outline_validity_catalog_cache_and_dt_tz(db, 
     assert len(raw_search.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES + 64
     s_data = json.loads(raw_search)["data"]
     assert len(s_data["redlines"]) <= 3
-    assert all("section_text" not in item for item in s_data["items"])
+    assert all(
+        "section_text" not in item
+        for item in s_data["items"]
+        if not item.get("is_redline_companion") and item.get("audience") != "redline"
+    )
+    assert all(bool(item.get("section_text")) for item in s_data["redlines"])
 
     raw_sec = mcp_knowledge_tools._get_section(db, sales_id, doc.id, 6)
     assert len(raw_sec.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES + 64
@@ -3302,6 +3307,168 @@ def test_r3_item1_legacy_mail_draft_edit_and_mixed_verification(db):
             ),
         )
     assert exc_mixed.value.error_code == "knowledge_changed"
+
+
+def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+
+    admin = _create_user(db, "r3-i2-admin", "管理员")
+    reader = _create_user(db, "r3-i2-reader", "读者")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    reader_id = _actor(reader.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="R3 红线全文测试库", category="company", visibility="all_readers")
+    trailing_cond = "除非质检确认存在工厂钩织缺陷并由售后主管书面签批，否则一律不得免除海外退货运费。"
+    long_redline_body = (
+        "R3RedlineFullToken " + ("售后退换货必须严格核对发丝批次、原包装封条与签收时效记录，禁止客服擅自口头免除费用。" * 12)
+        + trailing_cond
+    )
+    assert len(long_redline_body) > 450
+
+    doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R3 退货红线政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "红线禁止条款"),
+                _para(long_redline_body),
+                _heading(1, "常规流程"),
+                _para("R3RedlineFullToken 正常申请需提交开箱视频与订单号。"),
+            ],
+        },
+    )
+    metadata_service.put_revision_meta(
+        db,
+        admin_id,
+        doc.draft_revision_id,
+        {"sections": [{"section_index": 0, "audience": "redline"}, {"section_index": 1, "audience": "internal"}]},
+    )
+    service.submit_document(db, admin_id, doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # 1. MCP search_knowledge keeps full redline section_text including trailing exception
+    mcp_payload = json.loads(mcp_knowledge_tools._search(db, reader_id, "R3RedlineFullToken"))
+    assert mcp_payload["ok"] is True
+    mcp_data = mcp_payload["data"]
+    assert len(mcp_data["redlines"]) == 1
+    assert trailing_cond in mcp_data["redlines"][0]["section_text"]
+    comp_items = [it for it in mcp_data["items"] if it.get("is_redline_companion")]
+    reg_items = [it for it in mcp_data["items"] if not it.get("is_redline_companion")]
+    assert len(comp_items) == 1 and trailing_cond in comp_items[0]["section_text"]
+    assert len(reg_items) == 1 and "section_text" not in reg_items[0]
+
+    # 2. OpenClaw /agent/knowledge/search keeps full redline section_text
+    app = FastAPI()
+    app.include_router(sales_agent_router.router, prefix="/api/sales-automation")
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[require_sales_agent] = lambda: {**reader_id, "permissions": ["sales_automation:invoke", "knowledge:read"]}
+    sa_client = TestClient(app)
+    try:
+        http_res = sa_client.get("/api/sales-automation/agent/knowledge/search", params={"q": "R3RedlineFullToken"})
+        assert http_res.status_code == 200
+        http_data = http_res.json()["data"]
+        assert len(http_data["redlines"]) == 1
+        assert trailing_cond in http_data["redlines"][0]["section_text"]
+    finally:
+        sa_client.close()
+
+    # 3. fit_agent_knowledge_payload: (a) trims regular snippets first before dropping items;
+    #    (b) drops regular items before ever truncating or dropping redline text
+    redline_entry = {
+        "document_id": 1,
+        "revision_id": 1,
+        "section_index": 0,
+        "audience": "redline",
+        "is_redline_companion": True,
+        "evidence_ref": "knowledge:1:1:0",
+        "snippet": long_redline_body[:240],
+        "section_text": long_redline_body,
+    }
+    regular_entries = [
+        {
+            "document_id": 10 + i,
+            "revision_id": 10 + i,
+            "section_index": 0,
+            "audience": "internal",
+            "is_redline_companion": False,
+            "evidence_ref": f"knowledge:{10 + i}:{10 + i}:0",
+            "snippet": f"RegItem{i} " + ("x" * 220),
+        }
+        for i in range(4)
+    ]
+    sample_payload = {
+        "count": 5,
+        "items": [dict(redline_entry), *[dict(r) for r in regular_entries]],
+        "redlines": [dict(redline_entry)],
+        "evidence_refs": [
+            {"evidence_ref": it["evidence_ref"], "content_hash": "a" * 64}
+            for it in [redline_entry, *regular_entries]
+        ],
+    }
+
+    trimmed_only_probe = {
+        **sample_payload,
+        "truncated": True,
+        "items": [
+            dict(redline_entry),
+            *[{**r, "snippet": r["snippet"][:180] + "…"} for r in regular_entries],
+        ],
+    }
+    trim_fits_bytes = len(json.dumps(trimmed_only_probe, ensure_ascii=False).encode("utf-8")) + 40
+    assert len(json.dumps(sample_payload, ensure_ascii=False).encode("utf-8")) > trim_fits_bytes
+    fitted_trim = service.fit_agent_knowledge_payload(sample_payload, max_bytes=trim_fits_bytes)
+    assert fitted_trim["count"] == 5
+    assert len(fitted_trim["items"]) == 5
+    assert trailing_cond in fitted_trim["redlines"][0]["section_text"]
+    assert trailing_cond in fitted_trim["items"][0]["section_text"]
+
+    redline_only_probe = {
+        "count": 2,
+        "truncated": True,
+        "items": [dict(redline_entry), {**regular_entries[0], "snippet": regular_entries[0]["snippet"][:48] + "…"}],
+        "redlines": [dict(redline_entry)],
+        "evidence_refs": sample_payload["evidence_refs"][:2],
+    }
+    drop_reg_bytes = len(json.dumps(redline_only_probe, ensure_ascii=False).encode("utf-8")) + 20
+    fitted_drop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=drop_reg_bytes)
+    assert any(it["evidence_ref"] == "knowledge:1:1:0" and trailing_cond in it["section_text"] for it in fitted_drop["items"])
+    assert len(fitted_drop["redlines"]) == 1
+    assert trailing_cond in fitted_drop["redlines"][0]["section_text"]
+    assert len(fitted_drop["items"]) < 5
+
+    # 4. Section payload also trims regular section body/text before ever touching redline_companions
+    sec_payload = {
+        "section": {
+            "document_id": 1,
+            "revision_id": 1,
+            "section_index": 1,
+            "audience": "internal",
+            "evidence_ref": "knowledge:1:1:1",
+            "body_text": "Regular body " + ("y" * 2000),
+            "section_text": "常规流程\nRegular body " + ("y" * 2000),
+            "redline_companions": [dict(redline_entry)],
+            "evidence_refs": [
+                {"evidence_ref": "knowledge:1:1:1", "content_hash": "b" * 64},
+                {"evidence_ref": "knowledge:1:1:0", "content_hash": "a" * 64},
+            ],
+        },
+        "redlines": [dict(redline_entry)],
+        "evidence_refs": [
+            {"evidence_ref": "knowledge:1:1:1", "content_hash": "b" * 64},
+            {"evidence_ref": "knowledge:1:1:0", "content_hash": "a" * 64},
+        ],
+    }
+    fitted_sec = service.fit_agent_knowledge_payload(sec_payload, max_bytes=4000)
+    assert len(fitted_sec["redlines"]) == 1
+    assert trailing_cond in fitted_sec["redlines"][0]["section_text"]
+    assert trailing_cond in fitted_sec["section"]["redline_companions"][0]["section_text"]
 
 
 

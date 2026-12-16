@@ -838,55 +838,63 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
         return out
 
     if "items" in out and isinstance(out["items"], list):
+        def _is_redline(entry: dict) -> bool:
+            return bool(entry.get("is_redline_companion") or entry.get("audience") == "redline")
+
+        def _sync_refs_and_count() -> None:
+            kept_refs = {item.get("evidence_ref") for item in out["items"] if item.get("evidence_ref")}
+            if isinstance(out.get("redlines"), list):
+                kept_refs |= {r.get("evidence_ref") for r in out["redlines"] if r.get("evidence_ref")}
+            if isinstance(out.get("evidence_refs"), list):
+                out["evidence_refs"] = [ref for ref in out["evidence_refs"] if ref.get("evidence_ref") in kept_refs]
+            if "count" in out:
+                out["count"] = len(out["items"])
+
         out["truncated"] = True
-        while _json_utf8_len(out) > max_bytes and out["items"]:
+        for item in out["items"]:
+            if not _is_redline(item):
+                item.pop("section_text", None)
+
+        # Item 7: shrink regular snippets progressively before dropping any regular item.
+        # Item 2: never truncate or drop red-line companion text.
+        for cap in (180, 120, 80, 48):
+            if _json_utf8_len(out) <= max_bytes:
+                break
+            for item in out["items"]:
+                if _is_redline(item):
+                    continue
+                if isinstance(item.get("snippet"), str) and len(item["snippet"]) > cap:
+                    item["snippet"] = item["snippet"][:cap].rstrip() + "…"
+
+        _sync_refs_and_count()
+        while _json_utf8_len(out) > max_bytes:
             drop_idx = next(
-                (
-                    i
-                    for i in range(len(out["items"]) - 1, -1, -1)
-                    if not out["items"][i].get("is_redline_companion") and out["items"][i].get("audience") != "redline"
-                ),
+                (i for i in range(len(out["items"]) - 1, -1, -1) if not _is_redline(out["items"][i])),
                 None,
             )
             if drop_idx is None:
                 break
             out["items"].pop(drop_idx)
-        for item in out["items"]:
-            item.pop("section_text", None)
-            if isinstance(item.get("snippet"), str):
-                item["snippet"] = item["snippet"][:180]
-        while _json_utf8_len(out) > max_bytes and out["items"]:
-            out["items"].pop()
-        kept_refs = {item.get("evidence_ref") for item in out["items"] if item.get("evidence_ref")}
-        if isinstance(out.get("redlines"), list):
-            out["redlines"] = [r for r in out["redlines"] if r.get("evidence_ref") in kept_refs]
-        if isinstance(out.get("evidence_refs"), list):
-            out["evidence_refs"] = [ref for ref in out["evidence_refs"] if ref.get("evidence_ref") in kept_refs]
-        if "count" in out:
-            out["count"] = len(out["items"])
+            _sync_refs_and_count()
+
+        if _json_utf8_len(out) > max_bytes:
+            # Redline items already hold full section_text; drop redundant snippet before exceeding ceiling.
+            for container in (out["items"], out.get("redlines") or []):
+                for entry in container:
+                    if isinstance(entry, dict) and _is_redline(entry) and entry.get("section_text"):
+                        entry.pop("snippet", None)
         return out
 
     if "section" in out and isinstance(out["section"], dict):
         out["truncated"] = True
         sec = out["section"]
-        companions = sec.get("redline_companions") if isinstance(sec.get("redline_companions"), list) else []
-        for comp in companions:
-            if isinstance(comp.get("section_text"), str) and len(comp["section_text"]) > 300:
-                comp["section_text"] = _trim_str_to_utf8(comp["section_text"], 300)
-        while _json_utf8_len(out) > max_bytes and companions:
-            companions.pop()
-        kept_refs = {sec.get("evidence_ref")} | {c.get("evidence_ref") for c in companions}
-        if isinstance(out.get("redlines"), list):
-            out["redlines"] = list(companions)
-        if isinstance(out.get("evidence_refs"), list):
-            out["evidence_refs"] = [r for r in out["evidence_refs"] if r.get("evidence_ref") in kept_refs]
-        if isinstance(sec.get("evidence_refs"), list):
-            sec["evidence_refs"] = [r for r in sec["evidence_refs"] if r.get("evidence_ref") in kept_refs]
-        for field in ("section_text", "body_text"):
-            if _json_utf8_len(out) > max_bytes and isinstance(sec.get(field), str) and sec[field]:
+        if sec.get("audience") != "redline":
+            if _json_utf8_len(out) > max_bytes and isinstance(sec.get("body_text"), str) and sec["body_text"]:
+                sec["body_text"] = ""
+            if _json_utf8_len(out) > max_bytes and isinstance(sec.get("section_text"), str) and sec["section_text"]:
                 overflow = _json_utf8_len(out) - max_bytes
-                cur_bytes = len(sec[field].encode("utf-8"))
-                sec[field] = _trim_str_to_utf8(sec[field], max(128, cur_bytes - overflow - 16))
+                cur_bytes = len(sec["section_text"].encode("utf-8"))
+                sec["section_text"] = _trim_str_to_utf8(sec["section_text"], max(128, cur_bytes - overflow - 16))
         return out
 
     if "document" in out and isinstance(out["document"], dict):
@@ -1388,6 +1396,7 @@ def search_sections(
         limit=safe_top_k,
         purpose="agent",
         include_section_text=False,
+        include_redline_section_text=True,
         include_managed=False,
     )
 
@@ -1402,7 +1411,7 @@ def search_sections(
         }
         items.append(entry)
         if hit.get("is_redline_companion") or hit.get("audience") == "redline":
-            redlines.append(entry)
+            redlines.append(dict(entry))
         evidence_refs.append({
             "evidence_ref": ref_str,
             "content_hash": hit["content_hash"],
