@@ -114,3 +114,101 @@ test('denied result read shows actionable permission or order guidance', async t
   await h.vm.refresh()
   assert.match(h.vm.error.value, /权限或订单已变化/)
 })
+
+function polling(t, read) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  const h = setup(t, async (id, options) => {
+    calls.push({ id, ...options })
+    return read(calls.length, id)
+  })
+  const tick = async milliseconds => {
+    t.mock.timers.tick(milliseconds)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return { ...h, calls, tick }
+}
+
+function unavailable() {
+  throw { response: { status: 503, data: { code: 503, data: { error_code: 'TRANSACTION_BUSY' } } } }
+}
+
+test('busy reads back off, clear the warning on recovery and resume the normal interval', async t => {
+  const h = polling(t, n => n <= 2 ? unavailable() :
+    { id: 'original', invoice_id: 42, status: n === 3 ? 'running' : 'done' })
+  await h.tick(3000)
+  assert.match(h.vm.error.value, /自动刷新.*无需重复提交/)
+  await h.tick(6000)
+  await h.tick(11999)
+  assert.equal(h.calls.length, 2)
+  assert.deepEqual(h.messages, [])
+  await h.tick(1)
+  assert.equal(h.vm.error.value, '')
+  assert.equal(h.vm.current.value.status, 'running')
+  await h.tick(3000)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 4)
+  assert.ok(h.calls.every(call => call.id === 42 && call.suppressToast))
+  assert.deepEqual(h.messages.map(m => m.event), ['updated', 'updated', 'finished'])
+})
+
+test('persistent 503 keeps the original task blocked and caps polling at one read per 30s', async t => {
+  const h = polling(t, unavailable)
+  for (const [i, delay] of [3000, 6000, 12000, 24000, 30000, 30000].entries()) {
+    await h.tick(delay - 1)
+    assert.equal(h.calls.length, i)
+    await h.tick(1)
+    assert.equal(h.calls.length, i + 1)
+    assert.equal(h.vm.current.value.status, 'pending')
+    assert.equal(state.invoiceSyncTaskBlocked(h.vm.current.value), true)
+  }
+  assert.deepEqual(h.messages, [])
+  h.props.active = false
+  await Promise.resolve()
+  await h.tick(60000)
+  assert.equal(h.calls.length, 6)
+})
+
+for (const status of [401, 403, 404, 500]) test(`HTTP ${status} stops a busy read retry`, async t => {
+  const h = polling(t, n => {
+    if (n === 1) unavailable()
+    throw { response: { status } }
+  })
+  await h.tick(3000)
+  await h.tick(6000)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 2)
+  assert.match(h.vm.error.value, status === 500 ? /请刷新订单/ : /权限或订单/)
+  assert.deepEqual(h.messages, [])
+})
+
+test('real uncertainty after 503 stops polling and still blocks submission', async t => {
+  const h = polling(t, n => n === 1 ? unavailable() : { id: 'original', invoice_id: 42, status: 'uncertain' })
+  await h.tick(3000)
+  await h.tick(6000)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 2)
+  assert.equal(h.vm.error.value, '')
+  assert.equal(state.invoiceSyncTaskText(h.vm.current.value), '结果待核对')
+  assert.equal(state.invoiceSyncTaskBlocked(h.vm.current.value), true)
+  assert.deepEqual(h.messages.map(m => m.event), ['updated', 'finished'])
+})
+
+for (const action of ['switch', 'leave']) test(`${action} aborts an outstanding retry and discards its late result`, async t => {
+  let release
+  const h = polling(t, n => n === 1 ? unavailable() : new Promise(resolve => { release = resolve }))
+  await h.tick(3000)
+  await h.tick(6000)
+  if (action === 'switch') {
+    h.props.invoiceId = 43
+    h.props.task = { id: 'new', invoice_id: 43, status: 'done' }
+  } else h.props.active = false
+  await Promise.resolve()
+  assert.ok(h.calls[1].signal.aborted)
+  release({ id: 'original', invoice_id: 42, status: 'done' })
+  await h.tick(0)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 2)
+  assert.equal(h.vm.current.value, h.props.task)
+  assert.deepEqual(h.messages, [])
+})

@@ -73,6 +73,18 @@ test('lost ordinary acceptance response recovers by reading without another POST
   assert.equal(reads, 1)
 })
 
+test('503 on submission and its verification read never replays the write', async () => {
+  const calls = []
+  const busy = { response: { status: 503 } }
+  const c = setup({
+    syncInvoice: async () => { calls.push('POST'); throw busy },
+    getInvoiceSyncTask: async () => { calls.push('GET'); throw busy },
+  })
+  assert.equal(await c.run(), 'failed')
+  assert.deepEqual(calls, ['POST', 'GET'])
+  assert.match(c.messages.at(-1).message, /暂时无法确认.*不会重复提交/)
+})
+
 test('a lost response cannot borrow a historical success or another order task', async () => {
   for (const task of [{ id: 'old', invoice_id: 42, status: 'done' }, { id: 'other', invoice_id: 43, status: 'running' }]) {
     const c = setup({ syncInvoice: async () => { throw Error('lost') }, getInvoiceSyncTask: async () => task })

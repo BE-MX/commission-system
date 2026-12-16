@@ -25,13 +25,15 @@ const error = ref('')
 const resolving = ref(false)
 const auth = useAuthStore()
 let timer, controller, generation = 0
+let pollDelay = 3000
 function stop() {
   generation++
+  pollDelay = 3000
   clearTimeout(timer)
   controller?.abort()
 }
 function schedule() {
-  if (props.active && invoiceSyncTaskActive(current.value)) timer = setTimeout(refresh, 3000)
+  if (props.active && invoiceSyncTaskActive(current.value)) timer = setTimeout(refresh, pollDelay)
 }
 async function resolveReview() {
   const ticket = generation
@@ -69,12 +71,20 @@ async function refresh() {
       error.value = '订单或同步任务已变化，请刷新订单'
       return
     }
+    pollDelay = 3000
+    error.value = ''
     current.value = task
     emit('updated', task)
     if (!invoiceSyncTaskActive(task)) emit('finished')
     else schedule()
   } catch (failure) {
     if (ticket !== generation) return
+    if (failure.response?.status === 503) {
+      error.value = '暂时无法读取同步进度，系统会自动刷新，无需重复提交'
+      pollDelay = Math.min(pollDelay * 2, 30000)
+      schedule()
+      return
+    }
     error.value = [401, 403, 404].includes(failure.response?.status)
       ? '权限或订单已变化，请刷新订单' : '暂时无法读取同步结果，请刷新订单；无需重复提交'
   }
