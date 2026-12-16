@@ -74,12 +74,12 @@ powershell -ExecutionPolicy Bypass -File deploy/nginx/install-ark-main-mcp.ps1
 
 ### 企业知识库（需 `knowledge:read` + 库可读权限）
 
-> **破坏性变更说明（Breaking Change）**：`search_knowledge` 与 `get_knowledge_document` 响应已统一迁移至 `{"ok": true, "data": {...}}`：`search_knowledge` 从旧版文档级 `{"ok": true, "count", "items": [document-level]}` 改为段落级 `{"ok": true, "data": {"count", "items": [section-level], "redlines", "evidence_refs", "generation", "truncated"}}`，其中红线伴随条目（`redlines`）保留完整 `section_text`；详见 [mcp-knowledge-integration.md](mcp-knowledge-integration.md)。
+> **破坏性变更说明（Breaking Change）**：`search_knowledge` 与 `get_knowledge_document` 响应已统一迁移至 `{"ok": true, "data": {...}}`：`search_knowledge` 从旧版文档级 `{"ok": true, "count", "items": [document-level]}` 改为段落级 `{"ok": true, "data": {"count", "items": [section-level], "redlines", "evidence_refs", "generation", "truncated"}}`，其中红线正文只在 `redlines` 返回一次并受 12,000 B 整包上限保护（超限标记 `section_text_truncated: true`，可再调 `get_knowledge_section` 取全文）；详见 [mcp-knowledge-integration.md](mcp-knowledge-integration.md)。
 
 | 工具 | 作用 | 说明 |
 |------|------|------|
 | `list_knowledge_catalog` | 浏览已发布知识目录与大纲 | 返回有权限的已发布非托管库目录、分类计数与可选段落大纲；支持按库、分类、市场筛选及游标分页。 |
-| `search_knowledge` | 按段落检索已发布知识与红线 | 只检索当前账号可读的已发布非托管版本；单次最多 20 条（默认 8），返回 `data.items`、`data.redlines`（保留完整 `section_text`）及 `data.evidence_refs`。 |
+| `search_knowledge` | 按段落检索已发布知识与红线 | 只检索当前账号可读的已发布非托管版本；单次最多 20 条（默认 8），返回 `data.items`、`data.redlines`（红线正文单份返回并受 12,000 B 整包及单条 2,500 B 预算约束，截断时标记 `section_text_truncated: true`）及 `data.evidence_refs`。 |
 | `get_knowledge_section` | 读取单个已发布段落全文与红线 | 按 `document_id` + `section_index` 读取段落正文、同文档红线伴随及可核验 `evidence_refs`。 |
 | `get_knowledge_document` | 读取单篇已发布文档 | 默认返回标题、大纲和纯文本（`outline_only=true` 可仅取大纲），不返回编辑器 JSON、附件或原文件下载地址。 |
 

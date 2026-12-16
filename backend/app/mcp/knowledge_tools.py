@@ -61,8 +61,23 @@ def _json(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, default=str)
 
 
+_OK_ENVELOPE_OVERHEAD = len(json.dumps({"ok": True, "data": {}}, ensure_ascii=False).encode("utf-8"))
+
+
 def _ok(data: dict) -> str:
     return _json({"ok": True, "data": data})
+
+
+def _fit_ok(data: dict, *, max_bytes: int) -> str:
+    inner_budget = max(256, max_bytes - _OK_ENVELOPE_OVERHEAD)
+    fitted = service.fit_agent_knowledge_payload(data, max_bytes=inner_budget)
+    encoded = _ok(fitted)
+    while len(encoded.encode("utf-8")) > max_bytes and inner_budget > 256:
+        overflow = len(encoded.encode("utf-8")) - max_bytes
+        inner_budget = max(256, inner_budget - max(overflow, 16))
+        fitted = service.fit_agent_knowledge_payload(fitted, max_bytes=inner_budget)
+        encoded = _ok(fitted)
+    return encoded
 
 
 def _catalog(
@@ -91,7 +106,7 @@ def _catalog(
             cursor=cursor,
         )
         data.setdefault("evidence_refs", [])
-        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES))
+        return _fit_ok(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES)
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -127,7 +142,7 @@ def _search(
             "generation": res["generation"],
             "truncated": bool(res.get("truncated", False)),
         }
-        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES))
+        return _fit_ok(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES)
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -150,12 +165,16 @@ def _get_section(
             exclude_managed=True,
             audit_action="mcp_read",
         )
+        section_payload = {
+            k: v for k, v in row.items()
+            if k not in ("redline_companions", "evidence_refs")
+        }
         data = {
-            "section": row,
+            "section": section_payload,
             "redlines": row.get("redline_companions", []),
             "evidence_refs": row.get("evidence_refs", []),
         }
-        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES))
+        return _fit_ok(data, max_bytes=MAX_MCP_KNOWLEDGE_BYTES)
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -182,7 +201,7 @@ def _get_document(db, identity: dict, document_id: int, *, outline_only: bool = 
             },
             "evidence_refs": [],
         }
-        return _ok(service.fit_agent_knowledge_payload(data, max_bytes=MAX_MCP_DOCUMENT_BYTES))
+        return _fit_ok(data, max_bytes=MAX_MCP_DOCUMENT_BYTES)
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 
@@ -227,7 +246,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def search_knowledge(params: KnowledgeSearchInput, ctx: Context) -> str:
-        """按段落检索已发布知识与红线。"""
+        """按段落检索已发布知识与红线（红线正文仅在 data.redlines 返回；若带 section_text_truncated=true，请调用 get_knowledge_section 读取全文）。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="search_knowledge")
@@ -255,7 +274,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def get_knowledge_section(params: KnowledgeSectionInput, ctx: Context) -> str:
-        """读取指定段落正文与红线。"""
+        """读取指定段落完整正文与同文档红线（当 search_knowledge 返回 section_text_truncated=true 时调用以取单段全文）。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="get_knowledge_section")

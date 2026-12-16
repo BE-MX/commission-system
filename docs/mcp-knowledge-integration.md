@@ -85,7 +85,7 @@ curl -X POST https://leshine.work/mcp/ \
 | `get_knowledge_section` | 精确读取单个已发布段落全文与同文档红线 | `document_id`（必填）、`section_index`（≥0，必填）、`revision_id`（可选） |
 | `get_knowledge_document` | 读取单篇已发布文档纯文本或大纲 | `document_id`（必填）、`outline_only`（默认 `false`，传 `true` 仅取 `sections_outline`） |
 
-四个工具均为只读、幂等。返回统一为 JSON 字符串：成功 `{"ok": true, "data": {...}}`，失败 `{"ok": false, "error": "..."}`。响应按 UTF-8 字节预算裁剪（目录/检索/段落工具上限 12,000 B，文档工具上限 24,000 B）；裁剪时优先缩减普通条目摘要或裁剪尾部普通条目，**永不截断或丢弃红线伴随全文（`section_text`）**。
+四个工具均为只读、幂等。返回统一为 JSON 字符串：成功 `{"ok": true, "data": {...}}`，失败 `{"ok": false, "error": "..."}`。响应严格控制在 UTF-8 字节预算内（目录/检索/段落工具整包上限 12,000 B，文档工具上限 24,000 B）：`search_knowledge` 中红线条目在 `items` 仅保留标识字段与 `evidence_ref`（不含 `section_text`），红线正文仅在 `redlines` 返回一次；单条红线在检索结果中上限约 2,500 B 且 `redlines` 合计不超过总预算 60%，始终保留至少 3 条普通条目（优先缩减普通摘要至 48 字符或裁剪第 4 条起的尾部普通条目）。红线正文被裁剪时同时标记 `section_text_truncated: true` 与 `truncated: true`，Agent 应调用 `get_knowledge_section` 读取单段完整正文（单段本身仍受 12,000 B 整包上限约束，超限也会截断并置位 `section_text_truncated: true`）。
 
 ### list_knowledge_catalog 返回示例
 
@@ -133,29 +133,12 @@ curl -X POST https://leshine.work/mcp/ \
     "count": 2,
     "items": [
       {
-        "library_id": 4,
-        "library_name": "外贸业务知识库",
-        "library_category": "company",
         "document_id": 101,
         "revision_id": 330,
         "version_no": 3,
+        "library_id": 4,
         "section_index": 0,
-        "chunk_no": 0,
-        "content_hash": "a1b2...64hex",
-        "heading_path": ["禁止条款"],
-        "title": "海外退换货标准流程",
-        "section_title": "禁止条款",
-        "snippet": "严禁未经质检签批口头承诺免运费退货……",
-        "section_text": "禁止条款\n严禁未经质检签批口头承诺免运费退货……（红线条目保留完整 section_text）",
-        "score": 8.42,
-        "knowledge_type": "aftersales",
-        "unit_kind": "rule",
         "audience": "redline",
-        "customer_status": "none",
-        "authority_level": "policy",
-        "review_due": null,
-        "valid_until": null,
-        "disputed": false,
         "is_redline_companion": true,
         "evidence_ref": "knowledge:101:330:0"
       },
@@ -193,7 +176,7 @@ curl -X POST https://leshine.work/mcp/ \
         "section_index": 0,
         "audience": "redline",
         "is_redline_companion": true,
-        "section_text": "禁止条款\n严禁未经质检签批口头承诺免运费退货……（红线条目保留完整 section_text）",
+        "section_text": "禁止条款\n严禁未经质检签批口头承诺免运费退货……（仅在 redlines 返回；超约 2.5 KB 或占满 60% 红线预算时截断并附 section_text_truncated: true）",
         "evidence_ref": "knowledge:101:330:0"
       }
     ],
@@ -221,7 +204,7 @@ curl -X POST https://leshine.work/mcp/ \
 }
 ```
 
-检索逻辑：基于进程内 BM25 段落索引 + 实时 SQL 存活/权限/有效期过滤，返回普通命中段落（摘要 `snippet`）并置顶伴随召回最多 3 条同文档或同分类红线段落（`redlines`，保留完整 `section_text`），每条均附带可核验的 `evidence_ref`（`knowledge:<doc>:<rev>:<sec>`）与 `content_hash`。
+检索逻辑：基于进程内 BM25 段落索引 + 实时 SQL 存活/权限/有效期过滤，返回普通命中段落（摘要 `snippet`）并置顶伴随召回最多 3 条同文档或同分类红线段落（`items` 中仅保留精简标识与 `evidence_ref`，正文在 `redlines` 单份返回并在 12,000 B 上限内按单条约 2,500 B / 合计 ≤ 60% 预算受控；超限时附 `section_text_truncated: true`，需调用 `get_knowledge_section` 取全文），每条均附带可核验的 `evidence_ref`（`knowledge:<doc>:<rev>:<sec>`）与 `content_hash`。
 
 ### get_knowledge_section 返回示例
 
@@ -248,8 +231,7 @@ curl -X POST https://leshine.work/mcp/ \
       "knowledge_type": "aftersales",
       "unit_kind": "sop",
       "authority_level": "sop",
-      "evidence_ref": "knowledge:101:330:1",
-      "redline_companions": []
+      "evidence_ref": "knowledge:101:330:1"
     },
     "redlines": [],
     "evidence_refs": [

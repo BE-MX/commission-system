@@ -35,6 +35,7 @@ _CUSTOMER_EVIDENCE_PROMPT = (
     "customer_id、profile_version、freshness。"
     "企业知识段落（evidence_ref 以 knowledge:<doc>:<rev>:<sec> 开头，仅作为公司口径或红线参考）"
     "必须原样复制 evidence_ref、evidence_content_hash，并可附带 audience、authority_level、freshness。"
+    "若 search_knowledge 返回的红线带 section_text_truncated=true，须先调用 get_knowledge_section 读取该段完整正文。"
     "每条客户判断与建议必须至少包含一条 fact:* 客户事实证据；知识证据不得单独支撑客户判断。"
 )
 _COPILOT_PROMPT += _CUSTOMER_EVIDENCE_PROMPT

@@ -276,7 +276,7 @@ export function createServer(
   )));
 
   server.registerTool("ark_search_knowledge", {
-    description: "Search ACL-authorized, published Ark company knowledge by section with redline companions pinned first and evidence_refs. Internal knowledge is not public customer evidence.",
+    description: "Search ACL-authorized, published Ark company knowledge by section with redline full text in data.redlines (items carry redline stubs with evidence_ref) and evidence_refs. If a redline has section_text_truncated=true, call ark_get_knowledge_section for full text. Internal knowledge is not public customer evidence.",
     inputSchema: z.object({
       query: z.string().min(1).max(128),
       limit: z.number().int().min(1).max(20).default(10),
@@ -291,7 +291,7 @@ export function createServer(
   )));
 
   server.registerTool("ark_get_knowledge_section", {
-    description: "Read one published company knowledge section returned by ark_list_knowledge_catalog or ark_search_knowledge, including redline companions and evidence_refs.",
+    description: "Read full text for one published company knowledge section returned by ark_list_knowledge_catalog or ark_search_knowledge (use this when search_knowledge marks section_text_truncated=true), including redline companions and evidence_refs.",
     inputSchema: z.object({
       document_id: z.number().int().min(1),
       section_index: z.number().int().min(0),

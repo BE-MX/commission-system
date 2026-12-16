@@ -812,12 +812,80 @@ def _trim_str_to_utf8(value: str, budget_bytes: int) -> str:
     return value[:lo] + suffix if target > 0 else ""
 
 
+REDLINE_SECTION_TEXT_MAX_BYTES = 2_500
+REDLINE_PAYLOAD_MAX_RATIO = 0.60
+MIN_AGENT_REGULAR_ITEMS = 3
+_REDLINE_ITEM_STUB_KEYS = (
+    "document_id",
+    "revision_id",
+    "version_no",
+    "library_id",
+    "section_index",
+    "audience",
+    "is_redline_companion",
+    "evidence_ref",
+)
+
+
+def _trim_text_field_with_flag(entry: dict, key: str, budget_bytes: int) -> bool:
+    val = entry.get(key)
+    if not isinstance(val, str) or len(val.encode("utf-8")) <= budget_bytes:
+        return False
+    entry[key] = _trim_str_to_utf8(val, budget_bytes)
+    entry["section_text_truncated"] = True
+    return True
+
+
+def _cap_redline_list(
+    redline_list: list[dict],
+    *,
+    per_item_bytes: int,
+    total_budget_bytes: int,
+) -> bool:
+    did_cut = False
+    for rl in redline_list:
+        if not isinstance(rl, dict):
+            continue
+        if rl.get("section_text"):
+            rl.pop("snippet", None)
+        if _trim_text_field_with_flag(rl, "section_text", per_item_bytes):
+            did_cut = True
+
+    def _list_bytes() -> int:
+        return len(json.dumps(redline_list, ensure_ascii=False, default=str).encode("utf-8"))
+
+    while redline_list and _list_bytes() > total_budget_bytes:
+        rl_dicts = [r for r in redline_list if isinstance(r, dict)]
+        if not rl_dicts:
+            break
+        probe = [{**r, "section_text": "", "section_text_truncated": True} for r in rl_dicts]
+        overhead = len(json.dumps(probe, ensure_ascii=False, default=str).encode("utf-8"))
+        avail = max(0, total_budget_bytes - overhead - 8 * len(rl_dicts))
+        max_cur = max((len((r.get("section_text") or "").encode("utf-8")) for r in rl_dicts), default=0)
+        if max_cur <= 0:
+            break
+        per_share = avail // len(rl_dicts)
+        if per_share >= max_cur:
+            per_share = max(0, max_cur - 32)
+        changed = False
+        for r in rl_dicts:
+            txt = r.get("section_text")
+            if isinstance(txt, str) and len(txt.encode("utf-8")) > per_share:
+                r["section_text"] = _trim_str_to_utf8(txt, per_share)
+                r["section_text_truncated"] = True
+                did_cut = True
+                changed = True
+        if not changed:
+            break
+    return did_cut
+
+
 def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> dict:
     """Bound an MCP / OpenClaw knowledge payload cleanly under a UTF-8 byte ceiling."""
-    if _json_utf8_len(payload) <= max_bytes:
-        return payload
     out = copy.deepcopy(payload)
     if "libraries" in out and isinstance(out["libraries"], list):
+        if _json_utf8_len(out) <= max_bytes:
+            return out
         out["truncated"] = True
         for lib in out["libraries"]:
             for node in lib.get("nodes") or []:
@@ -850,26 +918,64 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             if "count" in out:
                 out["count"] = len(out["items"])
 
-        out["truncated"] = True
+        # Deduplicate: redline entries in `items` carry compact stub metadata + evidence_ref only;
+        # full section_text appears once in `redlines`.
+        normalized_items: list[dict] = []
+        redlines_list = out.get("redlines") if isinstance(out.get("redlines"), list) else None
+        existing_rl_refs = {
+            r.get("evidence_ref") for r in (redlines_list or []) if isinstance(r, dict) and r.get("evidence_ref")
+        }
         for item in out["items"]:
-            if not _is_redline(item):
+            if not isinstance(item, dict):
+                normalized_items.append(item)
+                continue
+            if _is_redline(item):
+                if redlines_list is not None and item.get("section_text") and item.get("evidence_ref") not in existing_rl_refs:
+                    rl_copy = {k: v for k, v in item.items() if k != "snippet"}
+                    redlines_list.append(rl_copy)
+                    if rl_copy.get("evidence_ref"):
+                        existing_rl_refs.add(rl_copy["evidence_ref"])
+                stub = {k: item[k] for k in _REDLINE_ITEM_STUB_KEYS if k in item}
+                normalized_items.append(stub)
+            else:
                 item.pop("section_text", None)
+                normalized_items.append(item)
+        out["items"] = normalized_items
 
-        # Item 7: shrink regular snippets progressively before dropping any regular item.
-        # Item 2: never truncate or drop red-line companion text.
+        rl_total_budget = int(max_bytes * REDLINE_PAYLOAD_MAX_RATIO)
+        if isinstance(out.get("redlines"), list):
+            if _cap_redline_list(
+                out["redlines"],
+                per_item_bytes=REDLINE_SECTION_TEXT_MAX_BYTES,
+                total_budget_bytes=rl_total_budget,
+            ):
+                out["truncated"] = True
+
+        _sync_refs_and_count()
+        if _json_utf8_len(out) <= max_bytes:
+            return out
+
+        out["truncated"] = True
         for cap in (180, 120, 80, 48):
             if _json_utf8_len(out) <= max_bytes:
                 break
             for item in out["items"]:
-                if _is_redline(item):
+                if not isinstance(item, dict) or _is_redline(item):
                     continue
                 if isinstance(item.get("snippet"), str) and len(item["snippet"]) > cap:
                     item["snippet"] = item["snippet"][:cap].rstrip() + "…"
 
-        _sync_refs_and_count()
+        initial_regs = sum(1 for it in out["items"] if isinstance(it, dict) and not _is_redline(it))
+        min_keep_regs = min(MIN_AGENT_REGULAR_ITEMS, initial_regs)
         while _json_utf8_len(out) > max_bytes:
+            cur_regs = sum(1 for it in out["items"] if isinstance(it, dict) and not _is_redline(it))
+            if cur_regs <= min_keep_regs:
+                break
             drop_idx = next(
-                (i for i in range(len(out["items"]) - 1, -1, -1) if not _is_redline(out["items"][i])),
+                (
+                    i for i in range(len(out["items"]) - 1, -1, -1)
+                    if isinstance(out["items"][i], dict) and not _is_redline(out["items"][i])
+                ),
                 None,
             )
             if drop_idx is None:
@@ -878,36 +984,98 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             _sync_refs_and_count()
 
         if _json_utf8_len(out) > max_bytes:
-            # Redline items already hold full section_text; drop redundant snippet before exceeding ceiling.
+            # Hard-ceiling fallback: compact non-essential display fields and tighten redline share before touching >= 3 regular items.
             for container in (out["items"], out.get("redlines") or []):
                 for entry in container:
-                    if isinstance(entry, dict) and _is_redline(entry) and entry.get("section_text"):
-                        entry.pop("snippet", None)
+                    if isinstance(entry, dict):
+                        entry.pop("heading_path", None)
+                        entry.pop("library_name", None)
+            if _json_utf8_len(out) > max_bytes and isinstance(out.get("redlines"), list) and out["redlines"]:
+                non_rl_out = {**out, "redlines": []}
+                rl_remaining = max(256, max_bytes - _json_utf8_len(non_rl_out) - 64)
+                _cap_redline_list(
+                    out["redlines"],
+                    per_item_bytes=min(REDLINE_SECTION_TEXT_MAX_BYTES, rl_remaining),
+                    total_budget_bytes=min(rl_total_budget, rl_remaining),
+                )
+            while _json_utf8_len(out) > max_bytes:
+                drop_idx = next(
+                    (
+                        i for i in range(len(out["items"]) - 1, -1, -1)
+                        if not isinstance(out["items"][i], dict) or not _is_redline(out["items"][i])
+                    ),
+                    None,
+                )
+                if drop_idx is None:
+                    break
+                out["items"].pop(drop_idx)
+                _sync_refs_and_count()
+            while _json_utf8_len(out) > max_bytes and isinstance(out.get("redlines"), list) and out["redlines"]:
+                out["redlines"].pop()
+                _sync_refs_and_count()
+            while _json_utf8_len(out) > max_bytes and out["items"]:
+                out["items"].pop()
+                _sync_refs_and_count()
         return out
 
     if "section" in out and isinstance(out["section"], dict):
-        out["truncated"] = True
         sec = out["section"]
-        if sec.get("audience") != "redline":
-            if _json_utf8_len(out) > max_bytes and isinstance(sec.get("body_text"), str) and sec["body_text"]:
-                sec["body_text"] = ""
-            if _json_utf8_len(out) > max_bytes and isinstance(sec.get("section_text"), str) and sec["section_text"]:
-                overflow = _json_utf8_len(out) - max_bytes
-                cur_bytes = len(sec["section_text"].encode("utf-8"))
-                sec["section_text"] = _trim_str_to_utf8(sec["section_text"], max(128, cur_bytes - overflow - 16))
+        rl_total_budget = int(max_bytes * REDLINE_PAYLOAD_MAX_RATIO)
+        for rl_container in (out.get("redlines"), sec.get("redline_companions")):
+            if isinstance(rl_container, list) and rl_container:
+                if _cap_redline_list(
+                    rl_container,
+                    per_item_bytes=REDLINE_SECTION_TEXT_MAX_BYTES,
+                    total_budget_bytes=rl_total_budget,
+                ):
+                    out["truncated"] = True
+
+        if _json_utf8_len(out) <= max_bytes:
+            return out
+
+        out["truncated"] = True
+        if isinstance(sec.get("body_text"), str) and sec["body_text"]:
+            sec["body_text"] = ""
+
+        if _json_utf8_len(out) > max_bytes and sec.get("audience") == "redline":
+            tight_rl_budget = min(int(max_bytes * 0.25), 1_500)
+            for rl_container in (out.get("redlines"), sec.get("redline_companions")):
+                if isinstance(rl_container, list) and rl_container:
+                    _cap_redline_list(
+                        rl_container,
+                        per_item_bytes=tight_rl_budget,
+                        total_budget_bytes=tight_rl_budget,
+                    )
+
+        while _json_utf8_len(out) > max_bytes and isinstance(sec.get("section_text"), str) and sec["section_text"]:
+            overflow = _json_utf8_len(out) - max_bytes
+            cur_bytes = len(sec["section_text"].encode("utf-8"))
+            target_bytes = max(0, cur_bytes - max(overflow, 16) - 16)
+            trimmed = _trim_str_to_utf8(sec["section_text"], target_bytes)
+            sec["section_text_truncated"] = True
+            if trimmed == sec["section_text"]:
+                sec["section_text"] = ""
+                break
+            sec["section_text"] = trimmed
         return out
 
     if "document" in out and isinstance(out["document"], dict):
+        if _json_utf8_len(out) <= max_bytes:
+            return out
         out["truncated"] = True
         doc = out["document"]
         doc["truncated"] = True
         if _json_utf8_len(out) > max_bytes and doc.get("content_json") is not None:
             doc["content_json"] = None
         for content_key in ("content", "content_text"):
-            if _json_utf8_len(out) > max_bytes and isinstance(doc.get(content_key), str) and doc[content_key]:
+            while _json_utf8_len(out) > max_bytes and isinstance(doc.get(content_key), str) and doc[content_key]:
                 overflow = _json_utf8_len(out) - max_bytes
                 cur_bytes = len(doc[content_key].encode("utf-8"))
-                doc[content_key] = _trim_str_to_utf8(doc[content_key], max(0, cur_bytes - overflow - 32))
+                trimmed = _trim_str_to_utf8(doc[content_key], max(0, cur_bytes - max(overflow, 16) - 32))
+                if trimmed == doc[content_key]:
+                    doc[content_key] = ""
+                    break
+                doc[content_key] = trimmed
         if isinstance(doc.get("sections_outline"), list):
             while _json_utf8_len(out) > max_bytes and doc["sections_outline"]:
                 doc["sections_outline"].pop()
@@ -1405,13 +1573,19 @@ def search_sections(
     evidence_refs: list[dict] = []
     for hit in raw_hits:
         ref_str = f"knowledge:{hit['document_id']}:{hit['revision_id']}:{hit['section_index']}"
-        entry = {
-            **hit,
-            "evidence_ref": ref_str,
-        }
-        items.append(entry)
-        if hit.get("is_redline_companion") or hit.get("audience") == "redline":
-            redlines.append(dict(entry))
+        is_rl = bool(hit.get("is_redline_companion") or hit.get("audience") == "redline")
+        if is_rl:
+            stub = {k: hit[k] for k in _REDLINE_ITEM_STUB_KEYS if k in hit}
+            stub["evidence_ref"] = ref_str
+            items.append(stub)
+            rl_entry = {k: v for k, v in hit.items() if k != "snippet"}
+            rl_entry["evidence_ref"] = ref_str
+            rl_entry["section_text"] = hit.get("section_text") or hit.get("snippet") or ""
+            redlines.append(rl_entry)
+        else:
+            entry = {k: v for k, v in hit.items() if k != "section_text"}
+            entry["evidence_ref"] = ref_str
+            items.append(entry)
         evidence_refs.append({
             "evidence_ref": ref_str,
             "content_hash": hit["content_hash"],

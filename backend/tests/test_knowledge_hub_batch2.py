@@ -2136,18 +2136,14 @@ def test_b13_b14_mcp_openclaw_caps_outline_validity_catalog_cache_and_dt_tz(db, 
 
     # B13: MCP search_knowledge & get_knowledge_section cap redlines <= 3 and total bytes <= 12000
     raw_search = mcp_knowledge_tools._search(db, sales_id, "B13DenseToken", 10)
-    assert len(raw_search.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES + 64
+    assert len(raw_search.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES
     s_data = json.loads(raw_search)["data"]
     assert len(s_data["redlines"]) <= 3
-    assert all(
-        "section_text" not in item
-        for item in s_data["items"]
-        if not item.get("is_redline_companion") and item.get("audience") != "redline"
-    )
+    assert all("section_text" not in item for item in s_data["items"])
     assert all(bool(item.get("section_text")) for item in s_data["redlines"])
 
     raw_sec = mcp_knowledge_tools._get_section(db, sales_id, doc.id, 6)
-    assert len(raw_sec.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES + 64
+    assert len(raw_sec.encode("utf-8")) <= mcp_knowledge_tools.MAX_MCP_KNOWLEDGE_BYTES
     assert len(json.loads(raw_sec)["data"]["redlines"]) <= 3
 
     # B1 + catalog _agent_run max_docs cap
@@ -3353,7 +3349,7 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
     db.commit()
 
-    # 1. MCP search_knowledge keeps full redline section_text including trailing exception
+    # 1. MCP search_knowledge keeps redline full text once in redlines and stub-only in items
     mcp_payload = json.loads(mcp_knowledge_tools._search(db, reader_id, "R3RedlineFullToken"))
     assert mcp_payload["ok"] is True
     mcp_data = mcp_payload["data"]
@@ -3361,7 +3357,9 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     assert trailing_cond in mcp_data["redlines"][0]["section_text"]
     comp_items = [it for it in mcp_data["items"] if it.get("is_redline_companion")]
     reg_items = [it for it in mcp_data["items"] if not it.get("is_redline_companion")]
-    assert len(comp_items) == 1 and trailing_cond in comp_items[0]["section_text"]
+    assert len(comp_items) == 1
+    assert comp_items[0]["evidence_ref"] == mcp_data["redlines"][0]["evidence_ref"]
+    assert "section_text" not in comp_items[0] and "snippet" not in comp_items[0]
     assert len(reg_items) == 1 and "section_text" not in reg_items[0]
 
     # 2. OpenClaw /agent/knowledge/search keeps full redline section_text
@@ -3376,11 +3374,12 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
         http_data = http_res.json()["data"]
         assert len(http_data["redlines"]) == 1
         assert trailing_cond in http_data["redlines"][0]["section_text"]
+        assert all("section_text" not in it for it in http_data["items"])
     finally:
         sa_client.close()
 
     # 3. fit_agent_knowledge_payload: (a) trims regular snippets first before dropping items;
-    #    (b) drops regular items before ever truncating or dropping redline text
+    #    (b) drops regular items before shrinking redline text when under cap
     redline_entry = {
         "document_id": 1,
         "revision_id": 1,
@@ -3390,6 +3389,14 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
         "evidence_ref": "knowledge:1:1:0",
         "snippet": long_redline_body[:240],
         "section_text": long_redline_body,
+    }
+    redline_stub = {
+        "document_id": 1,
+        "revision_id": 1,
+        "section_index": 0,
+        "audience": "redline",
+        "is_redline_companion": True,
+        "evidence_ref": "knowledge:1:1:0",
     }
     regular_entries = [
         {
@@ -3401,12 +3408,12 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
             "evidence_ref": f"knowledge:{10 + i}:{10 + i}:0",
             "snippet": f"RegItem{i} " + ("x" * 220),
         }
-        for i in range(4)
+        for i in range(5)
     ]
     sample_payload = {
-        "count": 5,
+        "count": 6,
         "items": [dict(redline_entry), *[dict(r) for r in regular_entries]],
-        "redlines": [dict(redline_entry)],
+        "redlines": [{k: v for k, v in redline_entry.items() if k != "snippet"}],
         "evidence_refs": [
             {"evidence_ref": it["evidence_ref"], "content_hash": "a" * 64}
             for it in [redline_entry, *regular_entries]
@@ -3414,34 +3421,37 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     }
 
     trimmed_only_probe = {
-        **sample_payload,
+        "count": 6,
         "truncated": True,
         "items": [
-            dict(redline_entry),
+            dict(redline_stub),
             *[{**r, "snippet": r["snippet"][:180] + "…"} for r in regular_entries],
         ],
+        "redlines": [{k: v for k, v in redline_entry.items() if k != "snippet"}],
+        "evidence_refs": sample_payload["evidence_refs"],
     }
     trim_fits_bytes = len(json.dumps(trimmed_only_probe, ensure_ascii=False).encode("utf-8")) + 40
     assert len(json.dumps(sample_payload, ensure_ascii=False).encode("utf-8")) > trim_fits_bytes
     fitted_trim = service.fit_agent_knowledge_payload(sample_payload, max_bytes=trim_fits_bytes)
-    assert fitted_trim["count"] == 5
-    assert len(fitted_trim["items"]) == 5
+    assert fitted_trim["count"] == 6
+    assert len(fitted_trim["items"]) == 6
     assert trailing_cond in fitted_trim["redlines"][0]["section_text"]
-    assert trailing_cond in fitted_trim["items"][0]["section_text"]
+    assert "section_text" not in fitted_trim["items"][0]
 
     redline_only_probe = {
-        "count": 2,
+        "count": 4,
         "truncated": True,
-        "items": [dict(redline_entry), {**regular_entries[0], "snippet": regular_entries[0]["snippet"][:48] + "…"}],
-        "redlines": [dict(redline_entry)],
-        "evidence_refs": sample_payload["evidence_refs"][:2],
+        "items": [dict(redline_stub), *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries[:3]]],
+        "redlines": [{k: v for k, v in redline_entry.items() if k != "snippet"}],
+        "evidence_refs": sample_payload["evidence_refs"][:4],
     }
     drop_reg_bytes = len(json.dumps(redline_only_probe, ensure_ascii=False).encode("utf-8")) + 20
     fitted_drop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=drop_reg_bytes)
-    assert any(it["evidence_ref"] == "knowledge:1:1:0" and trailing_cond in it["section_text"] for it in fitted_drop["items"])
+    assert any(it["evidence_ref"] == "knowledge:1:1:0" and "section_text" not in it for it in fitted_drop["items"])
     assert len(fitted_drop["redlines"]) == 1
     assert trailing_cond in fitted_drop["redlines"][0]["section_text"]
-    assert len(fitted_drop["items"]) < 5
+    assert len(fitted_drop["items"]) < 6
+    assert sum(1 for it in fitted_drop["items"] if not it.get("is_redline_companion")) >= 3
 
     # 4. Section payload also trims regular section body/text before ever touching redline_companions
     sec_payload = {
@@ -3784,6 +3794,140 @@ def test_r4_item1_legacy_mail_claim_blocks_when_unretrieved_section_changes_or_t
             ),
         )
     assert exc_b.value.error_code == "knowledge_changed"
+
+
+def test_r4_item2_redline_worst_case_payload_cap_dedup_and_single_section_read(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+
+    admin = _create_user(db, "r4-i2-admin", "管理员")
+    reader = _create_user(db, "r4-i2-reader", "读者")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    reader_id = _actor(reader.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="R4 红线预算库", category="company", visibility="all_readers")
+
+    docs = []
+    markers = []
+    for i in range(3):
+        marker = f"R4_RL_END_{i}"
+        markers.append(marker)
+        rl_body = (
+            f"R4RedlineCapToken 文档{i}红线要求："
+            + ("严禁未经总监书面签批擅自免除运费或承诺加急七天交货，违者按制度追责。" * 52)
+            + marker
+        )
+        assert 1650 <= len(rl_body) <= 1850
+        doc = service.create_document(
+            db,
+            admin_id,
+            comp_lib.id,
+            title=f"R4 售后与交付红线政策 {i}",
+            content={
+                "type": "doc",
+                "content": [
+                    _heading(1, f"红线禁止条款 {i}"),
+                    _para(rl_body),
+                    _heading(1, f"常规流程说明 {i}-A"),
+                    _para(f"R4RedlineCapToken 常规处理步骤 {i}-A：" + ("核对签收单、批次号与开箱视频后按标准退换流程登记。" * 8)),
+                    _heading(1, f"常规流程说明 {i}-B"),
+                    _para(f"R4RedlineCapToken 常规处理步骤 {i}-B：" + ("客户可在签收七日内申请质检复核并提供完整照片记录。" * 8)),
+                    _heading(1, f"常规流程说明 {i}-C"),
+                    _para(f"R4RedlineCapToken 常规处理步骤 {i}-C：" + ("包装整新费及往返快递承担标准按仓库核验结果执行。" * 8)),
+                ],
+            },
+        )
+        metadata_service.put_revision_meta(
+            db,
+            admin_id,
+            doc.draft_revision_id,
+            {
+                "knowledge_type": "product",
+                "sections": [
+                    {"section_index": 0, "audience": "redline"},
+                    {"section_index": 1, "audience": "internal"},
+                    {"section_index": 2, "audience": "internal"},
+                    {"section_index": 3, "audience": "internal"},
+                ],
+            },
+        )
+        service.submit_document(db, admin_id, doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+        docs.append(doc)
+
+    mega_marker = "R4_MEGA_RL_END"
+    mega_body = (
+        "R4MegaSingleToken 超长红线正文："
+        + ("严禁在未获得商标授权或质检复核前对外承诺品牌代工与无条件全额退款。" * 155)
+        + mega_marker
+    )
+    assert len(mega_body.encode("utf-8")) > 12_000
+    mega_doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R4 超长单段红线文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "超长红线条款"),
+                _para(mega_body),
+            ],
+        },
+    )
+    metadata_service.put_revision_meta(
+        db,
+        admin_id,
+        mega_doc.draft_revision_id,
+        {"knowledge_type": "sop", "sections": [{"section_index": 0, "audience": "redline"}]},
+    )
+    service.submit_document(db, admin_id, mega_doc.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # 1. Worst-case search (limit=8 and limit=20): whole response strictly <= 12,000 B, >= 3 regular items, redlines deduplicated & capped
+    for lim in (8, 20):
+        raw_search = mcp_knowledge_tools._search(db, reader_id, "R4RedlineCapToken", limit=lim)
+        search_bytes = len(raw_search.encode("utf-8"))
+        assert search_bytes <= 12_000, f"limit={lim} response {search_bytes} B exceeds 12,000 B cap"
+
+        payload = json.loads(raw_search)
+        assert payload["ok"] is True
+        data = payload["data"]
+        assert len(data["redlines"]) == 3
+        redlines_json_bytes = len(json.dumps(data["redlines"], ensure_ascii=False).encode("utf-8"))
+        assert redlines_json_bytes <= int(12_000 * 0.60)
+        for rl in data["redlines"]:
+            assert rl.get("section_text")
+            assert len(rl["section_text"].encode("utf-8")) <= 2_500
+            assert rl.get("section_text_truncated") is True
+
+        rl_items = [it for it in data["items"] if it.get("is_redline_companion") or it.get("audience") == "redline"]
+        reg_items = [it for it in data["items"] if not it.get("is_redline_companion") and it.get("audience") != "redline"]
+        assert len(rl_items) == 3
+        for rl_it in rl_items:
+            assert rl_it.get("evidence_ref", "").startswith("knowledge:")
+            assert "section_text" not in rl_it
+            assert "snippet" not in rl_it
+        assert len(reg_items) >= 3
+
+    # 2. get_knowledge_section on a ~1,700-char (~5.1 KB) redline returns full untruncated text within 12 KB cap
+    raw_sec = mcp_knowledge_tools._get_section(db, reader_id, docs[0].id, 0)
+    assert len(raw_sec.encode("utf-8")) <= 12_000
+    sec_data = json.loads(raw_sec)["data"]
+    assert markers[0] in sec_data["section"]["section_text"]
+    assert not sec_data["section"].get("section_text_truncated")
+
+    # 3. get_knowledge_section on an oversized (>12 KB) single redline still enforces 12 KB cap and sets section_text_truncated
+    raw_mega = mcp_knowledge_tools._get_section(db, reader_id, mega_doc.id, 0)
+    assert len(raw_mega.encode("utf-8")) <= 12_000
+    mega_data = json.loads(raw_mega)["data"]
+    assert mega_data["truncated"] is True
+    assert mega_data["section"].get("section_text_truncated") is True
+    assert mega_data["section"]["section_text"]
+
 
 
 

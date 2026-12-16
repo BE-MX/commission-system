@@ -1085,7 +1085,6 @@ def search(
                 fallback_text_by_pair[(r_id, s_idx)] = s_txt or ""
 
     req_cust_status = filters.get("customer_status")
-    redline_text_budget = MAX_REDLINE_COMPANIONS
     results: list[dict[str, Any]] = []
     for is_companion, sc, indexed, sec_meta in ordered_entries:
         audience = sec_meta.audience
@@ -1126,19 +1125,13 @@ def search(
             "disputed": False,
             "is_redline_companion": is_companion,
         }
-        want_redline_text = (
-            include_redline_section_text
-            and (is_companion or audience == "redline")
-            and redline_text_budget > 0
-        )
+        want_redline_text = include_redline_section_text and (is_companion or audience == "redline")
         if include_section_text or want_redline_text:
             payload["section_text"] = (
                 snapshot.full_text_by_rev_sec.get((indexed.revision_id, indexed.section_index))
                 or fallback_text_by_pair.get((indexed.revision_id, indexed.section_index))
                 or indexed.section_text
             )
-            if want_redline_text and not include_section_text:
-                redline_text_budget -= 1
         results.append(payload)
 
     return results
