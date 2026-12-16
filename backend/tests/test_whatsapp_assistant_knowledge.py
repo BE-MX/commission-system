@@ -216,3 +216,39 @@ def test_ascii_matches_whole_words_and_invalid_metadata_fails_closed(db):
     assert not knowledge.revalidate_sources(db, ACTOR, [{**sources[0], "section_index": -1}])
     assert not knowledge.revalidate_sources(db, ACTOR, [{**sources[0], "source_id": "invented"}])
     assert not knowledge.revalidate_sources(db, ACTOR, [{"document_id": 1}])
+
+
+def test_r3_item6_assistant_reserves_slot_for_top_redline_companion(db):
+    # 7 regular docs + 1 redline companion in the top doc -> 5 regulars + 1 reserved companion = 6 sources
+    doc_main, rev_main = document(
+        db,
+        "R3Slot Main",
+        nodes=[
+            node("heading", "正常工艺"),
+            node("paragraph", "R3AssistSlotToken 正常交付周期与接缝工艺说明。"),
+            node("heading", "红线禁止"),
+            node("paragraph", "R3AssistSlotToken 严禁承诺 48 小时必达或免退货费。"),
+        ],
+    )
+    db.add(KnowledgeRevisionMeta(revision_id=rev_main.id, knowledge_type="product", is_active=True))
+    db.add(KnowledgeSectionMeta(revision_id=rev_main.id, section_index=1, content_hash="r" * 64, audience="redline"))
+    for idx in range(6):
+        _, r = document(db, f"R3Slot Extra {idx}", f"R3AssistSlotToken 常规产品参考条目 {idx}。")
+        db.add(KnowledgeRevisionMeta(revision_id=r.id, knowledge_type="product", is_active=True))
+
+    # Separate topic with 7 regular docs and NO redline companion -> fills all 6 slots with regulars
+    for idx in range(7):
+        _, r = document(db, f"R3NoRedline {idx}", f"R3NoCompanionToken 常规解答 {idx}。")
+        db.add(KnowledgeRevisionMeta(revision_id=r.id, knowledge_type="product", is_active=True))
+    db.commit()
+
+    sources = knowledge.retrieve_sources(db, ACTOR, ["R3AssistSlotToken"])
+    assert len(sources) == 6
+    assert sum(len(s["text"]) for s in sources) <= 8000
+    assert not (sources[0]["document_id"] == doc_main.id and sources[0]["section_index"] == 1)
+    assert any(s["document_id"] == doc_main.id and s["section_index"] == 1 for s in sources)
+    assert sum(1 for s in sources if not (s["document_id"] == doc_main.id and s["section_index"] == 1)) == 5
+
+    no_redline_sources = knowledge.retrieve_sources(db, ACTOR, ["R3NoCompanionToken"])
+    assert len(no_redline_sources) == 6
+    assert all("R3NoCompanionToken" in s["text"] for s in no_redline_sources)

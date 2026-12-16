@@ -30,10 +30,25 @@ def _source_id(document_id: int, revision_id: int, section_index: int) -> str:
     return f"knowledge:{document_id}:{revision_id}:{section_index}"
 
 
+def _to_source(item: dict, text: str) -> dict:
+    return {
+        "source_id": _source_id(item["document_id"], item["revision_id"], item["section_index"]),
+        "document_id": item["document_id"],
+        "revision_id": item["revision_id"],
+        "library_id": item["library_id"],
+        "title": item["title"],
+        "version_no": item["version_no"],
+        "section_index": item["section_index"],
+        "content_hash": item["content_hash"],
+        "text": text,
+    }
+
+
 def retrieve_sources(db, actor: dict, queries: list[str]) -> list[dict]:
     """Return at most six complete readable published sections / 8000 chars.
 
     Uses a single unified retrieval pass instead of multi-round SQL LIKE loops.
+    Reserves one slot for the top red-line companion when one exists.
     Pure-read: never audits or commits.
     """
     if not access.has_platform(actor, "knowledge:read"):
@@ -49,35 +64,56 @@ def retrieve_sources(db, actor: dict, queries: list[str]) -> list[dict]:
         purpose="assistant",
         include_section_text=True,
     )
-    selected: list[dict] = []
-    seen_sources: set[tuple[int, int, int]] = set()
-    chars = 0
-    regular_hits = [item for item in hits if not item.get("is_redline_companion")]
-    companion_hits = [item for item in hits if item.get("is_redline_companion")]
-    for item in [*regular_hits, *companion_hits]:
+    seen_hits: set[tuple[int, int, int]] = set()
+    eligible_regulars: list[tuple[tuple[int, int, int], dict, str]] = []
+    eligible_companions: list[tuple[tuple[int, int, int], dict, str]] = []
+    for item in hits:
         text = item.get("section_text") or ""
         if not text.strip() or len(text) > MAX_TEXT_CHARS:
             continue
         key = (item["document_id"], item["revision_id"], item["section_index"])
-        if key in seen_sources:
+        if key in seen_hits:
             continue
-        seen_sources.add(key)
+        seen_hits.add(key)
+        if item.get("is_redline_companion"):
+            eligible_companions.append((key, item, text))
+        else:
+            eligible_regulars.append((key, item, text))
+
+    selected: list[dict] = []
+    picked_keys: set[tuple[int, int, int]] = set()
+    chars = 0
+
+    reserved_companion: tuple[tuple[int, int, int], dict, str] | None = None
+    if eligible_companions and (
+        not eligible_regulars
+        or len(eligible_regulars[0][2]) + len(eligible_companions[0][2]) <= MAX_TEXT_CHARS
+    ):
+        reserved_companion = eligible_companions[0]
+
+    if reserved_companion is not None:
+        comp_key, comp_item, comp_text = reserved_companion
+        reg_slot_cap = MAX_SOURCES - 1
+        reg_char_cap = MAX_TEXT_CHARS - len(comp_text)
+        for key, item, text in eligible_regulars:
+            if len(selected) >= reg_slot_cap:
+                break
+            if chars + len(text) <= reg_char_cap:
+                selected.append(_to_source(item, text))
+                picked_keys.add(key)
+                chars += len(text)
+        selected.append(_to_source(comp_item, comp_text))
+        picked_keys.add(comp_key)
+        chars += len(comp_text)
+
+    for key, item, text in [*eligible_regulars, *eligible_companions]:
         if len(selected) >= MAX_SOURCES:
             break
+        if key in picked_keys:
+            continue
         if chars + len(text) <= MAX_TEXT_CHARS:
-            selected.append(
-                {
-                    "source_id": _source_id(item["document_id"], item["revision_id"], item["section_index"]),
-                    "document_id": item["document_id"],
-                    "revision_id": item["revision_id"],
-                    "library_id": item["library_id"],
-                    "title": item["title"],
-                    "version_no": item["version_no"],
-                    "section_index": item["section_index"],
-                    "content_hash": item["content_hash"],
-                    "text": text,
-                }
-            )
+            selected.append(_to_source(item, text))
+            picked_keys.add(key)
             chars += len(text)
     return selected
 
