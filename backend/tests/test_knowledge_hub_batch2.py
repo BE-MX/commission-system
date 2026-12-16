@@ -3471,6 +3471,158 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     assert trailing_cond in fitted_sec["section"]["redline_companions"][0]["section_text"]
 
 
+def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
+    import asyncio
+    from app.ai import agent_service
+    from app.ai.models import AiCallLog, AiPreset, AiProvider
+    from app.mcp.server import mcp
+
+    settings = type(
+        "Settings",
+        (),
+        {
+            "AGENT_RUNTIME_ENABLED": True,
+            "AGENT_RUNTIME_DSH_ENABLED": True,
+            "AGENT_RUNTIME_COPILOT_ENABLED": True,
+            "AGENT_RUNTIME_REPURCHASE_ENABLED": True,
+            "AGENT_RUNTIME_SALES_SHADOW_ENABLED": True,
+            "AGENT_RUNTIME_WEB_SEARCH_ENABLED": True,
+            "AGENT_RUNTIME_MAX_ACTIVE_PER_USER": 4,
+            "AGENT_RUNTIME_MAX_STEPS_PER_RUN": 20,
+            "AGENT_RUNTIME_RUN_TIMEOUT_SECONDS": 600,
+            "AGENT_RUNTIME_WORKER_LEASE_SECONDS": 180,
+            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 200_000,
+            "AGENT_RUNTIME_RUN_TOKEN_SECRET": "test-r3-secret-at-least-32-characters",
+            "JWT_SECRET_KEY": "test-r3-jwt-secret-at-least-32-characters",
+            "JWT_ALGORITHM": "HS256",
+        },
+    )()
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(agent_service, "get_settings", lambda: settings)
+
+    runtime_seed.seed_default_profiles(db)
+    owner = _create_user(db, "r3-i3-owner", "R3 Owner")
+    cust = CustomerAccount(
+        customer_code="C-R3-03",
+        display_name="R3 Customer",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    provider = AiProvider(name="r3-p", provider_type="direct", api_base="https://models.example/v1", api_type="openai", is_enabled=True)
+    db.add(provider)
+    db.flush()
+    for p_name in ("agent_runtime_copilot", "agent_runtime_repurchase"):
+        if db.query(AiPreset).filter(AiPreset.preset_name == p_name).one_or_none() is None:
+            db.add(AiPreset(preset_name=p_name, provider_id=provider.id, model="deepseek-chat", system_prompt="", parameters={"max_tokens": 2500}, is_enabled=True))
+    db.commit()
+
+    real_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": t.name,
+                "description": t.description or "",
+                "parameters": t.inputSchema or {"type": "object", "properties": {}},
+            },
+        }
+        for t in asyncio.run(mcp.list_tools())
+    ]
+    tools_by_name = {item["function"]["name"]: item for item in real_tools}
+    max_tool_output = json.dumps({"ok": True, "data": {"items": ["x" * 11_900]}}, ensure_ascii=False)
+    assert len(max_tool_output.encode("utf-8")) <= 12_000
+
+    for idx, profile_key in enumerate(("customer_order_copilot", "repurchase_risk_analyst")):
+        db.query(AiCallLog).delete()
+        db.flush()
+        profile = runtime_service.get_active_profile(db, profile_key)
+        effective_tools = [tools_by_name[name] for name in (profile.tool_allowlist or [])]
+        max_steps = int(profile.limits_json["max_steps"])
+        max_total_tokens = int(profile.limits_json["max_total_tokens"])
+        desired_output = int(profile.limits_json["max_output_tokens"])
+        assert max_steps == 6
+        assert max_total_tokens < 200_000
+
+        run = runtime_models.AgentRun(
+            id=900 + idx,
+            session_id=900 + idx,
+            profile_id=profile.id,
+            owner_user_id=owner.id,
+            idempotency_key=f"r3-i3-{profile_key}",
+            trigger_type="user",
+            source_runtime=profile.runtime,
+            mode=profile.mode,
+            status="running",
+            input_json={"customer_id": cust.id, "question": "Full multi-step analysis"},
+            context_snapshot={},
+            prompt_tokens=0,
+            completion_tokens=0,
+            cost_usd=Decimal("0"),
+            steps_used=0,
+        )
+        governed_messages = [
+            {"role": "system", "content": profile.system_prompt},
+            {"role": "user", "content": "请结合客户事实与企业知识给出完整分析。"},
+        ]
+
+        for step in range(1, max_steps + 1):
+            allowed_output, reserved_tokens, estimated_prompt = agent_service._reserve_budget(
+                db,
+                run,
+                profile,
+                messages=governed_messages,
+                tools=effective_tools,
+                desired_output_tokens=desired_output,
+            )
+            assert allowed_output == desired_output, f"{profile_key} step {step}/{max_steps}: clamped {allowed_output} < {desired_output}"
+            assert reserved_tokens <= max_total_tokens
+
+            # Settle conservative 3 B/token prompt + tool/final completion tokens
+            step_prompt_tok = (estimated_prompt + 2) // 3
+            step_comp_tok = 350 if step < max_steps else desired_output
+            run.prompt_tokens += step_prompt_tok
+            run.completion_tokens += step_comp_tok
+            run.steps_used = step
+            db.add(AiCallLog(
+                task_id=f"r3-{profile_key}-s{step}",
+                caller_module="agent_runtime",
+                caller_user_id=owner.id,
+                preset_id=None,
+                preset_name=profile.model_preset,
+                provider_id=provider.id,
+                provider_type="direct",
+                model="deepseek-chat",
+                prompt_snapshot="{}",
+                status="success",
+                tokens_prompt=step_prompt_tok,
+                tokens_completion=step_comp_tok,
+                tokens_used=step_prompt_tok + step_comp_tok,
+                created_at=core_time.beijing_now(),
+            ))
+            db.flush()
+
+            if step < max_steps:
+                call_id = f"call_{step}"
+                governed_messages.append({
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": call_id, "type": "function", "function": {"name": "search_knowledge", "arguments": '{"query":"policy"}'}}],
+                })
+                governed_messages.append({"role": "tool", "tool_call_id": call_id, "content": max_tool_output})
+
+        assert run.steps_used == max_steps
+        assert run.prompt_tokens + run.completion_tokens <= max_total_tokens
+        assert run.prompt_tokens + run.completion_tokens <= 200_000
+
+
 
 
 

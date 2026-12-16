@@ -127,6 +127,21 @@ def _cited_statement_array() -> dict:
     }
 
 
+# Multi-step budget arithmetic for v6 profiles (bounded by AGENT_RUNTIME_DAILY_TOKEN_BUDGET = 200,000):
+# `_reserve_budget` reserves `estimated_prompt_bytes + desired_output_tokens` on each step against both
+# `run_remaining = max_total_tokens - run.prompt_tokens - run.completion_tokens - E_k` and `daily_remaining`.
+# Measured step-1 base UTF-8 bytes B with real MCP tools:
+#   - customer_order_copilot v6 (10 tools): B = 11,536 B (tools 9,938 B), max_output_tokens O = 4,000
+#   - repurchase_risk_analyst v6 (8 tools): B = 9,194 B (tools 7,919 B), max_output_tokens O = 2,500
+# Assuming max-size tool outputs (12,000 B = MAX_MCP_KNOWLEDGE_BYTES / MAX_SOURCE_CHARS) + ~400 B
+# assistant tool_call & JSON framing per step (dM = 12,400 B), step k has E_k = B + (k - 1) * dM.
+# At max_steps=12, E_12=147,936 B and steps 1..11 accumulate ~273.5k tokens (at 3 B/tok + 350 tok/step),
+# requiring >425k tokens (> 200k daily budget). Aligning both profiles to max_steps=6 (5 tool calls + 1
+# synthesis step) keeps step-6 reservation and worker_service.complete_run inside both caps:
+#   - copilot v6 (max_steps=6): E_6=73,536 B, acc_1..5=61,310 tok -> step-6 reserve=138,846 <= 150,000;
+#     settled completion total = 89,822 <= 150,000 < 200,000 daily budget.
+#   - repurchase v6 (max_steps=6): E_6=71,194 B, acc_1..5=57,408 tok -> step-6 reserve=131,102 <= 140,000;
+#     settled completion total = 83,640 <= 140,000 < 200,000 daily budget.
 PROFILE_SEEDS = [
     {
         "profile_key": "customer_order_copilot",
@@ -144,7 +159,7 @@ PROFILE_SEEDS = [
             "get_customer_source_chunks",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 12, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 36000},
+        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 150000},
         "policy_json": {
             "read_only": True, "human_confirm_business_write": True, "evidence_required": True,
             "claim_evidence_required": True,
@@ -175,7 +190,7 @@ PROFILE_SEEDS = [
             "get_customer_actions", "get_customer_evidence",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 12, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 24000},
+        "limits_json": {"max_steps": 6, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 140000},
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,
