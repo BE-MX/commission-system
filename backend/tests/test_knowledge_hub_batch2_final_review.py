@@ -992,3 +992,257 @@ def test_p2_item3_all_redline_hits_emoji_256char_titles_degrade_and_record_omitt
     sec_data = json.loads(sec_raw)["data"]
     assert sec_data["section"]["evidence_ref"] == omitted_refs[0]
     assert "P2EmojiHitToken" in sec_data["section"]["section_text"]
+
+
+def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    settings = _runtime_settings("p3-i4")
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(runtime_worker, "get_settings", lambda: settings)
+    monkeypatch.setattr(token_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(agent_service, "get_settings", lambda: settings)
+
+    runtime_seed.seed_default_profiles(db)
+    sales = _create_user(db, "p3-i4-sales", "Sales")
+    _grant_role(db, sales, "p3_i4_sales_role", ("agent_runtime:invoke", "customer:read", "knowledge:read"))
+    cust_fx = _setup_customer_with_dense_data(db, sales, suffix="4")
+    cust = cust_fx["customer"]
+    _seed_presets(db)
+    db.commit()
+
+    tools_by_name = _real_dsh_tools()
+    captured = {"body": None}
+
+    class _CapResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            yield 'data: {"id":"p3-i4","choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}'
+            yield 'data: {"id":"p3-i4","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}'
+            yield "data: [DONE]"
+
+    class _CapClient:
+        def __init__(self, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def stream(self, *_a, **kw):
+            captured["body"] = kw.get("json")
+            return _CapResp()
+
+    monkeypatch.setattr(agent_service.httpx, "Client", _CapClient)
+
+    # 1. Customer profiles still receive fact:* instruction on final step
+    for pkey in ("customer_order_copilot", "repurchase_risk_analyst"):
+        prof = runtime_service.get_active_profile(db, pkey)
+        eff_tools = [tools_by_name[n] for n in (prof.tool_allowlist or [])]
+        sess = runtime_service.create_session(
+            db,
+            {"profile_key": pkey, "title": f"I4-{pkey}", "context_type": "customer", "context_id": str(cust.id)},
+            user_id=sales.id,
+            system_initiated=True,
+        )
+        run = runtime_service.create_run(
+            db,
+            sess.id,
+            {
+                "idempotency_key": f"p3-i4-{pkey}",
+                "input": {"customer_id": cust.id, "question": "分析客户"},
+                "trigger_type": "schedule" if pkey == "repurchase_risk_analyst" else "user",
+                "business_ref_type": "customer",
+                "business_ref_id": str(cust.id),
+            },
+            user_id=sales.id,
+            permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+            roles=["p3_i4_sales_role"],
+            system_initiated=pkey == "repurchase_risk_analyst",
+        )
+        db.commit()
+        claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final", runtimes=["dsh"])
+        seq = claim["next_sequence_no"]
+        max_steps = int(prof.limits_json["max_steps"])
+        runtime_worker.append_worker_events(
+            db,
+            run.id,
+            worker_id="dsh-worker-final",
+            lease_token=claim["lease_token"],
+            events=[
+                WorkerEventInput(
+                    sequence_no=seq,
+                    event_id=f"i4-{pkey}-start",
+                    event_type="run.started",
+                    actor_type="runtime",
+                    payload={},
+                ),
+                *[
+                    WorkerEventInput(
+                        sequence_no=seq + 1 + i,
+                        event_id=f"i4-{pkey}-{i}",
+                        event_type="model.requested",
+                        actor_type="model",
+                        payload={"step": i + 1},
+                    )
+                    for i in range(max_steps)
+                ],
+            ],
+        )
+        stream, _ = agent_service.prepare_agent_chat(
+            db,
+            claims=decode_run_token(claim["run_token"]),
+            messages=[{"role": "user", "content": "分析客户"}],
+            tools=eff_tools,
+            tool_choice="auto",
+        )
+        b"".join(stream)
+        injected = captured["body"]["messages"][-1]["content"]
+        assert "fact:*" in injected
+        assert "tools" not in captured["body"]
+        runtime_worker.fail_run(db, run.id, worker_id="dsh-worker-final", lease_token=claim["lease_token"], error_code="TEST_DONE", error_message="done", ambiguous=False)
+        db.commit()
+
+    # 2. sales_discovery_shadow receives web-evidence instruction WITHOUT fact:* on budget lookahead final step
+    shadow_prof = runtime_service.get_active_profile(db, "sales_discovery_shadow")
+    shadow_tools = [tools_by_name[n] for n in (shadow_prof.tool_allowlist or [])]
+    shadow_sess = runtime_service.create_session(
+        db,
+        {"profile_key": "sales_discovery_shadow", "title": "I4-shadow", "context_type": "sales_shadow", "context_id": "job-1"},
+        user_id=sales.id,
+        system_initiated=True,
+    )
+    shadow_run = runtime_service.create_run(
+        db,
+        shadow_sess.id,
+        {
+            "idempotency_key": "p3-i4-shadow",
+            "input": {"job_id": 1, "query": "human hair wholesale UK"},
+            "trigger_type": "shadow",
+            "business_ref_type": "sales_shadow",
+            "business_ref_id": "job-1",
+        },
+        user_id=sales.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["p3_i4_sales_role"],
+        system_initiated=True,
+    )
+    db.commit()
+    shadow_claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final", runtimes=["dsh"])
+    runtime_worker.append_worker_events(
+        db,
+        shadow_run.id,
+        worker_id="dsh-worker-final",
+        lease_token=shadow_claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=shadow_claim["next_sequence_no"], event_id="i4-shadow-start", event_type="run.started", actor_type="runtime", payload={})],
+    )
+    web_msgs = [
+        {"role": "user", "content": "搜索潜在客户"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "web_1", "type": "function", "function": {"name": "mcp__ark__fetch_public_page", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "web_1", "content": json.dumps({"ok": True, "data": {"url": "https://example.co.uk", "text": "Wholesale human hair supplier"}})},
+    ]
+    est_web_final = agent_service._estimate_prompt_bytes(
+        [{"role": "system", "content": shadow_prof.system_prompt}, *web_msgs, {"role": "user", "content": agent_service._WEB_EVIDENCE_FINAL_STEP_INSTRUCTION}],
+        [],
+    )
+    shadow_run_row = db.get(runtime_models.AgentRun, shadow_run.id)
+    shadow_cap = int(shadow_prof.limits_json["max_total_tokens"])
+    shadow_out = int(shadow_prof.limits_json["max_output_tokens"])
+    shadow_run_row.prompt_tokens = shadow_cap - (est_web_final + shadow_out + 100)
+    db.commit()
+    stream, _ = agent_service.prepare_agent_chat(
+        db,
+        claims=decode_run_token(shadow_claim["run_token"]),
+        messages=web_msgs,
+        tools=shadow_tools,
+        tool_choice="auto",
+    )
+    b"".join(stream)
+    shadow_injected = captured["body"]["messages"][-1]["content"]
+    assert "fact:" not in shadow_injected
+    assert "source_url" in shadow_injected
+    assert "required_output_schema" in shadow_injected
+    assert "tools" not in captured["body"]
+    runtime_worker.fail_run(db, shadow_run.id, worker_id="dsh-worker-final", lease_token=shadow_claim["lease_token"], error_code="TEST_DONE", error_message="done", ambiguous=False)
+    db.commit()
+
+    # 3. Per-profile limits_json.final_step_instruction override is honored verbatim
+    custom_instruction = "CUSTOM_OVERRIDE: emit only verified supplier URLs matching required_output_schema."
+    shadow_prof.status = "inactive"
+    custom_prof = runtime_models.AgentProfile(
+        profile_key="sales_discovery_shadow",
+        version=99,
+        name="Custom Final Instruction",
+        description="override test",
+        runtime="dsh",
+        mode="shadow",
+        model_preset="agent_runtime_sales_shadow",
+        system_prompt="sys",
+        prompt_hash="custom-hash",
+        skill_manifest=[],
+        tool_allowlist=["search_web", "fetch_public_page"],
+        limits_json={
+            "max_steps": 1,
+            "timeout_seconds": 120,
+            "max_output_tokens": 1200,
+            "max_total_tokens": 30000,
+            "final_step_instruction": custom_instruction,
+        },
+        policy_json={"read_only": True, "shadow_only": True, "evidence_required": True, "artifact_type": "sales_discovery_shadow_result"},
+        output_schema=shadow_prof.output_schema,
+        status="active",
+    )
+    db.add(custom_prof)
+    db.flush()
+    custom_sess = runtime_service.create_session(
+        db,
+        {"profile_key": "sales_discovery_shadow", "title": "Custom Override", "context_type": "sales_shadow", "context_id": "custom-1"},
+        user_id=sales.id,
+        system_initiated=True,
+    )
+    custom_run = runtime_service.create_run(
+        db,
+        custom_sess.id,
+        {
+            "idempotency_key": "p3-i4-custom",
+            "input": {"query": "override"},
+            "trigger_type": "shadow",
+            "business_ref_type": "sales_shadow",
+            "business_ref_id": "custom-1",
+        },
+        user_id=sales.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["p3_i4_sales_role"],
+        system_initiated=True,
+    )
+    db.commit()
+    custom_claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final", runtimes=["dsh"])
+    runtime_worker.append_worker_events(
+        db,
+        custom_run.id,
+        worker_id="dsh-worker-final",
+        lease_token=custom_claim["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=custom_claim["next_sequence_no"], event_id="i4-custom-start", event_type="run.started", actor_type="runtime", payload={}),
+            WorkerEventInput(sequence_no=custom_claim["next_sequence_no"] + 1, event_id="i4-custom-m1", event_type="model.requested", actor_type="model", payload={"step": 1}),
+        ],
+    )
+    stream, _ = agent_service.prepare_agent_chat(
+        db,
+        claims=decode_run_token(custom_claim["run_token"]),
+        messages=[{"role": "user", "content": "override run"}],
+        tools=shadow_tools,
+        tool_choice="auto",
+    )
+    b"".join(stream)
+    assert captured["body"]["messages"][-1]["content"] == custom_instruction
+    assert "tools" not in captured["body"]

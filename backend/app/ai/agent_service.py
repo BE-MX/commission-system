@@ -60,6 +60,20 @@ _FINAL_STEP_INSTRUCTION = (
     "请仅依据目前已获取的工具证据直接收敛并输出符合 required_output_schema 的最终 JSON 对象；"
     "每条客户判断与建议必须至少包含一条已获取的 fact:* 客户事实证据，不得编造未获取的信息。"
 )
+_WEB_EVIDENCE_FINAL_STEP_INSTRUCTION = (
+    "已达本次运行的预算或步数收尾边界，本轮不再提供工具调用。"
+    "请仅依据目前已获取的公开网页工具结果直接收敛并输出符合 required_output_schema 的最终 JSON 对象；"
+    "每条候选信息必须附带已获取的 source_url、captured_at、source 与 tool_call_id 证据，不得编造未访问的页面或事实。"
+)
+_GENERIC_EVIDENCE_FINAL_STEP_INSTRUCTION = (
+    "已达本次运行的预算或步数收尾边界，本轮不再提供工具调用。"
+    "请仅依据目前已获取的工具证据直接收敛并输出符合 required_output_schema 的最终 JSON 对象；"
+    "不得编造未获取的信息。"
+)
+_SCHEMA_ONLY_FINAL_STEP_INSTRUCTION = (
+    "已达本次运行的预算或步数收尾边界，本轮不再提供工具调用。"
+    "请直接收敛并输出符合 required_output_schema 的最终 JSON 对象；不得编造未确认的信息。"
+)
 _AGENT_RUN_TOOL_OUTPUT_CAP_BYTES = 12_000
 _TOOL_OUTPUT_ESCAPE_FACTOR = 1.1
 _TOOL_ROUND_FRAMING_BYTES = 400
@@ -437,6 +451,27 @@ def _has_successful_evidence_tool_call(
     return False
 
 
+def _final_step_instruction(profile: AgentProfile) -> str:
+    limits = profile.limits_json if isinstance(profile.limits_json, dict) else {}
+    policy = profile.policy_json if isinstance(profile.policy_json, dict) else {}
+    for source in (limits, policy):
+        override = source.get("final_step_instruction")
+        if isinstance(override, str) and override.strip():
+            return override
+    schema = profile.output_schema if isinstance(profile.output_schema, dict) else {}
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    ev_prop = props.get("evidence") if isinstance(props.get("evidence"), dict) else {}
+    ev_items = ev_prop.get("items") if isinstance(ev_prop.get("items"), dict) else {}
+    ev_item_props = ev_items.get("properties") if isinstance(ev_items.get("properties"), dict) else {}
+    if policy.get("claim_evidence_required") or "customer_id" in ev_item_props:
+        return _FINAL_STEP_INSTRUCTION
+    if "candidates" in props or policy.get("shadow_only"):
+        return _WEB_EVIDENCE_FINAL_STEP_INSTRUCTION
+    if policy.get("evidence_required"):
+        return _GENERIC_EVIDENCE_FINAL_STEP_INSTRUCTION
+    return _SCHEMA_ONLY_FINAL_STEP_INSTRUCTION
+
+
 def _reserve_budget(
     db: Session, run: AgentRun, profile: AgentProfile,
     *, messages: list[dict], tools: list[dict], desired_output_tokens: int,
@@ -545,7 +580,7 @@ def prepare_agent_chat(
             # do not reject tool_choice without tools while freeing tool bytes.
             governed_messages = [
                 *governed_messages,
-                {"role": "user", "content": _FINAL_STEP_INSTRUCTION},
+                {"role": "user", "content": _final_step_instruction(profile)},
             ]
             body["messages"] = governed_messages
             effective_tools = []
