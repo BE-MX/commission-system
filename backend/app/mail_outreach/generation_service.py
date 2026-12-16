@@ -784,6 +784,11 @@ def create_human_revision(
     else:
         raw_claims = edits.get("claims") if edits.get("claims") is not None else (current.claims_json if current.claims_json is not None else [])
         prior_sigs = {_claim_signature(c) for c in (current.claims_json or []) if isinstance(c, dict)}
+        current_frozen = current.evidence_snapshot_json or {}
+        has_frozen_sections = "cited_knowledge_sections" in current_frozen
+        raw_frozen_sections = current_frozen.get("cited_knowledge_sections")
+        frozen_sections = raw_frozen_sections if isinstance(raw_frozen_sections, list) else []
+        frozen_rev_ids = set(current_frozen.get("knowledge_version_ids") or [])
         needs_fresh_knowledge = (
             isinstance(raw_claims, list)
             and any(
@@ -791,6 +796,13 @@ def create_human_revision(
                 or (
                     _claim_signature(c) not in prior_sigs
                     and (c.get("knowledge_version_id") is not None or c.get("evidence_ref") is not None or c.get("section_index") is not None)
+                )
+                or (
+                    _claim_signature(c) in prior_sigs
+                    and c.get("knowledge_version_id") is not None
+                    and c.get("evidence_ref") is None
+                    and c.get("section_index") is None
+                    and not (has_frozen_sections and _match_frozen_cited_sections(frozen_sections, c))
                 )
                 for c in raw_claims
             )
@@ -806,10 +818,6 @@ def create_human_revision(
         subject = (edits.get("subject") or current.subject).strip()[:255]
         body_text = edits.get("body_text") or current.body_text
         valid_fact_ids = {item["fact_id"] for item in snapshot["evidence"]}
-        current_frozen = current.evidence_snapshot_json or {}
-        has_frozen_sections = "cited_knowledge_sections" in current_frozen
-        frozen_sections = current_frozen.get("cited_knowledge_sections") or []
-        frozen_rev_ids = set(current_frozen.get("knowledge_version_ids") or [])
         valid_fresh_k_ids = {
             item["knowledge_version_id"]
             for item in snapshot["knowledge_items"]
@@ -837,9 +845,9 @@ def create_human_revision(
                         })
                         continue
                     if rev_id is not None or ev_ref is not None or sec_idx is not None:
-                        if has_frozen_sections:
-                            matched_frozen = _match_frozen_cited_sections(frozen_sections, item)
-                            if not matched_frozen or not verify_cited_knowledge_live(
+                        matched_frozen = _match_frozen_cited_sections(frozen_sections, item) if has_frozen_sections else []
+                        if matched_frozen:
+                            if not verify_cited_knowledge_live(
                                 db,
                                 user,
                                 {
@@ -847,7 +855,7 @@ def create_human_revision(
                                     "knowledge_version_ids": sorted({
                                         s["knowledge_version_id"]
                                         for s in matched_frozen
-                                        if isinstance(s.get("knowledge_version_id"), int)
+                                        if type(s.get("knowledge_version_id")) is int
                                     }),
                                 },
                             ):
@@ -857,7 +865,8 @@ def create_human_revision(
                                 })
                                 continue
                             carried_cited_sections.extend(matched_frozen)
-                        else:
+                            claims.append(dict(item))
+                        elif ev_ref is None and sec_idx is None:
                             if (
                                 type(rev_id) is not int
                                 or rev_id not in frozen_rev_ids
@@ -868,11 +877,38 @@ def create_human_revision(
                                     "detail": "claim 引用了快照外或无权访问的证据，已剔除",
                                 })
                                 continue
-                            carried_legacy_rev_ids.add(rev_id)
+                            snap_candidates = [
+                                k for k in (snapshot.get("knowledge_items") or [])
+                                if k.get("knowledge_version_id") == rev_id and k.get("audience") != "redline"
+                            ]
+                            if len(snap_candidates) == 1:
+                                sole = snap_candidates[0]
+                                upgraded = dict(item)
+                                upgraded["section_index"] = sole["section_index"]
+                                upgraded["evidence_ref"] = sole["evidence_ref"]
+                                carried_cited_sections.append({
+                                    "library_id": sole["library_id"],
+                                    "document_id": sole["document_id"],
+                                    "knowledge_version_id": sole["knowledge_version_id"],
+                                    "section_index": sole.get("section_index"),
+                                    "content_hash": sole.get("content_hash"),
+                                    "audience": sole.get("audience") or "internal",
+                                })
+                                claims.append(upgraded)
+                            else:
+                                carried_legacy_rev_ids.add(rev_id)
+                                claims.append(dict(item))
+                        else:
+                            claim_flags.append({
+                                "code": "claim_evidence_dropped",
+                                "detail": "claim 引用了快照外或已变更/禁用红线的知识证据，已剔除",
+                            })
+                            continue
                     elif fact_id is None:
                         claim_flags.append({"code": "claim_dropped", "detail": "claim 无证据引用，已剔除"})
                         continue
-                    claims.append(dict(item))
+                    else:
+                        claims.append(dict(item))
                 else:
                     sub_kept, sub_flags = _validate_claims(
                         [item],
@@ -910,11 +946,17 @@ def create_human_revision(
             request_key=None,
             claims=None,
         )
-        next_snapshot["cited_knowledge_sections"] = merged_cited
-        next_snapshot["knowledge_version_ids"] = sorted(
-            {s["knowledge_version_id"] for s in merged_cited if isinstance(s.get("knowledge_version_id"), int)}
-            | carried_legacy_rev_ids
-        )
+        if carried_legacy_rev_ids and not merged_cited:
+            # Preserve legacy revision-level contract when unchanged legacy claims
+            # cannot map cleanly to a unique non-redline section in the snapshot.
+            next_snapshot.pop("cited_knowledge_sections", None)
+            next_snapshot["knowledge_version_ids"] = sorted(carried_legacy_rev_ids)
+        else:
+            next_snapshot["cited_knowledge_sections"] = merged_cited
+            next_snapshot["knowledge_version_ids"] = sorted(
+                {s["knowledge_version_id"] for s in merged_cited if type(s.get("knowledge_version_id")) is int}
+                | carried_legacy_rev_ids
+            )
         next_snapshot["internal_test"] = internal_test
 
         revision = _new_revision(

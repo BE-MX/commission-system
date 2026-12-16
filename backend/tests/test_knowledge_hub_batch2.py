@@ -2799,8 +2799,18 @@ def test_b14_mail_outreach_empty_cited_sections_fail_closed_and_worker_skips_ret
     assert verify_cited_knowledge_live(
         db,
         sales_id,
-        {"cited_knowledge_sections": [], "knowledge_version_ids": [doc.published_revision_id]},
+        {"cited_knowledge_sections": None, "knowledge_version_ids": []},
     ) is False
+    assert verify_cited_knowledge_live(
+        db,
+        sales_id,
+        {"cited_knowledge_sections": [], "knowledge_version_ids": [doc.published_revision_id + 9999]},
+    ) is False
+    assert verify_cited_knowledge_live(
+        db,
+        sales_id,
+        {"cited_knowledge_sections": [], "knowledge_version_ids": [doc.published_revision_id]},
+    ) is True
     assert verify_cited_knowledge_live(
         db,
         sales_id,
@@ -3015,6 +3025,283 @@ def test_a4_startup_backfill_respects_scheduler_enabled_flag():
     main_py = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
     assert "if settings.SCHEDULER_ENABLED:" in main_py
     assert "trigger_startup_section_backfill()" in main_py
+
+
+def test_r3_item1_legacy_mail_draft_edit_and_mixed_verification(db):
+    from app.mail_outreach import approval_service, generation_service
+    from app.mail_outreach.context_service import build_outreach_snapshot, verify_cited_knowledge_live
+    from app.mail_outreach.errors import MailOutreachError
+    from app.mail_outreach.schemas import ApproveRequest
+    from tests.mail_outreach_helpers import make_draft, make_mailbox
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="R3LegacyDraft")
+    doc_multi = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R3Legacy 多段制度",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "首段规范"),
+                _para("R3LegacyDraft 定制订单生产周期 15 天"),
+                _heading(1, "二段补充"),
+                _para("R3LegacyDraft 加急订单需提前确认排期"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_multi.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    doc_single = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R3Legacy 单段升级",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "唯一命中段"),
+                _para("R3SingleUpgradeToken 免费提供色卡对比样"),
+                _heading(1, "无关仓库说明"),
+                _para("仓库盘点时间每月最后一天"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_single.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    doc_x2 = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R3Mixed 历史文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "历史条款一"),
+                _para("R3MixedToken 支持定制长度混装"),
+                _heading(1, "历史条款二"),
+                _para("R3MixedToken 支持定制克重规格"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_x2.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    doc_y = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R3Mixed 段落文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "现代引用段"),
+                _para("R3MixedSectionY 采用 100% 真人发丝"),
+                _heading(1, "现代无关段"),
+                _para("常规包装备注"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_y.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+
+    # 1. Legacy draft (no cited_knowledge_sections, multi-section X) + subject-only edit -> approvable
+    rev_multi = doc_multi.published_revision_id
+    legacy_claims = [
+        {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+        {"claim": "定制周期 15 天", "fact_id": None, "knowledge_version_id": rev_multi},
+    ]
+    msg_multi, rev1_multi = make_draft(db, graph, subject="Old Subject", body_text="Body text", claims=legacy_claims)
+    rev1_multi.evidence_snapshot_json = {
+        "profile_version_id": graph.profile.id,
+        "fact_fingerprints": [{"fact_id": graph.fact.id, "fact_fingerprint": graph.fact.fact_fingerprint}],
+        "knowledge_version_ids": [rev_multi],
+        "contact_point_id": graph.point.id,
+        "email": "jane@acme.com",
+    }
+    db.flush()
+
+    edited_multi = generation_service.create_human_revision(
+        db,
+        graph.access,
+        sales_id,
+        msg_multi.id,
+        {"subject": "New Subject"},
+    )
+    edit_multi_rev = edited_multi["current_revision"]
+    assert "cited_knowledge_sections" not in edit_multi_rev["evidence_snapshot"]
+    assert edit_multi_rev["evidence_snapshot"]["knowledge_version_ids"] == [rev_multi]
+    assert len(edit_multi_rev["claims"]) == 2
+
+    approved_multi = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        msg_multi.id,
+        ApproveRequest(
+            revision_id=edit_multi_rev["id"],
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=edit_multi_rev["content_sha256"],
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+            reason="主题微调",
+        ),
+    )
+    assert approved_multi["message_status"] == "approved"
+    approval_service.revoke(db, graph.access, sales_id, msg_multi.id, "test cleanup")
+
+    # Withdrawing legacy X must block verification and approval
+    lifecycle_service.withdraw_document(db, admin_id, doc_multi.id, reason="政策废止")
+    db.commit()
+    assert verify_cited_knowledge_live(db, sales_id, edit_multi_rev["evidence_snapshot"]) is False
+    msg_multi_2, rev2_multi = make_draft(db, graph, subject="Withdrawn Check", body_text="Body", claims=legacy_claims)
+    rev2_multi.evidence_snapshot_json = dict(edit_multi_rev["evidence_snapshot"])
+    db.flush()
+    with pytest.raises(MailOutreachError) as exc_withdrawn:
+        approval_service.approve(
+            db,
+            graph.access,
+            sales_id,
+            msg_multi_2.id,
+            ApproveRequest(
+                revision_id=rev2_multi.id,
+                mailbox_binding_id=mailbox.id,
+                expected_content_sha256=rev2_multi.content_sha256,
+                scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+                reason="应阻断",
+            ),
+        )
+    assert exc_withdrawn.value.error_code == "knowledge_changed"
+
+    # 2. Legacy draft whose X maps to exactly ONE non-redline section in snapshot upgrades on edit
+    graph.fact.value_json = {"focus": "R3SingleUpgradeToken"}
+    db.flush()
+    rev_single = doc_single.published_revision_id
+    single_claims = [
+        {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+        {"claim": "免费提供色卡", "fact_id": None, "knowledge_version_id": rev_single},
+    ]
+    msg_single, rev1_single = make_draft(db, graph, subject="Single Old", body_text="Single body", claims=single_claims)
+    rev1_single.evidence_snapshot_json = {
+        "profile_version_id": graph.profile.id,
+        "fact_fingerprints": [{"fact_id": graph.fact.id, "fact_fingerprint": graph.fact.fact_fingerprint}],
+        "knowledge_version_ids": [rev_single],
+        "contact_point_id": graph.point.id,
+        "email": "jane@acme.com",
+    }
+    db.flush()
+
+    edited_single = generation_service.create_human_revision(
+        db,
+        graph.access,
+        sales_id,
+        msg_single.id,
+        {"subject": "Single New"},
+    )
+    edit_single_rev = edited_single["current_revision"]
+    upgraded_claim = edit_single_rev["claims"][1]
+    assert upgraded_claim["section_index"] == 0
+    assert upgraded_claim["evidence_ref"] == f"knowledge:{doc_single.id}:{rev_single}:0"
+    assert len(edit_single_rev["evidence_snapshot"]["cited_knowledge_sections"]) == 1
+    assert edit_single_rev["evidence_snapshot"]["cited_knowledge_sections"][0]["section_index"] == 0
+    approved_single = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        msg_single.id,
+        ApproveRequest(
+            revision_id=edit_single_rev["id"],
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=edit_single_rev["content_sha256"],
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+            reason="单段升级批准",
+        ),
+    )
+    assert approved_single["message_status"] == "approved"
+    approval_service.revoke(db, graph.access, sales_id, msg_single.id, "test cleanup")
+
+    # 3. Mixed legacy (doc_x2) + section-level (doc_y sec 0): both must be checked
+    graph.fact.value_json = {"focus": "R3MixedToken R3MixedSectionY"}
+    db.flush()
+    snap_y = build_outreach_snapshot(db, graph.access, sales_id, query_hint="R3MixedSectionY")
+    y_sec0 = next(it for it in snap_y["knowledge_items"] if it["document_id"] == doc_y.id and it["section_index"] == 0)
+    rev_x2 = doc_x2.published_revision_id
+    rev_y = doc_y.published_revision_id
+    mixed_claims = [
+        {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+        {"claim": "混装规格", "fact_id": None, "knowledge_version_id": rev_x2},
+        {
+            "claim": "真人发丝",
+            "fact_id": None,
+            "knowledge_version_id": rev_y,
+            "section_index": 0,
+            "evidence_ref": y_sec0["evidence_ref"],
+        },
+    ]
+    msg_mixed, rev1_mixed = make_draft(db, graph, subject="Mixed Old", body_text="Mixed body", claims=mixed_claims)
+    rev1_mixed.evidence_snapshot_json = {
+        "profile_version_id": graph.profile.id,
+        "fact_fingerprints": [{"fact_id": graph.fact.id, "fact_fingerprint": graph.fact.fact_fingerprint}],
+        "cited_knowledge_sections": [
+            {
+                "library_id": comp_lib.id,
+                "document_id": doc_y.id,
+                "knowledge_version_id": rev_y,
+                "section_index": 0,
+                "content_hash": y_sec0["content_hash"],
+                "audience": y_sec0["audience"],
+            }
+        ],
+        "knowledge_version_ids": sorted([rev_x2, rev_y]),
+        "contact_point_id": graph.point.id,
+        "email": "jane@acme.com",
+    }
+    db.flush()
+
+    edited_mixed = generation_service.create_human_revision(
+        db,
+        graph.access,
+        sales_id,
+        msg_mixed.id,
+        {"subject": "Mixed New"},
+    )
+    edit_mixed_rev = edited_mixed["current_revision"]
+    mixed_snap = edit_mixed_rev["evidence_snapshot"]
+    assert len(mixed_snap["cited_knowledge_sections"]) == 1
+    assert mixed_snap["cited_knowledge_sections"][0]["document_id"] == doc_y.id
+    assert mixed_snap["knowledge_version_ids"] == sorted([rev_x2, rev_y])
+    assert verify_cited_knowledge_live(db, sales_id, mixed_snap) is True
+
+    # Mutate cited doc_y section 0 while doc_x2 is still live -> blocked
+    bad_y_snap = {
+        **mixed_snap,
+        "cited_knowledge_sections": [{**mixed_snap["cited_knowledge_sections"][0], "content_hash": "0" * 64}],
+    }
+    assert verify_cited_knowledge_live(db, sales_id, bad_y_snap) is False
+
+    # Withdraw legacy rev_x2 while doc_y sec 0 remains intact -> mixed verify & approval MUST fail
+    lifecycle_service.withdraw_document(db, admin_id, doc_x2.id, reason="历史版本下架")
+    db.commit()
+    assert verify_cited_knowledge_live(db, sales_id, mixed_snap) is False
+    with pytest.raises(MailOutreachError) as exc_mixed:
+        approval_service.approve(
+            db,
+            graph.access,
+            sales_id,
+            msg_mixed.id,
+            ApproveRequest(
+                revision_id=edit_mixed_rev["id"],
+                mailbox_binding_id=mailbox.id,
+                expected_content_sha256=edit_mixed_rev["content_sha256"],
+                scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+                reason="混用撤回阻断",
+            ),
+        )
+    assert exc_mixed.value.error_code == "knowledge_changed"
 
 
 

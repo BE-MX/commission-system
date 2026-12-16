@@ -521,126 +521,151 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
 
     frozen = evidence_snapshot or {}
     today = beijing_today()
+    raw_legacy = frozen.get("knowledge_version_ids")
+    if raw_legacy is not None and not isinstance(raw_legacy, list):
+        return False
+    legacy_ids = raw_legacy or []
+    covered_rev_ids: set[int] = set()
+
     if "cited_knowledge_sections" in frozen:
         raw_cited = frozen.get("cited_knowledge_sections")
         if not isinstance(raw_cited, list):
             return False
-        if not raw_cited:
-            return not bool(frozen.get("knowledge_version_ids"))
-        cited = raw_cited
-        if not user or not knowledge_access.has_platform(user, "knowledge:read"):
-            return False
-        for item in cited:
-            if not isinstance(item, dict):
+        if raw_cited:
+            if not user or not knowledge_access.has_platform(user, "knowledge:read"):
                 return False
-            frozen_audience = item.get("audience")
-            if frozen_audience == "redline":
-                return False
-            doc_id = item.get("document_id")
-            if type(doc_id) is not int or doc_id <= 0:
-                return False
-            doc = db.query(KnowledgeDocument).filter(
-                KnowledgeDocument.id == doc_id,
-                KnowledgeDocument.deleted_at.is_(None),
-                KnowledgeDocument.node_type == "document",
-                KnowledgeDocument.published_revision_id.is_not(None),
-            ).first()
-            if doc is None:
-                return False
-            lib = db.query(KnowledgeLibrary).filter(
-                KnowledgeLibrary.id == doc.library_id,
-                KnowledgeLibrary.category == "company",
-                KnowledgeLibrary.status == "active",
-                KnowledgeLibrary.deleted_at.is_(None),
-                KnowledgeLibrary.managed_by.is_(None),
-            ).first()
-            if lib is None or not knowledge_access.can(db, user, lib.id, "read"):
-                return False
-            pub_rev_id = doc.published_revision_id
-            revision = db.query(KnowledgeRevision).filter(
-                KnowledgeRevision.id == pub_rev_id,
-                KnowledgeRevision.document_id == doc.id,
-            ).first()
-            if revision is None:
-                return False
-            flagged = db.query(KnowledgeRevisionFlag.id).filter(
-                KnowledgeRevisionFlag.revision_id == pub_rev_id,
-                KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
-            ).first()
-            if flagged is not None:
-                return False
-            rev_meta = db.query(KnowledgeRevisionMeta).filter(
-                KnowledgeRevisionMeta.revision_id == pub_rev_id,
-            ).first()
-            if not _meta_dates_valid(rev_meta, today):
-                return False
-
-            sec_meta_map = {
-                row.section_index: row
-                for row in db.query(KnowledgeSectionMeta).filter(
-                    KnowledgeSectionMeta.revision_id == pub_rev_id
-                ).all()
-            }
-
-            def _section_audience_ok(sec_idx: int) -> bool:
-                meta = sec_meta_map.get(sec_idx)
-                live_audience = meta.audience if meta is not None and meta.audience else "internal"
-                if live_audience == "redline":
+            for item in raw_cited:
+                if not isinstance(item, dict):
                     return False
-                if frozen_audience is not None and live_audience != frozen_audience:
+                frozen_audience = item.get("audience")
+                if frozen_audience == "redline":
                     return False
-                return True
+                doc_id = item.get("document_id")
+                if type(doc_id) is not int or doc_id <= 0:
+                    return False
+                doc = db.query(KnowledgeDocument).filter(
+                    KnowledgeDocument.id == doc_id,
+                    KnowledgeDocument.deleted_at.is_(None),
+                    KnowledgeDocument.node_type == "document",
+                    KnowledgeDocument.published_revision_id.is_not(None),
+                ).first()
+                if doc is None:
+                    return False
+                lib = db.query(KnowledgeLibrary).filter(
+                    KnowledgeLibrary.id == doc.library_id,
+                    KnowledgeLibrary.category == "company",
+                    KnowledgeLibrary.status == "active",
+                    KnowledgeLibrary.deleted_at.is_(None),
+                    KnowledgeLibrary.managed_by.is_(None),
+                ).first()
+                if lib is None or not knowledge_access.can(db, user, lib.id, "read"):
+                    return False
+                pub_rev_id = doc.published_revision_id
+                revision = db.query(KnowledgeRevision).filter(
+                    KnowledgeRevision.id == pub_rev_id,
+                    KnowledgeRevision.document_id == doc.id,
+                ).first()
+                if revision is None:
+                    return False
+                flagged = db.query(KnowledgeRevisionFlag.id).filter(
+                    KnowledgeRevisionFlag.revision_id == pub_rev_id,
+                    KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+                ).first()
+                if flagged is not None:
+                    return False
+                rev_meta = db.query(KnowledgeRevisionMeta).filter(
+                    KnowledgeRevisionMeta.revision_id == pub_rev_id,
+                ).first()
+                if not _meta_dates_valid(rev_meta, today):
+                    return False
 
-            expected_hash = item.get("content_hash")
-            if expected_hash:
-                base_rows = db.query(KnowledgeSection).filter(
-                    KnowledgeSection.revision_id == pub_rev_id,
-                    KnowledgeSection.chunk_no == 0,
-                ).all()
-                if base_rows:
-                    matched = any(
-                        row.content_hash == expected_hash
-                        and _meta_dates_valid(sec_meta_map.get(row.section_index), today)
-                        and _section_audience_ok(row.section_index)
-                        for row in base_rows
-                    )
-                else:
-                    base_slices = [
-                        sl for sl in sections.slice_document_sections(revision.content_json or {})
-                        if sl.chunk_no == 0
-                    ]
-                    if base_slices:
+                sec_meta_map = {
+                    row.section_index: row
+                    for row in db.query(KnowledgeSectionMeta).filter(
+                        KnowledgeSectionMeta.revision_id == pub_rev_id
+                    ).all()
+                }
+
+                def _section_audience_ok(sec_idx: int) -> bool:
+                    meta = sec_meta_map.get(sec_idx)
+                    live_audience = meta.audience if meta is not None and meta.audience else "internal"
+                    if live_audience == "redline":
+                        return False
+                    if frozen_audience is not None and live_audience != frozen_audience:
+                        return False
+                    return True
+
+                expected_hash = item.get("content_hash")
+                if expected_hash:
+                    base_rows = db.query(KnowledgeSection).filter(
+                        KnowledgeSection.revision_id == pub_rev_id,
+                        KnowledgeSection.chunk_no == 0,
+                    ).all()
+                    if base_rows:
                         matched = any(
-                            sl.content_hash == expected_hash
-                            and _meta_dates_valid(sec_meta_map.get(sl.section_index), today)
-                            and _section_audience_ok(sl.section_index)
-                            for sl in base_slices
-                        )
-                    elif (revision.content_text or "").strip():
-                        matched = (
-                            _sha256_text(revision.content_text) == expected_hash
-                            and _meta_dates_valid(sec_meta_map.get(0), today)
-                            and _section_audience_ok(0)
+                            row.content_hash == expected_hash
+                            and _meta_dates_valid(sec_meta_map.get(row.section_index), today)
+                            and _section_audience_ok(row.section_index)
+                            for row in base_rows
                         )
                     else:
-                        matched = False
-                if not matched:
-                    return False
-            else:
-                if pub_rev_id != item.get("knowledge_version_id"):
-                    return False
-                raw_sec_idx = item.get("section_index")
-                if isinstance(raw_sec_idx, int):
-                    if not _meta_dates_valid(sec_meta_map.get(raw_sec_idx), today) or not _section_audience_ok(raw_sec_idx):
+                        base_slices = [
+                            sl for sl in sections.slice_document_sections(revision.content_json or {})
+                            if sl.chunk_no == 0
+                        ]
+                        if base_slices:
+                            matched = any(
+                                sl.content_hash == expected_hash
+                                and _meta_dates_valid(sec_meta_map.get(sl.section_index), today)
+                                and _section_audience_ok(sl.section_index)
+                                for sl in base_slices
+                            )
+                        elif (revision.content_text or "").strip():
+                            matched = (
+                                _sha256_text(revision.content_text) == expected_hash
+                                and _meta_dates_valid(sec_meta_map.get(0), today)
+                                and _section_audience_ok(0)
+                            )
+                        else:
+                            matched = False
+                    if not matched:
                         return False
-        return True
+                else:
+                    if pub_rev_id != item.get("knowledge_version_id"):
+                        return False
+                    raw_sec_idx = item.get("section_index")
+                    if isinstance(raw_sec_idx, int):
+                        if not _meta_dates_valid(sec_meta_map.get(raw_sec_idx), today) or not _section_audience_ok(raw_sec_idx):
+                            return False
 
-    legacy_ids = frozen.get("knowledge_version_ids") or []
-    if not legacy_ids:
+                item_rev_id = item.get("knowledge_version_id")
+                if item_rev_id is not None:
+                    if type(item_rev_id) is not int or item_rev_id <= 0:
+                        return False
+                    if item_rev_id != pub_rev_id:
+                        rev_exists = db.query(KnowledgeRevision.id).filter(
+                            KnowledgeRevision.id == item_rev_id,
+                            KnowledgeRevision.document_id == doc.id,
+                        ).first()
+                        if rev_exists is None:
+                            return False
+                        rev_flagged = db.query(KnowledgeRevisionFlag.id).filter(
+                            KnowledgeRevisionFlag.revision_id == item_rev_id,
+                            KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+                        ).first()
+                        if rev_flagged is not None:
+                            return False
+                    covered_rev_ids.add(item_rev_id)
+
+    uncovered_legacy_ids = [
+        rev_id for rev_id in legacy_ids
+        if type(rev_id) is not int or rev_id not in covered_rev_ids
+    ]
+    if not uncovered_legacy_ids:
         return True
     if not user or not knowledge_access.has_platform(user, "knowledge:read"):
         return False
-    for rev_id in legacy_ids:
+    for rev_id in uncovered_legacy_ids:
         if type(rev_id) is not int or rev_id <= 0:
             return False
         row = (
