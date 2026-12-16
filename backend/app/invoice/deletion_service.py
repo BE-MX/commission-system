@@ -11,13 +11,13 @@ from uuid import uuid4
 from fastapi import HTTPException
 from app.auth.dependencies import require_permission
 from app.core.time import beijing_now
-from app.invoice import cancellation_service, lifecycle_remote, linked_outbound_service, okki_client, service, legacy_sending
+from app.invoice import edit_authority, cancellation_service, lifecycle_remote, linked_outbound_service, okki_client, service, legacy_sending
 from app.invoice.linked_sync_service import edit_version
 from app.invoice.models import Invoice, OkkiOutboundTask
 from app.receipt import access, deletion_evidence, remote, service as receipts
 from app.receipt.models import Receipt, ReceiptIntent
 from app.semifinished.models import InvoiceAllocation
-from app.shipping_inspection import outbound_delete_service, outbound_service, outbound_sync_state
+from app.shipping_inspection import outbound_delete_service, outbound_sync_state
 
 logger = logging.getLogger(__name__)
 REASON = "订单发票页已确认删除订单及关联出库和回款单据"
@@ -90,6 +90,54 @@ def _guards(db, invoice, blockers):
         blockers.append("自动回款正在处理，请先核实原任务")
 
 
+def _check_outbound_customer(invoice, doc):
+    company = doc.get("company_info")
+    if not isinstance(company, dict) or str(company.get("id")) != str(invoice.customer_id):
+        raise HTTPException(404, "关联出库单与当前订单不一致")
+
+
+def _outbound_records(db, invoice, user, outbounds):
+    records = {}
+    prior = {k.split(":", 1)[1]: v for k, v in _workflow(invoice).get("steps", {}).items()
+             if k.startswith("outbound:")}
+    if outbounds or prior:
+        require_permission("shipping_inspection:delete")(user)
+        from app.shipping_inspection.router import _outbound_scope
+        scope = _outbound_scope(db, user)
+        active = set()
+        for doc in outbounds:
+            _check_outbound_customer(invoice, doc)
+            active.add(str(doc["outbound_invoice_id"]))
+        for identity in sorted(active | prior.keys()):
+            record = outbound_delete_service.cascade_record(
+                db, invoice, identity, scope, include_deleted=identity not in active)
+            if identity in prior:
+                step = prior[identity]
+                if step.get("status") == "done" and identity not in active:
+                    continue
+                # Never use the old operator or a saved header as proof of current ownership.
+                before, saved = step.get("before") or {}, step.get("record") or {}
+                _check_outbound_customer(invoice, before)
+                lines = before.get("record_list")
+                if (step.get("status") not in {"sending", "uncertain"}
+                        or str(before.get("outbound_invoice_id")) != identity
+                        or str(saved.get("outbound_invoice_id")) != identity
+                        or str(saved.get("outbound_record_id")) != str(record["outbound_record_id"])
+                        or str(saved.get("company_id")) != str(invoice.customer_id)
+                        or not isinstance(lines, list) or not lines
+                        or any(str(line.get("order_id")) != str(invoice.xiaoman_order_id) for line in lines)):
+                    raise HTTPException(404, "原出库删除记录与当前订单不一致")
+            records[identity] = record
+    return records
+
+
+def _recheck_scope(db, invoice, actor, outbounds, has_receipts):
+    current = _current_actor(db, actor, *(['receipt:delete'] if has_receipts else []))
+    edit_authority._visible(db, invoice, current)
+    access.ensure_invoice(db, invoice, current)
+    return _outbound_records(db, invoice, current, outbounds)
+
+
 def collect(db, invoice, user):
     """Discover all live links and validate all permissions before any deletion."""
     legacy_sending.authorize(db, invoice)
@@ -115,34 +163,15 @@ def collect(db, invoice, user):
     if indexed or any(r.status == "active" for r in local):
         require_permission("receipt:delete")(user)
         access.ensure_invoice(db, invoice, user)
-    records = {}
-    pending_outbounds = {k.split(":", 1)[1]: v for k, v in _workflow(invoice).get("steps", {}).items()
-                        if k.startswith("outbound:") and v.get("status") in {"sending", "uncertain"}}
-    if outbounds or pending_outbounds:
-        require_permission("shipping_inspection:delete")(user)
-        from app.shipping_inspection.router import _outbound_scope
-        scope = _outbound_scope(db, user)
-        for doc in outbounds:
-            identity = str(doc["outbound_invoice_id"])
-            record = outbound_service.get_record_by_outbound_invoice_id(db, identity, okki_user_id=scope)
-            if record is None:
-                raise HTTPException(404, "关联出库单尚未同步或不在当前账号的数据范围")
-            records[identity] = record
-            if str(doc.get("status")) != "1":
-                blockers.append(f"出库单 {doc.get('serial_id') or identity} 已出库，不能自动删除")
-            lines = doc.get("record_list")
-            if not isinstance(lines, list) or not lines or any(
-                    str(line.get("order_id")) != str(invoice.xiaoman_order_id) for line in lines):
-                blockers.append(f"出库单 {identity} 关联其他订单或明细不完整，不能整张删除")
-        # Recover exact prior intents even after the active list / mirror removes them.
-        from app.shipping_inspection.models import ShippingOperationEvent
-        for identity, step in pending_outbounds.items():
-            if identity in records:
-                continue
-            event = db.query(ShippingOperationEvent).filter_by(scope=outbound_delete_service.SCOPE, request_id=identity).first()
-            if scope is not None and (event is None or event.login_user_id != access.user_id(user)):
-                raise HTTPException(404, "原出库删除记录不在当前账号的数据范围")
-            records[identity] = step["record"]
+    _outbound_records(db, invoice, user, outbounds)
+    for doc in outbounds:
+        identity = str(doc["outbound_invoice_id"])
+        if str(doc.get("status")) != "1":
+            blockers.append(f"出库单 {doc.get('serial_id') or identity} 已出库，不能自动删除")
+        lines = doc.get("record_list")
+        if not isinstance(lines, list) or not lines or any(
+                str(line.get("order_id")) != str(invoice.xiaoman_order_id) for line in lines):
+            blockers.append(f"出库单 {identity} 关联其他订单或明细不完整，不能整张删除")
     details = []
     for row in indexed:
         identity = str(row["cash_collection_id"])
@@ -175,10 +204,9 @@ def collect(db, invoice, user):
             blockers.append(f"回款 {row.receipt_no} 尚未明确远端结果")
     db.rollback()
     current = _lock(db, invoice.id)
-    current_user = _current_actor(db, access.user_id(user),
-        *(['receipt:delete'] if indexed or any(r.status == 'active' for r in local) else []),
-        *(['shipping_inspection:delete'] if records else []))
-    access.ensure_invoice(db, current, current_user)
+    # Remote evidence reads release the original authority and mirror snapshot.
+    records = _recheck_scope(db, current, access.user_id(user), outbounds,
+        indexed or any(r.status == "active" for r in local))
     if _invoice_stamp(current) != stamp or _local_stamp(_local_rows(db, current)) != local_stamp:
         raise ValueError('核对期间订单或原回款已变化，请重新预览')
     plan = {"invoice": stamp, "order": order, "outbounds": outbounds, "receipts": details,
@@ -209,13 +237,16 @@ def _lock(db, identity):
     return invoice
 
 
-def _owned(db, identity, token):
+def _owned(db, identity, token, *, before_delete=False):
     invoice = _lock(db, identity)
     flow = _workflow(invoice)
     if flow.get("token") != token or datetime.fromisoformat(flow["lease_until"]) <= beijing_now():
         raise ValueError("删除执行权已变化或过期，请从订单发票页重新核对处理结果")
     actor = _current_actor(db, flow['actor'])
+    edit_authority._visible(db, invoice, actor)
     access.ensure_invoice(db, invoice, actor)
+    if before_delete:
+        _outbound_records(db, invoice, actor, [])
     legacy_sending.authorize(db, identity, flow.get('authority_epoch'))
     return invoice
 
@@ -289,7 +320,7 @@ def _delete_receipt(db, invoice_id, token, row, actor):
             if current != row:
                 raise ValueError("回款资料在确认后变化，请刷新重新确认")
             db.rollback()
-            _owned(db, invoice_id, token)
+            _owned(db, invoice_id, token, before_delete=True)
             _current_actor(db, actor, 'receipt:delete')
             request_key = f'cascade-remove:{invoice_id}:receipt:{identity}:{token}'
             grant = legacy_sending.start_removal(db, invoice_id, request_key, 'receipt', identity,
@@ -315,9 +346,11 @@ def _delete_receipt(db, invoice_id, token, row, actor):
 def run(db, identity, user, expected_version):
     actor = access.user_id(user)
     invoice = service.get_invoice(db, identity)
-    plan, records, version = collect(db, invoice, user)
+    plan, _, version = collect(db, invoice, user)
     db.commit()  # Token refresh and read transactions must finish before the claim.
     invoice = _lock(db, identity)
+    records = _recheck_scope(db, invoice, actor, plan["outbounds"],
+        plan["receipts"] or any(r["status"] == "active" for r in plan["local"]))
     flow = _workflow(invoice)
     if (invoice.cancellation or {}).get("status") == "remote_deleted":
         return {"status": "remote_deleted", "message": "订单及关联单据已删除，方舟记录已归档", "steps": flow.get("steps", {})}
@@ -353,7 +386,7 @@ def run(db, identity, user, expected_version):
             order_id = current.xiaoman_order_id
             db.commit()
             outbound_delete_service.delete_outbound(db, record, actor,
-                expected_order_id=order_id, expected_snapshot=doc)
+                expected_order_id=order_id, expected_snapshot=doc, cascade_invoice_id=identity)
             _step(db, identity, token, key, {"status": "done", "number": doc.get("serial_id")}, actor)
         # Ambiguous receipt attempts may disappear from a later live preview.
         old = [v["before"] for k, v in flow["steps"].items() if k.startswith("receipt:")
@@ -378,7 +411,7 @@ def run(db, identity, user, expected_version):
                 if not _receipt_absent(db, order_id, remote_id, currency):
                     raise ValueError("仍有有效回款，未继续删除订单")
                 db.rollback()
-                invoice = _owned(db, identity, token)
+                invoice = _owned(db, identity, token, before_delete=True)
                 _current_actor(db, actor, 'receipt:delete')
                 row = db.get(Receipt, local_id)
                 db.refresh(row, with_for_update=True)
@@ -388,7 +421,7 @@ def run(db, identity, user, expected_version):
                 row.version += 1
                 receipts.log(db, row, "remote_deleted", REASON + "；已核实小满不存在，原资金和凭证保留", actor)
             else:
-                invoice = _owned(db, identity, token)
+                invoice = _owned(db, identity, token, before_delete=True)
                 _current_actor(db, actor, 'receipt:delete')
                 row = db.get(Receipt, local_id)
                 db.refresh(row, with_for_update=True)
@@ -411,7 +444,7 @@ def run(db, identity, user, expected_version):
         order_id = str(invoice.xiaoman_order_id)
         db.commit()
         if order_state not in {"sending", "uncertain", "done"} and fresh["order"] is not None:
-            _owned(db, identity, token)
+            _owned(db, identity, token, before_delete=True)
             request_key = f'cascade-remove:{identity}:order:{order_id}:{token}'
             grant = legacy_sending.start_removal(db, identity, request_key, 'order', order_id,
                 {'actor_id': actor, 'cascade_token': token, 'step': 'order', 'original_order': fresh['order']})

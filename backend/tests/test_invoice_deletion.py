@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import text, update
 
 from app.auth.dependencies import get_current_user
 from app.core.database import get_db
@@ -79,7 +79,7 @@ def receipt(db, invoice):
 
 
 @pytest.fixture
-def live(db, invoice, monkeypatch):
+def provider(db, invoice, monkeypatch):
     state = {
         "order": {"order_id": "123", "company_id": "101", "currency": "USD", "amount": "168"},
         "receipt": {"cash_collection_id": "88", "cash_collection_no": "HK-RINA", "order_id": "123",
@@ -88,8 +88,6 @@ def live(db, invoice, monkeypatch):
             "company_info": {"id": "101"}, "record_list": [{"order_id": "123", "order_record_id": "line-1", "outbound_count": 1}]},
         "posts": [], "uncertain": set(), "scope_calls": [],
     }
-    record = {"outbound_invoice_id": "7", "outbound_record_id": 17,
-        "outbound_no": "Rina-KC-1001", "company_id": "101"}
     def read(db, kind, identity):
         assert identity in ("123", "88")
         return deepcopy(state[kind])
@@ -106,10 +104,6 @@ def live(db, invoice, monkeypatch):
             state[kind] = None
             return True
         return read(db, kind, identity)
-    def record_by_id(db, identity, okki_user_id=None):
-        assert identity == "7"
-        state["scope_calls"].append(okki_user_id)
-        return deepcopy(record) if state.get("visible", True) else None
     def remove_outbound(token, identity, *, remove=False):
         assert identity == "7" and token == "test-token"
         assert remove and not db.in_transaction()
@@ -125,9 +119,26 @@ def live(db, invoice, monkeypatch):
     monkeypatch.setattr(remote, "order_receipts", lambda *a: [{"cash_collection_id": "88"}] if state["receipt"] else [])
     monkeypatch.setattr(remote, "order_active", lambda *a: state["order"] is not None and state.get("order_active", True))
     monkeypatch.setattr(linked_outbound_service, "find_related", lambda *a: [deepcopy(state["outbound"])] if state["outbound"] else [])
-    monkeypatch.setattr(outbound_service, "get_record_by_outbound_invoice_id", record_by_id)
     monkeypatch.setattr(outbound_delete_client, "read", lambda *a: deepcopy(state["outbound"]))
     monkeypatch.setattr(outbound_delete_client, "_request", remove_outbound)
+    return state
+
+
+@pytest.fixture
+def live(db, provider, monkeypatch):
+    state = provider
+    monkeypatch.setattr(outbound_service, "_columns_cache", {})
+    db.execute(text("ALTER TABLE lsordertest.okki_outbound_record_items ADD COLUMN order_id TEXT"))
+    db.execute(text("INSERT INTO lsordertest.okki_outbound_record_items(id, outbound_record_id, order_id) "
+                    "VALUES ('77', '17', '123')"))
+    db.commit()
+    record = {"outbound_invoice_id": "7", "outbound_record_id": 17,
+        "outbound_no": "Rina-KC-1001", "company_id": "101", "order_id": "123"}
+    def record_by_id(db, identity, okki_user_id=None, *, include_deleted=False):
+        assert identity == "7"
+        state["scope_calls"].append(okki_user_id)
+        return deepcopy(record) if state.get("visible", True) else None
+    monkeypatch.setattr(outbound_service, "get_record_by_outbound_invoice_id", record_by_id)
     return state
 
 

@@ -93,26 +93,66 @@ def _mirror_order_ids(db, invoice_id):
         'WHERE outbound_invoice_id=:id AND order_id IS NOT NULL'), {'id': invoice_id}).scalars()]
 
 
-def delete_outbound(db, record, user_id, *, expected_order_id=None, expected_snapshot=None):
+def delete_outbound(db, record, user_id, *, expected_order_id=None, expected_snapshot=None, cascade_invoice_id=None):
     return _delete_outbound(db, record, user_id, expected_order_id=expected_order_id,
-                            expected_snapshot=expected_snapshot)
+                            expected_snapshot=expected_snapshot, cascade_invoice_id=cascade_invoice_id)
 
 
-def _current_delete_actor(db, user_id, record=None):
+def _only_order(db, record, order_id):
+    # The display header omits NULL links. Every detail must identify the same order.
+    link, _, items = outbound_service._link(db)
+    if not link or "order_id" not in outbound_service._table_columns(db, outbound_service.ITEMS_TABLE):
+        return False
+    column = items["invoice_id"] if link == "invoice" else items["record_id"]
+    target = record["outbound_invoice_id"] if link == "invoice" else record["outbound_record_id"]
+    rows = db.execute(text(f"""
+        SELECT DISTINCT order_id FROM `{outbound_service._schema()}`.`{outbound_service.ITEMS_TABLE}`
+        WHERE `{column}` = :target LIMIT 2
+    """), {"target": target}).scalars().all()
+    return len(rows) == 1 and rows[0] is not None and str(rows[0]) == str(order_id)
+
+
+def cascade_record(db, invoice, identity, scope, *, include_deleted=False):
+    """A scoped header alone may match just one item of a multi-order outbound."""
+    try:
+        record = outbound_service.get_record_by_outbound_invoice_id(
+            db, identity, okki_user_id=scope, include_deleted=include_deleted)
+    except outbound_service.OutboundTableError as exc:
+        raise HTTPException(409, '无法核验关联出库单，请先核对出库镜像') from exc
+    if (not record or not invoice.xiaoman_order_id or not invoice.customer_id
+            or str(record.get('outbound_invoice_id')) != identity
+            or str(record.get('company_id')) != str(invoice.customer_id)
+            or not _only_order(db, record, invoice.xiaoman_order_id)):
+        raise HTTPException(404, '关联出库单尚未同步或不在当前账号的数据范围')
+    return record
+
+
+def _current_delete_actor(db, user_id, record=None, *, cascade_invoice_id=None):
     """Recheck installed live grants and source scope in each claim phase."""
     from app.portal.authority import lock_authority
     from app.portal.access_policy import employee_principal
     from app.portal.errors import PortalError
     lock_authority(db, force=True)
     try:
-        actor = employee_principal(db, user_id, 'shipping_inspection:delete')
+        required = ('shipping_inspection:delete', 'invoice:delete') if cascade_invoice_id is not None else ('shipping_inspection:delete',)
+        actor = employee_principal(db, user_id, *required)
     except PortalError as exc:
         raise HTTPException(exc.status, '当前账号无权删除出库单') from None
     actor = {**actor, 'sub': str(actor['id'])}
+    if cascade_invoice_id is not None:
+        from app.invoice import edit_authority
+        from app.receipt import access
+        invoice = db.get(Invoice, cascade_invoice_id, populate_existing=True)
+        edit_authority._visible(db, invoice, actor)
+        access.ensure_invoice(db, invoice, actor)
     if record is not None:
         from app.shipping_inspection.router import _outbound_scope
         scope = _outbound_scope(db, actor)
-        if scope is not None:
+        if cascade_invoice_id is not None:
+            current = cascade_record(db, invoice, str(record['outbound_invoice_id']), scope, include_deleted=True)
+            if str(current['outbound_record_id']) != str(record['outbound_record_id']):
+                raise HTTPException(404, '出库单不存在或当前归属已变化')
+        elif scope is not None:
             current = outbound_service.get_outbound_record(db, str(record['outbound_record_id']),
                 okki_user_id=scope, include_deleted=True)
             if current is None or str(current.get('outbound_invoice_id')) != str(record.get('outbound_invoice_id')):
@@ -133,7 +173,7 @@ def sync_absent_outbound(db, record, active_ids, task_versions, retained_orders)
 
 
 def _delete_outbound(db, record, user_id, *, missing=False, task_versions=None, retained_orders=(),
-                     expected_order_id=None, expected_snapshot=None):
+                     expected_order_id=None, expected_snapshot=None, cascade_invoice_id=None):
     from app.portal.authority import lock_authority
     from app.sales_return.guards import ensure_outbound_editable
     lock_authority(db, force=True)
@@ -147,7 +187,7 @@ def _delete_outbound(db, record, user_id, *, missing=False, task_versions=None, 
         raise OutboundDeleteError('删除前存在未提交修改，请先保存后核对')
     db.rollback()  # Entry callers may only supply a clean read snapshot.
     if not missing:
-        _current_delete_actor(db, user_id)
+        _current_delete_actor(db, user_id, cascade_invoice_id=cascade_invoice_id)
     # Refreshing credentials is done before reserving an irreversible operation.
     event = db.query(ShippingOperationEvent).filter_by(scope=SCOPE, request_id=invoice_id).populate_existing().first()
     event_before=deepcopy((event.action,event.payload,event.result)) if event else None
@@ -206,7 +246,7 @@ def _delete_outbound(db, record, user_id, *, missing=False, task_versions=None, 
     db.rollback()
     epochs={identity:legacy_sending.authorize(db,identity).epoch for identity in invoice_ids}
     if not missing:
-        _current_delete_actor(db, user_id, record)
+        _current_delete_actor(db, user_id, record, cascade_invoice_id=cascade_invoice_id)
     invoices = db.query(Invoice).filter(Invoice.id.in_(invoice_ids)).order_by(Invoice.id).populate_existing().with_for_update().all()
     if current is not None and (not order_ids or {str(row.xiaoman_order_id) for row in invoices}!=set(order_ids)):
         raise OutboundDeleteError('关联原订单缺少完整办理权登记，不能删除')
@@ -278,7 +318,7 @@ def _delete_outbound(db, record, user_id, *, missing=False, task_versions=None, 
     event_id=event.id
     db.rollback()
     for identity in invoice_ids:legacy_sending.authorize(db,identity,epochs[identity])
-    _current_delete_actor(db, user_id, record)
+    _current_delete_actor(db, user_id, record, cascade_invoice_id=cascade_invoice_id)
     event = db.query(ShippingOperationEvent).filter_by(id=event_id).populate_existing().with_for_update().one()
     if event.action != PENDING or datetime.fromisoformat(event.result['started_at']) + timedelta(minutes=5) <= beijing_now():
         raise OutboundDeleteError('删除执行权已失效，请重新核对原任务')

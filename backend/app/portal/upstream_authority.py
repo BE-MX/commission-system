@@ -43,7 +43,9 @@ def begin_employee_document_write(db, current_user, *permissions):
             actor_id = int(current_user.get("id") or current_user.get("sub") or 0)
         except (TypeError, ValueError):
             raise HTTPException(403, "无法确认当前操作人") from None
-        return employee_principal(db, actor_id, *permissions)
+        actor = employee_principal(db, actor_id, *permissions)
+        # Document services also pass this live identity to customer and outbound scopes.
+        return {**actor, "sub": str(actor["id"])}
     except TransactionBusy:
         raise  # Dedicated app handler returns a safe no-store 503.
     except PortalError as error:
