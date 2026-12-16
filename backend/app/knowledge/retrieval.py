@@ -600,6 +600,23 @@ class _SecMetaView:
     valid_until: date | None
 
 
+def _redline_priority_key(
+    indexed: IndexedSection,
+    score: float,
+    same_doc: bool,
+    all_query_token_set: frozenset[str],
+) -> tuple[bool, int, bool, float, int, int]:
+    overlap_count = len(indexed.all_tokens & all_query_token_set)
+    return (
+        not (overlap_count > 0),
+        -overlap_count,
+        not same_doc,
+        -score,
+        indexed.document_id,
+        indexed.section_index,
+    )
+
+
 def _collect_companions(
     eligible_redlines: dict[tuple[int, int], tuple[float, IndexedSection, _SecMetaView]],
     hit_doc_ids: set[int],
@@ -610,7 +627,7 @@ def _collect_companions(
     *,
     max_companions: int = MAX_REDLINE_COMPANIONS,
 ) -> list[tuple[bool, float, IndexedSection, _SecMetaView]]:
-    ranked: list[tuple[bool, int, bool, float, IndexedSection, _SecMetaView]] = []
+    ranked: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
     for pair, (rl_score, rl_idx, rl_meta) in eligible_redlines.items():
         if pair in exclude_pairs:
             continue
@@ -619,19 +636,12 @@ def _collect_companions(
         overlap_count = len(rl_idx.all_tokens & all_query_token_set)
         same_ktype_overlap = rl_ktype in hit_ktypes and overlap_count > 0
         if same_doc or same_ktype_overlap:
-            ranked.append((overlap_count > 0, overlap_count, same_doc, rl_score, rl_idx, rl_meta))
+            ranked.append((same_doc, rl_score, rl_idx, rl_meta))
     ranked.sort(
-        key=lambda item: (
-            not item[0],
-            -item[1],
-            not item[2],
-            -item[3],
-            item[4].document_id,
-            item[4].section_index,
-        )
+        key=lambda item: _redline_priority_key(item[2], item[1], item[0], all_query_token_set)
     )
     cap = max(0, int(max_companions))
-    return [(item[2], item[3], item[4], item[5]) for item in ranked[:cap]]
+    return ranked[:cap]
 
 
 def _applicability_matches_markets(raw_app: Any, req_markets: set[str]) -> bool:
@@ -992,6 +1002,7 @@ def search(
 
     # 3. Redline companion recall: pin matching redline companions on top without consuming top-K slots
     ordered_entries: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
+    hit_doc_ids: set[int] = set()
     if req_audience == "redline":
         ordered_entries = [(False, sc, idx, meta_obj) for sc, idx, meta_obj in all_ranked[:limit]]
     else:
@@ -1026,6 +1037,13 @@ def search(
             (False, sc, idx, meta_obj)
             for sc, idx, meta_obj in selected_normals
         ]
+        if not non_redline_ranked:
+            # All hits are redlines: rank primary + companions together in companion-priority order (query overlap first).
+            ordered_entries.sort(
+                key=lambda entry: _redline_priority_key(
+                    entry[2], entry[1], entry[2].document_id in hit_doc_ids, all_query_token_set
+                )
+            )
 
     # 4. Hydrate disclosure customer_status (enforce active, hash match, valid_until >= today, and not env-blocked)
     from app.whatsapp_translation.reply_profile import is_section_blocked_by_env
@@ -1057,15 +1075,44 @@ def search(
         elif drow.status == "needs_review":
             pending_disc_secs.add((drow.revision_id, drow.section_index))
 
+    req_cust_status = filters.get("customer_status")
+    hydrated_entries: list[tuple[bool, float, IndexedSection, _SecMetaView, str]] = []
+    for is_companion, sc, indexed, sec_meta in ordered_entries:
+        audience = sec_meta.audience
+        if (indexed.revision_id, indexed.section_index, indexed.content_hash) in active_disc_hashes:
+            cust_status = "approved"
+        elif (indexed.revision_id, indexed.section_index) in pending_disc_secs or audience == "customer_request":
+            cust_status = "pending"
+        else:
+            cust_status = "none"
+
+        if req_cust_status and cust_status != req_cust_status:
+            continue
+        hydrated_entries.append((is_companion, sc, indexed, sec_meta, cust_status))
+
+    full_text_redline_pairs: set[tuple[int, int]] = set()
+    if include_redline_section_text and not include_section_text:
+        redline_entries = [
+            entry for entry in hydrated_entries if entry[0] or entry[3].audience == "redline"
+        ]
+        redline_entries.sort(
+            key=lambda entry: _redline_priority_key(
+                entry[2], entry[1], entry[2].document_id in hit_doc_ids, all_query_token_set
+            )
+        )
+        full_text_redline_pairs = {
+            (entry[2].revision_id, entry[2].section_index)
+            for entry in redline_entries[:MAX_REDLINE_COMPANIONS]
+        }
+
     fallback_text_by_pair: dict[tuple[int, int], str] = {}
-    if include_section_text or include_redline_section_text:
+    if include_section_text or full_text_redline_pairs:
         missing_text_revs = sorted({
             entry[2].revision_id
-            for entry in ordered_entries
+            for entry in hydrated_entries
             if (
                 include_section_text
-                or entry[0]
-                or entry[3].audience == "redline"
+                or (entry[2].revision_id, entry[2].section_index) in full_text_redline_pairs
             )
             and (entry[2].revision_id, entry[2].section_index) not in snapshot.full_text_by_rev_sec
         })
@@ -1084,20 +1131,9 @@ def search(
             ):
                 fallback_text_by_pair[(r_id, s_idx)] = s_txt or ""
 
-    req_cust_status = filters.get("customer_status")
     results: list[dict[str, Any]] = []
-    for is_companion, sc, indexed, sec_meta in ordered_entries:
+    for is_companion, sc, indexed, sec_meta, cust_status in hydrated_entries:
         audience = sec_meta.audience
-        if (indexed.revision_id, indexed.section_index, indexed.content_hash) in active_disc_hashes:
-            cust_status = "approved"
-        elif (indexed.revision_id, indexed.section_index) in pending_disc_secs or audience == "customer_request":
-            cust_status = "pending"
-        else:
-            cust_status = "none"
-
-        if req_cust_status and cust_status != req_cust_status:
-            continue
-
         rev_meta = rev_meta_by_rev_id[indexed.revision_id]
         eff_valid_until = sec_meta.valid_until or rev_meta["valid_until"]
         payload: dict[str, Any] = {
@@ -1125,13 +1161,24 @@ def search(
             "disputed": False,
             "is_redline_companion": is_companion,
         }
-        want_redline_text = include_redline_section_text and (is_companion or audience == "redline")
-        if include_section_text or want_redline_text:
+        is_redline_entry = is_companion or audience == "redline"
+        want_full_redline = (
+            include_redline_section_text
+            and is_redline_entry
+            and (indexed.revision_id, indexed.section_index) in full_text_redline_pairs
+        )
+        if include_section_text or want_full_redline:
             payload["section_text"] = (
                 snapshot.full_text_by_rev_sec.get((indexed.revision_id, indexed.section_index))
                 or fallback_text_by_pair.get((indexed.revision_id, indexed.section_index))
                 or indexed.section_text
             )
+        elif include_redline_section_text and is_redline_entry:
+            snip = (indexed.snippet or "").strip()
+            if len(snip) > 200:
+                snip = snip[:200].rstrip() + "…"
+            payload["snippet"] = snip
+            payload["section_text_truncated"] = True
         results.append(payload)
 
     return results

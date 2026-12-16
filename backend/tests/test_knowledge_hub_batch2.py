@@ -542,7 +542,12 @@ def test_kh3_mcp_and_sales_automation_section_retrieval_and_references(db, monke
     mcp_data = mcp_res["data"]
     assert all(item["document_id"] != fx["managed_doc"].id for item in mcp_data["items"])
     assert all(item["document_id"] != fx["priv_doc"].id for item in mcp_data["items"])
-    assert any(item["audience"] == "redline" for item in mcp_data["redlines"])
+    assert any(
+        item.get("section_text")
+        and set(item.keys()) <= {"evidence_ref", "title", "section_text", "section_text_truncated"}
+        for item in mcp_data["redlines"]
+    )
+    assert any(item["audience"] == "redline" for item in mcp_data["items"])
     doc1_pub_rev = fx["doc1"].published_revision_id
     expected_ref = f"knowledge:{fx['doc1'].id}:{doc1_pub_rev}:0"
     assert any(ref["evidence_ref"] == expected_ref for ref in mcp_data["evidence_refs"])
@@ -577,7 +582,12 @@ def test_kh3_mcp_and_sales_automation_section_retrieval_and_references(db, monke
 
     search_http = sa_client.get("/api/sales-automation/agent/knowledge/search", params={"q": "Genius Weft"})
     assert search_http.status_code == 200
-    assert any(r["audience"] == "redline" for r in search_http.json()["data"]["redlines"])
+    assert any(
+        r.get("section_text")
+        and set(r.keys()) <= {"evidence_ref", "title", "section_text", "section_text_truncated"}
+        for r in search_http.json()["data"]["redlines"]
+    )
+    assert any(it["audience"] == "redline" for it in search_http.json()["data"]["items"])
 
     sec_http = sa_client.get(
         "/api/sales-automation/agent/knowledge/sections",
@@ -3378,8 +3388,8 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     finally:
         sa_client.close()
 
-    # 3. fit_agent_knowledge_payload: (a) trims regular snippets first before dropping items;
-    #    (b) drops regular items before shrinking redline text when under cap
+    # 3. fit_agent_knowledge_payload: (a) trims regular snippets first before touching top-3 redlines or dropping items;
+    #    (b) cuts top-3 redline text proportionally down to >= 300 B floor before dropping regular items (never below 3)
     redline_entry = {
         "document_id": 1,
         "revision_id": 1,
@@ -3420,6 +3430,12 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
         ],
     }
 
+    slim_rl = {
+        "evidence_ref": "knowledge:1:1:0",
+        "title": "",
+        "section_text": long_redline_body,
+        "section_text_truncated": False,
+    }
     trimmed_only_probe = {
         "count": 6,
         "truncated": True,
@@ -3427,7 +3443,7 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
             dict(redline_stub),
             *[{**r, "snippet": r["snippet"][:180] + "…"} for r in regular_entries],
         ],
-        "redlines": [{k: v for k, v in redline_entry.items() if k != "snippet"}],
+        "redlines": [dict(slim_rl)],
         "evidence_refs": sample_payload["evidence_refs"],
     }
     trim_fits_bytes = len(json.dumps(trimmed_only_probe, ensure_ascii=False).encode("utf-8")) + 40
@@ -3438,18 +3454,38 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     assert trailing_cond in fitted_trim["redlines"][0]["section_text"]
     assert "section_text" not in fitted_trim["items"][0]
 
-    redline_only_probe = {
+    # When budget forces shrinking past 48-char snippets, proportional redline cut (keeping >= 300 B) runs first
+    prop_cut_probe = {
+        "count": 6,
+        "truncated": True,
+        "items": [dict(redline_stub), *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries]],
+        "redlines": [{**slim_rl, "section_text": "x" * 700, "section_text_truncated": True}],
+        "evidence_refs": sample_payload["evidence_refs"],
+    }
+    prop_cut_bytes = len(json.dumps(prop_cut_probe, ensure_ascii=False).encode("utf-8")) + 20
+    fitted_prop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=prop_cut_bytes)
+    assert len(fitted_prop["redlines"]) == 1
+    assert len(fitted_prop["redlines"][0]["section_text"].encode("utf-8")) >= 300
+    assert fitted_prop["redlines"][0].get("section_text_truncated") is True
+    assert sum(1 for it in fitted_prop["items"] if not it.get("is_redline_companion")) == 5
+
+    # Once top redline hits its >= 300 B floor, tail regular items are dropped down to 3 (never below 3)
+    floor_drop_probe = {
         "count": 4,
         "truncated": True,
-        "items": [dict(redline_stub), *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries[:3]]],
-        "redlines": [{k: v for k, v in redline_entry.items() if k != "snippet"}],
+        "items": [
+            {**redline_stub, "section_text_truncated": True},
+            *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries[:3]],
+        ],
+        "redlines": [{**slim_rl, "section_text": "x" * 360, "section_text_truncated": True}],
         "evidence_refs": sample_payload["evidence_refs"][:4],
     }
-    drop_reg_bytes = len(json.dumps(redline_only_probe, ensure_ascii=False).encode("utf-8")) + 20
+    drop_reg_bytes = len(json.dumps(floor_drop_probe, ensure_ascii=False).encode("utf-8")) + 20
     fitted_drop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=drop_reg_bytes)
     assert any(it["evidence_ref"] == "knowledge:1:1:0" and "section_text" not in it for it in fitted_drop["items"])
     assert len(fitted_drop["redlines"]) == 1
-    assert trailing_cond in fitted_drop["redlines"][0]["section_text"]
+    assert len(fitted_drop["redlines"][0]["section_text"].encode("utf-8")) >= 300
+    assert fitted_drop["redlines"][0].get("section_text_truncated") is True
     assert len(fitted_drop["items"]) < 6
     assert sum(1 for it in fitted_drop["items"] if not it.get("is_redline_companion")) >= 3
 
@@ -5592,6 +5628,291 @@ def test_option_a_item3_max_steps_reached_forces_tool_free_final_step(db, monkey
             tools=cop_tools,
             tool_choice="auto",
         )
+
+
+def test_r5_item1_many_redline_hits_slim_entries_top3_text_and_min_regulars(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+
+    admin = _create_user(db, "r5-i1-admin", "管理员")
+    reader = _create_user(db, "r5-i1-reader", "读者")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    reader_id = _actor(reader.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="R5 多红线高密度测试库", category="company", visibility="all_readers")
+
+    def _publish_redline_docs(count: int, shared_tok: str, overlap_tok: str, overlap_indices: set[int]) -> tuple[list[int], set[int]]:
+        doc_ids: list[int] = []
+        overlap_doc_ids: set[int] = set()
+        filler = "严禁未经总监书面签批擅自承诺免运费退换货或品牌代工违规操作条款细则说明。" * 10
+        body_base = filler[:205]
+        assert 600 <= len(body_base.encode("utf-8")) <= 680
+        for idx in range(count):
+            extra = f" {overlap_tok} {overlap_tok}" if idx in overlap_indices else ""
+            rl_body = f"{shared_tok}{extra} 编号{idx:02d}：{body_base}"
+            doc = service.create_document(
+                db,
+                admin_id,
+                comp_lib.id,
+                title=f"R5 红线规范 {shared_tok} #{idx:02d}",
+                content={
+                    "type": "doc",
+                    "content": [
+                        _heading(1, f"红线禁止条款 {idx:02d}"),
+                        _para(rl_body),
+                    ],
+                },
+            )
+            metadata_service.put_revision_meta(
+                db,
+                admin_id,
+                doc.draft_revision_id,
+                {"knowledge_type": "sop", "sections": [{"section_index": 0, "audience": "redline"}]},
+            )
+            service.submit_document(db, admin_id, doc.id)
+            service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+            doc_ids.append(doc.id)
+            if idx in overlap_indices:
+                overlap_doc_ids.add(doc.id)
+        db.commit()
+        return doc_ids, overlap_doc_ids
+
+    # Case A: 9 red-line sections (~660 B each), default limit=8 via real MCP _search on SQLite
+    _case_a_docs, case_a_overlap_docs = _publish_redline_docs(9, "R5CaseAToken", "R5OverlapA", {2, 5, 7})
+    raw_a = mcp_knowledge_tools._search(db, reader_id, "R5CaseAToken R5OverlapA")
+    assert len(raw_a.encode("utf-8")) <= 12_000
+    data_a = json.loads(raw_a)["data"]
+    assert len(data_a["redlines"]) + int(data_a.get("omitted_redlines") or 0) == 9
+    assert len(data_a["redlines"]) == 9
+    top3_a_doc_ids = {int(rl["evidence_ref"].split(":")[1]) for rl in data_a["redlines"][:3]}
+    assert top3_a_doc_ids == case_a_overlap_docs
+    for rl in data_a["redlines"][:3]:
+        assert set(rl.keys()) <= {"evidence_ref", "title", "section_text", "section_text_truncated"}
+        assert "snippet" not in rl
+        assert len(rl["section_text"].encode("utf-8")) >= 300
+    for rl in data_a["redlines"][3:]:
+        assert set(rl.keys()) <= {"evidence_ref", "title", "snippet", "section_text_truncated"}
+        assert "section_text" not in rl
+        assert rl.get("section_text_truncated") is True
+        assert rl.get("snippet") and len(rl["snippet"]) <= 201
+
+    # Case B: 23 red-line sections (~660 B each), limit=20 via real MCP _search on SQLite
+    _case_b_docs, case_b_overlap_docs = _publish_redline_docs(23, "R5CaseBToken", "R5OverlapB", {4, 11, 18})
+    raw_b = mcp_knowledge_tools._search(db, reader_id, "R5CaseBToken R5OverlapB", limit=20)
+    assert len(raw_b.encode("utf-8")) <= 12_000
+    data_b = json.loads(raw_b)["data"]
+    assert len(data_b["redlines"]) >= 3
+    top3_b_doc_ids = {int(rl["evidence_ref"].split(":")[1]) for rl in data_b["redlines"][:3]}
+    assert top3_b_doc_ids == case_b_overlap_docs
+    for rl in data_b["redlines"][:3]:
+        assert set(rl.keys()) <= {"evidence_ref", "title", "section_text", "section_text_truncated"}
+        assert "snippet" not in rl
+        assert len(rl["section_text"].encode("utf-8")) >= 300
+    for rl in data_b["redlines"][3:]:
+        assert set(rl.keys()) <= {"evidence_ref", "title", "snippet", "section_text_truncated"}
+        assert "section_text" not in rl
+        assert rl.get("section_text_truncated") is True
+        assert rl.get("snippet") and len(rl["snippet"]) <= 201
+    assert len(data_b["redlines"]) + int(data_b.get("omitted_redlines") or 0) == 23
+    redline_refs_in_items_b = {
+        it["evidence_ref"]
+        for it in data_b["items"]
+        if it.get("is_redline_companion") or it.get("audience") == "redline"
+    }
+    redline_refs_in_redlines_b = {rl["evidence_ref"] for rl in data_b["redlines"]}
+    assert redline_refs_in_items_b == redline_refs_in_redlines_b
+
+    # Case C1: Real SQLite _search with 3 long red-lines (~3,000 B) + 10 heavy regular sections (>= 3 regular items preserved)
+    heavy_lib = service.create_library(
+        db,
+        admin_id,
+        name="R5 知识总库" + ("规范名称" * 20),
+        category="company",
+        visibility="all_readers",
+    )
+    long_title_suffix = "超长标题文档说明条款规范细则" * 16
+    long_sec_suffix = "超长章节小节标题条款要求说明" * 16
+    rl_long_body = ("R5MixedHeavyToken 严禁未获书面签批擅自免除运费或承诺加急交期。" * 52)[:1000]
+    for i in range(3):
+        rl_doc = service.create_document(
+            db,
+            admin_id,
+            heavy_lib.id,
+            title=f"R5红线文档{i}{long_title_suffix}"[:250],
+            content={
+                "type": "doc",
+                "content": [_heading(1, f"红线{i}{long_sec_suffix}"[:250]), _para(rl_long_body)],
+            },
+        )
+        metadata_service.put_revision_meta(
+            db,
+            admin_id,
+            rl_doc.draft_revision_id,
+            {"knowledge_type": "craft", "sections": [{"section_index": 0, "audience": "redline"}]},
+        )
+        service.submit_document(db, admin_id, rl_doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    reg_body = "R5MixedHeavyToken 常规售后处理与质检复核流程详细说明：" + ("收到客户反馈后核验开箱视频与单号。" * 10)
+    for j in range(10):
+        reg_doc = service.create_document(
+            db,
+            admin_id,
+            heavy_lib.id,
+            title=f"R5常规文档{j}{long_title_suffix}"[:250],
+            content={
+                "type": "doc",
+                "content": [
+                    _heading(1, f"一级{j}{long_sec_suffix}"[:250]),
+                    _para("概述背景。"),
+                    _heading(2, f"二级{j}{long_sec_suffix}"[:250]),
+                    _para("适用范围。"),
+                    _heading(3, f"三级{j}{long_sec_suffix}"[:250]),
+                    _para(reg_body),
+                ],
+            },
+        )
+        metadata_service.put_revision_meta(
+            db,
+            admin_id,
+            reg_doc.draft_revision_id,
+            {
+                "knowledge_type": "craft",
+                "sections": [
+                    {"section_index": 0, "audience": "internal"},
+                    {"section_index": 1, "audience": "internal"},
+                    {"section_index": 2, "audience": "internal"},
+                ],
+            },
+        )
+        service.submit_document(db, admin_id, reg_doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    for lim in (8, 20):
+        raw_c1 = mcp_knowledge_tools._search(db, reader_id, "R5MixedHeavyToken", limit=lim)
+        assert len(raw_c1.encode("utf-8")) <= 12_000
+        data_c1 = json.loads(raw_c1)["data"]
+        assert len(data_c1["redlines"]) + int(data_c1.get("omitted_redlines") or 0) == 3
+        assert len(data_c1["redlines"]) == 3
+        for rl in data_c1["redlines"]:
+            assert len(rl["section_text"].encode("utf-8")) >= 300
+        kept_regs_c1 = [
+            it for it in data_c1["items"]
+            if not it.get("is_redline_companion") and it.get("audience") != "redline"
+        ]
+        assert len(kept_regs_c1) >= 3
+
+    # Case C2: Combined 9 redlines + 8 regular items AND 23 redlines + 20 regular items through _fit_ok
+    def _build_mixed_payload(n_rl: int, n_reg: int) -> dict:
+        rl_txt = ("严禁未经总监书面签批擅自承诺免运费退换货或品牌代工。" * 25)[:220]
+        reg_txt = ("收到买家退货申请后须在二十四小时内核对签收单、批次号与完整开箱视频记录。" * 6)[:240]
+        items, rls, evs = [], [], []
+        for i in range(n_rl):
+            ref = f"knowledge:{1000 + i}:{2000 + i}:0"
+            hit = {
+                "library_id": 1,
+                "library_name": "外贸业务知识库",
+                "library_category": "company",
+                "document_id": 1000 + i,
+                "revision_id": 2000 + i,
+                "version_no": 1,
+                "section_index": 0,
+                "chunk_no": 0,
+                "content_hash": f"{i:064x}",
+                "heading_path": [f"红线条款 {i}"],
+                "title": f"外贸红线政策文档 {i}",
+                "section_title": f"红线条款 {i}",
+                "snippet": rl_txt[:240],
+                "score": 5.0 - i * 0.01,
+                "knowledge_type": "sop",
+                "unit_kind": "rule",
+                "audience": "redline",
+                "customer_status": "none",
+                "authority_level": "policy",
+                "review_due": None,
+                "valid_until": None,
+                "disputed": False,
+                "is_redline_companion": i < 3,
+                "evidence_ref": ref,
+            }
+            if i < 3:
+                hit["section_text"] = f"红线条款 {i}\n{rl_txt}"
+            items.append({k: hit[k] for k in service._REDLINE_ITEM_STUB_KEYS if k in hit})
+            rls.append(dict(hit))
+            evs.append({
+                "evidence_ref": ref,
+                "content_hash": hit["content_hash"],
+                "evidence_content_hash": hit["content_hash"],
+                "audience": "redline",
+                "authority_level": "policy",
+                "freshness": "current",
+            })
+        for j in range(n_reg):
+            ref = f"knowledge:{3000 + j}:{4000 + j}:1"
+            hit = {
+                "library_id": 1,
+                "library_name": "外贸业务知识库",
+                "library_category": "company",
+                "document_id": 3000 + j,
+                "revision_id": 4000 + j,
+                "version_no": 1,
+                "section_index": 1,
+                "chunk_no": 0,
+                "content_hash": f"{100 + j:064x}",
+                "heading_path": [f"常规流程 {j}"],
+                "title": f"外贸售后标准流程 {j}",
+                "section_title": f"常规流程 {j}",
+                "snippet": reg_txt[:240],
+                "score": 4.0 - j * 0.01,
+                "knowledge_type": "sop",
+                "unit_kind": "rule",
+                "audience": "internal",
+                "customer_status": "none",
+                "authority_level": "sop",
+                "review_due": None,
+                "valid_until": None,
+                "disputed": False,
+                "is_redline_companion": False,
+                "evidence_ref": ref,
+            }
+            items.append(hit)
+            evs.append({
+                "evidence_ref": ref,
+                "content_hash": hit["content_hash"],
+                "evidence_content_hash": hit["content_hash"],
+                "audience": "internal",
+                "authority_level": "sop",
+                "freshness": "current",
+            })
+        return {
+            "count": len(items),
+            "items": items,
+            "redlines": rls,
+            "evidence_refs": evs,
+            "generation": 1,
+            "truncated": False,
+        }
+
+    for n_rl, n_reg in ((9, 8), (23, 20)):
+        raw_c2 = mcp_knowledge_tools._fit_ok(_build_mixed_payload(n_rl, n_reg), max_bytes=12_000)
+        assert len(raw_c2.encode("utf-8")) <= 12_000
+        data_c2 = json.loads(raw_c2)["data"]
+        assert len(data_c2["redlines"]) >= 3
+        for rl in data_c2["redlines"][:3]:
+            assert len(rl["section_text"].encode("utf-8")) >= 300
+        for rl in data_c2["redlines"][3:]:
+            assert rl.get("snippet")
+            assert rl.get("section_text_truncated") is True
+        assert len(data_c2["redlines"]) + int(data_c2.get("omitted_redlines") or 0) == n_rl
+        kept_regs_c2 = [
+            it for it in data_c2["items"]
+            if not it.get("is_redline_companion") and it.get("audience") != "redline"
+        ]
+        assert len(kept_regs_c2) >= 3
+
 
 
 
