@@ -1442,3 +1442,154 @@ def test_p3_item5_upstream_error_on_last_step_allows_retry_conclusion(db, monkey
     )
     assert completed.status == "completed"
     assert len(artifacts) == 1
+
+
+def test_p3_item6_daily_usage_aggregates_in_sql_with_identical_attribution(db, monkeypatch):
+    from datetime import timedelta
+    from sqlalchemy import event as sa_event, func
+    from sqlalchemy.dialects import mysql
+
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    settings = _runtime_settings("p3-i6")
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(agent_service, "get_settings", lambda: settings)
+
+    runtime_seed.seed_default_profiles(db)
+    sales = _create_user(db, "p3-i6-sales", "Sales")
+    _grant_role(db, sales, "p3_i6_sales_role", ("agent_runtime:invoke", "customer:read"))
+    cust = _setup_customer_with_dense_data(db, sales, suffix="6")["customer"]
+    provider = _seed_presets(db)
+
+    rep_prof = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    cop_prof = runtime_service.get_active_profile(db, "customer_order_copilot")
+    custom_prof = runtime_models.AgentProfile(
+        profile_key="custom_shared_preset_ops",
+        version=1,
+        name="Custom Shared Preset",
+        description="shares agent_runtime_repurchase preset",
+        runtime="dsh",
+        mode="scheduled",
+        model_preset="agent_runtime_repurchase",
+        system_prompt="ops",
+        prompt_hash="ops-h1",
+        skill_manifest=[],
+        tool_allowlist=[],
+        limits_json={"max_steps": 4, "timeout_seconds": 120, "max_output_tokens": 2000, "max_total_tokens": 60000},
+        policy_json={},
+        output_schema={},
+        status="active",
+    )
+    db.add(custom_prof)
+    db.flush()
+
+    def _make_run(prof, key: str) -> runtime_models.AgentRun:
+        s = runtime_models.AgentSession(
+            owner_user_id=sales.id, profile_id=prof.id, title=key, context_type="customer", context_id=str(cust.id),
+        )
+        db.add(s)
+        db.flush()
+        r = runtime_models.AgentRun(
+            session_id=s.id, profile_id=prof.id, owner_user_id=sales.id, idempotency_key=key,
+            trigger_type="schedule", source_runtime=prof.runtime, mode=prof.mode, status="running",
+            input_json={"customer_id": cust.id}, context_snapshot={}, prompt_tokens=0,
+            completion_tokens=0, cost_usd=Decimal("0"), steps_used=0,
+        )
+        db.add(r)
+        db.flush()
+        return r
+
+    rep_run = _make_run(rep_prof, "p3-i6-rep")
+    cop_run = _make_run(cop_prof, "p3-i6-cop")
+    custom_run = _make_run(custom_prof, "p3-i6-custom")
+
+    now = datetime(2026, 12, 15, 10, 0, 0)
+    today = datetime(2026, 12, 15, 0, 0, 0)
+
+    def _add_log(*, task_id: str, preset: str, tokens: int | None, usage_detail=None, caller: str = "agent_runtime", created=now):
+        db.add(AiCallLog(
+            task_id=task_id,
+            caller_module=caller,
+            caller_user_id=sales.id,
+            preset_name=preset,
+            provider_id=provider.id,
+            provider_type="direct",
+            model="deepseek-chat",
+            prompt_snapshot="{}",
+            status="success" if tokens is not None else "error",
+            tokens_used=tokens,
+            usage_detail=usage_detail,
+            created_at=created,
+        ))
+
+    # Attributed to repurchase_risk_analyst:
+    _add_log(task_id=f"agent-run-{rep_run.id}-1", preset="agent_runtime_repurchase", tokens=1_000, usage_detail={"run_id": rep_run.id})
+    _add_log(task_id=f"agent-run-{rep_run.id}-2", preset="agent_runtime_repurchase", tokens=2_000, usage_detail=None)
+    # Malformed usage_detail run_id (bool / negative / string) must fall back to task_id:
+    _add_log(task_id=f"agent-run-{rep_run.id}-bool", preset="agent_runtime_repurchase", tokens=300, usage_detail={"run_id": True})
+    _add_log(task_id=f"agent-run-{rep_run.id}-str", preset="agent_runtime_repurchase", tokens=400, usage_detail={"run_id": str(custom_run.id)})
+    # Orphan run_id with explicit usage_detail.profile_key:
+    _add_log(task_id="orphan-task", preset="unknown_preset", tokens=500, usage_detail={"run_id": 999999, "profile_key": "repurchase_risk_analyst"})
+    # Expected rep total = 1000 + 2000 + 300 + 400 + 500 = 4,200
+
+    # Attributed to custom_shared_preset_ops (must NOT pollute repurchase share):
+    _add_log(task_id=f"agent-run-{custom_run.id}-1", preset="agent_runtime_repurchase", tokens=5_000)
+    _add_log(task_id=f"agent-run-{rep_run.id}-override", preset="agent_runtime_repurchase", tokens=600, usage_detail={"run_id": -5})
+    # Wait: task_id has rep_run.id and run_id=-5 is invalid -> falls back to rep_run.id!
+    # Also test custom_run with run_id=-5:
+    _add_log(task_id=f"agent-run-{custom_run.id}-neg", preset="agent_runtime_repurchase", tokens=700, usage_detail={"run_id": -5})
+
+    # Attributed to customer_order_copilot (via run_id + unique preset_name fallback):
+    _add_log(task_id=f"agent-run-{cop_run.id}-1", preset="agent_runtime_copilot", tokens=10_000)
+    _add_log(task_id="manual-cop-task", preset="agent_runtime_copilot", tokens=800, usage_detail={})
+
+    # Ambiguous preset fallback with no run_id and no profile_key: only global_used, NOT repurchase share
+    _add_log(task_id="ambiguous-no-run", preset="agent_runtime_repurchase", tokens=900, usage_detail={})
+
+    # Ignored rows (tokens_used=None, yesterday, non-agent_runtime caller):
+    _add_log(task_id=f"agent-run-{rep_run.id}-released", preset="agent_runtime_repurchase", tokens=None)
+    _add_log(task_id=f"agent-run-{rep_run.id}-yest", preset="agent_runtime_repurchase", tokens=99_999, created=today - timedelta(seconds=1))
+    _add_log(task_id="chat-1", preset="agent_runtime_repurchase", tokens=88_888, caller="ai_chat")
+    db.flush()
+
+    expected_rep = 1_000 + 2_000 + 300 + 400 + 500 + 600  # 4,800
+    expected_global = expected_rep + 5_000 + 700 + 10_000 + 800 + 900  # 22,200
+
+    # Verify SQL statements use SUM() (and GROUP BY when share is set), plus MySQL compilation
+    executed_sql: list[str] = []
+
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if "ark_ai_call_logs" in statement:
+            executed_sql.append(" ".join(statement.split()))
+
+    bind = db.get_bind()
+    sa_event.listen(bind, "before_cursor_execute", _capture_sql)
+    try:
+        g_none, p_none = agent_service._daily_used_tokens(
+            db, current_run=cop_run, current_profile=cop_prof, today=today, share=None,
+        )
+        assert (g_none, p_none) == (expected_global, 0)
+        assert len(executed_sql) == 1
+        assert "SUM(" in executed_sql[0].upper()
+        assert "GROUP BY" not in executed_sql[0].upper()
+
+        executed_sql.clear()
+        g_share, p_share = agent_service._daily_used_tokens(
+            db, current_run=rep_run, current_profile=rep_prof, today=today, share=0.5,
+        )
+        assert (g_share, p_share) == (expected_global, expected_rep)
+        assert len(executed_sql) == 1
+        assert "SUM(" in executed_sql[0].upper()
+        assert "GROUP BY" in executed_sql[0].upper()
+    finally:
+        sa_event.remove(bind, "before_cursor_execute", _capture_sql)
+
+    mysql_run_expr, mysql_pkey_expr = agent_service._daily_usage_group_expressions("mysql")
+    mysql_stmt = (
+        db.query(mysql_run_expr, mysql_pkey_expr, AiCallLog.preset_name, func.coalesce(func.sum(AiCallLog.tokens_used), 0))
+        .group_by(mysql_run_expr, mysql_pkey_expr, AiCallLog.preset_name)
+        .statement
+    )
+    mysql_sql = str(mysql_stmt.compile(dialect=mysql.dialect())).upper()
+    assert "JSON_EXTRACT" in mysql_sql
+    assert "JSON_UNQUOTE" in mysql_sql
+    assert "GROUP BY" in mysql_sql

@@ -15,14 +15,13 @@ import hashlib
 import json
 import logging
 import math
-import re
 import time
 from typing import Iterator
 
 from app.ai.provider_config import request_timeout, transport_options
 
 import httpx
-from sqlalchemy import func
+from sqlalchemy import String, and_, case, func
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.contracts import RunStatus
@@ -54,7 +53,6 @@ _SERVER_PARAMETER_KEYS = {
     "reasoning_effort",
 }
 _RUNNABLE_STATUSES = {RunStatus.RUNNING.value, RunStatus.WAITING_INPUT.value}
-_RUN_TASK_ID_RE = re.compile(r"^agent-run-(\d+)(?:-|$)")
 _FINAL_STEP_INSTRUCTION = (
     "已达本次运行的预算或步数收尾边界，本轮不再提供工具调用。"
     "请仅依据目前已获取的工具证据直接收敛并输出符合 required_output_schema 的最终 JSON 对象；"
@@ -241,16 +239,76 @@ def _parse_max_daily_share(profile: AgentProfile) -> float | None:
     return share
 
 
-def _extract_log_run_id(task_id: str | None, usage_detail: dict | None) -> int | None:
-    if isinstance(usage_detail, dict):
-        raw_run_id = usage_detail.get("run_id")
-        if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool) and raw_run_id > 0:
-            return raw_run_id
-    if isinstance(task_id, str):
-        match = _RUN_TASK_ID_RE.match(task_id)
-        if match:
-            return int(match.group(1))
-    return None
+def _daily_usage_group_expressions(dialect_name: str):
+    tail = func.substr(AiCallLog.task_id, 11)
+    dash_pos = func.instr(tail, "-")
+    token = case((dash_pos > 0, func.substr(tail, 1, dash_pos - 1)), else_=tail)
+    json_run_raw = func.json_extract(AiCallLog.usage_detail, "$.run_id")
+    json_pkey_raw = func.json_extract(AiCallLog.usage_detail, "$.profile_key")
+
+    if dialect_name == "mysql":
+        json_run_id_expr = case(
+            (
+                and_(func.json_type(json_run_raw) == "INTEGER", json_run_raw > 0),
+                func.json_unquote(json_run_raw),
+            ),
+            else_=None,
+        )
+        task_run_id_expr = case(
+            (
+                and_(
+                    AiCallLog.task_id.like("agent-run-%"),
+                    token != "",
+                    token.op("REGEXP")("^[0-9]+$"),
+                ),
+                token,
+            ),
+            else_=None,
+        )
+        detail_profile_key_expr = case(
+            (
+                and_(
+                    func.json_type(json_pkey_raw) == "STRING",
+                    func.json_unquote(json_pkey_raw) != "",
+                ),
+                func.json_unquote(json_pkey_raw),
+            ),
+            else_=None,
+        )
+    else:
+        json_run_id_expr = case(
+            (
+                and_(
+                    func.json_type(AiCallLog.usage_detail, "$.run_id") == "integer",
+                    json_run_raw > 0,
+                ),
+                func.cast(json_run_raw, String),
+            ),
+            else_=None,
+        )
+        task_run_id_expr = case(
+            (
+                and_(
+                    AiCallLog.task_id.like("agent-run-%"),
+                    func.substr(AiCallLog.task_id, 1, 10) == "agent-run-",
+                    token != "",
+                    ~token.op("GLOB")("*[^0-9]*"),
+                ),
+                token,
+            ),
+            else_=None,
+        )
+        detail_profile_key_expr = case(
+            (
+                and_(
+                    func.json_type(AiCallLog.usage_detail, "$.profile_key") == "text",
+                    json_pkey_raw != "",
+                ),
+                func.cast(json_pkey_raw, String),
+            ),
+            else_=None,
+        )
+    return func.coalesce(json_run_id_expr, task_run_id_expr), detail_profile_key_expr
 
 
 def _daily_used_tokens(
@@ -261,32 +319,55 @@ def _daily_used_tokens(
     today: datetime,
     share: float | None,
 ) -> tuple[int, int]:
-    rows = db.query(
-        AiCallLog.task_id,
-        AiCallLog.preset_name,
-        AiCallLog.usage_detail,
-        AiCallLog.tokens_used,
-    ).filter(
+    base_filter = (
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.created_at >= today,
         # Error/timeout requests may still have reached the provider. Their
         # conservative reservation remains a charge unless the stale-pending
         # cleanup above can prove that no final accounting was recorded.
         AiCallLog.tokens_used.isnot(None),
-    ).all()
-    global_used = sum(int(tokens_used or 0) for _, _, _, tokens_used in rows)
-    if share is None or not rows:
-        return global_used, 0
+    )
+    if share is None:
+        total = db.query(func.coalesce(func.sum(AiCallLog.tokens_used), 0)).filter(*base_filter).scalar()
+        return int(total or 0), 0
 
-    extracted = [
-        (_extract_log_run_id(task_id, usage_detail), preset_name, usage_detail, int(tokens_used or 0))
-        for task_id, preset_name, usage_detail, tokens_used in rows
-    ]
+    dialect_name = db.bind.dialect.name if db.bind is not None else "sqlite"
+    run_id_key_expr, detail_profile_key_expr = _daily_usage_group_expressions(dialect_name)
+    grouped = (
+        db.query(
+            run_id_key_expr,
+            detail_profile_key_expr,
+            AiCallLog.preset_name,
+            func.coalesce(func.sum(AiCallLog.tokens_used), 0),
+        )
+        .filter(*base_filter)
+        .group_by(run_id_key_expr, detail_profile_key_expr, AiCallLog.preset_name)
+        .all()
+    )
+    if not grouped:
+        return 0, 0
+
+    global_used = 0
+    buckets: list[tuple[int | None, str | None, str | None, int]] = []
+    for raw_run_id, detail_pkey, preset_name, total_tokens in grouped:
+        tokens = int(total_tokens or 0)
+        global_used += tokens
+        run_id: int | None = None
+        if raw_run_id is not None:
+            try:
+                run_id = int(raw_run_id)
+            except (TypeError, ValueError) as exc:
+                logger.warning("Ignoring non-integer grouped run_id: %s", type(exc).__name__)
+                print(f"[agent_gateway] non-integer grouped run_id: {type(exc).__name__}", flush=True)
+                run_id = None
+        pkey = detail_pkey if isinstance(detail_pkey, str) and detail_pkey else None
+        buckets.append((run_id, pkey, preset_name, tokens))
+
     run_profile_map: dict[int, str] = {}
     if current_run.id is not None:
         run_profile_map[int(current_run.id)] = current_profile.profile_key
     lookup_run_ids = {
-        run_id for run_id, _, _, _ in extracted if run_id is not None and run_id not in run_profile_map
+        run_id for run_id, _, _, _ in buckets if run_id is not None and run_id not in run_profile_map
     }
     if lookup_run_ids:
         for rid, pkey in (
@@ -299,10 +380,8 @@ def _daily_used_tokens(
 
     unresolved_presets = {
         preset_name
-        for run_id, preset_name, usage_detail, _ in extracted
-        if (run_id is None or run_id not in run_profile_map)
-        and not (isinstance(usage_detail, dict) and isinstance(usage_detail.get("profile_key"), str) and usage_detail["profile_key"])
-        and preset_name
+        for run_id, detail_pkey, preset_name, _ in buckets
+        if (run_id is None or run_id not in run_profile_map) and not detail_pkey and preset_name
     }
     unique_preset_map: dict[str, str] = {}
     if unresolved_presets:
@@ -319,11 +398,11 @@ def _daily_used_tokens(
                 unique_preset_map[m_preset] = next(iter(pkeys))
 
     profile_used = 0
-    for run_id, preset_name, usage_detail, tokens in extracted:
+    for run_id, detail_pkey, preset_name, tokens in buckets:
         if run_id is not None and run_id in run_profile_map:
             row_profile_key = run_profile_map[run_id]
-        elif isinstance(usage_detail, dict) and isinstance(usage_detail.get("profile_key"), str) and usage_detail["profile_key"]:
-            row_profile_key = usage_detail["profile_key"]
+        elif detail_pkey:
+            row_profile_key = detail_pkey
         else:
             row_profile_key = unique_preset_map.get(preset_name or "")
         if row_profile_key == current_profile.profile_key:
