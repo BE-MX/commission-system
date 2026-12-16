@@ -128,31 +128,34 @@ def _cited_statement_array() -> dict:
     }
 
 
-# Multi-step budget arithmetic for v6 profiles under Option A:
+# Multi-step budget arithmetic for v6 profiles under Option A (with lookahead admission):
 #   - Global daily pool: AGENT_RUNTIME_DAILY_TOKEN_BUDGET = 2,000,000 (config.py default).
 #   - Per-profile daily share: repurchase_risk_analyst max_daily_share = 0.5 (1,000,000 tok/day);
 #     customer_order_copilot has no max_daily_share (bounded only by global pool & run cap).
-#   - On steps 1..(K - 1), `prepare_agent_chat` reserves `E_k + desired_output_tokens` with tools;
-#     on step K = max_steps (or earlier if remaining budget only covers tool-free conclusion),
-#     tools are omitted and `_FINAL_STEP_INSTRUCTION` (+359 B) is appended for graceful synthesis.
-# Measured step-1 UTF-8 bytes with real MCP tool definitions (and `mcp__ark__` DSH prefixes):
+#   - Tool outputs for Run identities are capped at 12,000 B serialized. Re-escaping quotes, newlines
+#     and nested JSON inside the next `tool` message adds up to ~10% (+1,200 B) plus ~400 B message/tool_call
+#     framing -> dM = 12,000 * 1.1 + 400 = 13,600 B per round.
+#   - On steps 1..(K - 1), `prepare_agent_chat` admits a tool step only when
+#     `available >= (E_k + O) + (E_k + dM + O)` (lookahead for the following conclusion), otherwise it
+#     switches immediately to the tool-free conclusion (degrading O down to >= 800 tokens if needed).
+#   - On step K = max_steps, tools are omitted and `_FINAL_STEP_INSTRUCTION` (+359 B) is appended.
+# Measured step-1 UTF-8 bytes with real MCP tool definitions (`mcp__ark__` DSH prefixes):
 #   - customer_order_copilot v6 (10 tools, max_steps=6, O=4,000):
-#       B_tools = 11,957 B (raw) / 12,057 B (mcp__ark__; tools = 10,171 / 10,271 B),
-#       B_notools = 1,788 B, B_final = 2,147 B.
-#     With dM = 12,400 B per round (12,000 B max tool output + ~400 B framing) and conservative
-#     intermediate settlement `ceil(E_k / 3) + 350` tok/step:
-#       steps 1..5 settle acc_1..5 = 63,013 (raw) / 63,180 (mcp__ark__) tok;
-#       step 6 tool-free E_6_final = 2,147 + 5 * 12,400 = 64,147 B
-#       -> step-6 peak reserve = 131,160 (raw) / 131,327 (mcp__ark__) <= 132,000 (smallest 1k cap);
-#       -> settled total = 88,396 (raw) / 88,563 (mcp__ark__) <= 132,000.
+#       short prompt: B_tools = 12,207 B (raw) / 12,307 B (mcp__ark__), B_notools = 1,788 B, B_final = 2,147 B;
+#         steps 1..5 settle acc_1..5 = 67,597 tok, step-5 lookahead peak = 200,025 <= 215,000;
+#         step-6 final reserve = 141,744 <= 215,000, settled total = 94,980.
+#       real DSH envelope (with required_output_schema): B_tools = 15,406 B (raw) / 15,506 B (mcp__ark__),
+#         B_notools = 4,987 B, B_final = 5,346 B;
+#         steps 1..5 settle acc_1..5 = 72,928 tok, step-5 lookahead peak = 210,688 <= 215,000 (~4.3k task_input headroom);
+#         step-6 final reserve = 150,274 <= 215,000, settled total = 101,377.
 #   - repurchase_risk_analyst v6 (8 tools, max_steps=4, O=2,500, max_daily_share=0.5):
-#       B_tools = 9,615 B (raw) / 9,695 B (mcp__ark__; tools = 8,152 / 8,232 B),
-#       B_notools = 1,465 B, B_final = 1,824 B.
-#     With dM = 12,400 B per round:
-#       steps 1..3 settle acc_1..3 = 23,066 (raw) / 23,146 (mcp__ark__) tok;
-#       step 4 tool-free E_4_final = 1,824 + 3 * 12,400 = 39,024 B
-#       -> step-4 peak reserve = 64,590 (raw) / 64,670 (mcp__ark__) <= 65,000 (smallest 1k cap);
-#       -> settled total = 38,574 (raw) / 38,654 (mcp__ark__) <= 65,000.
+#       short prompt: B_tools = 9,865 B (raw) / 9,945 B (mcp__ark__), B_notools = 1,465 B, B_final = 1,824 B;
+#         steps 1..3 settle acc_1..3 = 24,596 tok, step-3 lookahead peak = 104,754 <= 115,000;
+#         step-4 final reserve = 69,720 <= 115,000, settled total = 41,304.
+#       real DSH envelope (with required_output_schema): B_tools = 12,006 B (raw) / 12,086 B (mcp__ark__),
+#         B_notools = 3,606 B, B_final = 3,965 B;
+#         steps 1..3 settle acc_1..3 = 26,737 tok, step-3 lookahead peak = 110,463 <= 115,000 (~4.5k task_input headroom);
+#         step-4 final reserve = 74,002 <= 115,000, settled total = 44,159.
 # Note: `seed_default_profiles` below only logs drift when a version already exists in DB;
 # an existing dev DB seeded with old v6 limits keeps its stored `limits_json` until re-seeded.
 PROFILE_SEEDS = [
@@ -172,7 +175,7 @@ PROFILE_SEEDS = [
             "get_customer_source_chunks",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 132000},
+        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 215000},
         "policy_json": {
             "read_only": True, "human_confirm_business_write": True, "evidence_required": True,
             "claim_evidence_required": True,
@@ -203,7 +206,7 @@ PROFILE_SEEDS = [
             "get_customer_actions", "get_customer_evidence",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 4, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 65000, "max_daily_share": 0.5},
+        "limits_json": {"max_steps": 4, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 115000, "max_daily_share": 0.5},
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,

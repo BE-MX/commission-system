@@ -3584,8 +3584,14 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
         for t in asyncio.run(mcp.list_tools())
     ]
     tools_by_name = {item["function"]["name"]: item for item in real_tools}
-    max_tool_output = json.dumps({"ok": True, "data": {"items": ["x" * 11_900]}}, ensure_ascii=False)
-    assert len(max_tool_output.encode("utf-8")) <= 12_000
+    realistic_unit = '外贸"红线"说明：严禁免运费退货。\n'
+    unit_json_bytes = len(json.dumps(realistic_unit, ensure_ascii=False).encode("utf-8")) - 2
+    unit_count = (11_800 - 200) // unit_json_bytes
+    max_tool_output = json.dumps(
+        {"ok": True, "data": {"items": [{"note": realistic_unit * unit_count, "extra": {"k": "v\n\"1\""}}]}},
+        ensure_ascii=False,
+    )
+    assert 11_400 <= len(max_tool_output.encode("utf-8")) <= 12_000
 
     for idx, profile_key in enumerate(("customer_order_copilot", "repurchase_risk_analyst")):
         db.query(AiCallLog).delete()
@@ -3596,8 +3602,9 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
         max_total_tokens = int(profile.limits_json["max_total_tokens"])
         desired_output = int(profile.limits_json["max_output_tokens"])
         expected_steps = 6 if profile_key == "customer_order_copilot" else 4
+        expected_cap = 215_000 if profile_key == "customer_order_copilot" else 115_000
         assert max_steps == expected_steps
-        assert max_total_tokens <= 132_000
+        assert max_total_tokens == expected_cap
 
         run = runtime_models.AgentRun(
             id=900 + idx,
@@ -3849,12 +3856,27 @@ def test_option_a_item4_v6_profiles_complete_full_multistep_runs_with_real_mcp_t
         for t in asyncio.run(mcp.list_tools())
     ]
     tools_by_name = {item["function"]["name"].split("__", 2)[-1]: item for item in real_tools}
-    max_tool_output = json.dumps({"ok": True, "data": {"items": ["x" * 11_963]}}, ensure_ascii=False)
-    assert len(max_tool_output.encode("utf-8")) == 12_000
+    base_json = {
+        "ok": True,
+        "data": {
+            "items": [
+                {
+                    "title": '红线"免运费"规范\n说明',
+                    "nested": {"market": "eu_us", "rules": ['第一条"核对视频"\n', ""]},
+                }
+            ]
+        },
+    }
+    pad_unit = '禁止"口头承诺"\n'
+    escaped_unit_bytes = len(json.dumps(pad_unit, ensure_ascii=False).encode("utf-8")) - 2
+    pad_len = (11_950 - len(json.dumps(base_json, ensure_ascii=False).encode("utf-8"))) // escaped_unit_bytes
+    base_json["data"]["items"][0]["nested"]["rules"][1] = pad_unit * pad_len
+    max_tool_output = json.dumps(base_json, ensure_ascii=False)
+    assert 11_800 <= len(max_tool_output.encode("utf-8")) <= 12_000
 
     expectations = (
-        ("repurchase_risk_analyst", "repurchase_action_card", 4, 2500, 65_000, 0.5),
-        ("customer_order_copilot", "copilot_answer", 6, 4000, 132_000, None),
+        ("repurchase_risk_analyst", "repurchase_action_card", 4, 2500, 115_000, 0.5),
+        ("customer_order_copilot", "copilot_answer", 6, 4000, 215_000, None),
     )
 
     for profile_key, artifact_type, exp_steps, exp_output, exp_total_cap, exp_share in expectations:
@@ -5392,7 +5414,35 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
             cost_usd=Decimal("0"),
         )
 
-    # Subcase C: When remaining budget cannot cover even tool-free final step (messages + max_output), fail closed.
+    # Subcase C: Conclusion degrades output tokens down to the 800-token floor; below floor fails closed.
+    db.query(AiCallLog).delete()
+    db.commit()
+    run_c_deg, claim_c_deg = _create_started_run("opt-a-i3-run-c-deg")
+    db.add(AiCallLog(
+        task_id=f"agent-run-{run_c_deg.id}-prior",
+        caller_module="agent_runtime",
+        caller_user_id=sales_user.id,
+        preset_name=rep_profile.model_preset,
+        provider_id=provider.id,
+        provider_type="direct",
+        model="deepseek-chat",
+        prompt_snapshot="{}",
+        status="success",
+        tokens_used=share_cap - (bytes_final + 1_200),
+        created_at=core_time.beijing_now(),
+    ))
+    db.commit()
+    stream_deg, _ = agent_service.prepare_agent_chat(
+        db,
+        claims=decode_run_token(claim_c_deg["run_token"]),
+        messages=messages,
+        tools=rep_tools,
+        tool_choice="auto",
+    )
+    b"".join(stream_deg)
+    assert captured_requests[-1]["max_tokens"] == 1_200
+    assert "tools" not in captured_requests[-1]
+
     db.query(AiCallLog).delete()
     db.commit()
     run_c, claim_c = _create_started_run("opt-a-i3-run-c")
@@ -5406,7 +5456,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         model="deepseek-chat",
         prompt_snapshot="{}",
         status="success",
-        tokens_used=share_cap - (bytes_final + desired_output - 1),
+        tokens_used=share_cap - (bytes_final + 799),
         created_at=core_time.beijing_now(),
     ))
     db.commit()

@@ -201,7 +201,8 @@ def _get_document(db, identity: dict, document_id: int, *, outline_only: bool = 
             },
             "evidence_refs": [],
         }
-        return _fit_ok(data, max_bytes=MAX_MCP_DOCUMENT_BYTES)
+        target_bytes = MAX_MCP_KNOWLEDGE_BYTES if identity.get("_agent_run") else MAX_MCP_DOCUMENT_BYTES
+        return _fit_ok(data, max_bytes=target_bytes)
     except service.KnowledgeError as exc:
         return _json({"ok": False, "error": str(exc)})
 

@@ -11,6 +11,7 @@ from sqlalchemy import event, text
 
 from app.core.database import SessionLocal
 from app.customer import agent_service
+from app.customer.agent_tool_contract import AGENT_RUN_MAX_TOOL_OUTPUT_BYTES
 from app.mcp.auth import MCPAuthError, require_identity
 
 
@@ -37,7 +38,10 @@ def _read_session():
 
 
 def _ok(data: dict) -> str:
-    return json.dumps({"ok": True, "data": data}, ensure_ascii=False, default=str)
+    encoded = json.dumps({"ok": True, "data": data}, ensure_ascii=False, default=str)
+    if len(encoded.encode("utf-8")) > AGENT_RUN_MAX_TOOL_OUTPUT_BYTES:
+        raise ValueError("OUTPUT_BUDGET_EXCEEDED")
+    return encoded
 
 
 def _err(message: str) -> str:
@@ -94,7 +98,7 @@ class CustomerFactsInput(CustomerInput):
     layers: list[str] | None = Field(None, max_length=10)
     statuses: list[str] | None = Field(None, max_length=10)
     cursor: str | None = Field(None, max_length=2048)
-    limit: int = Field(50, ge=1, le=50)
+    limit: int = Field(20, ge=1, le=50)
 
 
 class CustomerOrdersInput(CustomerInput):
@@ -102,7 +106,7 @@ class CustomerOrdersInput(CustomerInput):
     date_to: date | None = None
     include_items: bool = False
     cursor: str | None = Field(None, max_length=2048)
-    limit: int = Field(50, ge=1, le=50)
+    limit: int = Field(20, ge=1, le=50)
 
 
 class CustomerMessagesInput(CustomerInput):
@@ -117,7 +121,7 @@ class CustomerMessagesInput(CustomerInput):
 class CustomerActionsInput(CustomerInput):
     statuses: list[str] | None = Field(None, max_length=10)
     cursor: str | None = Field(None, max_length=2048)
-    limit: int = Field(50, ge=1, le=50)
+    limit: int = Field(20, ge=1, le=50)
 
 
 class CustomerEvidenceInput(CustomerInput):

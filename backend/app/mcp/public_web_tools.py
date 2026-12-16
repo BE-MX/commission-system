@@ -22,6 +22,7 @@ from app.mcp.auth import MCPAuthError, require_identity
 
 logger = logging.getLogger("commission.mcp.public_web")
 _BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
+MAX_PUBLIC_WEB_TOOL_BYTES = 12_000
 
 
 @contextmanager
@@ -34,7 +35,44 @@ def _session():
 
 
 def _ok(data) -> str:
-    return json.dumps({"ok": True, "data": data}, ensure_ascii=False, default=str, indent=2)
+    return json.dumps({"ok": True, "data": data}, ensure_ascii=False, default=str)
+
+
+def _fit_search_results(rows: list[dict], *, max_bytes: int = MAX_PUBLIC_WEB_TOOL_BYTES) -> str:
+    items = [dict(row) for row in rows]
+    encoded = _ok(items)
+    if len(encoded.encode("utf-8")) <= max_bytes:
+        return encoded
+    for desc_cap in (300, 120, 40):
+        for item in items:
+            desc = item.get("description")
+            if isinstance(desc, str) and len(desc) > desc_cap:
+                item["description"] = desc[:desc_cap].rstrip() + "…"
+        encoded = _ok(items)
+        if len(encoded.encode("utf-8")) <= max_bytes:
+            return encoded
+    while items and len(_ok(items).encode("utf-8")) > max_bytes:
+        items.pop()
+    return _ok(items)
+
+
+def _fit_public_page(payload: dict, *, max_bytes: int = MAX_PUBLIC_WEB_TOOL_BYTES) -> str:
+    out = dict(payload)
+    encoded = _ok(out)
+    if len(encoded.encode("utf-8")) <= max_bytes:
+        return encoded
+    out["truncated"] = True
+    text = str(out.get("text") or "")
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        out["text"] = text[:mid]
+        if len(_ok(out).encode("utf-8")) <= max_bytes:
+            lo = mid
+        else:
+            hi = mid - 1
+    out["text"] = text[:lo]
+    return _ok(out)
 
 
 def _err(message: str) -> str:
@@ -155,7 +193,7 @@ def register_public_web_tools(mcp) -> None:
             logger.warning("Controlled web search failed: %s", type(exc).__name__)
             return _err("网页搜索暂时失败，请稍后重试")
         rows = ((payload.get("web") or {}).get("results") or [])[:params.count]
-        return _ok([{
+        return _fit_search_results([{
             "title": str(item.get("title") or "")[:500],
             "url": item.get("url"),
             "description": str(item.get("description") or "")[:1500],
@@ -201,7 +239,7 @@ def register_public_web_tools(mcp) -> None:
             parser = _TextExtractor()
             parser.feed(text)
             text = "\n".join(parser.parts)
-        return _ok({
+        return _fit_public_page({
             "url": url,
             "content_type": content_type.split(";", 1)[0],
             "text": text[:params.max_chars],

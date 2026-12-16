@@ -60,6 +60,12 @@ _FINAL_STEP_INSTRUCTION = (
     "请仅依据目前已获取的工具证据直接收敛并输出符合 required_output_schema 的最终 JSON 对象；"
     "每条客户判断与建议必须至少包含一条已获取的 fact:* 客户事实证据，不得编造未获取的信息。"
 )
+_AGENT_RUN_TOOL_OUTPUT_CAP_BYTES = 12_000
+_TOOL_OUTPUT_ESCAPE_FACTOR = 1.1
+_TOOL_ROUND_FRAMING_BYTES = 400
+_TOOL_ROUND_LOOKAHEAD_BYTES = int(_AGENT_RUN_TOOL_OUTPUT_CAP_BYTES * _TOOL_OUTPUT_ESCAPE_FACTOR) + _TOOL_ROUND_FRAMING_BYTES
+_MIN_FINAL_OUTPUT_TOKENS = 800
+_CUSTOMER_FACT_TOOLS = {"get_customer_facts", "get_customer_evidence"}
 
 
 def _sha(value: str) -> str:
@@ -361,6 +367,76 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
     return min(daily_available, run_available)
 
 
+def _has_successful_evidence_tool_call(
+    db: Session,
+    run: AgentRun,
+    profile: AgentProfile,
+    messages: list[dict],
+) -> bool:
+    policy = profile.policy_json or {}
+    require_claim_fact = bool(policy.get("claim_evidence_required"))
+    require_evidence = require_claim_fact or bool(policy.get("evidence_required"))
+    if not require_evidence:
+        return True
+
+    from app.agent_runtime import artifact_service
+
+    successful_calls, returned_evidence = artifact_service.successful_tool_evidence(db, run.id)
+    if require_claim_fact and any(
+        isinstance(ref, dict) and str(ref.get("evidence_ref") or "").startswith("fact:")
+        for ref in returned_evidence
+    ):
+        return True
+    if not require_claim_fact and successful_calls:
+        return True
+
+    call_id_to_tool: dict[str, str] = {}
+    for msg in messages:
+        if msg.get("role") != "assistant":
+            continue
+        for tc in msg.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                continue
+            call_id = str(tc.get("id") or "")
+            tool_name = _raw_tool_name(str(((tc.get("function") or {}).get("name")) or ""))
+            if call_id and tool_name:
+                call_id_to_tool[call_id] = tool_name
+
+    for msg in messages:
+        if msg.get("role") != "tool":
+            continue
+        raw_content = msg.get("content")
+        parsed = raw_content
+        if isinstance(raw_content, str):
+            try:
+                parsed = json.loads(raw_content)
+            except (TypeError, ValueError) as exc:
+                logger.warning("Ignoring non-JSON tool message during evidence check: %s", type(exc).__name__)
+                print(f"[agent_gateway] non-json tool message during evidence check: {type(exc).__name__}", flush=True)
+                continue
+        if isinstance(parsed, dict) and parsed.get("ok") is False:
+            continue
+        data = parsed.get("data") if isinstance(parsed, dict) and "ok" in parsed else parsed
+        if require_claim_fact:
+            if isinstance(data, dict) and "evidence_refs" in data:
+                if any(
+                    isinstance(ref, dict) and str(ref.get("evidence_ref") or "").startswith("fact:")
+                    for ref in (data.get("evidence_refs") or [])
+                ):
+                    return True
+            elif isinstance(data, dict):
+                call_id = str(msg.get("tool_call_id") or "")
+                tool_name = call_id_to_tool.get(call_id) or successful_calls.get(call_id) or ""
+                if call_id in successful_calls and tool_name in _CUSTOMER_FACT_TOOLS:
+                    return True
+        else:
+            if isinstance(data, list) and data:
+                return True
+            if isinstance(data, dict) and any(data.get(k) for k in ("text", "items", "evidence_refs")):
+                return True
+    return False
+
+
 def _reserve_budget(
     db: Session, run: AgentRun, profile: AgentProfile,
     *, messages: list[dict], tools: list[dict], desired_output_tokens: int,
@@ -453,11 +529,18 @@ def prepare_agent_chat(
     if effective_tools:
         available = _available_token_budget(db, run, profile)
         estimated_with_tools = _estimate_prompt_bytes(governed_messages, effective_tools)
+        next_conclusion_estimate = (
+            estimated_with_tools + _TOOL_ROUND_LOOKAHEAD_BYTES + desired_output
+        )
         if current_step >= max_steps:
             final_step_reason = "max_steps"
-        elif available < estimated_with_tools + desired_output:
+        elif available < estimated_with_tools + desired_output + next_conclusion_estimate:
             final_step_reason = "budget"
         if final_step_reason is not None:
+            if final_step_reason == "budget" and not _has_successful_evidence_tool_call(
+                db, run, profile, governed_messages,
+            ):
+                raise ConflictError("Agent Run Token 预算已用尽")
             # Omit tools/tool_choice/parallel_tool_calls so OpenAI/DeepSeek APIs
             # do not reject tool_choice without tools while freeing tool bytes.
             governed_messages = [
@@ -467,9 +550,10 @@ def prepare_agent_chat(
             body["messages"] = governed_messages
             effective_tools = []
             estimated_final = _estimate_prompt_bytes(governed_messages, [])
-            if available < estimated_final + desired_output:
+            min_output = min(desired_output, _MIN_FINAL_OUTPUT_TOKENS)
+            allowed_output = min(desired_output, available - estimated_final)
+            if allowed_output < min_output or allowed_output <= 0:
                 raise ConflictError("Agent Run Token 预算已用尽")
-            allowed_output = desired_output
             reserved_prompt_tokens = estimated_final
             reserved_tokens = estimated_final + allowed_output
         else:
