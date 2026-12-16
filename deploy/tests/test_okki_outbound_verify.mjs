@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {buildPayload, regenerationDirectory, createOne} from '../okki_outbound_creator.mjs';
 import {verifyIdle, retryableTimeout} from '../okki_outbound_poller.js';
 
@@ -243,15 +244,21 @@ test('normal work takes priority over verification for the entire round',async t
   assert.deepEqual(await runOnce(conn),{ok:1,failed:0});
   assert.ok(finished);
 });
-test('oversized active list is deferred before loading details',async t=>{
+test('oversized list stops further checks and records reason without loading details',async t=>{
   const f=fixture(t);
   let reads=0;
   assert.equal(await verifyIdle(f.conn,f.root,async route=>{
     reads++;
-    if(route.includes('/list?'))return {count:121,list:[{outbound_invoice_id:88}]};
+    if(route.includes('/list?'))return {count:501,list:[{outbound_invoice_id:88}]};
     return f.api(route);
   }),false);
-  assert.equal(reads,2);
+  assert.equal(reads,3);
+  const record=JSON.parse(f.task.last_error);
+  assert.equal(record.auto_stopped,true);
+  assert.match(record.check_reason,/500/);
+  assert.equal(record.auto_checks,1);
+  assert.equal(await verifyIdle(f.conn,f.root,async()=>{reads++;}),false);
+  assert.equal(reads,3);
 });
 test('managed intent pins the sync and business snapshot across restart',async t=>{
   const f=fixture(t);
@@ -270,4 +277,200 @@ test('managed intent pins the sync and business snapshot across restart',async t
   assert.equal(await verifyIdle(f.conn,f.root,async route=>route.includes('order/info')?
     {...order,currency:'EUR'}:f.api(route)),false);
   assert.equal(await verifyIdle(f.conn,f.root,f.api),true);
+});
+
+function installRuntime(f) {
+  for(const file of ['okki_outbound_creator.mjs','okki_outbound_poller.js','okki_outbound_mode.mjs','okki_outbound_stock.mjs'])
+    fs.copyFileSync(new URL('../'+file,import.meta.url),path.join(f.root,file));
+  fs.writeFileSync(path.join(f.root,'package.json'),'{"type":"module"}');
+  fs.writeFileSync(path.join(f.root,'auth.js'),`
+    export class OkkiAuth {
+      accessToken='initial';
+      async getAccessToken(){return this.accessToken ?? 'renewed';}
+    }
+    export const OKKI_CONFIG={baseUrl:'https://fixture.invalid'};
+  `);
+}
+
+test('real managed creator certifies manual documents before inventory timeout over IPC',async t=>{
+  const f=fixture(t);
+  fs.unlinkSync(f.file);
+  installRuntime(f);
+  const pkg=path.join(f.root,'node_modules','mysql2');
+  fs.mkdirSync(pkg,{recursive:true});
+  fs.writeFileSync(path.join(pkg,'package.json'),'{"type":"module","exports":{"./promise":"./promise.js"}}');
+  fs.writeFileSync(path.join(pkg,'promise.js'),`
+    process.env.ARK_BUSINESS_DB_NAME='fixture';
+    export const createConnection=async()=>({end:async()=>{},query:async sql=>{
+      if(sql.includes('IS_USED_LOCK'))return [[{owner:1}]];
+      if(sql.includes('i.invoice_no'))return [[{invoice_no:'INV',remark:'a b'}]];
+      if(sql.includes('latest_sync_log_id'))return [[{invoice_id:8,status:'running',attempts:3,sync_status:'synced',latest_sync_log_id:42}]];
+      return [[]];
+    }});
+  `);
+  fs.appendFileSync(path.join(f.root,'auth.js'),`
+    globalThis.fetch=async(url,opts)=>{
+      if(opts.method!=='GET')throw Error('Unexpected write');
+      const row=data=>({status:200,ok:true,json:async()=>({code:200,data})});
+      if(url.includes('/order/info'))return row(${JSON.stringify(order)});
+      if(url.includes('/outbound/list'))return row({count:4,list:[1,2,3,4].map(outbound_invoice_id=>({outbound_invoice_id}))});
+      if(url.includes('serial_id='))return {status:200,ok:true,json:async()=>({code:404,message:'Not Found Resource'})};
+      if(url.includes('inventory-list'))return new Promise(()=>setInterval(()=>{},500));
+      const id=Number(url.split('=').at(-1));
+      return row({outbound_invoice_id:id,record_list:id===4?[]:[{order_id:[null,'',0][id-1]}]});
+    };
+  `);
+  const execution=await runCreateOutbound({...f.task,claimedSyncLogId:42},null,1,{scriptDir:f.root,timeoutMs:1300});
+  assert.equal(execution.timedOut,true,execution.output);
+  assert.equal(retryableTimeout(f.task,f.root,execution),true);
+});
+
+test('500 active documents across five pages allow unrelated manual rows and require two complete lists',async t=>{
+  const f=fixture(t);
+  const pages=[],details=[];
+  assert.equal(await verifyIdle(f.conn,f.root,async route=>{
+    const params=new URL(route,'https://fixture.invalid').searchParams;
+    if(route.includes('/list?')){
+      const page=Number(params.get('start_index'));
+      pages.push(page);
+      return {count:500,list:Array.from({length:100},(_,i)=>({outbound_invoice_id:(page-1)*100+i+1}))};
+    }
+    if(params.has('outbound_invoice_id')){
+      const id=Number(params.get('outbound_invoice_id'));
+      details.push(id);
+      if(id!==88)return {outbound_invoice_id:id,record_list:id===4?[]:[{order_id:[null,'',0,'0'][id%4]}]};
+    }
+    return f.api(route);
+  }),true);
+  assert.deepEqual(pages,[1,2,3,4,5,1,2,3,4,5]);
+  assert.equal(new Set(details).size,500);
+});
+for(const problem of ['count','duplicate']){
+  test('normal creation restarts pagination once on '+problem+' and never misses a late association',async t=>{
+    const f=fixture(t);
+    fs.unlinkSync(f.file);
+    for(const unstable of [false,true]){
+      let scans=0,marked=false;
+      const api=async route=>{
+        if(route.includes('/order/info'))return order;
+        if(route.includes('/list?')){
+          if(route.includes('start_index=1')){
+            scans++;
+            return {count:101,list:Array.from({length:100},(_,i)=>({outbound_invoice_id:i+1}))};
+          }
+          const bad=unstable||scans===1;
+          return {count:bad&&problem==='count'?102:101,list:[{outbound_invoice_id:bad&&problem==='duplicate'?1:101}]};
+        }
+        const id=Number(route.split('=').at(-1));
+        return {outbound_invoice_id:id,record_list:[{order_id:id===101?123:999}]};
+      };
+      const run=createOne('123',{directory:f.root,invoiceNo:'INV',api,onVacant:()=>{marked=true;}});
+      if(unstable)await assert.rejects(run,/pagination|list/i);
+      else assert.equal((await run).outbound_invoice_id,101);
+      assert.equal(scans,2);
+      assert.equal(marked,false);
+    }
+  });
+}
+test('invalid unrelated details never certify vacancy',async t=>{
+  for(const bad of [{outbound_invoice_id:7},{record_list:null},...['x',false,undefined,[],{}].map(order_id=>({record_list:[{order_id}]}))]){
+    const f=fixture(t);
+    fs.unlinkSync(f.file);
+    let marked=false;
+    await assert.rejects(createOne('123',{directory:f.root,invoiceNo:'INV',dryRun:true,onVacant:()=>{marked=true;},
+      api:async route=>route.includes('outbound_invoice_id=')?{outbound_invoice_id:88,record_list:[],...bad}:f.api(route)}));
+    assert.equal(marked,false);
+  }
+});
+test('serial miss and mismatch stop before listing and persist a safe conditional failure',async t=>{
+  for(const problem of ['missing','different','offline']){
+    const f=fixture(t);
+    const calls=[];
+    const log=t.mock.method(console,'log',()=>{});
+    try {
+      assert.equal(await verifyIdle(f.conn,f.root,async route=>{
+        calls.push(route);
+        if(problem==='offline')throw Error('Authorization: private-fixture-value');
+        return problem==='missing'?null:{...f.detail,serial_id:'WRONG'};
+      }),false);
+      assert.equal(calls.length,1);
+      assert.match(calls[0],/info\?serial_id=INV$/);
+      const record=JSON.parse(f.task.last_error);
+      assert.ok(record.check_reason && record.check_reason.length<100);
+      assert.equal(record.error,'exit=3');
+      assert.doesNotMatch(f.task.last_error,/private-fixture-value/);
+      const logs=JSON.stringify(log.mock.calls.map(call=>call.arguments));
+      assert.ok(logs.includes(record.check_reason));
+      assert.doesNotMatch(logs,/private-fixture-value/);
+      assert.match(f.sqls.at(-1),/updated_at=updated_at.*status='uncertain'.*attempts=\?.*last_error/s);
+    } finally { log.mock.restore(); }
+  }
+});
+
+for(const problem of ['401','network','deadline']){
+  test('liveReader enforces shared deadline and bounded retries for '+problem,async t=>{
+    const f=fixture(t);
+    installRuntime(f);
+    const {verifyIdle:live}=await import(pathToFileURL(path.join(f.root,'okki_outbound_poller.js')));
+    const timeout=AbortSignal.timeout.bind(AbortSignal);
+    const calls=[];
+    if(problem==='deadline')t.mock.method(AbortSignal,'timeout',ms=>timeout(ms===120000?40:500));
+    t.mock.method(globalThis,'fetch',async(url,opts)=>{
+      assert.equal(opts.method,'GET');
+      const route=url.replace('https://fixture.invalid','');
+      calls.push([route,opts.headers.Authorization]);
+      if(problem==='deadline')return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('late')),800);
+        opts.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(opts.signal.reason);},{once:true});
+      });
+      if(calls.length===1){
+        if(problem==='401')return {status:401};
+        throw Error('offline');
+      }
+      const data=await f.api(route);
+      return {status:200,ok:true,json:async()=>({code:200,data})};
+    });
+    assert.equal(await live(f.conn,f.root),problem!=='deadline');
+    if(problem==='deadline'){
+      assert.match(JSON.parse(f.task.last_error).check_reason,/deadline|timed out/i);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(calls.length,1);
+    }else{
+      assert.equal(calls[0][0],calls[1][0]);
+      assert.equal(calls[1][1],problem==='401'?'renewed':'initial');
+    }
+  });
+}
+
+test('manual lines on the matching document still prevent closure and vacancy',async t=>{
+  const f=fixture(t);
+  f.detail.record_list.push({order_id:null});
+  assert.equal(await verifyIdle(f.conn,f.root,f.api),false);
+  fs.unlinkSync(f.file);
+  let marked=false;
+  await assert.rejects(createOne('123',{directory:f.root,invoiceNo:'INV',api:f.api,onVacant:()=>{marked=true;}}),
+    error=>error.uncertain===true);
+  assert.equal(marked,false);
+});
+test('stale failure cannot overwrite newer state or change the cooldown',async t=>{
+  const f=fixture(t);
+  const query=f.conn.query;
+  let attempted=false;
+  f.conn.query=async(sql,args)=>{
+    if(sql.includes('updated_at=updated_at')){
+      assert.match(sql,/status='uncertain' AND attempts=\? AND reason=\? AND last_error=\?/);
+      assert.equal(args[2],3);
+      assert.equal(JSON.parse(args.at(-1)).auto_checks,1);
+      attempted=true;
+      return [{affectedRows:0}];
+    }
+    return query(sql,args);
+  };
+  assert.equal(await verifyIdle(f.conn,f.root,async()=>{
+    f.task.last_error='manual decision';
+    f.task.status='done';
+    throw Error('unavailable');
+  }),false);
+  assert.ok(attempted);
+  assert.equal(f.task.last_error,'manual decision');
 });

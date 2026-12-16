@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {createHash} from 'node:crypto';
 import {assertNoOriginalAttempt,recordNativeAssociation} from './okki_outbound_stock.mjs';
-import {assertLegacyTransactions,regenerationDirectory,requestOkki,verifySubmitted} from './okki_outbound_creator.mjs';
+import {assertLegacyTransactions,regenerationDirectory,requestOkki,verifySubmitted,VerificationLimit} from './okki_outbound_creator.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -372,8 +372,7 @@ const VERIFY_TASK = `SELECT t.id,t.invoice_id,t.order_id,t.attempts,t.reason,t.l
 async function liveReader(signal) {
   const {OkkiAuth,OKKI_CONFIG} = await import('./auth.js');
   const auth = new OkkiAuth();
-  return route=>requestOkki(auth,OKKI_CONFIG.baseUrl,route,undefined,
-    (url,options)=>fetch(url,{...options,signal:AbortSignal.any([signal,options.signal])}),1);
+  return route=>requestOkki(auth,OKKI_CONFIG.baseUrl,route,undefined,fetch,signal);
 }
 
 export async function verifyIdle(conn, root=config.scriptDir, reader) {
@@ -383,6 +382,7 @@ export async function verifyIdle(conn, root=config.scriptDir, reader) {
   const [candidates] = await conn.query(VERIFY_TASK + `
     AND t.updated_at <= DATE_SUB(?, INTERVAL 15 MINUTE)
     AND COALESCE(JSON_EXTRACT(IF(JSON_VALID(t.last_error),t.last_error,'{}'),'$.auto_checks'),0) < 3
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(t.last_error),t.last_error,'{}'),'$.auto_stopped')),'false') <> 'true'
     ORDER BY t.updated_at,t.id`,[now]);
   // Old timeouts without intent stay untouched, even their audit timestamps.
   const task = candidates.find(row=>{
@@ -396,7 +396,7 @@ export async function verifyIdle(conn, root=config.scriptDir, reader) {
   let previous;
   try { previous = JSON.parse(task.last_error); } catch { /* Original creator stderr. */ }
   const count = previous?.auto_checks ?? 0;
-  if (!Number.isInteger(count) || count<0 || count>=3) return false;
+  if (previous?.auto_stopped || !Number.isInteger(count) || count<0 || count>=3) return false;
   const checkpoint = JSON.stringify({auto_checks:count+1,checked_at:now,
     error:count ? previous.error : task.last_error});
   // Commit the budget before the first GET, including interrupted checks.
@@ -405,25 +405,54 @@ export async function verifyIdle(conn, root=config.scriptDir, reader) {
     [checkpoint,now,task.id,task.attempts,task.reason,task.last_error]);
   if (claim.affectedRows !== 1) return false;
   task.last_error = checkpoint;
-  let detail, evidence;
+  const recordFailure = async (reason,stopped=false) => {
+    // Never copy supplier bodies, headers or driver exceptions to diagnostics.
+    const failure = JSON.stringify({...JSON.parse(checkpoint),check_reason:reason,auto_stopped:stopped});
+    const [saved] = await conn.query(`UPDATE ark_okki_outbound_tasks SET last_error=?,updated_at=updated_at
+      WHERE id=? AND status='uncertain' AND attempts=? AND reason=? AND last_error=?`,
+      [failure,task.id,task.attempts,task.reason,checkpoint]);
+    const state = saved.affectedRows===1 ? 'remains uncertain' : 'changed, skipped failure write';
+    log(`task#${task.id} ${state} after check ${count+1}: ${reason}`);
+    return false;
+  };
+  const cancel = new AbortController();
+  let detail, evidence, deadline;
+  let stage = 'Original outbound attempt not cleared';
   try {
     await assertNoOriginalAttempt(conn,task.invoice_id);
+    stage = 'Invalid or changed submission evidence';
     evidence = readEvidence(root,task);
-    const deadline = AbortSignal.timeout(20000);
-    const read = reader || await liveReader(deadline);
-    let requests = 0;
+    stage = 'Reader initialization failed';
+    deadline = AbortSignal.timeout(120000);
     const expired = new Promise((_,reject)=>deadline.addEventListener('abort',()=>reject(deadline.reason),{once:true}));
-    detail = await Promise.race([expired,verifySubmitted(route=>{
+    const signal = AbortSignal.any([deadline,cancel.signal]);
+    const read = reader || await Promise.race([expired,liveReader(signal)]);
+    let requests = 0;
+    detail = await Promise.race([expired,verifySubmitted(async route=>{
       deadline.throwIfAborted();
-      if (++requests>128) throw Error('Verification budget exhausted');
-      return read(route);
+      if (++requests>520) throw Error('Verification budget exhausted');
+      const target = route.includes('serial_id=') ? 'Serial' : route.includes('/order/') ? 'Order'
+        : route.includes('/list?') ? 'Active list' : 'Outbound detail';
+      stage = target+' read failed';
+      const data = await read(route);
+      stage = target+' missing or inconsistent';
+      return data;
     },task.order_id,evidence.payload,evidence.orderDigest)]);
     deadline.throwIfAborted();
+    stage = 'Ledger differs';
     if (evidence.ledger.some(row=>String(row.outbound_invoice_id)!==String(detail.outbound_invoice_id) ||
         row.serial_id!==detail.serial_id)) throw Error('Ledger differs');
-  } catch {
-    log(`task#${task.id} remains uncertain after check ${count+1}`);
-    return false;
+  } catch (error) {
+    if (error instanceof VerificationLimit) return recordFailure(error.message,true);
+    if (deadline?.aborted) return recordFailure('Verification deadline exceeded');
+    const known = ['Submitted serial not found','Submitted serial is not active','No matching active outbound',
+      'Multiple active outbounds','Outbound header differs','Outbound lines differ','Active outbounds changed',
+      'Submitted order changed','Order customer changed','Verification budget exhausted','Incomplete outbound association',
+      'Outbound list count changed','Outbound pagination repeated','Incomplete outbound pagination'];
+    return recordFailure(known.includes(error?.message) ? error.message : stage);
+  } finally {
+    // A failed detail read must also stop its siblings and any pending retries.
+    cancel.abort();
   }
   assertLegacyTransactions();
   await assertLegacyMode(conn);
@@ -433,6 +462,7 @@ export async function verifyIdle(conn, root=config.scriptDir, reader) {
     const [[current]] = await conn.query(VERIFY_TASK+' AND t.id=? FOR UPDATE',[task.id]);
     if (!current || Object.keys(task).some(key=>current[key]!==task[key]) ||
         JSON.stringify(readEvidence(root,current))!==JSON.stringify(evidence)) {
+      log(`task#${task.id} verification discarded: task, invoice or evidence changed`);
       await conn.query('ROLLBACK');
       return false;
     }
