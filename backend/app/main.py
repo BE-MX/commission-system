@@ -96,8 +96,9 @@ async def lifespan(app: FastAPI):
                     recover_stale(factory_db)
             from app.pm.bootstrap import init_pm_module
             init_pm_module()
-            from app.knowledge import sections as _knowledge_sections
-            _knowledge_sections.trigger_startup_section_backfill()
+            if settings.SCHEDULER_ENABLED:
+                from app.knowledge import sections as _knowledge_sections
+                _knowledge_sections.trigger_startup_section_backfill()
             from app.core.storage.worker import start_worker, stop_worker
             storage_worker = start_worker()
             resources.callback(cleanup, stop_worker, storage_worker)

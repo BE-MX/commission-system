@@ -94,10 +94,12 @@ _ISOLATED_KNOWLEDGE_TABLES = [
 @pytest.fixture(autouse=True)
 def _reset_retrieval_snapshot_cache():
     retrieval.reset_snapshot_cache()
-    sections.reset_parked_failed_revisions()
+    if hasattr(sections, "reset_parked_failed_revisions"):
+        sections.reset_parked_failed_revisions()
     yield
     retrieval.reset_snapshot_cache()
-    sections.reset_parked_failed_revisions()
+    if hasattr(sections, "reset_parked_failed_revisions"):
+        sections.reset_parked_failed_revisions()
 
 
 def _create_isolated_file_db(tmp_path, filename: str):
@@ -2101,7 +2103,8 @@ def test_a4_backfill_parks_failing_revisions_and_heals_beyond_batch_size(tmp_pat
         assert healed_again == 0
         assert attempted == []
     finally:
-        sections.reset_parked_failed_revisions()
+        if hasattr(sections, "reset_parked_failed_revisions"):
+            sections.reset_parked_failed_revisions()
         eng.dispose()
 
 

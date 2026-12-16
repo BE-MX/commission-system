@@ -2848,6 +2848,176 @@ def test_b14_mail_outreach_empty_cited_sections_fail_closed_and_worker_skips_ret
     assert auth_payload["to"] == "jane@acme.com"
 
 
+def test_b10_visibility_diagnosis_projects_scalar_columns_and_prefetches_memberships(db):
+    from sqlalchemy import event
+
+    from app.knowledge import visibility_service
+
+    admin = _create_user(db, "b10-admin", "B10 管理员")
+    target = _create_user(db, "b10-target", "B10 目标用户")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+
+    for i in range(6):
+        lib = service.create_library(db, admin_id, name=f"B10 测试库 {i}", category="company", visibility="members")
+        service.replace_members(db, admin_id, lib.id, [{"user_id": target.id, "role": "viewer"}])
+        doc = service.create_document(
+            db,
+            admin_id,
+            lib.id,
+            title=f"B10 文档 {i}",
+            content={"type": "doc", "content": [_heading(1, f"章节 {i}"), _para("超长正文 " * 200)]},
+        )
+        service.submit_document(db, admin_id, doc.id)
+        service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    executed_sql: list[str] = []
+    engine = db.get_bind()
+
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed_sql.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture_sql)
+    try:
+        report = visibility_service.get_visibility_diagnosis(db, admin_id, target_user_id=target.id)
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture_sql)
+
+    assert len(report["libraries"]) == 6
+    member_queries = [sql for sql in executed_sql if "ark_knowledge_library_members" in sql]
+    assert len(member_queries) <= 4, f"expected prefetched membership queries, got {len(member_queries)}: {member_queries}"
+
+    rev_doc_queries = [sql for sql in executed_sql if "ark_knowledge_revisions" in sql]
+    assert rev_doc_queries
+    for sql in rev_doc_queries:
+        for heavy_col in ("content_md", "content_html", "extracted_text", "content_json", "summary"):
+            assert heavy_col not in sql, f"heavy column {heavy_col} projected in visibility query: {sql}"
+
+
+def test_b14_visibility_member_without_platform_read_searchable_users_atomic_add_and_library_audit(db, monkeypatch):
+    from app.knowledge import visibility_service
+    from app.knowledge.models import KnowledgeAuditLog
+
+    admin = _create_user(db, "b14v-admin", "权限管理员")
+    no_read_user = _create_user(db, "b14v-noread", "无平台读权限成员")
+    alice = _create_user(db, "b14v-alice", "爱丽丝")
+    bob = _create_user(db, "b14v-bob", "鲍勃")
+    db.commit()
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+
+    monkeypatch.setattr(visibility_service, "get_user_roles", lambda _user: [])
+    monkeypatch.setattr(
+        visibility_service,
+        "get_user_permissions",
+        lambda user: (
+            ["knowledge:read"]
+            if user.id == alice.id
+            else ([] if user.id == no_read_user.id else ["knowledge:read", "invoice:read"])
+        ),
+    )
+
+    lib = service.create_library(db, admin_id, name="原始私有库", category="department", visibility="members")
+    service.replace_members(
+        db,
+        admin_id,
+        lib.id,
+        [
+            {"user_id": admin.id, "role": "admin"},
+            {"user_id": no_read_user.id, "role": "viewer"},
+            {"user_id": alice.id, "role": "editor"},
+        ],
+    )
+
+    # Member lacking platform knowledge:read must NOT appear accessible, and catalog_specs uses invoice perms only
+    diag_no_read = visibility_service.get_visibility_diagnosis(db, admin_id, target_user_id=no_read_user.id)
+    assert diag_no_read["libraries"][0]["accessible"] is False
+    assert diag_no_read["libraries"][0]["access_mode"] == "missing_platform_read"
+
+    diag_read_only = visibility_service.get_visibility_diagnosis(db, admin_id, target_user_id=alice.id)
+    tools_by_name = {item["name"]: item for item in diag_read_only["tools"]}
+    assert tools_by_name["list_product_catalog_specs"]["permitted_for_user"] is False
+
+    # update_library audit records old & new name and visibility
+    comp = service.create_library(db, admin_id, name="原公司库", category="company", visibility="members")
+    service.update_library(db, admin_id, comp.id, name="新公司库", visibility="all_readers")
+    audit_row = (
+        db.query(KnowledgeAuditLog)
+        .filter(KnowledgeAuditLog.library_id == comp.id, KnowledgeAuditLog.action == "update_library")
+        .order_by(KnowledgeAuditLog.id.desc())
+        .first()
+    )
+    assert audit_row is not None
+    assert audit_row.detail["old_name"] == "原公司库"
+    assert audit_row.detail["new_name"] == "新公司库"
+    assert audit_row.detail["old_visibility"] == "members"
+    assert audit_row.detail["new_visibility"] == "all_readers"
+
+    # Server-side searchable account dropdown & owner candidates + atomic add_member HTTP endpoint
+    client = _knowledge_client(db, admin_id)
+    try:
+        vis_resp = client.get("/api/knowledge/admin/visibility", params={"user_q": "b14v-bob"})
+        assert vis_resp.status_code == 200
+        vis_users = vis_resp.json()["data"]["users"]
+        assert [u["id"] for u in vis_users] == [bob.id]
+
+        meta_resp = client.get("/api/knowledge/meta-options", params={"owner_q": "爱丽丝"})
+        assert meta_resp.status_code == 200
+        meta_owners = meta_resp.json()["data"]["owners"]
+        assert [o["id"] for o in meta_owners] == [alice.id]
+
+        meta_with_selected = client.get("/api/knowledge/meta-options", params={"owner_id": bob.id})
+        assert meta_with_selected.status_code == 200
+        assert any(o["id"] == bob.id for o in meta_with_selected.json()["data"]["owners"])
+
+        # POST add_member adds bob without touching alice's editor role, and does not downgrade alice
+        add_bob = client.post(f"/api/knowledge/libraries/{lib.id}/members", json={"user_id": bob.id, "role": "viewer"})
+        assert add_bob.status_code == 200
+        assert add_bob.json()["data"]["added"] is True
+
+        noop_alice = client.post(f"/api/knowledge/libraries/{lib.id}/members", json={"user_id": alice.id, "role": "viewer"})
+        assert noop_alice.status_code == 200
+        assert noop_alice.json()["data"]["already_member"] is True
+        assert noop_alice.json()["data"]["role"] == "editor"
+
+        members_after = {m["user_id"]: m["role"] for m in service.list_members(db, admin_id, lib.id)}
+        assert members_after == {admin.id: "admin", alice.id: "editor", no_read_user.id: "viewer", bob.id: "viewer"}
+    finally:
+        client.close()
+
+
+def test_b14_parse_dt_opt_real_subprocess_non_utc8_tz_and_beijing_midnight():
+    import subprocess
+    import sys
+
+    backend_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    script = """
+import os, time
+if hasattr(time, "tzset"):
+    time.tzset()
+from datetime import datetime
+from app.knowledge.metadata_service import _parse_dt_opt
+
+assert _parse_dt_opt(None) is None
+assert _parse_dt_opt("2026-12-15") == datetime(2026, 12, 15, 0, 0, 0)
+assert _parse_dt_opt("2026-12-15T16:00:00Z") == datetime(2026, 12, 16, 0, 0, 0)
+assert _parse_dt_opt("2026-12-15T23:30:00-05:00") == datetime(2026, 12, 16, 12, 30, 0)
+assert _parse_dt_opt("2026-12-15T00:00:00") == datetime(2026, 12, 15, 0, 0, 0)
+"""
+    env = {**os.environ, "TZ": "America/New_York", "PYTHONPATH": backend_root}
+    proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, f"stderr={proc.stderr} stdout={proc.stdout}"
+
+
+def test_a4_startup_backfill_respects_scheduler_enabled_flag():
+    from pathlib import Path
+
+    main_py = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
+    assert "if settings.SCHEDULER_ENABLED:" in main_py
+    assert "trigger_startup_section_backfill()" in main_py
+
+
+
 
 
 

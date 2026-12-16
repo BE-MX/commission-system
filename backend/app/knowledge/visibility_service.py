@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from app.agent_runtime.models import AgentProfile
 from app.auth.models import ArkUser
 from app.auth.service import get_user_permissions, get_user_roles
 from app.core.time import beijing_today, to_beijing_time
+from app.invoice.catalog_specs import can_read_spec_vocabulary
 from app.knowledge import access, metadata_service, retrieval, service
 from app.knowledge.models import (
     KnowledgeDisclosure,
@@ -59,9 +60,13 @@ def _iso_bj(value) -> str | None:
 def _meta_dates_valid(meta, today) -> bool:
     if meta is None:
         return True
-    if meta.valid_from is not None and meta.valid_from > today:
+    if isinstance(meta, tuple):
+        valid_from, valid_until = meta
+    else:
+        valid_from, valid_until = meta.valid_from, meta.valid_until
+    if valid_from is not None and valid_from > today:
         return False
-    if meta.valid_until is not None and meta.valid_until < today:
+    if valid_until is not None and valid_until < today:
         return False
     return True
 
@@ -92,9 +97,15 @@ def _evaluate_library_access(
         return False, "managed_excluded", f"由 {library.managed_by} 托管，统一检索与 Agent 目录自动排除"
     if library.status != "active":
         return False, "inactive_library", f"知识库状态为 {library.status}，未纳入实时检索"
-    if access.is_super_admin(target_identity):
+    if access.is_super_admin(target_identity) and target_user.is_active:
         return True, "super_admin", "super_admin 角色具备全库读取权限"
     if explicit_role in access.CAPABILITIES["read"]:
+        if not has_knowledge_read:
+            return (
+                False,
+                "missing_platform_read",
+                f"已加入该库成员（{explicit_role}），但目标账号缺少平台权限 knowledge:read",
+            )
         return True, "member", f"显式知识库成员（{explicit_role}）"
     if library.category == "company" and library.visibility == "all_readers":
         if has_knowledge_read:
@@ -176,6 +187,7 @@ def get_visibility_diagnosis(
     identity: dict,
     *,
     target_user_id: int | None = None,
+    user_query: str | None = None,
 ) -> dict:
     """Return a pure-read visibility, ACL, and 12-category coverage report for an admin."""
     service._require_platform(identity, "knowledge:admin")
@@ -191,19 +203,22 @@ def get_visibility_diagnosis(
 
     target_identity = _build_target_identity(target)
     has_knowledge_read = bool(target.is_active and access.has_platform(target_identity, "knowledge:read"))
-    has_catalog_specs = bool(
-        target.is_active
-        and (
-            access.is_super_admin(target_identity)
-            or has_knowledge_read
-            or access.has_platform(target_identity, "invoice:read")
-            or access.has_platform(target_identity, "invoice_price:read")
-        )
-    )
+    has_catalog_specs = bool(target.is_active and can_read_spec_vocabulary(target_identity))
 
+    clean_user_query = (user_query or "").strip()
+    user_stmt = db.query(ArkUser).filter(ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None))
+    if clean_user_query:
+        escaped_q = clean_user_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped_q}%"
+        user_stmt = user_stmt.filter(
+            or_(
+                ArkUser.username.ilike(pattern, escape="\\"),
+                ArkUser.real_name.ilike(pattern, escape="\\"),
+                ArkUser.okki_department_name.ilike(pattern, escape="\\"),
+            )
+        )
     user_rows = (
-        db.query(ArkUser)
-        .filter(ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None))
+        user_stmt
         .order_by(ArkUser.id.asc())
         .limit(300)
         .all()
@@ -218,7 +233,7 @@ def get_visibility_diagnosis(
         }
         for row in user_rows
     ]
-    if all(item["id"] != target.id for item in users_out):
+    if not clean_user_query and all(item["id"] != target.id for item in users_out):
         users_out.insert(
             0,
             {
@@ -254,7 +269,11 @@ def get_visibility_diagnosis(
     }
 
     live_doc_rows = (
-        db.query(KnowledgeDocument, KnowledgeRevision, KnowledgeRevisionMeta)
+        db.query(
+            KnowledgeDocument.library_id.label("library_id"),
+            KnowledgeRevision.id.label("revision_id"),
+            KnowledgeRevisionMeta.knowledge_type.label("knowledge_type"),
+        )
         .join(
             KnowledgeRevision,
             (KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
@@ -265,13 +284,18 @@ def get_visibility_diagnosis(
         .filter(*retrieval.published_document_liveness_clauses(today, include_managed=True))
         .all()
     )
-    live_rev_ids = [rev.id for _, rev, _ in live_doc_rows]
+    live_rev_ids = [row.revision_id for row in live_doc_rows]
 
     valid_section_counts_by_rev: dict[int, int] = {}
     if live_rev_ids:
-        sec_meta_map: dict[tuple[int, int], KnowledgeSectionMeta] = {
-            (meta.revision_id, meta.section_index): meta
-            for meta in db.query(KnowledgeSectionMeta)
+        sec_meta_map: dict[tuple[int, int], tuple] = {
+            (rev_id, sec_idx): (valid_from, valid_until)
+            for rev_id, sec_idx, valid_from, valid_until in db.query(
+                KnowledgeSectionMeta.revision_id,
+                KnowledgeSectionMeta.section_index,
+                KnowledgeSectionMeta.valid_from,
+                KnowledgeSectionMeta.valid_until,
+            )
             .filter(KnowledgeSectionMeta.revision_id.in_(live_rev_ids))
             .all()
         }
@@ -289,12 +313,25 @@ def get_visibility_diagnosis(
 
     docs_count_by_lib: dict[int, int] = {}
     sections_count_by_lib: dict[int, int] = {}
-    for doc, rev, _meta in live_doc_rows:
-        docs_count_by_lib[doc.library_id] = docs_count_by_lib.get(doc.library_id, 0) + 1
-        sections_count_by_lib[doc.library_id] = (
-            sections_count_by_lib.get(doc.library_id, 0)
-            + valid_section_counts_by_rev.get(rev.id, 0)
+    for row in live_doc_rows:
+        docs_count_by_lib[row.library_id] = docs_count_by_lib.get(row.library_id, 0) + 1
+        sections_count_by_lib[row.library_id] = (
+            sections_count_by_lib.get(row.library_id, 0)
+            + valid_section_counts_by_rev.get(row.revision_id, 0)
         )
+
+    caller_is_super_admin = access.is_super_admin(identity)
+    caller_admin_lib_ids: set[int] = set()
+    if not caller_is_super_admin:
+        caller_admin_lib_ids = {
+            lib_id
+            for (lib_id,) in db.query(KnowledgeLibraryMember.library_id)
+            .filter(
+                KnowledgeLibraryMember.user_id == access.user_id(identity),
+                KnowledgeLibraryMember.role == "admin",
+            )
+            .all()
+        }
 
     libraries_out: list[dict] = []
     for lib in libs:
@@ -307,7 +344,7 @@ def get_visibility_diagnosis(
             explicit_role=explicit_role,
             has_knowledge_read=has_knowledge_read,
         )
-        is_admin_of_lib = access.can(db, identity, lib.id, "admin")
+        is_admin_of_lib = caller_is_super_admin or (lib.id in caller_admin_lib_ids)
         libraries_out.append({
             "id": lib.id,
             "name": lib.name,
@@ -379,21 +416,21 @@ def get_visibility_diagnosis(
     visible_non_managed_sections = 0
     global_active_disclosures = 0
 
-    for doc, rev, rev_meta in live_doc_rows:
-        if doc.library_id in managed_library_ids:
+    for row in live_doc_rows:
+        if row.library_id in managed_library_ids:
             continue
         total_non_managed_docs += 1
-        sec_cnt = valid_section_counts_by_rev.get(rev.id, 0)
+        sec_cnt = valid_section_counts_by_rev.get(row.revision_id, 0)
         total_non_managed_sections += sec_cnt
-        is_visible = doc.library_id in accessible_library_ids
+        is_visible = row.library_id in accessible_library_ids
         if is_visible:
             visible_non_managed_docs += 1
             visible_non_managed_sections += sec_cnt
-        active_disc = disclosure_counts_by_rev.get((rev.id, "active"), 0)
-        pending_disc = disclosure_counts_by_rev.get((rev.id, "needs_review"), 0)
+        active_disc = disclosure_counts_by_rev.get((row.revision_id, "active"), 0)
+        pending_disc = disclosure_counts_by_rev.get((row.revision_id, "needs_review"), 0)
         global_active_disclosures += active_disc
 
-        ktype = rev_meta.knowledge_type if rev_meta is not None else None
+        ktype = row.knowledge_type
         if not ktype or ktype not in cat_stats:
             unclassified_doc_count += 1
             continue
@@ -488,7 +525,11 @@ def get_visibility_diagnosis(
             "reason": (
                 "账号具备对应读取权限"
                 if enabled
-                else "账号缺少 knowledge:read" + (" / invoice:read" if name == "list_product_catalog_specs" else "")
+                else (
+                    "账号缺少 invoice:read / invoice:write / invoice_price:read"
+                    if name == "list_product_catalog_specs"
+                    else "账号缺少 knowledge:read"
+                )
             ),
         })
 

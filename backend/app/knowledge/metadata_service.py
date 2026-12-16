@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from typing import Any
 
-from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import inspect as sa_inspect, or_
 from sqlalchemy.exc import OperationalError
 
 from app.auth.models import ArkUser
@@ -92,7 +92,13 @@ def load_prompt_enum_domains(db) -> dict[str, list[dict[str, str]]]:
     return domains
 
 
-def get_metadata_options(db, identity: dict | None = None) -> dict[str, Any]:
+def get_metadata_options(
+    db,
+    identity: dict | None = None,
+    *,
+    owner_query: str | None = None,
+    include_owner_id: int | None = None,
+) -> dict[str, Any]:
     """Return active sys_dict taxonomy options and owner candidates for editor metadata panel."""
     from app.knowledge import service
 
@@ -108,9 +114,19 @@ def get_metadata_options(db, identity: dict | None = None) -> dict[str, Any]:
     ):
         bind = db.get_bind() if hasattr(db, "get_bind") else None
         if bind is not None and sa_inspect(bind).has_table(ArkUser.__tablename__):
+            clean_owner_query = (owner_query or "").strip()
+            owner_stmt = db.query(ArkUser).filter(ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None))
+            if clean_owner_query:
+                escaped_q = clean_owner_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                pattern = f"%{escaped_q}%"
+                owner_stmt = owner_stmt.filter(
+                    or_(
+                        ArkUser.username.ilike(pattern, escape="\\"),
+                        ArkUser.real_name.ilike(pattern, escape="\\"),
+                    )
+                )
             user_rows = (
-                db.query(ArkUser)
-                .filter(ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None))
+                owner_stmt
                 .order_by(ArkUser.id.asc())
                 .limit(200)
                 .all()
@@ -123,6 +139,29 @@ def get_metadata_options(db, identity: dict | None = None) -> dict[str, Any]:
                 }
                 for u in user_rows
             ]
+            if (
+                include_owner_id is not None
+                and not clean_owner_query
+                and all(item["id"] != int(include_owner_id) for item in owners)
+            ):
+                extra = (
+                    db.query(ArkUser)
+                    .filter(
+                        ArkUser.id == int(include_owner_id),
+                        ArkUser.is_active.is_(True),
+                        ArkUser.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if extra is not None:
+                    owners.insert(
+                        0,
+                        {
+                            "id": extra.id,
+                            "username": extra.username,
+                            "display_name": (extra.real_name or extra.username).strip(),
+                        },
+                    )
     options["owners"] = owners
     return options
 

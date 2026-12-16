@@ -1956,9 +1956,9 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 | PATCH | `/libraries/{id}` | `knowledge:admin` + 库 admin | 更新非托管知识库名称、描述或可见范围（仅公司库支持 `all_readers`），切换可见范围时递增检索代次 |
 | DELETE | `/libraries/{id}` | `knowledge:admin` + 库 admin | 软删除知识库及全部节点，并取消关联待审批 |
 | GET | `/catalog` | 任一 `knowledge:*` | 统一目录与文档大纲（含 `type_counts`、游标分页与非托管过滤） |
-| GET | `/meta-options` | 任一 `knowledge:*` | 从 `sys_dict` 读取知识分类、单元类型、市场、客户类型、产品线及负责人候选 |
-| GET | `/admin/visibility?user_id=` | `knowledge:admin` | 纯只读可见性与 12 类知识覆盖诊断（库 ACL、MCP token、Agent 工具白名单与消费者链路状态） |
-| GET/PUT | `/libraries/{id}/members` | `knowledge:admin` + 库 admin | 读取或整体替换成员 ACL；读取项含 `user_id`、`username`、`real_name`、`role`；保存遇到停用、删除或不存在账号时，422 `detail.invalid_user_ids` 返回需移除的账号 ID |
+| GET | `/meta-options?owner_q=&owner_id=` | 任一 `knowledge:*` | 从 `sys_dict` 读取知识分类、单元类型、市场、客户类型、产品线及按需检索的负责人候选（最多 200 条，`owner_id` 可回填当前选中负责人） |
+| GET | `/admin/visibility?user_id=&user_q=` | `knowledge:admin` | 纯只读可见性与知识分类覆盖诊断（支持按 `user_q` 服务端检索账号，含库 ACL、MCP token、Agent 工具白名单与消费者链路状态） |
+| GET/PUT/POST | `/libraries/{id}/members` | `knowledge:admin` + 库 admin | 读取、整体替换或原子追加成员 ACL（`POST` 仅增加单个活跃成员，不覆盖现有成员列表或已存在角色）；读取项含 `user_id`、`username`、`real_name`、`role`；保存遇到停用、删除或不存在账号时，422 `detail.invalid_user_ids` 返回需移除的账号 ID |
 | GET | `/libraries/{id}/member-candidates?q=&limit=20` | `knowledge:admin` + 库 admin | 按方舟用户名或姓名搜索启用账号；`q` 最长 50 字符，`limit` 范围 1~20，仅返回 `user_id`、`username`、`real_name` |
 | GET | `/libraries/{id}/tree` | 任一 `knowledge:*` | 目录树；只读者看不到未发布文档 |
 | POST | `/libraries/{id}/documents` | `knowledge:write/admin` | 创建目录或文档 |

@@ -14,7 +14,7 @@ Use only these `ark-sales` tools for public-pool-style research:
 
 The sidecar injects Agent identity and holds the lease. Never request, include, log, or disclose either secret. Task completion returns `research_task_id`, `customer_id`, task status, result review status, and evidence fact IDs. It does not qualify the customer or send a message.
 
-Every final claim must cite a same-Run evidence envelope returned for the task's `customer_id` and frozen `input_hash`. Published company-knowledge references contain only document, immutable revision, and version IDs; they do not become customer facts.
+Every final claim must cite a same-Run evidence envelope returned for the task's `customer_id` and frozen `input_hash`. Published company-knowledge references contain only document, immutable revision, version IDs, and optional paired `section_index` and `content_hash`; they do not become customer facts.
 
 ## Registered facts
 

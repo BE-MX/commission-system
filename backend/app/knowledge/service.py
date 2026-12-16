@@ -6,6 +6,7 @@ import copy
 from datetime import date
 import hashlib
 import json
+import logging
 
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +29,9 @@ from app.knowledge.models import (
     KnowledgeSectionMeta,
     bj_now,
 )
+
+
+logger = logging.getLogger("commission.knowledge.service")
 
 
 class KnowledgeError(Exception):
@@ -179,6 +183,8 @@ def update_library(
         if visibility == "all_readers" and row.category != "company":
             raise ValidationError("all_readers visibility is only allowed for company libraries")
 
+    old_name = row.name
+    old_visibility = row.visibility
     changed = False
     visibility_changed = False
     if name is not None:
@@ -206,7 +212,14 @@ def update_library(
         "update_library",
         "library",
         row.id,
-        detail={"visibility": row.visibility, "visibility_changed": visibility_changed},
+        detail={
+            "old_name": old_name,
+            "new_name": row.name,
+            "old_visibility": old_visibility,
+            "new_visibility": row.visibility,
+            "visibility": row.visibility,
+            "visibility_changed": visibility_changed,
+        },
     )
     if visibility_changed:
         from app.knowledge import sections
@@ -308,6 +321,70 @@ def replace_members(db, identity: dict, library_id: int, members: list[dict]) ->
     sections.bump_generation(db)
     db.commit()
     return [{"user_id": uid, "role": role} for uid, role in sorted(normalized.items())]
+
+
+def add_member(db, identity: dict, library_id: int, member_user_id: int, role: str = "viewer") -> dict:
+    """Atomically grant library membership to an active user without overwriting existing members."""
+    _require_platform(identity, "knowledge:admin")
+    if role not in access.ROLES:
+        raise ValidationError("invalid knowledge role")
+    _library(db, identity, library_id, "admin", for_update=True)
+    uid = int(member_user_id)
+    if uid not in _active_user_ids(db, [uid]):
+        raise InvalidMembersError([uid])
+
+    existing = (
+        db.query(KnowledgeLibraryMember)
+        .filter(
+            KnowledgeLibraryMember.library_id == library_id,
+            KnowledgeLibraryMember.user_id == uid,
+        )
+        .first()
+    )
+    if existing is not None:
+        return {"user_id": uid, "role": existing.role, "already_member": True, "added": False}
+
+    actor_id = access.user_id(identity)
+    try:
+        with db.begin_nested():
+            db.add(
+                KnowledgeLibraryMember(
+                    library_id=library_id,
+                    user_id=uid,
+                    role=role,
+                    created_by=actor_id,
+                )
+            )
+            db.flush()
+    except IntegrityError as exc:
+        logger.warning("knowledge add_member concurrent insert lib=%s user=%s: %s", library_id, uid, exc)
+        print(f"[knowledge.service] add_member concurrent insert lib={library_id} user={uid}: {exc}", flush=True)
+        existing = (
+            db.query(KnowledgeLibraryMember)
+            .filter(
+                KnowledgeLibraryMember.library_id == library_id,
+                KnowledgeLibraryMember.user_id == uid,
+            )
+            .first()
+        )
+        if existing is not None:
+            return {"user_id": uid, "role": existing.role, "already_member": True, "added": False}
+        raise
+
+    _audit(
+        db,
+        identity,
+        library_id,
+        "add_member",
+        "library",
+        library_id,
+        detail={"user_id": uid, "role": role},
+    )
+    from app.knowledge import sections
+
+    sections.bump_generation(db)
+    db.commit()
+    return {"user_id": uid, "role": role, "already_member": False, "added": True}
 
 
 def list_members(db, identity: dict, library_id: int) -> list[dict]:

@@ -27,6 +27,7 @@ from app.knowledge.schemas import (
     DocumentSave,
     LibraryCreate,
     LibraryUpdate,
+    MemberInput,
     MembersReplace,
     RevertInput,
     ReviewInput,
@@ -171,6 +172,11 @@ def delete_library(library_id: int, db: Session = Depends(get_db), user: dict = 
 @router.put("/libraries/{library_id}/members")
 def replace_members(library_id: int, payload: MembersReplace, db: Session = Depends(get_db), user: dict = Depends(require_permission("knowledge:admin"))):
     return ok(_call(service.replace_members, db, user, library_id, [item.model_dump() for item in payload.members]))
+
+
+@router.post("/libraries/{library_id}/members")
+def add_member(library_id: int, payload: MemberInput, db: Session = Depends(get_db), user: dict = Depends(require_permission("knowledge:admin"))):
+    return ok(_call(service.add_member, db, user, library_id, payload.user_id, payload.role))
 
 
 @router.get("/libraries/{library_id}/members")
@@ -352,8 +358,13 @@ def search(
 
 
 @router.get("/meta-options")
-def get_meta_options(db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*READ))):
-    return ok(_call(metadata_service.get_metadata_options, db, user))
+def get_meta_options(
+    owner_q: str | None = Query(default=None, max_length=100),
+    owner_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_any_permission(*READ)),
+):
+    return ok(_call(metadata_service.get_metadata_options, db, user, owner_query=owner_q, include_owner_id=owner_id))
 
 
 @router.get("/revisions/{revision_id}/meta")
@@ -676,7 +687,8 @@ def apply_ai_job(
 @router.get("/admin/visibility")
 def get_admin_visibility(
     user_id: int | None = Query(default=None, gt=0),
+    user_q: str | None = Query(default=None, max_length=100),
     db: Session = Depends(get_db),
     user: dict = Depends(require_permission("knowledge:admin")),
 ):
-    return ok(_call(visibility_service.get_visibility_diagnosis, db, user, target_user_id=user_id))
+    return ok(_call(visibility_service.get_visibility_diagnosis, db, user, target_user_id=user_id, user_query=user_q))
