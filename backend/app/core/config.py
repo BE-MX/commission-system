@@ -503,7 +503,7 @@ class Settings(BaseSettings):
     AGENT_RUNTIME_RUN_TIMEOUT_SECONDS: _PositiveInt = 600
     AGENT_RUNTIME_RAW_EVENT_RETENTION_DAYS: _PositiveInt = 90
     AGENT_RUNTIME_SHADOW_SAMPLE_RATE: float = 0.0
-    AGENT_RUNTIME_DAILY_TOKEN_BUDGET: _PositiveInt = 200_000
+    AGENT_RUNTIME_DAILY_TOKEN_BUDGET: _PositiveInt = 2_000_000
     # JSON: {"worker-instance-id": ["<sha256-of-bearer-token>"]}
     AGENT_RUNTIME_WORKER_TOKEN_HASHES_JSON: str = ""
     DEVLOG_INGEST_TOKEN_HASHES: str = Field(default="", repr=False)

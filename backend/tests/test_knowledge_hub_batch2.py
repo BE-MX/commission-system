@@ -4059,6 +4059,20 @@ def test_r4_item3_explicit_legacy_knowledge_version_ids_blocks_same_revision_mix
     ) is False
 
 
+def test_option_a_item1_global_daily_token_budget_default(monkeypatch):
+    from pathlib import Path
+    from app.core.config import Settings
+
+    monkeypatch.delenv("AGENT_RUNTIME_DAILY_TOKEN_BUDGET", raising=False)
+    settings = Settings(_env_file=None, APP_ENV="development")
+    assert settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET == 2_000_000
+
+    env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
+    lines = env_example.splitlines()
+    idx = lines.index("AGENT_RUNTIME_DAILY_TOKEN_BUDGET=2000000")
+    assert idx > 0 and lines[idx - 1].startswith("#")
+
+
 
 
 
