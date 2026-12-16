@@ -36,7 +36,8 @@ from app.customer.models import (
     CustomerSourceRecord,
 )
 from app.invoice import pdf_font as _pdf_font  # noqa: F401
-from app.knowledge import catalog, retrieval
+from app.knowledge import catalog, retrieval, service as knowledge_service
+from app.mcp import knowledge_tools as mcp_knowledge_tools
 from app.mcp.server import mcp
 
 
@@ -1042,3 +1043,120 @@ def test_item3_reservation_release_matrix_and_dual_logging(
     stdout_text = capsys.readouterr().out
     assert expected_log_token in warn_text and expected_disp in warn_text
     assert expected_log_token in stdout_text and expected_disp in stdout_text
+
+
+@pytest.mark.parametrize("n_redlines", [8, 12])
+def test_item4_redline_shrink_degrades_and_omits_surplus_before_cutting_top3_for_8_and_12_redlines(n_redlines: int):
+    rl_text = ("严禁未经总监书面签批口头承诺免运费退货或低于底线报价。" * 45).encode("utf-8")[:2450].decode("utf-8", errors="ignore")
+    while len(rl_text.encode("utf-8")) < 2430:
+        rl_text += "严"
+    title_prefix = "外贸核心红线规范文档标题三十个汉字标准长度示例说明"
+
+    redlines = []
+    items = []
+    evidence_refs = []
+    all_redline_refs: set[str] = set()
+    for idx in range(n_redlines):
+        ref = f"knowledge:{10 + idx}:{20 + idx}:0"
+        all_redline_refs.add(ref)
+        rl_entry = {
+            "library_id": 1,
+            "library_name": "外贸业务知识库",
+            "library_category": "company",
+            "document_id": 10 + idx,
+            "revision_id": 20 + idx,
+            "version_no": 1,
+            "section_index": 0,
+            "chunk_no": 0,
+            "content_hash": f"{idx:064x}",
+            "heading_path": [f"禁止条款 {idx}"],
+            "title": f"{title_prefix}#{idx:02d}"[:32],
+            "section_title": f"禁止条款 {idx}",
+            "snippet": rl_text[:200],
+            "section_text": rl_text,
+            "score": 10.0 - idx * 0.1,
+            "knowledge_type": "sop",
+            "unit_kind": "rule",
+            "audience": "redline",
+            "customer_status": "none",
+            "authority_level": "policy",
+            "review_due": None,
+            "valid_until": None,
+            "disputed": False,
+            "is_redline_companion": True,
+            "evidence_ref": ref,
+        }
+        items.append({k: rl_entry[k] for k in knowledge_service._REDLINE_ITEM_STUB_KEYS if k in rl_entry})
+        redlines.append(rl_entry)
+        evidence_refs.append({
+            "evidence_ref": ref,
+            "content_hash": rl_entry["content_hash"],
+            "evidence_content_hash": rl_entry["content_hash"],
+            "audience": "redline",
+            "authority_level": "policy",
+            "freshness": "current",
+        })
+
+    reg_snip = "收到客户退货或售后诉求后须核验签收时间、开箱视频与产品批次编码。" * 3
+    for j in range(5):
+        ref = f"knowledge:{100 + j}:{200 + j}:1"
+        items.append({
+            "library_id": 1,
+            "library_name": "外贸业务知识库",
+            "library_category": "company",
+            "document_id": 100 + j,
+            "revision_id": 200 + j,
+            "version_no": 1,
+            "section_index": 1,
+            "chunk_no": 0,
+            "content_hash": f"{100 + j:064x}",
+            "heading_path": [f"处理流程 {j}"],
+            "title": "常规售后与客户跟进标准作业指导书文档标题三十字示例",
+            "section_title": f"处理流程 {j}",
+            "snippet": reg_snip,
+            "score": 5.0 - j * 0.1,
+            "knowledge_type": "sop",
+            "unit_kind": "sop",
+            "audience": "internal",
+            "customer_status": "none",
+            "authority_level": "sop",
+            "review_due": None,
+            "valid_until": None,
+            "disputed": False,
+            "is_redline_companion": False,
+            "evidence_ref": ref,
+        })
+        evidence_refs.append({
+            "evidence_ref": ref,
+            "content_hash": f"{100 + j:064x}",
+            "evidence_content_hash": f"{100 + j:064x}",
+            "audience": "internal",
+            "authority_level": "sop",
+            "freshness": "current",
+        })
+
+    payload = {
+        "count": len(items),
+        "items": items,
+        "redlines": redlines,
+        "evidence_refs": evidence_refs,
+        "generation": 1,
+        "truncated": False,
+    }
+    raw = mcp_knowledge_tools._fit_ok(payload, max_bytes=12_000)
+    assert len(raw.encode("utf-8")) <= 12_000
+    data = json.loads(raw)["data"]
+
+    kept_regs = [it for it in data["items"] if not it.get("is_redline_companion") and it.get("audience") != "redline"]
+    assert len(kept_regs) >= 3
+
+    present_refs = [rl["evidence_ref"] for rl in data["redlines"]]
+    omitted_refs = data.get("omitted_redline_refs") or []
+    assert data.get("omitted_redlines", 0) == len(omitted_refs)
+    assert set(present_refs).isdisjoint(set(omitted_refs))
+    assert set(present_refs) | set(omitted_refs) == all_redline_refs
+
+    # Before this fix, 8 redlines cut top-3 to ~990 B and 12 redlines cut top-3 to the 360 B floor.
+    # Now surplus redlines degrade/omit first so top-3 retain substantially more full text (~2,000+ B each).
+    for rl in data["redlines"][:3]:
+        assert len(rl["section_text"].encode("utf-8")) >= 1_800

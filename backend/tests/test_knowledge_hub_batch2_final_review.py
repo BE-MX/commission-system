@@ -975,11 +975,13 @@ def test_p2_item3_all_redline_hits_emoji_256char_titles_degrade_and_record_omitt
         }
         for i in range(14)
     ]
+    # Under the corrected shrink order (degrade 4+ before cutting top-3), 14 item stubs + outer JSON take ~3,210 B,
+    # so 60% redline budget + non-redline stubs require max_bytes >= 8,000 to keep all 14 without omission (raw ~26.6 KB).
     med_fitted = knowledge_service.fit_agent_knowledge_payload(
         {"count": 14, "items": med_items, "redlines": med_rls, "evidence_refs": []},
-        max_bytes=6_500,
+        max_bytes=8_000,
     )
-    assert len(json.dumps(med_fitted, ensure_ascii=False).encode("utf-8")) <= 6_500
+    assert len(json.dumps(med_fitted, ensure_ascii=False).encode("utf-8")) <= 8_000
     assert not med_fitted.get("omitted_redlines")
     assert not med_fitted.get("omitted_redline_refs")
     assert len(med_fitted["redlines"]) == 14

@@ -1174,17 +1174,19 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                     for rl in out["redlines"][3:]:
                         if isinstance(rl, dict) and isinstance(rl.get("snippet"), str):
                             rl["snippet"] = _trim_str_to_utf8(rl["snippet"], 180)
+                if _json_list_utf8_len(out["redlines"]) > rl_total_budget:
+                    _degrade_surplus_redlines(
+                        out["redlines"],
+                        lambda: _json_list_utf8_len(out["redlines"]) > rl_total_budget,
+                    )
                 while _json_list_utf8_len(out["redlines"]) > rl_total_budget:
                     if not _proportionally_cut_top_redlines(
                         out["redlines"],
                         _json_list_utf8_len(out["redlines"]) - rl_total_budget,
                     ):
                         break
-                if _json_list_utf8_len(out["redlines"]) > rl_total_budget:
-                    _degrade_surplus_redlines(
-                        out["redlines"],
-                        lambda: _json_list_utf8_len(out["redlines"]) > rl_total_budget,
-                    )
+                while _json_list_utf8_len(out["redlines"]) > rl_total_budget and len(out["redlines"]) > 3:
+                    _pop_and_record_omitted_redline()
 
         _sync_stub_truncation()
         _sync_refs_and_count()
@@ -1249,20 +1251,8 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
         if _json_utf8_len(out) <= max_bytes:
             return out
 
-        # 5. Cut top-3 red-line texts proportionally (never to empty; keep >= ~300 B each, flagged)
-        if isinstance(out.get("redlines"), list):
-            while _json_utf8_len(out) > max_bytes:
-                if not _proportionally_cut_top_redlines(
-                    out["redlines"],
-                    _json_utf8_len(out) - max_bytes,
-                ):
-                    break
-            _sync_stub_truncation()
-            if _json_utf8_len(out) <= max_bytes:
-                return out
-
-        # 6. Degrade surplus redlines beyond top 3 to {evidence_ref}-only, then omit tail
-        #    while recording omitted_redline_refs + omitted_redlines
+        # 5. Degrade surplus redlines beyond top 3 to {evidence_ref}-only, then omit tail
+        #    while recording omitted_redline_refs + omitted_redlines before cutting top-3 text
         if isinstance(out.get("redlines"), list):
             if _degrade_surplus_redlines(
                 out["redlines"],
@@ -1276,8 +1266,21 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                 and len(out["redlines"]) > 3
             ):
                 _pop_and_record_omitted_redline()
-        if _json_utf8_len(out) <= max_bytes:
-            return out
+            if _json_utf8_len(out) <= max_bytes and _json_list_utf8_len(out["redlines"]) <= rl_total_budget:
+                return out
+
+        # 6. Cut top-3 red-line texts proportionally (never to empty; keep >= ~360 B each, flagged)
+        if isinstance(out.get("redlines"), list):
+            while _json_utf8_len(out) > max_bytes or _json_list_utf8_len(out["redlines"]) > rl_total_budget:
+                over = max(
+                    _json_utf8_len(out) - max_bytes,
+                    _json_list_utf8_len(out["redlines"]) - rl_total_budget,
+                )
+                if not _proportionally_cut_top_redlines(out["redlines"], over):
+                    break
+            _sync_stub_truncation()
+            if _json_utf8_len(out) <= max_bytes and _json_list_utf8_len(out["redlines"]) <= rl_total_budget:
+                return out
 
         # 7. Emergency guard for pathologically tight budgets / custom non-standard keys
         for item in out["items"]:
