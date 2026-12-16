@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 import json
 import logging
+import os
 
 import pytest
 
@@ -35,6 +36,7 @@ from app.customer.models import (
     CustomerProfileVersion,
     CustomerSourceRecord,
 )
+from app.customer.workflow_service import create_action
 from app.invoice import pdf_font as _pdf_font  # noqa: F401
 from app.knowledge import catalog, retrieval, service as knowledge_service
 from app.mcp import knowledge_tools as mcp_knowledge_tools
@@ -1160,3 +1162,305 @@ def test_item4_redline_shrink_degrades_and_omits_surplus_before_cutting_top3_for
     # Now surplus redlines degrade/omit first so top-3 retain substantially more full text (~2,000+ B each).
     for rl in data["redlines"][:3]:
         assert len(rl["section_text"].encode("utf-8")) >= 1_800
+
+
+def test_item5_repurchase_enqueue_respects_daily_share_and_in_flight_runs(db, monkeypatch):
+    today_bj = date(2026, 12, 16)
+    now_bj = datetime(2026, 12, 16, 10, 0, 0)
+    monkeypatch.setattr(core_time, "beijing_today", lambda: today_bj)
+    monkeypatch.setattr(core_time, "beijing_now", lambda: now_bj)
+    monkeypatch.setattr(orchestration, "beijing_today", lambda: today_bj)
+    monkeypatch.setattr(orchestration, "beijing_now", lambda: now_bj)
+    monkeypatch.setattr(agent_service, "beijing_now", lambda: now_bj)
+
+    settings = _runtime_settings("item5-share", daily_budget=2_000_000)
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    user = _create_user(db, "item5-sales", "Sales")
+    _grant_role(db, user, "item5_role", ("agent_runtime:invoke", "customer:read"))
+    provider = _seed_presets(db)
+    rep_prof = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    assert int(rep_prof.limits_json["max_total_tokens"]) == 115_000
+    assert rep_prof.limits_json["max_daily_share"] == 0.5
+
+    actions = []
+    for idx in range(5):
+        cust = _setup_customer_with_fact(db, user, suffix=f"i5s-{idx}")["customer"]
+        act = create_action(
+            db, customer_id=cust.id, owner_user_id=user.id, profile_version_id=cust.current_profile_version_id,
+            action_type="review", thread_group="reorder", priority="high",
+            reason=f"复购信号 {idx}", next_action="跟进", suggested_message="Hi",
+            policy_version="test-v1", source_type="rule", source_event_ids=(), evidence_fact_ids=(),
+            action_date=today_bj,
+        )
+        actions.append(act)
+
+    # Create a custom profile sharing agent_runtime_repurchase preset; its usage must NOT eat repurchase share
+    custom_prof = runtime_models.AgentProfile(
+        profile_key="custom_ops_shared_preset", version=1, name="Custom", description="custom",
+        runtime="dsh", mode="scheduled", model_preset="agent_runtime_repurchase",
+        system_prompt="ops", prompt_hash="h-ops", skill_manifest=[], tool_allowlist=[],
+        limits_json={"max_steps": 4, "timeout_seconds": 120, "max_output_tokens": 2000, "max_total_tokens": 50000},
+        policy_json={}, output_schema={}, status="active",
+    )
+    db.add(custom_prof)
+    db.flush()
+    custom_sess = runtime_models.AgentSession(
+        owner_user_id=user.id, profile_id=custom_prof.id, title="ops", context_type="customer", context_id="1",
+    )
+    db.add(custom_sess)
+    db.flush()
+    custom_run = runtime_models.AgentRun(
+        session_id=custom_sess.id, profile_id=custom_prof.id, owner_user_id=user.id,
+        idempotency_key="i5-custom-run", trigger_type="schedule", source_runtime="dsh", mode="scheduled",
+        status="completed", input_json={}, context_snapshot={}, prompt_tokens=0, completion_tokens=0,
+        cost_usd=Decimal("0"), steps_used=1,
+    )
+    db.add(custom_run)
+    db.flush()
+    db.add(AiCallLog(
+        task_id=f"agent-run-{custom_run.id}-1", caller_module="agent_runtime", caller_user_id=user.id,
+        preset_name="agent_runtime_repurchase", provider_id=provider.id, provider_type="direct",
+        model="deepseek-chat", prompt_snapshot="{}", status="success",
+        tokens_used=200_000, usage_detail={"run_id": custom_run.id}, created_at=now_bj,
+    ))
+
+    # Attribute 750,000 tokens to repurchase_risk_analyst today -> 250,000 remaining -> fits 2 runs (230,000)
+    rep_sess = runtime_models.AgentSession(
+        owner_user_id=user.id, profile_id=rep_prof.id, title="prior-rep", context_type="customer", context_id="1",
+    )
+    db.add(rep_sess)
+    db.flush()
+    prior_rep_run = runtime_models.AgentRun(
+        session_id=rep_sess.id, profile_id=rep_prof.id, owner_user_id=user.id,
+        idempotency_key="i5-prior-rep", trigger_type="schedule", source_runtime="dsh", mode="scheduled",
+        status="completed", input_json={}, context_snapshot={}, prompt_tokens=0, completion_tokens=0,
+        cost_usd=Decimal("0"), steps_used=4,
+    )
+    db.add(prior_rep_run)
+    db.flush()
+    db.add(AiCallLog(
+        task_id=f"agent-run-{prior_rep_run.id}-1", caller_module="agent_runtime", caller_user_id=user.id,
+        preset_name="agent_runtime_repurchase", provider_id=provider.id, provider_type="direct",
+        model="deepseek-chat", prompt_snapshot="{}", status="success",
+        tokens_used=750_000, usage_detail={"run_id": prior_rep_run.id}, created_at=now_bj,
+    ))
+    db.commit()
+
+    enqueued = orchestration.enqueue_repurchase_runs(db, action_date=today_bj, limit=20)
+    assert enqueued == 2
+    assert orchestration.enqueue_repurchase_runs(db, action_date=today_bj, limit=20) == 0
+
+    queued_runs = db.query(runtime_models.AgentRun).filter(
+        runtime_models.AgentRun.business_ref_type == "customer_action",
+    ).all()
+    assert len(queued_runs) == 2
+    for act in actions:
+        db.refresh(act)
+        assert act.status == "pending"
+        assert act.agent_run_id is None
+
+    # Nearly exhausted share (920,000 used -> 80,000 < 115,000 remaining) -> 0 new runs enqueued
+    for r in queued_runs:
+        r.status = "completed"
+    db.add(AiCallLog(
+        task_id=f"agent-run-{prior_rep_run.id}-2", caller_module="agent_runtime", caller_user_id=user.id,
+        preset_name="agent_runtime_repurchase", provider_id=provider.id, provider_type="direct",
+        model="deepseek-chat", prompt_snapshot="{}", status="success",
+        tokens_used=170_000, usage_detail={"run_id": prior_rep_run.id}, created_at=now_bj,
+    ))
+    db.commit()
+    assert orchestration.enqueue_repurchase_runs(db, action_date=today_bj, limit=20) == 0
+
+
+def test_item5_budget_failed_run_re_eligible_while_upstream_or_evidence_failures_stay_blocked(db, monkeypatch):
+    today_bj = date(2026, 12, 16)
+    now_bj = datetime(2026, 12, 16, 10, 0, 0)
+    monkeypatch.setattr(core_time, "beijing_today", lambda: today_bj)
+    monkeypatch.setattr(core_time, "beijing_now", lambda: now_bj)
+    monkeypatch.setattr(orchestration, "beijing_today", lambda: today_bj)
+    monkeypatch.setattr(orchestration, "beijing_now", lambda: now_bj)
+    monkeypatch.setattr(agent_service, "beijing_now", lambda: now_bj)
+
+    settings = _runtime_settings("item5-reeligible", daily_budget=2_000_000)
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    user = _create_user(db, "item5-re-user", "Sales")
+    _grant_role(db, user, "item5_re_role", ("agent_runtime:invoke", "customer:read"))
+    provider = _seed_presets(db)
+    rep_prof = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    tools_by_name = _real_dsh_tools()
+    rep_tools = [tools_by_name[n] for n in (rep_prof.tool_allowlist or [])]
+
+    acts = []
+    for idx in range(4):
+        cust = _setup_customer_with_fact(db, user, suffix=f"i5r-{idx}")["customer"]
+        acts.append(create_action(
+            db, customer_id=cust.id, owner_user_id=user.id, profile_version_id=cust.current_profile_version_id,
+            action_type="review", thread_group="reorder", priority="high",
+            reason=f"Reeligible {idx}", next_action="follow", suggested_message="Hi",
+            policy_version="test-v1", source_type="rule", source_event_ids=(), evidence_fact_ids=(),
+            action_date=today_bj,
+        ))
+    db.commit()
+    assert orchestration.enqueue_repurchase_runs(db, action_date=today_bj, limit=20) == 4
+
+    claims_by_action: dict[int, dict] = {}
+    for _ in range(4):
+        c = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+        assert c is not None
+        r = db.get(runtime_models.AgentRun, c["run_id"])
+        claims_by_action[int(r.business_ref_id)] = c
+        runtime_worker.append_worker_events(
+            db, r.id, worker_id="dsh-worker-final2", lease_token=c["lease_token"],
+            events=[WorkerEventInput(sequence_no=c["next_sequence_no"], event_id=f"s-{r.id}", event_type="run.started", actor_type="runtime", payload={})],
+        )
+
+    # Consume full repurchase share temporarily so Action 0 fails at step 1 via prepare_agent_chat budget exhaustion
+    burner_run = db.get(runtime_models.AgentRun, claims_by_action[acts[0].id]["run_id"])
+    prior_log = AiCallLog(
+        task_id="agent-run-999999-exhaust", caller_module="agent_runtime", caller_user_id=user.id,
+        preset_name="agent_runtime_repurchase", provider_id=provider.id, provider_type="direct",
+        model="deepseek-chat", prompt_snapshot="{}", status="success",
+        tokens_used=1_000_000, usage_detail={"profile_key": "repurchase_risk_analyst"}, created_at=now_bj,
+    )
+    db.add(prior_log)
+    db.commit()
+    c0 = claims_by_action[acts[0].id]
+    with pytest.raises(ConflictError, match="Token 预算已用尽"):
+        agent_service.prepare_agent_chat(
+            db, claims=decode_run_token(c0["run_token"]),
+            messages=[{"role": "user", "content": "分析复购"}], tools=rep_tools, tool_choice="auto",
+        )
+    # Simulate stale agent_run_id bound before budget fail + worker failing with generic DSH_EXECUTION_FAILED
+    acts[0].agent_run_id = burner_run.id
+    db.commit()
+    runtime_worker.fail_run(
+        db, burner_run.id, worker_id="dsh-worker-final2", lease_token=c0["lease_token"],
+        error_code="DSH_EXECUTION_FAILED", error_message="DSH 失败", ambiguous=False,
+    )
+    db.refresh(acts[0])
+    assert acts[0].agent_run_id is None
+
+    # Action 1: failed after an upstream AiCallLog call
+    c1 = claims_by_action[acts[1].id]
+    r1 = db.get(runtime_models.AgentRun, c1["run_id"])
+    db.add(AiCallLog(
+        task_id=f"agent-run-{r1.id}-1", caller_module="agent_runtime", caller_user_id=user.id,
+        preset_name="agent_runtime_repurchase", provider_id=provider.id, provider_type="direct",
+        model="deepseek-chat", prompt_snapshot="{}", status="error",
+        tokens_used=1_500, usage_detail={"run_id": r1.id}, created_at=now_bj,
+    ))
+    r1.prompt_tokens = 1_500
+    db.commit()
+    runtime_worker.fail_run(
+        db, r1.id, worker_id="dsh-worker-final2", lease_token=c1["lease_token"],
+        error_code="TOKEN_BUDGET_EXHAUSTED", error_message="Agent Run Token 预算已用尽", ambiguous=False,
+    )
+
+    # Action 2: failed after tool.succeeded evidence event
+    c2 = claims_by_action[acts[2].id]
+    r2 = db.get(runtime_models.AgentRun, c2["run_id"])
+    runtime_worker.append_worker_events(
+        db, r2.id, worker_id="dsh-worker-final2", lease_token=c2["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=c2["next_sequence_no"] + 1, event_id="e2-req", event_type="tool.requested", actor_type="tool", payload={"call_id": "t1", "tool_name": "get_customer_facts"}),
+            WorkerEventInput(sequence_no=c2["next_sequence_no"] + 2, event_id="e2-ok", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t1", "output": {"evidence_refs": []}}),
+        ],
+    )
+    runtime_worker.fail_run(
+        db, r2.id, worker_id="dsh-worker-final2", lease_token=c2["lease_token"],
+        error_code="TOKEN_BUDGET_EXHAUSTED", error_message="Agent Run Token 预算已用尽", ambiguous=False,
+    )
+
+    # Action 3: failed with non-budget error
+    c3 = claims_by_action[acts[3].id]
+    r3 = db.get(runtime_models.AgentRun, c3["run_id"])
+    runtime_worker.fail_run(
+        db, r3.id, worker_id="dsh-worker-final2", lease_token=c3["lease_token"],
+        error_code="MCP_TOOL_ERROR", error_message="tool timeout", ambiguous=False,
+    )
+
+    # Restore daily budget -> ONLY Action 0 must be re-enqueued
+    db.delete(prior_log)
+    db.commit()
+    re_enqueued = orchestration.enqueue_repurchase_runs(db, action_date=today_bj, limit=20)
+    assert re_enqueued == 1
+    runs_a0 = db.query(runtime_models.AgentRun).filter(
+        runtime_models.AgentRun.business_ref_type == "customer_action",
+        runtime_models.AgentRun.business_ref_id == str(acts[0].id),
+    ).order_by(runtime_models.AgentRun.id).all()
+    assert len(runs_a0) == 2
+    assert runs_a0[0].status == "failed"
+    assert runs_a0[1].status == "queued"
+    for blocked_act in acts[1:]:
+        assert db.query(runtime_models.AgentRun).filter(
+            runtime_models.AgentRun.business_ref_type == "customer_action",
+            runtime_models.AgentRun.business_ref_id == str(blocked_act.id),
+        ).count() == 1
+
+
+def test_item5_beijing_day_boundary_resets_share_and_picks_up_prior_pending_actions(db, monkeypatch):
+    # Simulate non-UTC+8 host timezone (TZ=UTC) across Beijing midnight:
+    # 2026-12-15 23:55:00 Beijing == 2026-12-15 15:55:00 UTC
+    # 2026-12-16 00:00:05 Beijing == 2026-12-15 16:00:05 UTC (still Dec 15 in UTC!)
+    import time as _time
+
+    had_tz = "TZ" in os.environ
+    prev_tz = os.environ.get("TZ")
+    monkeypatch.setenv("TZ", "UTC")
+    if hasattr(_time, "tzset"):
+        _time.tzset()
+
+    try:
+        current_bj = {"now": datetime(2026, 12, 15, 23, 55, 0)}
+        monkeypatch.setattr(core_time, "beijing_now", lambda: current_bj["now"])
+        monkeypatch.setattr(core_time, "beijing_today", lambda: current_bj["now"].date())
+        monkeypatch.setattr(orchestration, "beijing_today", lambda: current_bj["now"].date())
+        monkeypatch.setattr(orchestration, "beijing_now", lambda: current_bj["now"])
+        monkeypatch.setattr(agent_service, "beijing_now", lambda: current_bj["now"])
+
+        settings = _runtime_settings("item5-tz", daily_budget=2_000_000)
+        _bind_settings(monkeypatch, settings)
+        runtime_seed.seed_default_profiles(db)
+
+        user = _create_user(db, "item5-tz-user", "Sales")
+        _grant_role(db, user, "item5_tz_role", ("agent_runtime:invoke", "customer:read"))
+        provider = _seed_presets(db)
+        cust = _setup_customer_with_fact(db, user, suffix="i5tz")["customer"]
+        act = create_action(
+            db, customer_id=cust.id, owner_user_id=user.id, profile_version_id=cust.current_profile_version_id,
+            action_type="review", thread_group="reorder", priority="high",
+            reason="跨日测试", next_action="跟进", suggested_message="Hi",
+            policy_version="test-v1", source_type="rule", source_event_ids=(), evidence_fact_ids=(),
+            action_date=date(2026, 12, 15),
+        )
+        # 950,000 tokens consumed on 2026-12-15 Beijing -> only 50,000 left (< 115,000)
+        db.add(AiCallLog(
+            task_id="agent-run-888888-tz", caller_module="agent_runtime", caller_user_id=user.id,
+            preset_name="agent_runtime_repurchase", provider_id=provider.id, provider_type="direct",
+            model="deepseek-chat", prompt_snapshot="{}", status="success",
+            tokens_used=950_000, usage_detail={"profile_key": "repurchase_risk_analyst"},
+            created_at=datetime(2026, 12, 15, 14, 0, 0),
+        ))
+        db.commit()
+
+        assert orchestration.enqueue_repurchase_runs(db) == 0
+
+        # Cross Beijing 00:00 (still 2026-12-15 in UTC!) -> share resets and picks up Dec 15 pending action
+        current_bj["now"] = datetime(2026, 12, 16, 0, 0, 5)
+        assert orchestration.enqueue_repurchase_runs(db) == 1
+        queued = db.query(runtime_models.AgentRun).filter(
+            runtime_models.AgentRun.business_ref_type == "customer_action",
+            runtime_models.AgentRun.business_ref_id == str(act.id),
+        ).one()
+        assert queued.status == "queued"
+    finally:
+        if had_tz and prev_tz is not None:
+            os.environ["TZ"] = prev_tz
+        else:
+            os.environ.pop("TZ", None)
+        if hasattr(_time, "tzset"):
+            _time.tzset()

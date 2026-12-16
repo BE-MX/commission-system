@@ -273,7 +273,7 @@ def runtime_settings(monkeypatch):
         AGENT_RUNTIME_MAX_STEPS_PER_RUN=12,
         AGENT_RUNTIME_RUN_TIMEOUT_SECONDS=300,
         AGENT_RUNTIME_RUN_TOKEN_SECRET="test-run-secret-at-least-32-characters",
-        AGENT_RUNTIME_DAILY_TOKEN_BUDGET=200_000,
+        AGENT_RUNTIME_DAILY_TOKEN_BUDGET=2_000_000,
         JWT_SECRET_KEY="test-jwt-secret-at-least-32-characters",
         JWT_ALGORITHM="HS256",
         AGENT_RUNTIME_WORKER_TOKEN_HASHES_JSON="",

@@ -319,7 +319,7 @@ def _daily_usage_group_expressions(dialect_name: str):
 def _daily_used_tokens(
     db: Session,
     *,
-    current_run: AgentRun,
+    current_run: AgentRun | None,
     current_profile: AgentProfile,
     today: datetime,
     share: float | None,
@@ -369,7 +369,7 @@ def _daily_used_tokens(
         buckets.append((run_id, pkey, preset_name, tokens))
 
     run_profile_map: dict[int, str] = {}
-    if current_run.id is not None:
+    if current_run is not None and current_run.id is not None:
         run_profile_map[int(current_run.id)] = current_profile.profile_key
     lookup_run_ids = {
         run_id for run_id, _, _, _ in buckets if run_id is not None and run_id not in run_profile_map
@@ -415,9 +415,9 @@ def _daily_used_tokens(
     return global_used, profile_used
 
 
-def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -> int:
+def _cleanup_stale_reservations(db: Session, now: datetime) -> None:
+    """Finalize timed-out pending gateway reservations conservatively."""
     settings = get_settings()
-    now = beijing_now()
     stale_before = now - timedelta(seconds=settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS * 2)
     stale = db.query(AiCallLog).filter(
         AiCallLog.caller_module == "agent_runtime",
@@ -440,6 +440,46 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
             item.error_code = "STALE_DISPATCH_CHARGED"
     if stale:
         db.flush()
+
+
+def _remaining_daily_profile_budget(
+    db: Session,
+    profile: AgentProfile,
+    *,
+    current_run: AgentRun | None,
+    now: datetime,
+) -> int:
+    settings = get_settings()
+    share = _parse_max_daily_share(profile)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    global_used, profile_used = _daily_used_tokens(
+        db, current_run=current_run, current_profile=profile, today=today, share=share,
+    )
+    global_budget = int(settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET)
+    daily_available = global_budget - global_used
+    if share is not None:
+        profile_cap = math.floor(global_budget * share)
+        daily_available = min(daily_available, profile_cap - profile_used)
+    return daily_available
+
+
+def remaining_daily_profile_budget(
+    db: Session,
+    profile: AgentProfile,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Return remaining daily tokens for a profile on the current Beijing day."""
+    current_now = now or beijing_now()
+    _cleanup_stale_reservations(db, current_now)
+    return _remaining_daily_profile_budget(
+        db, profile, current_run=None, now=current_now,
+    )
+
+
+def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -> int:
+    now = beijing_now()
+    _cleanup_stale_reservations(db, now)
     if db.query(AiCallLog).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.status == "pending",
@@ -447,22 +487,30 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
     ).count():
         raise ConflictError("Agent Run 已有进行中的模型请求")
 
-    share = _parse_max_daily_share(profile)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    global_used, profile_used = _daily_used_tokens(
-        db, current_run=run, current_profile=profile, today=today, share=share,
+    daily_available = _remaining_daily_profile_budget(
+        db, profile, current_run=run, now=now,
     )
-    global_budget = int(settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET)
-    daily_available = global_budget - global_used
-    if share is not None:
-        profile_cap = math.floor(global_budget * share)
-        daily_available = min(daily_available, profile_cap - profile_used)
     run_limit = int((profile.limits_json or {}).get("max_total_tokens") or 0)
     run_available = (
         run_limit - int(run.prompt_tokens or 0) - int(run.completion_tokens or 0)
         if run_limit else daily_available
     )
     return min(daily_available, run_available)
+
+
+def _raise_budget_exhausted(db: Session, run: AgentRun, *, has_evidence: bool) -> None:
+    """Persist a step-1 budget-only rejection marker on Run before raising."""
+    if (
+        not has_evidence
+        and int(run.prompt_tokens or 0) == 0
+        and int(run.completion_tokens or 0) == 0
+    ):
+        run.context_snapshot = {
+            **(run.context_snapshot or {}),
+            "last_gateway_rejection": "TOKEN_BUDGET_EXHAUSTED",
+        }
+        db.commit()
+    raise ConflictError("Agent Run Token 预算已用尽")
 
 
 def _has_successful_evidence_tool_call(
@@ -542,7 +590,9 @@ def _min_final_output_tokens(profile: AgentProfile, max_output: int) -> int:
     if configured_floor is not None:
         try:
             floor_val = int(configured_floor)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            logger.warning("Ignoring invalid min_final_output_tokens=%r: %s", configured_floor, type(exc).__name__)
+            print(f"[agent_gateway] invalid min_final_output_tokens: {type(exc).__name__}", flush=True)
             floor_val = 0
         if floor_val > 0:
             return floor_val
@@ -588,7 +638,8 @@ def _reserve_budget(
     estimated_prompt = _estimate_prompt_bytes(messages, tools)
     allowed_output = min(desired_output_tokens, available - estimated_prompt)
     if allowed_output <= 0:
-        raise ConflictError("Agent Run Token 预算已用尽")
+        has_evidence = _has_successful_evidence_tool_call(db, run, profile, messages)
+        _raise_budget_exhausted(db, run, has_evidence=has_evidence)
     return allowed_output, estimated_prompt + allowed_output, estimated_prompt
 
 
@@ -689,10 +740,11 @@ def prepare_agent_chat(
         elif available < estimated_with_tools + desired_output + next_conclusion_estimate:
             final_step_reason = "budget"
         if final_step_reason is not None:
-            if final_step_reason == "budget" and not _has_successful_evidence_tool_call(
+            has_evidence = _has_successful_evidence_tool_call(
                 db, run, profile, governed_messages,
-            ):
-                raise ConflictError("Agent Run Token 预算已用尽")
+            )
+            if final_step_reason == "budget" and not has_evidence:
+                _raise_budget_exhausted(db, run, has_evidence=False)
             # Omit tools/tool_choice/parallel_tool_calls so OpenAI/DeepSeek APIs
             # do not reject tool_choice without tools while freeing tool bytes.
             governed_messages = [
@@ -704,7 +756,7 @@ def prepare_agent_chat(
             estimated_final = _estimate_prompt_bytes(governed_messages, [])
             allowed_output = min(desired_output, available - estimated_final)
             if allowed_output < min_final_output or allowed_output <= 0:
-                raise ConflictError("Agent Run Token 预算已用尽")
+                _raise_budget_exhausted(db, run, has_evidence=has_evidence)
             reserved_prompt_tokens = estimated_final
             reserved_tokens = estimated_final + allowed_output
         else:

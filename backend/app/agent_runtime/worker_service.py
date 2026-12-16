@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 from app.core.time import beijing_now, utc_now_naive
 import hashlib
+import logging
 import secrets
 
 from sqlalchemy.orm import Session
@@ -18,6 +19,8 @@ from app.agent_runtime.token_service import create_run_token
 from app.core.config import get_settings
 from app.ai.models import AiPreset
 
+
+logger = logging.getLogger("commission.agent_runtime.worker")
 
 _FIRST_PARTY_ARTIFACT_TYPES = {
     "customer_order_copilot": "copilot_answer",
@@ -566,18 +569,41 @@ def fail_run(
         target = RunStatus.FAILED
         event_type = "run.failed"
     require_transition(row.status, target)
+    effective_error_code = error_code
+    if (
+        target == RunStatus.FAILED
+        and isinstance(row.context_snapshot, dict)
+        and row.context_snapshot.get("last_gateway_rejection") == "TOKEN_BUDGET_EXHAUSTED"
+        and error_code == "DSH_EXECUTION_FAILED"
+    ):
+        effective_error_code = "TOKEN_BUDGET_EXHAUSTED"
     row.status = target.value
-    row.error_code = error_code
+    row.error_code = effective_error_code
     row.error_message = error_message
     row.completed_at = beijing_now()
     row.lease_token_hash = None
     row.lease_expires_at = None
+    if target == RunStatus.FAILED and row.business_ref_type == "customer_action" and row.business_ref_id:
+        from app.agent_runtime.orchestration import is_budget_only_failed_run
+        from app.customer.models import CustomerAction
+
+        if is_budget_only_failed_run(db, row):
+            try:
+                action_id = int(row.business_ref_id)
+            except (TypeError, ValueError) as exc:
+                logger.warning("Ignoring non-integer customer_action ref on fail_run: %s", type(exc).__name__)
+                print(f"[agent_runtime.worker] non-integer action ref: {type(exc).__name__}", flush=True)
+                action_id = None
+            if action_id is not None:
+                action = db.get(CustomerAction, action_id)
+                if action is not None and action.status == "pending" and action.agent_run_id == row.id:
+                    action.agent_run_id = None
     append_event(
         db, row,
         event_id=f"run-{row.id}-{target.value}-{row.attempt_no}",
         event_type=event_type,
         actor_type="control_plane",
-        payload={"error_code": error_code, "error_message": error_message, "worker_id": worker_id},
+        payload={"error_code": effective_error_code, "error_message": error_message, "worker_id": worker_id},
         visibility="admin",
     )
     from app.customer.delegation_guard_service import record_run_stop
