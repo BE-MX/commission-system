@@ -24,9 +24,8 @@ def automatic(db, order, monkeypatch, request):
                            payment_type='test', attachment_ids=[])
     db.add(intent)
     db.commit()
-    monkeypatch.setattr(receipts.legacy_sending, 'authorize', lambda *args: None)
     monkeypatch.setattr(receipts, 'take', lambda *args: [order])
-    monkeypatch.setattr(receipts.fees, 'allocate', lambda *args: 0)
+    monkeypatch.setattr(receipts.remote, 'order_receipts', lambda *args: [])
     posts = []
     task = queue.accept(db, order, {'id': 1})
     key = task['id']

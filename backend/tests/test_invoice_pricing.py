@@ -444,3 +444,26 @@ def test_import_price_workbook(db):
     assert prices[("16", "piano")] == Decimal("17.85")
     assert prices[("18", "solid")] == Decimal("23.80")
     assert prices[("18", "balayage")] == Decimal("26.11")
+
+
+def test_reconcile_normalized_ambiguity_sku_and_single_scan(db, monkeypatch):
+    _seed_okki(db, [(1, 'Hair A/other', '', '#1B', '18inch', 'G', 42),
+                    (2, 'Hair B', '', '1B', '18', 'g', 51),
+                    (3, 'hair  b/18', '', '#1b', '18"', 'G', 52),
+                    (4, 'HAIR B/', '', '1B', '18', 'g', 53)])
+    db.execute(text("INSERT INTO lsordertest.okki_product_skus VALUES (1, 40, 0), (1, 39, 1)"))
+    rows = [CustomProduct(match_key=str(i), product_display=name, product_name=name,
+                          size='18"', color='#1b', unit=' g ') for i, name in
+            enumerate([' hair  A ', 'Hair B', 'missing', 'HAIR A'])]
+    db.add_all(rows)
+    db.commit()
+    seen = []
+    original = product_service.normalize_color
+    def count(value):
+        seen.append(value)
+        return original(value)
+    monkeypatch.setattr(product_service, 'normalize_color', count)
+    assert product_service.reconcile_custom_products(db) == {'checked': 4, 'linked': 2}
+    assert len(seen) == 8
+    assert [(r.okki_product_id, r.okki_sku_id) for r in rows] == [
+        (1, 40), (None, None), (None, None), (1, 40)]

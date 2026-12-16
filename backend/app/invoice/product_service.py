@@ -559,27 +559,27 @@ def find_okki_by_attributes(
     """
     rows = okki_rows if okki_rows is not None else load_okki_rows(db)
 
-    want = (
-        normalize_text(product_display),
-        normalize_color(color),
-        normalize_length(size),
-        normalize_text(unit),
-    )
-    hits = []
+    key = _attribute_key(product_display, color, size, unit)
+    return _unique_product(db, _attribute_index(rows).get(key))
+
+
+def _attribute_key(display, color, size, unit):
+    return normalize_text(display), normalize_color(color), normalize_length(size), normalize_text(unit)
+
+
+def _attribute_index(rows):
+    index = {}
     for row in rows:
-        name = str(row["product_name"] or "")
-        prefix = name.split("/", 1)[0]
-        got = (
-            normalize_text(prefix),
-            normalize_color(row["color"]),
-            normalize_length(row["size"]),
-            normalize_text(row["unit"]),
-        )
-        if got == want:
-            hits.append(row)
-    if len(hits) != 1:
+        prefix = str(row["product_name"] or "").split("/", 1)[0]
+        key = _attribute_key(prefix, row["color"], row["size"], row["unit"])
+        # A third match must not turn an ambiguous key back into a unique one.
+        index[key] = None if key in index else row
+    return index
+
+
+def _unique_product(db, hit):
+    if hit is None:
         return None
-    hit = hits[0]
     schema = _schema()
     sku = db.execute(text(f"""
         SELECT MIN(sku_id) AS sku_id, COUNT(DISTINCT sku_id) AS sku_count
@@ -667,18 +667,25 @@ def compose_product_name(product_display: str, size: str, color: str, unit: str)
 def reconcile_custom_products(db: Session) -> dict:
     """Backfill okki IDs for custom rows once OKKI officially creates them."""
     pending = db.query(CustomProduct).filter(CustomProduct.okki_product_id.is_(None)).all()
-    linked = 0
-    okki_rows = load_okki_rows(db) if pending else []
+    index = _attribute_index(load_okki_rows(db)) if pending else {}
+    matches = []
     for row in pending:
-        okki = find_okki_by_attributes(
-            db, product_display=row.product_display, color=row.color, size=row.size, unit=row.unit,
-            okki_rows=okki_rows,
-        )
-        if okki:
-            row.okki_product_id = okki["product_id"]
-            row.okki_sku_id = okki["sku_id"]
-            linked += 1
-    return {"checked": len(pending), "linked": linked}
+        key = _attribute_key(row.product_display, row.color, row.size, row.unit)
+        hit = index.get(key)
+        if hit is not None:
+            matches.append((row, int(hit["product_id"])))
+    if matches:
+        schema = _schema()
+        enabled = _disable_filter("okki_product_skus", _table_columns(db, "okki_product_skus"))
+        statement = text(f"""
+            SELECT product_id, MIN(sku_id) FROM `{schema}`.okki_product_skus
+            WHERE product_id IN :ids AND {enabled} GROUP BY product_id
+        """).bindparams(bindparam("ids", expanding=True))
+        skus = dict(db.execute(statement, {"ids": sorted({pid for _, pid in matches})}).all())
+        for row, pid in matches:
+            row.okki_product_id = pid
+            row.okki_sku_id = int(skus[pid]) if skus.get(pid) is not None else None
+    return {"checked": len(pending), "linked": len(matches)}
 
 
 def list_custom_products(db: Session, *, keyword: str | None = None, limit: int = 200) -> list[dict]:

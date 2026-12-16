@@ -1,9 +1,10 @@
 """Transaction-scoped authorization barrier, acquired before upstream business locks."""
 
 import logging
+from contextlib import contextmanager
 from time import perf_counter
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import event, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -31,6 +32,30 @@ def unavailable(error):
     if diagnostics:
         raise response from ExceptionGroup("Portal authority diagnostics failed", diagnostics)
     raise response from None
+
+
+@contextmanager
+def sync_lock_step(db, invoice_id, step):
+    """Label the next acquisition only. Its root transaction owns the timer."""
+    db.info["sync_lock_step"] = (int(invoice_id), step)
+    try:
+        yield
+    finally:
+        db.info.pop("sync_lock_step", None)
+
+
+def _log_sync_hold(db, transaction):
+    if transaction.parent is not None:
+        return
+    timing = db.info.pop("sync_lock_timing", None)
+    if timing:
+        started, invoice_id, step = timing
+        elapsed = perf_counter() - started
+        if elapsed > 2:
+            message = (f"Slow authority lock invoice_id={invoice_id} step={step} "
+                       f"duration_ms={elapsed * 1000:.1f}")
+            logger.warning(message)
+            print(message, flush=True)
 
 
 def lock_authority(db: Session, *, force=False) -> AuthorityBarrier | None:
@@ -74,6 +99,11 @@ def lock_authority(db: Session, *, force=False) -> AuthorityBarrier | None:
     db.info.pop("portal_authority_legacy_root", None)
     db.info["portal_authority_scope"] = (db.get_transaction(), db.get_nested_transaction())
     db.info["portal_authority_row"] = barrier
+    label = db.info.get("sync_lock_step")
+    if label and "sync_lock_timing" not in db.info:
+        db.info["sync_lock_timing"] = (perf_counter(), *label)
+        if not event.contains(db, "after_transaction_end", _log_sync_hold):
+            event.listen(db, "after_transaction_end", _log_sync_hold)
     return barrier
 
 
