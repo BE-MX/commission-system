@@ -864,6 +864,8 @@ def _json_list_utf8_len(items: list) -> int:
 
 def _slim_redline_entry(entry: dict, *, allow_full_text: bool) -> dict:
     ev_ref = entry.get("evidence_ref") or ""
+    if set(entry.keys()) == {"evidence_ref"}:
+        return {"evidence_ref": ev_ref}
     title = entry.get("title") or entry.get("section_title") or ""
     sec_text = entry.get("section_text")
     if allow_full_text and isinstance(sec_text, str) and sec_text != "":
@@ -884,6 +886,28 @@ def _slim_redline_entry(entry: dict, *, allow_full_text: bool) -> dict:
         "snippet": snip,
         "section_text_truncated": True,
     }
+
+
+def _degrade_surplus_redlines(redlines: list[dict], should_continue) -> bool:
+    changed = False
+    for idx in range(len(redlines) - 1, 2, -1):
+        if not should_continue():
+            break
+        rl = redlines[idx]
+        if not isinstance(rl, dict) or set(rl.keys()) == {"evidence_ref"}:
+            continue
+        redlines[idx] = {"evidence_ref": rl.get("evidence_ref") or ""}
+        changed = True
+    return changed
+
+
+def _trim_redline_title(rl: dict) -> None:
+    title = rl.get("title")
+    if not isinstance(title, str):
+        return
+    if len(title) > 80:
+        title = title[:80].rstrip() + "…"
+    rl["title"] = _trim_str_to_utf8(title, 200)
 
 
 def _shorten_snippets(
@@ -1061,11 +1085,39 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             trunc_refs = {
                 r.get("evidence_ref")
                 for r in out["redlines"]
-                if isinstance(r, dict) and r.get("section_text_truncated") and r.get("evidence_ref")
+                if isinstance(r, dict)
+                and (r.get("section_text_truncated") or set(r.keys()) == {"evidence_ref"})
+                and r.get("evidence_ref")
             }
             for item in out["items"]:
                 if isinstance(item, dict) and _is_redline(item) and item.get("evidence_ref") in trunc_refs:
                     item["section_text_truncated"] = True
+
+        prior_omitted_refs = [
+            r for r in (out.get("omitted_redline_refs") or []) if isinstance(r, str) and r
+        ]
+        newly_omitted_rev: list[str] = []
+        omitted_non_ref_count = max(0, int(out.get("omitted_redlines") or 0) - len(prior_omitted_refs))
+
+        def _pop_and_record_omitted_redline() -> None:
+            nonlocal omitted_non_ref_count
+            popped = out["redlines"].pop()
+            pref = popped.get("evidence_ref") if isinstance(popped, dict) else None
+            if pref:
+                out["items"] = [
+                    it for it in out["items"]
+                    if not (isinstance(it, dict) and _is_redline(it) and it.get("evidence_ref") == pref)
+                ]
+                newly_omitted_rev.append(pref)
+            else:
+                omitted_non_ref_count += 1
+            combined = list(reversed(newly_omitted_rev)) + [
+                r for r in prior_omitted_refs if r not in newly_omitted_rev
+            ]
+            if combined:
+                out["omitted_redline_refs"] = combined
+            out["omitted_redlines"] = omitted_non_ref_count + len(combined)
+            _sync_refs_and_count()
 
         # Deduplicate: redline entries in `items` carry compact stub metadata + evidence_ref only;
         # slimmed redline entries appear once in `redlines` (top 3 with section_text, rest with snippet).
@@ -1112,19 +1164,27 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             if _json_list_utf8_len(out["redlines"]) > rl_total_budget:
                 out["truncated"] = True
                 for rl in out["redlines"]:
-                    if isinstance(rl.get("title"), str) and len(rl["title"]) > 80:
-                        rl["title"] = rl["title"][:80].rstrip() + "…"
+                    _trim_redline_title(rl)
                 _shorten_snippets(
                     out["redlines"][3:],
                     (160, 120, 80, MIN_REGULAR_SNIPPET_CHARS),
                     check_budget=lambda: _json_list_utf8_len(out["redlines"]) <= rl_total_budget,
                 )
+                if _json_list_utf8_len(out["redlines"]) > rl_total_budget:
+                    for rl in out["redlines"][3:]:
+                        if isinstance(rl, dict) and isinstance(rl.get("snippet"), str):
+                            rl["snippet"] = _trim_str_to_utf8(rl["snippet"], 180)
                 while _json_list_utf8_len(out["redlines"]) > rl_total_budget:
                     if not _proportionally_cut_top_redlines(
                         out["redlines"],
                         _json_list_utf8_len(out["redlines"]) - rl_total_budget,
                     ):
                         break
+                if _json_list_utf8_len(out["redlines"]) > rl_total_budget:
+                    _degrade_surplus_redlines(
+                        out["redlines"],
+                        lambda: _json_list_utf8_len(out["redlines"]) > rl_total_budget,
+                    )
 
         _sync_stub_truncation()
         _sync_refs_and_count()
@@ -1139,8 +1199,8 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                 _drop_redundant_agent_item_metadata(item)
         if isinstance(out.get("redlines"), list):
             for rl in out["redlines"]:
-                if isinstance(rl, dict) and isinstance(rl.get("title"), str) and len(rl["title"]) > 80:
-                    rl["title"] = rl["title"][:80].rstrip() + "…"
+                if isinstance(rl, dict):
+                    _trim_redline_title(rl)
         if _json_utf8_len(out) <= max_bytes:
             return out
 
@@ -1151,6 +1211,10 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                 (140, 100, 64, MIN_REGULAR_SNIPPET_CHARS),
                 check_budget=lambda: _json_utf8_len(out) <= max_bytes,
             )
+            if _json_utf8_len(out) > max_bytes:
+                for rl in out["redlines"][3:]:
+                    if isinstance(rl, dict) and isinstance(rl.get("snippet"), str):
+                        rl["snippet"] = _trim_str_to_utf8(rl["snippet"], 140)
             if _json_utf8_len(out) <= max_bytes:
                 return out
 
@@ -1197,23 +1261,21 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             if _json_utf8_len(out) <= max_bytes:
                 return out
 
-        # 6. Omit tail redlines beyond top 3 with explicit omitted_redlines count
-        omitted = int(out.get("omitted_redlines") or 0)
+        # 6. Degrade surplus redlines beyond top 3 to {evidence_ref}-only, then omit tail
+        #    while recording omitted_redline_refs + omitted_redlines
         if isinstance(out.get("redlines"), list):
+            if _degrade_surplus_redlines(
+                out["redlines"],
+                lambda: _json_utf8_len(out) > max_bytes or _json_list_utf8_len(out["redlines"]) > rl_total_budget,
+            ):
+                _sync_stub_truncation()
+            if _json_utf8_len(out) <= max_bytes and _json_list_utf8_len(out["redlines"]) <= rl_total_budget:
+                return out
             while (
                 (_json_utf8_len(out) > max_bytes or _json_list_utf8_len(out["redlines"]) > rl_total_budget)
                 and len(out["redlines"]) > 3
             ):
-                popped = out["redlines"].pop()
-                pref = popped.get("evidence_ref") if isinstance(popped, dict) else None
-                if pref:
-                    out["items"] = [
-                        it for it in out["items"]
-                        if not (isinstance(it, dict) and _is_redline(it) and it.get("evidence_ref") == pref)
-                    ]
-                omitted += 1
-                out["omitted_redlines"] = omitted
-                _sync_refs_and_count()
+                _pop_and_record_omitted_redline()
         if _json_utf8_len(out) <= max_bytes:
             return out
 
@@ -1225,19 +1287,12 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                         item.pop(key, None)
         if isinstance(out.get("redlines"), list):
             while _json_utf8_len(out) > max_bytes and out["redlines"]:
-                popped = out["redlines"].pop()
-                pref = popped.get("evidence_ref") if isinstance(popped, dict) else None
-                if pref:
-                    out["items"] = [
-                        it for it in out["items"]
-                        if not (isinstance(it, dict) and _is_redline(it) and it.get("evidence_ref") == pref)
-                    ]
-                omitted += 1
-                out["omitted_redlines"] = omitted
-                _sync_refs_and_count()
+                _pop_and_record_omitted_redline()
         while _json_utf8_len(out) > max_bytes and out["items"]:
             out["items"].pop()
             _sync_refs_and_count()
+        if max_bytes < 512 and _json_utf8_len(out) > max_bytes:
+            out.pop("omitted_redline_refs", None)
         return out
 
     if "section" in out and isinstance(out["section"], dict):
@@ -1300,9 +1355,17 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
                         total_budget_bytes=max(256, max_bytes // 3),
                     )
         for rl_container in (sec.get("redline_companions"), out.get("redlines")):
+            sec_omitted_rev: list[str] = []
             while _json_utf8_len(out) > max_bytes and isinstance(rl_container, list) and rl_container:
-                rl_container.pop()
+                popped = rl_container.pop()
                 if rl_container is out.get("redlines"):
+                    pref = popped.get("evidence_ref") if isinstance(popped, dict) else None
+                    prior = [r for r in (out.get("omitted_redline_refs") or []) if isinstance(r, str) and r]
+                    if pref:
+                        sec_omitted_rev.append(pref)
+                    combined = list(reversed(sec_omitted_rev)) + [r for r in prior if r not in sec_omitted_rev]
+                    if combined:
+                        out["omitted_redline_refs"] = combined
                     out["omitted_redlines"] = int(out.get("omitted_redlines") or 0) + 1
         _shrink_section_text_field(out, sec, "section_text", "section_text_truncated", max_bytes)
         return out

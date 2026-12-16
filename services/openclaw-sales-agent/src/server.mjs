@@ -276,7 +276,7 @@ export function createServer(
   )));
 
   server.registerTool("ark_search_knowledge", {
-    description: "Search ACL-authorized, published Ark company knowledge by section with slim redlines in data.redlines (top 3 carry section_text; extra redlines carry snippet + section_text_truncated=true; items carry redline stubs with evidence_ref) and evidence_refs. If a redline has section_text_truncated=true, call ark_get_knowledge_section for full text; if omitted_redlines > 0, narrow the query or browse catalog/sections so no redline is missed. Internal knowledge is not public customer evidence.",
+    description: "Search ACL-authorized, published Ark company knowledge by section with slim redlines in data.redlines (top 3 carry section_text; extra redlines carry snippet + section_text_truncated=true, and under tight budget degrade to {evidence_ref}-only entries before omission; items carry redline stubs with evidence_ref) and evidence_refs. When surplus redlines are omitted, top-level omitted_redline_refs lists their evidence_refs alongside omitted_redlines. Call ark_get_knowledge_section for full text on any redline with section_text_truncated=true, {evidence_ref}-only entry, or entry in omitted_redline_refs. Internal knowledge is not public customer evidence.",
     inputSchema: z.object({
       query: z.string().min(1).max(128),
       limit: z.number().int().min(1).max(20).default(10),

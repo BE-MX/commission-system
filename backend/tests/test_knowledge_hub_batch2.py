@@ -5764,10 +5764,15 @@ def test_r5_item1_many_redline_hits_slim_entries_top3_text_and_min_regulars(db, 
         assert "snippet" not in rl
         assert len(rl["section_text"].encode("utf-8")) >= 300
     for rl in data_b["redlines"][3:]:
-        assert set(rl.keys()) <= {"evidence_ref", "title", "snippet", "section_text_truncated"}
         assert "section_text" not in rl
-        assert rl.get("section_text_truncated") is True
-        assert rl.get("snippet") and len(rl["snippet"]) <= 201
+        if set(rl.keys()) == {"evidence_ref"}:
+            assert bool(rl["evidence_ref"])
+        else:
+            assert set(rl.keys()) <= {"evidence_ref", "title", "snippet", "section_text_truncated"}
+            assert rl.get("section_text_truncated") is True
+            assert rl.get("snippet") and len(rl["snippet"]) <= 201
+    if data_b.get("omitted_redlines"):
+        assert len(data_b.get("omitted_redline_refs") or []) == data_b["omitted_redlines"]
     assert len(data_b["redlines"]) + int(data_b.get("omitted_redlines") or 0) == 23
     redline_refs_in_items_b = {
         it["evidence_ref"]
@@ -5957,8 +5962,13 @@ def test_r5_item1_many_redline_hits_slim_entries_top3_text_and_min_regulars(db, 
         for rl in data_c2["redlines"][:3]:
             assert len(rl["section_text"].encode("utf-8")) >= 300
         for rl in data_c2["redlines"][3:]:
-            assert rl.get("snippet")
-            assert rl.get("section_text_truncated") is True
+            if set(rl.keys()) == {"evidence_ref"}:
+                assert bool(rl["evidence_ref"])
+            else:
+                assert rl.get("snippet")
+                assert rl.get("section_text_truncated") is True
+        if data_c2.get("omitted_redlines"):
+            assert len(data_c2.get("omitted_redline_refs") or []) == data_c2["omitted_redlines"]
         assert len(data_c2["redlines"]) + int(data_c2.get("omitted_redlines") or 0) == n_rl
         kept_regs_c2 = [
             it for it in data_c2["items"]

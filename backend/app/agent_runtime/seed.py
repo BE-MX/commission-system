@@ -139,23 +139,23 @@ def _cited_statement_array() -> dict:
 #     `available >= (E_k + O) + (E_k + dM + O)` (lookahead for the following conclusion), otherwise it
 #     switches immediately to the tool-free conclusion (degrading O down to >= 800 tokens if needed).
 #   - On step K = max_steps, tools are omitted and `_FINAL_STEP_INSTRUCTION` (+359 B) is appended.
-# Measured step-1 UTF-8 bytes with real MCP tool definitions (`mcp__ark__` DSH prefixes):
+# Measured step-1 UTF-8 bytes with real MCP tool definitions (`mcp__ark__` DSH prefixes, after Item 3 docstring):
 #   - customer_order_copilot v6 (10 tools, max_steps=6, O=4,000):
-#       short prompt: B_tools = 12,207 B (raw) / 12,307 B (mcp__ark__), B_notools = 1,788 B, B_final = 2,147 B;
-#         steps 1..5 settle acc_1..5 = 67,597 tok, step-5 lookahead peak = 200,025 <= 215,000;
-#         step-6 final reserve = 141,744 <= 215,000, settled total = 94,980.
-#       real DSH envelope (with required_output_schema): B_tools = 15,406 B (raw) / 15,506 B (mcp__ark__),
-#         B_notools = 4,987 B, B_final = 5,346 B;
-#         steps 1..5 settle acc_1..5 = 72,928 tok, step-5 lookahead peak = 210,688 <= 215,000 (~4.3k task_input headroom);
-#         step-6 final reserve = 150,274 <= 215,000, settled total = 101,377.
+#       short prompt: B_tools = 12,379 B (raw) / 12,479 B (mcp__ark__), B_notools = 1,788 B, B_final = 2,147 B;
+#         steps 1..5 settle acc_1..5 = 67,883 tok, step-5 lookahead peak = 200,598 <= 215,000;
+#         step-6 final reserve = 142,030 <= 215,000, settled total = 91,616.
+#       real DSH envelope (with required_output_schema): B_tools = 15,537 B (raw) / 15,637 B (mcp__ark__),
+#         B_notools = 4,946 B, B_final = 5,305 B;
+#         steps 1..5 settle acc_1..5 = 73,147 tok, step-5 lookahead peak = 211,125 <= 215,000 (~3.9k task_input headroom);
+#         step-6 final reserve = 150,452 <= 215,000, settled total = 97,932.
 #   - repurchase_risk_analyst v6 (8 tools, max_steps=4, O=2,500, max_daily_share=0.5):
-#       short prompt: B_tools = 9,865 B (raw) / 9,945 B (mcp__ark__), B_notools = 1,465 B, B_final = 1,824 B;
-#         steps 1..3 settle acc_1..3 = 24,596 tok, step-3 lookahead peak = 104,754 <= 115,000;
-#         step-4 final reserve = 69,720 <= 115,000, settled total = 41,304.
-#       real DSH envelope (with required_output_schema): B_tools = 12,006 B (raw) / 12,086 B (mcp__ark__),
-#         B_notools = 3,606 B, B_final = 3,965 B;
-#         steps 1..3 settle acc_1..3 = 26,737 tok, step-3 lookahead peak = 110,463 <= 115,000 (~4.5k task_input headroom);
-#         step-4 final reserve = 74,002 <= 115,000, settled total = 44,159.
+#       short prompt: B_tools = 10,037 B (raw) / 10,117 B (mcp__ark__), B_notools = 1,465 B, B_final = 1,824 B;
+#         steps 1..3 settle acc_1..3 = 24,768 tok, step-3 lookahead peak = 105,213 <= 115,000;
+#         step-4 final reserve = 69,892 <= 115,000, settled total = 39,326.
+#       real DSH envelope (with required_output_schema): B_tools = 12,137 B (raw) / 12,217 B (mcp__ark__),
+#         B_notools = 3,565 B, B_final = 3,924 B;
+#         steps 1..3 settle acc_1..3 = 26,868 tok, step-3 lookahead peak = 110,813 <= 115,000 (~4.2k task_input headroom);
+#         step-4 final reserve = 74,092 <= 115,000, settled total = 42,126.
 # Note: `seed_default_profiles` below only logs drift when a version already exists in DB;
 # an existing dev DB seeded with old v6 limits keeps its stored `limits_json` until re-seeded.
 PROFILE_SEEDS = [

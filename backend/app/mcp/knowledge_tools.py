@@ -247,7 +247,7 @@ def register_knowledge_tools(mcp) -> None:
         },
     )
     async def search_knowledge(params: KnowledgeSearchInput, ctx: Context) -> str:
-        """按段落检索已发布知识与红线（红线精简返回于 data.redlines，前 3 条含 section_text、其余含 snippet 与 section_text_truncated=true，极端超限附 omitted_redlines；请对带 section_text_truncated=true 的段落调用 get_knowledge_section 读取全文）。"""
+        """按段落检索已发布知识与红线（红线精简返回于 data.redlines，前 3 条含 section_text、其余含 snippet 与 section_text_truncated=true；超限先将第 4 条起红线降级为 {evidence_ref} 仅索引条目，仍超限则移除并在顶层返回 omitted_redline_refs 与 omitted_redlines；请对带 section_text_truncated=true、仅含 evidence_ref 或列在 omitted_redline_refs 的段落调用 get_knowledge_section 读取全文）。"""
         with _session() as db:
             try:
                 identity = require_identity(ctx, db, tool_name="search_knowledge")

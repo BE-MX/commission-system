@@ -894,3 +894,101 @@ def test_p2_item2_shrink_order_drops_tail_regulars_to_3_before_cutting_top3_redl
     assert len(data["redlines"]) == 3
     for rl in data["redlines"]:
         assert len(rl["section_text"].encode("utf-8")) >= 2_000
+
+
+def test_p2_item3_all_redline_hits_emoji_256char_titles_degrade_and_record_omitted_redline_refs(
+    db, monkeypatch,
+):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(knowledge_service, "beijing_today", lambda: date(2026, 12, 15))
+
+    admin = _create_user(db, "p2-i3-admin", "管理员")
+    reader = _create_user(db, "p2-i3-reader", "读者")
+    db.commit()
+    admin_id = {"sub": str(admin.id), "roles": [], "permissions": ["knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin"]}
+    reader_id = {"sub": str(reader.id), "roles": [], "permissions": ["knowledge:read"]}
+    lib = knowledge_service.create_library(db, admin_id, name="P2 Item3 Emoji Redlines", category="company", visibility="all_readers")
+
+    emoji_title_prefix = "🚨🛑⚠️🔥" * 30
+    emoji_body = "🚨严禁未经总监签批承诺免运费退货或绕过质检流程！⚠️🔥" * 40
+    expected_refs: set[str] = set()
+    for idx in range(23):
+        title = f"{emoji_title_prefix}红线规范{idx:02d}"[:256]
+        doc = knowledge_service.create_document(
+            db,
+            admin_id,
+            lib.id,
+            title=title,
+            content={
+                "type": "doc",
+                "content": [_heading(1, f"🚨禁止条款{idx:02d}"), _para(f"P2EmojiHitToken {idx:02d} {emoji_body}")],
+            },
+        )
+        metadata_service.put_revision_meta(
+            db,
+            admin_id,
+            doc.draft_revision_id,
+            {"knowledge_type": "sop", "sections": [{"section_index": 0, "audience": "redline"}]},
+        )
+        knowledge_service.submit_document(db, admin_id, doc.id)
+        knowledge_service.approve_request(db, admin_id, knowledge_service.list_approvals(db, admin_id)[0]["id"])
+        expected_refs.add(f"knowledge:{doc.id}:{doc.published_revision_id}:0")
+    db.commit()
+
+    raw = mcp_knowledge_tools._search(db, reader_id, "P2EmojiHitToken", limit=20)
+    assert len(raw.encode("utf-8")) <= 12_000
+    data = json.loads(raw)["data"]
+
+    present_refs = [rl["evidence_ref"] for rl in data["redlines"]]
+    omitted_refs = data.get("omitted_redline_refs")
+    assert isinstance(omitted_refs, list) and len(omitted_refs) > 0
+    assert data.get("omitted_redlines") == len(omitted_refs)
+    assert set(present_refs).isdisjoint(set(omitted_refs))
+    assert set(present_refs) | set(omitted_refs) == expected_refs
+    assert len(present_refs) + len(omitted_refs) == 23
+
+    # Top 3 retain section_text; surplus entries degrade to {evidence_ref}-only before omission
+    for rl in data["redlines"][:3]:
+        assert rl.get("section_text") and len(rl["section_text"].encode("utf-8")) >= 300
+    for rl in data["redlines"][3:]:
+        assert set(rl.keys()) == {"evidence_ref"} or set(rl.keys()) <= {"evidence_ref", "title", "snippet", "section_text_truncated"}
+    assert any(set(rl.keys()) == {"evidence_ref"} for rl in data["redlines"][3:])
+
+    # Medium surplus case: degrading tail redlines to {evidence_ref} avoids omission
+    med_rls = [
+        {
+            "evidence_ref": f"knowledge:{2000 + i}:{3000 + i}:0",
+            "title": f"{emoji_title_prefix}中等数量红线{i:02d}"[:256],
+            "snippet": f"🚨规则{i:02d} {emoji_body}"[:220],
+            "section_text": emoji_body[:500] if i < 3 else "",
+            "audience": "redline",
+            "is_redline_companion": True,
+        }
+        for i in range(14)
+    ]
+    med_items = [
+        {
+            "document_id": 2000 + i, "revision_id": 3000 + i, "version_no": 1,
+            "library_id": 1, "section_index": 0, "audience": "redline",
+            "is_redline_companion": True, "evidence_ref": med_rls[i]["evidence_ref"],
+        }
+        for i in range(14)
+    ]
+    med_fitted = knowledge_service.fit_agent_knowledge_payload(
+        {"count": 14, "items": med_items, "redlines": med_rls, "evidence_refs": []},
+        max_bytes=6_500,
+    )
+    assert len(json.dumps(med_fitted, ensure_ascii=False).encode("utf-8")) <= 6_500
+    assert not med_fitted.get("omitted_redlines")
+    assert not med_fitted.get("omitted_redline_refs")
+    assert len(med_fitted["redlines"]) == 14
+    assert any(set(rl.keys()) == {"evidence_ref"} for rl in med_fitted["redlines"][3:])
+
+    # Omitted redline ref remains directly retrievable via get_knowledge_section
+    doc_id, rev_id, sec_idx = (int(part) for part in omitted_refs[0].split(":")[1:])
+    sec_raw = mcp_knowledge_tools._get_section(db, reader_id, doc_id, sec_idx, revision_id=rev_id)
+    assert len(sec_raw.encode("utf-8")) <= 12_000
+    sec_data = json.loads(sec_raw)["data"]
+    assert sec_data["section"]["evidence_ref"] == omitted_refs[0]
+    assert "P2EmojiHitToken" in sec_data["section"]["section_text"]

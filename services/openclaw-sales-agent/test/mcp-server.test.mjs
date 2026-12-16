@@ -266,8 +266,12 @@ test("knowledge tools describe and pass through section_text_truncated, omitted_
         snippet: "Extra rule…",
         section_text_truncated: true,
       },
+      {
+        evidence_ref: "knowledge:7:9:5",
+      },
     ],
-    omitted_redlines: 5,
+    omitted_redlines: 2,
+    omitted_redline_refs: ["knowledge:7:9:6", "knowledge:7:9:7"],
     truncated: true,
     generation: 2,
     evidence_refs: [
@@ -322,6 +326,8 @@ test("knowledge tools describe and pass through section_text_truncated, omitted_
   const sectionDesc = toolsByName.get("ark_get_knowledge_section")?.description || "";
   assert.match(searchDesc, /section_text_truncated/);
   assert.match(searchDesc, /omitted_redlines/);
+  assert.match(searchDesc, /omitted_redline_refs/);
+  assert.match(searchDesc, /\{evidence_ref\}/);
   assert.match(sectionDesc, /section_text_truncated/);
   assert.match(sectionDesc, /en_text_truncated/);
 
@@ -330,13 +336,16 @@ test("knowledge tools describe and pass through section_text_truncated, omitted_
     arguments: { query: "redline", limit: 10 },
   });
   assert.equal(searchRes.isError, undefined);
-  assert.equal(searchRes.structuredContent.omitted_redlines, 5);
+  assert.equal(searchRes.structuredContent.omitted_redlines, 2);
+  assert.deepEqual(searchRes.structuredContent.omitted_redline_refs, ["knowledge:7:9:6", "knowledge:7:9:7"]);
   assert.equal(searchRes.structuredContent.truncated, true);
   assert.equal(searchRes.structuredContent.redlines[0].section_text_truncated, true);
   assert.equal(searchRes.structuredContent.redlines[1].section_text_truncated, true);
   assert.equal(searchRes.structuredContent.redlines[1].snippet, "Extra rule…");
+  assert.deepEqual(searchRes.structuredContent.redlines[2], { evidence_ref: "knowledge:7:9:5" });
   const searchTextJson = JSON.parse(searchRes.content[0].text);
-  assert.equal(searchTextJson.omitted_redlines, 5);
+  assert.equal(searchTextJson.omitted_redlines, 2);
+  assert.deepEqual(searchTextJson.omitted_redline_refs, ["knowledge:7:9:6", "knowledge:7:9:7"]);
   assert.equal(searchTextJson.redlines[0].section_text_truncated, true);
   assert.equal(searchTextJson.redlines[1].section_text_truncated, true);
 
