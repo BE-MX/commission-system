@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reactive } from 'vue'
+import { h, KeepAlive, nextTick, reactive, ref } from 'vue'
+import * as activity from '../src/views/invoice/composables/invoiceSyncActivity.js'
+import { loadComponent, mountComponent } from './helpers/mountComponent.mjs'
 import { viewController } from './helpers/viewController.mjs'
 import * as state from '../src/views/invoice/composables/invoiceSyncTaskState.js'
 import { emptyInvoiceForm } from '../src/views/invoice/composables/invoiceEditorState.js'
@@ -48,6 +50,7 @@ function setup(t, request, { resolve, promptAction } = {}) {
   const props = reactive({ invoiceId: 42, task: { id: 'original', invoice_id: 42, status: 'pending' }, active: true })
   return { props, ...viewController(t, '../../src/views/invoice/components/InvoiceSyncTaskStatus.vue', 'refresh, current, error, resolveReview', {
     '@props': props,
+    '../composables/invoiceSyncActivity': { useInvoiceSyncActivity: () => ref(true) },
     '@/api/invoice': { getInvoiceSyncTask: request, resolveInvoiceSyncUncertain: resolve },
     '@/utils/feedback': { promptAction },
     '../composables/invoiceSyncTaskState': state,
@@ -113,4 +116,168 @@ test('denied result read shows actionable permission or order guidance', async t
   const h = setup(t, async () => { throw { response: { status: 403 } } })
   await h.vm.refresh()
   assert.match(h.vm.error.value, /权限或订单已变化/)
+})
+
+function polling(t, read) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  const h = setup(t, async (id, options) => {
+    calls.push({ id, ...options })
+    return read(calls.length, id)
+  })
+  const tick = async milliseconds => {
+    t.mock.timers.tick(milliseconds)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return { ...h, calls, tick }
+}
+
+function unavailable() {
+  throw { response: { status: 503, data: { code: 503, data: { error_code: 'TRANSACTION_BUSY' } } } }
+}
+
+test('KeepAlive suspends replaced and newly mounted rows until the invoice page returns', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const visible = ref(true), calls = [], updates = []
+  const task = (id, invoice_id) => ({ id, invoice_id, status: 'running' })
+  const rows = ref([task('original', 42)])
+  let rejectLate
+  const Status = loadComponent('../../src/views/invoice/components/InvoiceSyncTaskStatus.vue', {
+    '@/stores/auth': { useAuthStore: () => ({ user: { id: 7 } }) },
+    '@/utils/feedback': {},
+    '../composables/invoiceSyncActivity': activity,
+    '../composables/invoiceSyncTaskState': state,
+    '@/api/invoice': {
+      async getInvoiceSyncTask(id, { signal }) {
+        calls.push({ id, signal })
+        if (calls.length === 1) return new Promise((_, reject) => { rejectLate = reject })
+        if (calls.length <= 3) unavailable()
+        return task('latest-' + id, id)
+      },
+    },
+  })
+  Status.directives = { permission: {} }
+  const Page = { setup() {
+    activity.provideInvoiceSyncActivity()
+    return () => h('section', rows.value.map(row => h(Status, {
+      key: row.invoice_id, invoiceId: row.invoice_id, task: row,
+      onUpdated: value => updates.push(value.id),
+    })))
+  } }
+  const Other = { render: () => h('p') }
+  const mounted = ref(true)
+  const Root = { render: () => mounted.value ? h(KeepAlive, null, () => h(visible.value ? Page : Other)) : null }
+  mountComponent(t, Root, {}, {}, { ElButton: { render: () => null } })
+  const tick = async ms => {
+    await nextTick()
+    t.mock.timers.tick(ms)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await tick(3000)
+  assert.deepEqual(calls.map(c => c.id), [42])
+  visible.value = false
+  await nextTick()
+  assert.ok(calls[0].signal.aborted)
+  rows.value = [task('latest-42', 42), task('latest-43', 43)]
+  await nextTick()
+  rejectLate({ response: { status: 503 } })
+  await tick(60000)
+  assert.equal(calls.length, 1)
+  visible.value = true
+  await tick(2999)
+  assert.equal(calls.length, 1)
+  await tick(1)
+  assert.deepEqual(calls.map(c => c.id).sort(), [42, 42, 43])
+  visible.value = false
+  await tick(60000)
+  assert.equal(calls.length, 3)
+  visible.value = true
+  await tick(3000)
+  assert.deepEqual(updates.sort(), ['latest-42', 'latest-43'])
+  assert.equal(calls.length, 5)
+  await tick(3000)
+  assert.equal(calls.length, 7)
+  mounted.value = false
+  await tick(60000)
+  assert.equal(calls.length, 7)
+})
+
+test('busy reads back off, clear the warning on recovery and resume the normal interval', async t => {
+  const h = polling(t, n => n <= 2 ? unavailable() :
+    { id: 'original', invoice_id: 42, status: n === 3 ? 'running' : 'done' })
+  await h.tick(3000)
+  assert.match(h.vm.error.value, /自动刷新.*无需重复提交/)
+  await h.tick(6000)
+  await h.tick(11999)
+  assert.equal(h.calls.length, 2)
+  assert.deepEqual(h.messages, [])
+  await h.tick(1)
+  assert.equal(h.vm.error.value, '')
+  assert.equal(h.vm.current.value.status, 'running')
+  await h.tick(3000)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 4)
+  assert.ok(h.calls.every(call => call.id === 42 && call.suppressToast))
+  assert.deepEqual(h.messages.map(m => m.event), ['updated', 'updated', 'finished'])
+})
+
+test('persistent 503 keeps the original task blocked and caps polling at one read per 30s', async t => {
+  const h = polling(t, unavailable)
+  for (const [i, delay] of [3000, 6000, 12000, 24000, 30000, 30000].entries()) {
+    await h.tick(delay - 1)
+    assert.equal(h.calls.length, i)
+    await h.tick(1)
+    assert.equal(h.calls.length, i + 1)
+    assert.equal(h.vm.current.value.status, 'pending')
+    assert.equal(state.invoiceSyncTaskBlocked(h.vm.current.value), true)
+  }
+  assert.deepEqual(h.messages, [])
+  h.props.active = false
+  await Promise.resolve()
+  await h.tick(60000)
+  assert.equal(h.calls.length, 6)
+})
+
+for (const status of [401, 403, 404, 500]) test(`HTTP ${status} stops a busy read retry`, async t => {
+  const h = polling(t, n => {
+    if (n === 1) unavailable()
+    throw { response: { status } }
+  })
+  await h.tick(3000)
+  await h.tick(6000)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 2)
+  assert.match(h.vm.error.value, status === 500 ? /请刷新订单/ : /权限或订单/)
+  assert.deepEqual(h.messages, [])
+})
+
+test('real uncertainty after 503 stops polling and still blocks submission', async t => {
+  const h = polling(t, n => n === 1 ? unavailable() : { id: 'original', invoice_id: 42, status: 'uncertain' })
+  await h.tick(3000)
+  await h.tick(6000)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 2)
+  assert.equal(h.vm.error.value, '')
+  assert.equal(state.invoiceSyncTaskText(h.vm.current.value), '结果待核对')
+  assert.equal(state.invoiceSyncTaskBlocked(h.vm.current.value), true)
+  assert.deepEqual(h.messages.map(m => m.event), ['updated', 'finished'])
+})
+
+for (const action of ['switch', 'leave']) test(`${action} aborts an outstanding retry and discards its late result`, async t => {
+  let release
+  const h = polling(t, n => n === 1 ? unavailable() : new Promise(resolve => { release = resolve }))
+  await h.tick(3000)
+  await h.tick(6000)
+  if (action === 'switch') {
+    h.props.invoiceId = 43
+    h.props.task = { id: 'new', invoice_id: 43, status: 'done' }
+  } else h.props.active = false
+  await Promise.resolve()
+  assert.ok(h.calls[1].signal.aborted)
+  release({ id: 'original', invoice_id: 42, status: 'done' })
+  await h.tick(0)
+  await h.tick(60000)
+  assert.equal(h.calls.length, 2)
+  assert.equal(h.vm.current.value, h.props.task)
+  assert.deepEqual(h.messages, [])
 })

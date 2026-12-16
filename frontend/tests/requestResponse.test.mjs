@@ -50,6 +50,27 @@ function loadResponseHandlers(axiosOverride) {
   return { handlers, messages, loadingState, client }
 }
 
+test('invoice progress GET preserves the HTTP 503 for its caller without a global toast or write', async () => {
+  const { client, messages, loadingState } = loadResponseHandlers(realAxios)
+  const source = readFileSync(new URL('../src/api/invoice.js', import.meta.url), 'utf8')
+  const handler = source.slice(source.indexOf('export function getInvoiceSyncTask('),
+    source.indexOf('export function resolveInvoiceSyncUncertain(')).replace('export ', '')
+  const read = new Function('request', 'unwrap', `${handler}; return getInvoiceSyncTask`)(
+    client, promise => promise.then(res => res.data))
+  const calls = []
+  client.defaults.adapter = async config => {
+    calls.push([config.method, config.url, config.showLoading])
+    const data = { code: 503, data: { error_code: 'TRANSACTION_BUSY', retryable: true } }
+    throw new realAxios.AxiosError('Busy', 'ERR_BAD_RESPONSE', config, null, { config, status: 503, data })
+  }
+  await assert.rejects(read(42, { suppressToast: true }), error =>
+    error.response.status === 503 && error.response.data.data.error_code === 'TRANSACTION_BUSY' &&
+    !error._arkFeedbackHandled)
+  assert.deepEqual(calls, [['get', '/invoices/42/sync-task', false]])
+  assert.deepEqual(messages, [])
+  assert.equal(loadingState.count, 0)
+})
+
 test('response interceptor accepts a 202 business envelope', async () => {
   const { handlers, messages } = loadResponseHandlers()
   const envelope = { code: 202, message: 'ok', data: { status: 'pending' } }
