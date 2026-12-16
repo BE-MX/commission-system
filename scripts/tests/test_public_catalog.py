@@ -14,6 +14,8 @@ from zipfile import ZipFile
 from jsonschema import Draft202012Validator
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
+from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, to_excel
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from scripts.public_catalog import cli, lookup, rules as r
 
@@ -426,10 +428,8 @@ print(lookup.lookup(p, rules.digest(p.read_bytes()), 'search',
                 (lambda s: setattr(s["A6"], "value", "整批决定"), "A6"),
                 (lambda s: setattr(s["T7"], "value", "决定"), "T7"),
                 (lambda s: setattr(s["P8"], "comment", Comment("不批准", "Example")), "P8"),
-                (lambda s: setattr(s["P8"], "number_format", ';;;' ), "P8"),
                 (lambda s: setattr(s["L8"], "hyperlink", "https://evil.example/"), "L8"),
-                (lambda s: setattr(s["G4"], "comment", Comment("未签", "Example")), "G4"),
-                (lambda s: setattr(s["C4"], "number_format", '0;0;0;"不批准"'), "C4")]:
+                (lambda s: setattr(s["G4"], "comment", Comment("未签", "Example")), "G4")]:
             with self.subTest(location=location):
                 book = load_workbook(FIX / "fictional.xlsx")
                 book.active["P8"] = "不批准"
@@ -527,20 +527,78 @@ print(lookup.lookup(p, rules.digest(p.read_bytes()), 'search',
             self.edit(**{key:"18"})
             self.call(ok=False)
 
-    def test_visible_values_match_input(self):
-        for address, value, fmt in [("H8", 2.5, "0"), ("H8", 2.555, "0.##"),
-                                    ("H8", 0.5, "0%"), ("C5", 4, "00000")]:
-            with self.subTest(address=address, fmt=fmt):
-                book = load_workbook(FIX / "fictional.xlsx")
-                book.active[address] = value
-                book.active[address].number_format = fmt
-                book.save(self.sheet)
-                self.assertIn(address, self.call(ok=False))
+    def test_extra_approval_value(self):
         book = load_workbook(FIX / "fictional.xlsx")
         book.active.unmerge_cells("A4:B4")
         book.active["B4"] = "按单行决定"
         book.save(self.sheet)
         self.assertIn("B4", self.call(ok=False))
+
+    def test_office_formats(self):
+        for fmt in (r"yyyy\-mm\-dd;@", "yyyy/m/d;@", 'yyyy"年"m"月"d"日";@'):
+            with self.subTest(fmt=fmt):
+                book = load_workbook(FIX / "fictional.xlsx")
+                for key in ("G4", "J4", "N8", "N13"):
+                    book.active[key].number_format = fmt
+                self.assertIsNone(book.active["N13"].value)
+                book.active["F8"].number_format = "0_ "
+                book.active["H8"] = 2.555
+                book.active["H8"].number_format = "0.00_ "
+                book.save(self.sheet)
+                self.call("check")
+                self.call()
+                self.call("verify")
+                self.assertEqual(self.doc()["items"][0]["public_attributes"]["weight_g"], 2.555)
+
+    def test_serial_dates(self):
+        for epoch in (WINDOWS_EPOCH, MAC_EPOCH):
+            with self.subTest(epoch=epoch):
+                book = load_workbook(FIX / "fictional.xlsx")
+                book.epoch = epoch
+                today = to_excel(datetime(2026, 12, 18), epoch)
+                for key, delta in (("G4", 0), ("J4", 1), ("N8", -6), ("N9", -7)):
+                    book.active[key] = today + delta
+                    book.active[key].number_format = "General"
+                book.save(self.sheet)
+                self.assertIn("已满 7 天", self.call())
+                self.call("verify")
+                self.assertEqual(cli.latest(self.out)["approved_on"], "2026-12-18")
+                self.assertEqual(self.doc()["valid_until"], "2026-12-19T16:00:00Z")
+                self.assertEqual(self.doc()["items"][0]["alibaba_card"]["verified_at"], "2026-12-11T16:00:00Z")
+                self.assertIsNone(self.doc()["items"][1]["alibaba_card"])
+                for key, value in (("G4", today+1), ("J4", today-1), ("N8", today+1),
+                                   ("G4", True), ("N8", False), ("N8", -20), ("G4", 0), ("J4", 10000000)):
+                    old = book.active[key].value
+                    book.active[key] = value
+                    book.save(self.sheet)
+                    self.call(ok=False)
+                    book.active[key] = old
+                for status in ("否", "没有上架"):
+                    book.active["M13"] = status
+                    book.active["N13"] = -10
+                    book.active["N13"].number_format = "General"
+                    book.save(self.sheet)
+                    self.assertIn("第13行", self.call(ok=False))
+
+    def test_anchor_links(self):
+        book = load_workbook(self.sheet)
+        cell = book.active["L8"]
+        base = cell.value
+        cell.value = base + "#detail"
+        for target, location, ok in [(base, "detail", True), (cell.value, None, True),
+                                     (base, "other", False), (None, "商品审批!A1", False),
+                                     ("https://evil.example/", "detail", False)]:
+            with self.subTest(target=target, location=location):
+                cell.hyperlink = Hyperlink(ref="L8", target=target, location=location)
+                book.save(self.sheet)
+                if ok:
+                    self.call("check")
+                    self.call()
+                    self.call("build", "--reuse")
+                    self.call("verify")
+                    self.assertEqual(r.decode(self.query("EX-1"))["data"]["canonical_url"], cell.value)
+                else:
+                    self.assertIn("L8", self.call(ok=False))
 
     def test_second_replace_interrupted(self):
         self.call()

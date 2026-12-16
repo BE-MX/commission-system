@@ -184,8 +184,19 @@ def day_value(value, label, errors):
         return None
 
 
-def cell_value(cell):
+def cell_value(cell, field):
     value = cell.value
+    if field in ("审批日期", "批准有效至", "核对日期"):
+        from openpyxl.utils.datetime import from_excel
+
+        epoch = cell.parent.parent.epoch
+        if type(value) in (int, float):
+            # Reserve the following midnight for the approval deadline.
+            if 1 <= value < (date.max - epoch.date()).days:
+                value = from_excel(value, epoch)
+        if isinstance(value, datetime) and not epoch.date() < value.date() < date.max:
+            # An invalid date is still a filled cell, even for an unlisted product.
+            return "日期超出范围"
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
@@ -194,16 +205,11 @@ def check_cell(cell, errors):
         errors.append(f"{cell.coordinate} 请用实际值替换公式或错误值")
     if cell.comment:
         errors.append(f"{cell.coordinate} 请将批注意见落实到表格后移除批注")
-    if cell.hyperlink and (cell.hyperlink.target != cell.value or cell.hyperlink.location
-                           or cell.hyperlink.display not in (None, cell.value)):
-        errors.append(f"{cell.coordinate} 请移除与单元格文字不同的超链接")
-    fmt = cell.number_format
-    if ";" in fmt or '"' in fmt:
-        errors.append(f"{cell.coordinate} 请清除自定义显示格式，使用常规、文本或日期格式")
-    elif type(cell.value) in (int, float) and fmt not in ("General", "@"):
-        precision = len(fmt.partition(".")[2])
-        if not re.fullmatch(r"0(?:\.[0#]+)?", fmt) or round(cell.value, precision) != cell.value:
-            errors.append(f"{cell.coordinate} 请改用常规格式，确保显示完整数值")
+    link = cell.hyperlink
+    if link:
+        target = (link.target or "") + ("#" + link.location if link.location else "")
+        if not link.target or target != cell.value or link.display not in (None, cell.value):
+            errors.append(f"{cell.coordinate} 请移除表内跳转或与单元格文字不同的超链接")
 
 
 def sheet_rows(sheet, errors):
@@ -235,7 +241,7 @@ def sheet_rows(sheet, errors):
                             check_cell(cell, errors)
                             if cell.column in hidden or sheet.row_dimensions[n].hidden:
                                 errors.append(f"{cell.coordinate} 请取消隐藏{label}所在行列")
-                        labels[label] = (n, cell_value(value))
+                        labels[label] = (n, cell_value(value, label))
                 continue
             for name in HEADERS:
                 found = [c for c, text in zip(row, names) if text == name]
@@ -260,7 +266,7 @@ def sheet_rows(sheet, errors):
                 continue
             for cell in (*cells[:14], *cells[15:17]):
                 check_cell(cell, errors)
-            rows.append((n, [cell_value(c) for c in cells]))
+            rows.append((n, [cell_value(c, name) for c, name in zip(cells, HEADERS)]))
         if sheet.row_dimensions[n].hidden or sheet.sheet_format.zeroHeight:
             errors.append(f"第{n}行 请清除筛选并取消隐藏行")
     if not cols:
