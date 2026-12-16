@@ -1,5 +1,5 @@
 <template>
-  <aside class="meta-panel" aria-label="文档知识属性与大纲">
+  <aside class="meta-panel" :class="{ 'meta-panel--drawer': inDrawer }" aria-label="文档知识属性与大纲">
     <div class="meta-tabs" role="tablist">
       <button
         type="button"
@@ -39,7 +39,7 @@
 
       <el-form v-loading="loading" label-position="top" class="meta-form">
         <div class="meta-section-title">文档级属性</div>
-        <el-form-item label="一级知识分类（12 类骨架）">
+        <el-form-item :label="options.knowledge_type.length ? `一级知识分类（${options.knowledge_type.length} 类骨架）` : '一级知识分类'">
           <el-select v-model="form.knowledge_type" filterable class="field-full" :disabled="isPendingRevision">
             <el-option v-for="opt in options.knowledge_type" :key="opt.code" :label="opt.label" :value="opt.code" />
           </el-select>
@@ -88,7 +88,19 @@
         </el-form-item>
 
         <el-form-item label="知识责任人">
-          <el-select v-model="form.owner_user_id" clearable filterable class="field-full" placeholder="指定维护人" :disabled="isPendingRevision">
+          <el-select
+            v-model="form.owner_user_id"
+            clearable
+            filterable
+            remote
+            reserve-keyword
+            :remote-method="searchOwners"
+            :loading="ownerSearchLoading"
+            class="field-full"
+            placeholder="搜索并指定维护人"
+            :disabled="isPendingRevision"
+            @visible-change="open => { if (!open) resetOwnerSearch() }"
+          >
             <el-option v-for="u in options.owners" :key="u.id" :label="`${u.display_name} (${u.username})`" :value="u.id" />
           </el-select>
         </el-form-item>
@@ -169,12 +181,14 @@ const props = defineProps({
   canSave: { type: Boolean, default: false },
   editorDirty: { type: Boolean, default: false },
   outline: { type: Array, default: () => [] },
+  inDrawer: { type: Boolean, default: false },
 })
 const emit = defineEmits(['navigate-outline', 'meta-saved'])
 
 const {
   activeTab,
   loading,
+  ownerSearchLoading,
   saving,
   loadError,
   options,
@@ -188,11 +202,14 @@ const {
   disclosureHint,
   loadMeta,
   saveMeta,
+  searchOwners,
+  resetOwnerSearch,
 } = useKnowledgeMetaPanel(props, emit)
 </script>
 
 <style scoped>
 .meta-panel { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-left: 1px solid var(--border-color); background: var(--card-bg); }
+.meta-panel--drawer { height: 100%; border-left: 0; }
 .meta-tabs { display: grid; flex: 0 0 auto; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border-color); background: var(--toolbar-bg); }
 .meta-tabs button { height: 38px; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary); background: transparent; cursor: pointer; font-size: 13px; font-weight: 600; transition: color var(--motion-fast) var(--ease-out-strong), border-color var(--motion-fast) var(--ease-out-strong); }
 .meta-tabs button.active { border-bottom-color: var(--color-primary); color: var(--color-primary-text); background: var(--card-bg); }

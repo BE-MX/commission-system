@@ -36,9 +36,14 @@
         <el-select
           v-model="selectedUserId"
           filterable
+          remote
+          reserve-keyword
+          :remote-method="searchUsers"
+          :loading="userSearchLoading"
           class="filter-w-lg"
-          placeholder="选择待诊断账号"
+          placeholder="搜索并选择待诊断账号"
           @change="handleUserChange"
+          @visible-change="open => { if (!open) resetUserSearch() }"
         >
           <el-option
             v-for="u in users"
@@ -221,9 +226,9 @@
 
     <div class="table-card diagnosis-card">
       <div class="section-bar">
-        <span class="section-heading">12 类知识骨架覆盖情况（基于 sys_dict 与已发布非托管文档）</span>
+        <span class="section-heading">{{ categories.length ? `${categories.length} 类` : '' }}知识骨架覆盖情况（基于 sys_dict 与已发布非托管文档）</span>
         <span v-if="diagnosis?.summary?.unclassified_doc_count" class="muted-meta">
-          另有未归入 12 类骨架文档 {{ diagnosis.summary.unclassified_doc_count }} 篇
+          另有未归入知识骨架文档 {{ diagnosis.summary.unclassified_doc_count }} 篇
         </span>
       </div>
       <el-table :data="categories" v-loading="loading" border class="list-table" :class="densityClass" v-sticky-scrollbar>
@@ -353,6 +358,7 @@ const {
   hasPendingSearch,
   hasActiveFilters,
   loading,
+  userSearchLoading,
   errorMessage,
   submittingId,
   diagnosis,
@@ -366,6 +372,8 @@ const {
   mcpTokens,
   agentProfiles,
   fetchDiagnosis,
+  searchUsers,
+  resetUserSearch,
   handleUserChange,
   handleSearch,
   handleReset,
@@ -375,7 +383,7 @@ const {
 </script>
 
 <style scoped>
-.diagnosis-page { position: relative; display: grid; gap: 16px; padding: 20px; min-height: calc(100vh - var(--topbar-height, 64px)); background: var(--page-bg); }
+.diagnosis-page { position: relative; display: grid; gap: 16px; padding: 20px; min-height: calc(100vh - var(--header-height)); background: var(--page-bg); }
 .diagnosis-head { position: relative; z-index: 1; }
 .diagnosis-head h1 { margin: 0 0 4px; font-family: var(--font-display); font-size: 22px; color: var(--text-primary); }
 .diagnosis-head p { margin: 0; font-size: 13px; color: var(--text-secondary); }
@@ -389,8 +397,9 @@ const {
 .diagnosis-panels { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
 .diag-list { display: grid; gap: 8px; padding: 0 16px 14px; }
 .diag-subhead { padding: 8px 16px 0; border-top: 1px solid var(--border-color); font-size: 13px; font-weight: 600; color: var(--text-primary); }
-.diag-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--card-bg); transition: border-color 160ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); }
+.diag-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--card-bg); transition: border-color var(--motion-fast) var(--ease-out-strong); }
 .diag-row__main { min-width: 0; display: grid; gap: 4px; color: var(--text-primary); font-size: 13px; }
 .diag-row__main code { font-family: var(--font-mono); font-size: 12px; }
 .empty-note { padding: 0 16px 16px; }
+@media (prefers-reduced-motion: reduce) { .diag-row { transition: none; } }
 </style>

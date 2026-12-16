@@ -107,8 +107,8 @@ export function blockDisclosure(disclosureId, returnNote = '') {
   return knowledgeClient.post(`/disclosures/${disclosureId}/block`, { return_note: returnNote })
 }
 
-export function getKnowledgeMetaOptions(config = {}) {
-  return knowledgeClient.get('/meta-options', { showLoading: false, suppressToast: true, ...config })
+export function getKnowledgeMetaOptions(params = {}, config = {}) {
+  return knowledgeClient.get('/meta-options', { params, showLoading: false, suppressToast: true, ...config })
 }
 
 export function getRevisionMeta(revisionId, config = {}) {
@@ -170,4 +170,8 @@ export function getKnowledgeLibraryMembers(libraryId, config = {}) {
 
 export function replaceKnowledgeLibraryMembers(libraryId, members) {
   return knowledgeClient.put(`/libraries/${libraryId}/members`, { members })
+}
+
+export function addKnowledgeLibraryMember(libraryId, data) {
+  return knowledgeClient.post(`/libraries/${libraryId}/members`, data)
 }

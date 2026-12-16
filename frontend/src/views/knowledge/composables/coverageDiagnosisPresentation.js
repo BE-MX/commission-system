@@ -61,6 +61,7 @@ export function filterDiagnosisLibraries(libraries = [], { scope = 'all', keywor
 export function buildDiagnosisOverviewMetrics(diagnosis) {
   const summary = diagnosis?.summary || {}
   const target = diagnosis?.target_user || {}
+  const totalCategories = summary.total_category_count ?? diagnosis?.categories?.length ?? 0
   return [
     {
       key: 'libraries',
@@ -78,7 +79,7 @@ export function buildDiagnosisOverviewMetrics(diagnosis) {
     },
     {
       key: 'categories',
-      label: '12 类知识骨架覆盖',
+      label: totalCategories > 0 ? `${totalCategories} 类知识骨架覆盖` : '知识骨架覆盖',
       value: `${summary.covered_category_count ?? 0} / ${summary.total_category_count ?? 0}`,
       hint: target.has_knowledge_read ? '按目标账号实时 ACL 统计已发布覆盖类目' : '目标账号缺少 knowledge:read 权限',
       tone: target.has_knowledge_read ? 'gold' : 'danger',

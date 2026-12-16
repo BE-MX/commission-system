@@ -12,6 +12,7 @@
         </div>
       </div>
       <div v-if="!externalControls" class="header-actions">
+        <GlassButton v-if="showMetaPanel" class="meta-drawer-trigger" variant="ghost" left-icon="Setting" @click="metaDrawer = true">知识属性</GlassButton>
         <GlassButton v-if="canManageLifecycle" v-permission="'knowledge:admin'" variant="ghost" left-icon="Warning" @click="$emit('open-lifecycle', document)">版本治理</GlassButton>
         <GlassButton v-if="actions.canSave && canUseAi" variant="secondary" left-icon="MagicStick" @click="aiDrawer = true">AI 优化</GlassButton>
         <GlassButton v-if="actions.canDelete" class="delete-action" variant="ghost" left-icon="Delete" @click="$emit('delete', document)">删除</GlassButton>
@@ -84,6 +85,9 @@
       :dirty="dirty"
       @applied="$emit('ai-applied', $event)"
     />
+    <DetailDrawer v-if="showMetaPanel" v-model="metaDrawer" title="知识属性与大纲" width="420px" flush>
+      <KnowledgeMetaPanel in-drawer :document="document" :can-save="actions.canSave" :editor-dirty="dirty" :outline="outline" @navigate-outline="item => { metaDrawer = false; navigateOutline(item) }" @meta-saved="$emit('meta-saved', $event)" />
+    </DetailDrawer>
   </section>
 
   <section v-else class="empty-editor">
@@ -104,6 +108,7 @@ import EditorToolbar from './EditorToolbar.vue'
 import { contentForKnowledgeSave, createImageUploadId, knowledgeImageUploadError, pendingImageCount } from './knowledgeImageState.js'
 import { deleteTemporaryKnowledgeImage, uploadKnowledgeImage } from '@/api/knowledge'
 import { useAuthStore } from '@/stores/auth'
+import DetailDrawer from '@/components/DetailDrawer.vue'
 import AiOptimizationDrawer from './AiOptimizationDrawer.vue'
 import { extractOutline, saveStatusLabel } from './editorConfig.js'
 import { createKnowledgeExtensions } from './knowledgeExtensions.js'
@@ -115,6 +120,7 @@ const auth = useAuthStore()
 const canvas = ref(null)
 const imageInput = ref(null)
 const aiDrawer = ref(false)
+const metaDrawer = ref(false)
 const title = ref('')
 const dirty = ref(false)
 const changeVersion = ref(0)
@@ -375,6 +381,7 @@ watch([() => props.document, editor], ([value]) => {
     { emitUpdate: false },
   )
   dirty.value = false
+  metaDrawer.value = false
   savedAt.value = null
   saveError.value = ''
   emit('dirty-change', false)
@@ -405,6 +412,7 @@ onBeforeUnmount(() => editor.value?.destroy())
 .save-dot.saved { background: var(--color-success); }
 .save-dot.error { background: var(--color-danger); }
 .header-actions { display: flex; flex-shrink: 0; gap: 6px; }
+.meta-drawer-trigger { display: none; }
 .delete-action { color: var(--color-danger); }
 .editor-body { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr) 170px; }
 .editor-body.has-meta-panel { grid-template-columns: minmax(0, 1fr) 310px; }
@@ -439,7 +447,7 @@ onBeforeUnmount(() => editor.value?.destroy())
 .empty-editor { display: grid; flex: 1; place-items: center; background: var(--card-bg); }
 @keyframes dot-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (hover: hover) and (pointer: fine) { .bubble-toolbar button:hover { color: var(--button-primary); background: var(--button-primary-soft); } }
-@media (max-width: 1100px) { .editor-body, .editor-body.has-meta-panel { grid-template-columns: minmax(0, 1fr); } .editor-body :deep(.editor-outline), .editor-body :deep(.meta-panel) { display: none; } }
+@media (max-width: 1100px) { .editor-body, .editor-body.has-meta-panel { grid-template-columns: minmax(0, 1fr); } .editor-body :deep(.editor-outline), .editor-body :deep(.meta-panel) { display: none; } .meta-drawer-trigger { display: inline-flex; } .header-actions { flex-wrap: wrap; } }
 @media (max-width: 900px) { .editor-header { flex-direction: column; padding: 12px 14px; } .document-canvas { padding: 18px 16px; } }
 @media (prefers-reduced-motion: reduce) {
   .save-dot.saving { animation: none; }

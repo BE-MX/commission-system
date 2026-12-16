@@ -19,6 +19,7 @@ export function useKnowledgeMetaPanel(props, emit) {
   const auth = useAuthStore()
   const activeTab = ref('meta')
   const loading = ref(false)
+  const ownerSearchLoading = ref(false)
   const saving = ref(false)
   const loadError = ref('')
   const meta = ref(null)
@@ -63,7 +64,16 @@ export function useKnowledgeMetaPanel(props, emit) {
   const disclosureHint = computed(() => disclosureHintMeta(activeSection.value))
 
   let optionsLoaded = false
+  let defaultOwners = []
+  let selectedOwnerCache = null
   let requestSeq = 0
+  let ownerSearchSeq = 0
+
+  function mergeSelectedOwner(list, ownerId) {
+    if (!ownerId || !selectedOwnerCache || selectedOwnerCache.id !== ownerId) return list
+    if (list.some(item => item.id === ownerId)) return list
+    return [selectedOwnerCache, ...list]
+  }
 
   function hydrateFromMeta(data) {
     meta.value = data
@@ -78,6 +88,8 @@ export function useKnowledgeMetaPanel(props, emit) {
     form.valid_from = toDateStr(data?.valid_from)
     form.valid_until = toDateStr(data?.valid_until)
     form.owner_user_id = data?.owner_user_id ?? null
+    const matched = options.owners.find(item => item.id === form.owner_user_id)
+    if (matched) selectedOwnerCache = matched
 
     sections.value = (data?.sections || []).map(sec => ({
       ...sec,
@@ -92,14 +104,44 @@ export function useKnowledgeMetaPanel(props, emit) {
     }
   }
 
-  async function ensureOptions() {
-    if (optionsLoaded) return
+  async function ensureOptions(includeOwnerId = null) {
+    if (optionsLoaded && (!includeOwnerId || options.owners.some(u => u.id === includeOwnerId))) return
     try {
-      const res = await getKnowledgeMetaOptions()
-      Object.assign(options, res?.data || {})
+      const params = includeOwnerId ? { owner_id: includeOwnerId } : {}
+      const res = await getKnowledgeMetaOptions(params)
+      const data = res?.data || {}
+      Object.assign(options, data)
+      if (!optionsLoaded) defaultOwners = data.owners || []
+      const hit = includeOwnerId ? options.owners.find(u => u.id === includeOwnerId) : null
+      if (hit) selectedOwnerCache = hit
       optionsLoaded = true
     } catch {
       // Leave empty until explicit retry
+    }
+  }
+
+  async function searchOwners(query = '') {
+    const clean = String(query || '').trim()
+    if (!clean) {
+      options.owners = mergeSelectedOwner(defaultOwners, form.owner_user_id)
+      return
+    }
+    const seq = ++ownerSearchSeq
+    ownerSearchLoading.value = true
+    try {
+      const res = await getKnowledgeMetaOptions({ owner_q: clean })
+      if (seq !== ownerSearchSeq) return
+      options.owners = res?.data?.owners || []
+    } catch {
+      if (seq === ownerSearchSeq) options.owners = []
+    } finally {
+      if (seq === ownerSearchSeq) ownerSearchLoading.value = false
+    }
+  }
+
+  function resetOwnerSearch() {
+    if (defaultOwners.length) {
+      options.owners = mergeSelectedOwner(defaultOwners, form.owner_user_id)
     }
   }
 
@@ -118,8 +160,9 @@ export function useKnowledgeMetaPanel(props, emit) {
     const revisionId = props.document.revision_id
     loading.value = true
     try {
-      await ensureOptions()
       const res = await getRevisionMeta(revisionId)
+      if (seq !== requestSeq) return
+      await ensureOptions(res?.data?.owner_user_id ?? null)
       if (seq !== requestSeq) return
       hydrateFromMeta(res?.data || null)
     } catch (error) {
@@ -175,9 +218,18 @@ export function useKnowledgeMetaPanel(props, emit) {
     { immediate: true },
   )
 
+  watch(
+    () => form.owner_user_id,
+    ownerId => {
+      const hit = ownerId ? options.owners.find(item => item.id === ownerId) : null
+      if (hit) selectedOwnerCache = hit
+    },
+  )
+
   return {
     activeTab,
     loading,
+    ownerSearchLoading,
     saving,
     loadError,
     meta,
@@ -192,5 +244,7 @@ export function useKnowledgeMetaPanel(props, emit) {
     disclosureHint,
     loadMeta,
     saveMeta,
+    searchOwners,
+    resetOwnerSearch,
   }
 }

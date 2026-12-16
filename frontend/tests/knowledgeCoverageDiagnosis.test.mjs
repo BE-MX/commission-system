@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   buildDiagnosisOverviewMetrics,
   categoryCoverageBadge,
@@ -8,6 +10,8 @@ import {
   libraryCategoryLabel,
   libraryVisibilityLabel,
 } from '../src/views/knowledge/composables/coverageDiagnosisPresentation.js'
+
+const SRC_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src')
 
 test('library badges distinguish searchable accessible, blocked, and excluded managed libraries', () => {
   assert.deepEqual(libraryAccessBadge({ searchable_by_agent: false, accessible: false }), { type: 'info', text: '不检索' })
@@ -56,5 +60,27 @@ test('filterDiagnosisLibraries and buildDiagnosisOverviewMetrics work together c
   })
   assert.equal(metrics.length, 4)
   assert.equal(metrics[0].value, '1 / 2')
+  assert.equal(metrics[2].label, '12 类知识骨架覆盖')
   assert.equal(metrics[2].value, '4 / 12')
+
+  const dynamicMetrics = buildDiagnosisOverviewMetrics({
+    summary: { total_category_count: 15, covered_category_count: 6 },
+  })
+  assert.equal(dynamicMetrics[2].label, '15 类知识骨架覆盖')
+})
+
+test('CoverageDiagnosis views obey design tokens, searchable user select, dynamic category labels, and atomic member add', () => {
+  const diagVue = fs.readFileSync(path.join(SRC_ROOT, 'views/knowledge/CoverageDiagnosis.vue'), 'utf8')
+  const discVue = fs.readFileSync(path.join(SRC_ROOT, 'views/knowledge/DisclosureReview.vue'), 'utf8')
+  const wbVue = fs.readFileSync(path.join(SRC_ROOT, 'views/knowledge/KnowledgeWorkbench.vue'), 'utf8')
+  const useDiagJs = fs.readFileSync(path.join(SRC_ROOT, 'views/knowledge/composables/useCoverageDiagnosis.js'), 'utf8')
+
+  for (const src of [diagVue, discVue, wbVue]) {
+    assert.doesNotMatch(src, /--topbar-height/)
+    assert.doesNotMatch(src, /--ease-out(?!-strong)\b/)
+  }
+  assert.doesNotMatch(diagVue, /12\s*类/)
+  assert.match(diagVue, /:remote-method="searchUsers"/)
+  assert.match(useDiagJs, /addKnowledgeLibraryMember/)
+  assert.doesNotMatch(useDiagJs, /replaceKnowledgeLibraryMembers/)
 })

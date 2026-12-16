@@ -1,9 +1,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import {
-  getKnowledgeLibraryMembers,
+  addKnowledgeLibraryMember,
   getKnowledgeVisibilityDiagnosis,
-  replaceKnowledgeLibraryMembers,
   updateKnowledgeLibrary,
 } from '@/api/knowledge'
 import { useTableView } from '@/composables/useTableView'
@@ -36,6 +35,9 @@ export function useCoverageDiagnosis() {
   const appliedFilters = reactive({ scope: 'all', keyword: '' })
 
   const loading = ref(false)
+  const userSearchLoading = ref(false)
+  const userSearchActive = ref(false)
+  const searchedUsers = ref([])
   const errorMessage = ref('')
   const hasLoaded = ref(false)
   const submittingId = ref(null)
@@ -50,8 +52,23 @@ export function useCoverageDiagnosis() {
     appliedFilters.scope !== 'all' || Boolean(appliedFilters.keyword.trim())
   ))
 
-  const users = computed(() => diagnosis.value?.users || [])
   const targetUser = computed(() => diagnosis.value?.target_user || null)
+  const users = computed(() => {
+    const base = searchedUsers.value
+    if (userSearchActive.value) return base
+    if (targetUser.value && !base.some(u => u.id === targetUser.value.id)) {
+      return [
+        {
+          id: targetUser.value.id,
+          username: targetUser.value.username,
+          real_name: targetUser.value.real_name,
+          is_active: targetUser.value.is_active,
+        },
+        ...base,
+      ]
+    }
+    return base
+  })
   const overviewCards = computed(() => buildDiagnosisOverviewMetrics(diagnosis.value))
   const libraries = computed(() => (
     filterDiagnosisLibraries(diagnosis.value?.libraries || [], appliedFilters)
@@ -70,6 +87,8 @@ export function useCoverageDiagnosis() {
       const resp = await getKnowledgeVisibilityDiagnosis(params)
       const data = resp?.data || null
       diagnosis.value = data
+      searchedUsers.value = data?.users || []
+      userSearchActive.value = false
       if (data?.target_user?.id && !selectedUserId.value) {
         selectedUserId.value = data.target_user.id
       }
@@ -79,6 +98,37 @@ export function useCoverageDiagnosis() {
     } finally {
       loading.value = false
     }
+  }
+
+  let userSearchSeq = 0
+  async function searchUsers(query = '') {
+    const clean = String(query || '').trim()
+    if (!clean) {
+      userSearchActive.value = false
+      searchedUsers.value = diagnosis.value?.users || []
+      return
+    }
+    const seq = ++userSearchSeq
+    userSearchLoading.value = true
+    userSearchActive.value = true
+    try {
+      const params = {
+        ...(selectedUserId.value ? { user_id: selectedUserId.value } : {}),
+        user_q: clean,
+      }
+      const resp = await getKnowledgeVisibilityDiagnosis(params)
+      if (seq !== userSearchSeq) return
+      searchedUsers.value = resp?.data?.users || []
+    } catch {
+      if (seq === userSearchSeq) searchedUsers.value = []
+    } finally {
+      if (seq === userSearchSeq) userSearchLoading.value = false
+    }
+  }
+
+  function resetUserSearch() {
+    userSearchActive.value = false
+    searchedUsers.value = diagnosis.value?.users || []
   }
 
   function handleUserChange() {
@@ -126,16 +176,12 @@ export function useCoverageDiagnosis() {
     if (!row || !selectedUserId.value || submittingId.value) return
     submittingId.value = row.id
     try {
-      const resp = await getKnowledgeLibraryMembers(row.id)
-      const currentMembers = (resp?.data || []).map(item => ({
-        user_id: item.user_id,
-        role: item.role,
-      }))
-      if (!currentMembers.some(item => item.user_id === selectedUserId.value)) {
-        currentMembers.push({ user_id: selectedUserId.value, role: 'viewer' })
-      }
-      await replaceKnowledgeLibraryMembers(row.id, currentMembers)
-      msgSuccessText(`已将账号加入「${row.name}」只读成员`)
+      const resp = await addKnowledgeLibraryMember(row.id, {
+        user_id: selectedUserId.value,
+        role: 'viewer',
+      })
+      const already = Boolean(resp?.data?.already_member)
+      msgSuccessText(already ? `该账号已是「${row.name}」成员` : `已将账号加入「${row.name}」只读成员`)
       await fetchDiagnosis(selectedUserId.value)
     } catch (error) {
       msgError(error?.response?.data?.detail || error?.message || '添加库成员失败', error)
@@ -155,6 +201,7 @@ export function useCoverageDiagnosis() {
     hasPendingSearch,
     hasActiveFilters,
     loading,
+    userSearchLoading,
     errorMessage,
     hasLoaded,
     submittingId,
@@ -169,6 +216,8 @@ export function useCoverageDiagnosis() {
     mcpTokens,
     agentProfiles,
     fetchDiagnosis,
+    searchUsers,
+    resetUserSearch,
     handleUserChange,
     handleSearch,
     handleReset,

@@ -326,7 +326,7 @@ async function promptReturn(row) {
 </script>
 
 <style scoped>
-.disclosure-page { position: relative; min-height: calc(100vh - var(--topbar-height, 64px)); padding: 20px; background: var(--page-bg); }
+.disclosure-page { position: relative; min-height: calc(100vh - var(--header-height)); padding: 20px; background: var(--page-bg); }
 .disclosure-panel { position: relative; z-index: 1; }
 .doc-cell { display: grid; gap: 4px; }
 .doc-cell__title { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
