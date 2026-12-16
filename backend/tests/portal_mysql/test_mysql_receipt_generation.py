@@ -1,13 +1,14 @@
 """Actual ready-intent generation on owned MySQL; no supplier POST or cloud IO."""
 from decimal import Decimal
 import pytest
-from sqlalchemy import select,text
+from sqlalchemy import Column, MetaData, Table, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from app.core.time import beijing_today
 from app.invoice.models import Invoice
 from app.receipt import attachments,remote,sync_service
 from app.receipt.models import Receipt,ReceiptIntent,ReceiptLog
+from app.sales_return.models import ReturnEffect, ReturnReceipt
 from test_mysql_full_application import assembled,boot  # noqa: F401
 from test_mysql_receipt_authority import receipt_app,login,change_user  # noqa: F401
 from test_mysql_receipt_reads import read_app,read_snapshot  # noqa: F401
@@ -16,6 +17,12 @@ from test_mysql_receipt_reads import read_app,read_snapshot  # noqa: F401
 @pytest.fixture
 def generation_app(read_app,monkeypatch):
     c=read_app
+    # The real balance calculation also reads return credits and cash adjustments.
+    metadata = MetaData()
+    for model in (ReturnEffect, ReturnReceipt):
+        Table(model.__tablename__, metadata, *(Column(col.name, col.type, primary_key=col.primary_key)
+              for col in model.__table__.columns))
+    metadata.create_all(c.ctx.engine)
     with c.ctx.engine.begin() as connection:
         for name,column in [('uq_owned_generation_request','request_key'),('uq_owned_generation_auto','auto_key')]:
             index=connection.execute(text(f"SHOW INDEX FROM ark_receipts WHERE Key_name='{name}'")).mappings().all()
@@ -27,6 +34,9 @@ def generation_app(read_app,monkeypatch):
     with Session(c.ctx.engine) as db:
         invoice=db.get(Invoice,c.invoice_id)
         invoice.surcharge_amount=Decimal('8')
+        # A presale balance requires each existing payment to belong to this OKKI order.
+        for receipt in db.scalars(select(Receipt).where(Receipt.invoice_id == invoice.id)):
+            receipt.xiaoman_order_id = invoice.xiaoman_order_id
         intent=db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id==invoice.id))
         intent.status='ready';intent.eligible=1;intent.created_by=c.ctx.actor
         intent.amount=Decimal('32');intent.currency=invoice.currency;intent.customer_id=invoice.customer_id

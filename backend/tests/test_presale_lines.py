@@ -242,6 +242,18 @@ def test_initial_presale_can_wait_for_product_details(db,monkeypatch):
     assert presale_lines.current_items(invoice) == []
 
 
+def _seed_generation(db, invoice, monkeypatch):
+    from app.receipt.models import ReceiptAttachment
+    db.add(ReceiptAttachment(id="proof", filename="proof.png", storage_key="proof.png",
+                             content_type="image/png", size=1, sha256="0"*64, created_by=1))
+    db.commit()
+    monkeypatch.setattr(sync_service.attachments, "verify_storage", sync_service.attachments.FileEvidence)
+    def unexpected(*args, **kwargs):
+        pytest.fail("Do not query or recalculate the original fee")
+    monkeypatch.setattr(sync_service.fees, "read_evidence", unexpected)
+    monkeypatch.setattr(sync_service.fees, "calculate", unexpected)
+
+
 def test_scheduler_generation_uses_original_advance_and_fee(db,monkeypatch):
     invoice = document(db); invoice.xiaoman_order_id="100"
     invoice.status=invoice.sync_status="synced"
@@ -249,8 +261,7 @@ def test_scheduler_generation_uses_original_advance_and_fee(db,monkeypatch):
         purpose="presale_advance",bank_charge=12,collection_date=date(2026,10,8),
         payment_type="Other",attachment_ids=["proof"],currency="USD",customer_id="10",created_by=1)
     db.add(intent);db.commit()
-    monkeypatch.setattr(sync_service.attachments,"bind",lambda *args:None)
-    monkeypatch.setattr(sync_service.fees,"allocate",lambda *args,**kwargs: (_ for _ in ()).throw(AssertionError("Do not recalculate original fee")))
+    _seed_generation(db, invoice, monkeypatch)
     sync_service.generate_ready(db)
     paid=db.query(Receipt).filter_by(invoice_id=invoice.id).one()
     assert paid.purpose=="presale_advance" and paid.bank_charge==12 and paid.amount==1077
@@ -280,7 +291,7 @@ def test_empty_presale_initial_advance_defaults_fee_and_generates_cash(db, monke
     invoice.total_amount = invoice.product_amount = Decimal(0)
     invoice.status = invoice.sync_status = "synced"
     invoice.xiaoman_order_id = "100"
-    monkeypatch.setattr(invoice_link.attachments, "bind", lambda *args: None)
+    _seed_generation(db, invoice, monkeypatch)
     draft = ReceiptDraft(amount="1077", purpose="presale_advance",
         collection_date=date(2026,10,8), payment_type="Other", attachment_ids=["proof"])
     invoice_link.save_draft(db, invoice, draft, 1, new=True)
@@ -301,7 +312,7 @@ def test_historical_unknown_initial_fee_is_not_assumed_zero(db, monkeypatch):
     import pytest
     invoice = document(db); invoice.items.clear()
     invoice.total_amount = invoice.product_amount = Decimal(0)
-    monkeypatch.setattr(invoice_link.attachments, "bind", lambda *args: None)
+    _seed_generation(db, invoice, monkeypatch)
     draft = ReceiptDraft(amount="1077", collection_date=date(2026,10,8),
         payment_type="Other", attachment_ids=["proof"])
     invoice_link.save_draft(db, invoice, draft, 1, new=False)

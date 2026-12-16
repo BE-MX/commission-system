@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 import json
 from datetime import datetime, timedelta
 import httpx
+from app.invoice.okki_client import FeeReadSession
 
 from app.invoice import okki_client
 from app.core.time import beijing_now
@@ -11,6 +12,8 @@ from app.core.time import beijing_now
 def read(db, path, params=None, **transport):
     for force in (False, True):
         token = okki_client.ensure_access_token(db, force=force)
+        if isinstance(db, FeeReadSession) and db.in_transaction():
+            db.commit()  # Release the index snapshot and token cache before every GET.
         for attempt in range(2):
             try:
                 data = okki_client._get_json(path, token, context="回款查询", params=params, **transport)

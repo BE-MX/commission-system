@@ -87,11 +87,48 @@ def fetch_token(*, scope: str = TOKEN_SCOPE) -> tuple[str, datetime]:
     return token, utc_now_naive() + timedelta(seconds=expires_in)
 
 
+class FeeReadSession(Session):
+    """Private to scheduled fee reads. Never commit a caller's business session."""
+
+    _last_token = None
+
+    def read_token(self, force):
+        from app.invoice.models import XiaomanSettings
+
+        row = xiaoman_service.get_settings_row(self)
+        key, token, expiry = (row.id, row.access_token, row.token_expires_at) if row else (None, None, None)
+        self.rollback()  # End the read snapshot before contacting the provider.
+        if (token and expiry and expiry - EXPIRY_BUFFER > utc_now_naive()
+                and (not force or token != self._last_token)):
+            self._last_token = token
+            return token
+
+        fresh, expires = fetch_token()
+        with self.begin():
+            row = (self.query(XiaomanSettings).order_by(XiaomanSettings.id)
+                   .populate_existing().with_for_update().first())
+            if row is None and key is None:
+                row = XiaomanSettings(id=1, default_currency="USD")
+                self.add(row)
+            elif row is None or (key is not None and key != row.id):
+                raise OkkiApiError("小满配置已变化，请重新核验")
+            if (row.access_token, row.token_expires_at) == (token, expiry):
+                row.access_token, row.token_expires_at = fresh, expires
+            elif (not row.access_token or not row.token_expires_at
+                  or row.token_expires_at - EXPIRY_BUFFER <= utc_now_naive()):
+                raise OkkiApiError("小满授权已变化，请重新核验")
+            winner = row.access_token
+        self._last_token = winner
+        return winner
+
+
 def ensure_access_token(db: Session, *, force: bool = False) -> str:
     """Return a valid token, fetching + persisting a new one when needed.
 
     Caller owns the commit (fetch updates the settings row).
     """
+    if isinstance(db, FeeReadSession):
+        return db.read_token(force)
     row = xiaoman_service.get_or_create_settings(db)
     if (
         not force

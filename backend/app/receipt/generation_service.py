@@ -1,19 +1,21 @@
-"""Explicit-actor automatic receipt generation; the scheduler actor policy is separate.
+"""Automatic receipts with separate explicit and scheduler actor policies.
 
-No implicit actor is inferred here. Callers commit the final local conversion.
-Capture and provider-only work end their transactions before the final phase.
+The scheduler pins the original intent registrant across evidence collection.
+Explicit callers select the actor and own the final commit.
 """
+from dataclasses import dataclass
 import hashlib
 import json
 from fastapi import HTTPException
 from sqlalchemy import or_,select
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.storage.cos import StorageError
+from app.core.time import beijing_now
 from app.invoice import okki_client
 from app.invoice.edit_authority import lock_document
 from app.invoice.models import InvoiceItem
 from app.invoice.settlement_models import BatchAttachment,ReceiptBatch
-from app.portal.authority import lock_authority
+from app.portal.authority import lock_authority, sync_lock_step
 from app.portal.errors import PortalError,TransactionBusy
 from app.portal.models import Conversion,OrderRequest
 from app.receipt import access,attachments,authority,balance,edit_service,fees,remote,retry_service,service
@@ -34,7 +36,8 @@ def _rows(db,model,predicate):
 def _authorize(db,invoice_id,actor):
     authority.fresh_boundary(db)
     try:
-        lock_authority(db,force=True)
+        with sync_lock_step(db, invoice_id, "receipt_explicit"):
+            lock_authority(db,force=True)
         current=authority.current_user(db,{'sub':actor},'receipt:write')
         invoice=lock_document(db,invoice_id,force=True)
         access.ensure_invoice(db,invoice,current)
@@ -155,6 +158,10 @@ def generate(db,invoice_id,actor):
     summary=balance.calculate(db,invoice,order.snapshot(),exclude_intent=True,current=True)
     if invoice.order_type!='presale':
         balance.ensure_available(summary,fields.amount)
+    return _convert(db,invoice,intent,fields,original_actor,fee,proofs)
+
+
+def _convert(db,invoice,intent,fields,original_actor,fee,proofs):
     charge=(intent.bank_charge if invoice.order_type=='presale' and intent.bank_charge is not None
         else fees.calculate(db,invoice,fields.amount,fee,current=True))
     fields=fields.model_copy(update={'bank_charge':charge})
@@ -170,3 +177,115 @@ def generate(db,invoice_id,actor):
     intent.last_error=None
     db.flush()  # Caller commit includes the receipt, intent, proof links and exactly one log.
     return row
+
+
+@dataclass
+class ScheduledAttempt:
+    epoch: int | None = None
+    original: str | None = None
+    binding: str | None = None
+    step: str = "capture"
+
+
+def _identity(invoice, intent):
+    values = [[getattr(row, column.name) for column in row.__table__.columns]
+              for row in (invoice, intent)]
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _lock_scheduled(db, invoice_id, attempt):
+    from app.invoice import legacy_sending
+
+    authority.fresh_boundary(db)
+    with sync_lock_step(db, invoice_id, "receipt_" + attempt.step):
+        route = legacy_sending.authorize(db, invoice_id, attempt.epoch)
+    invoice = lock_document(db, invoice_id, force=True)
+    intent = db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id == invoice_id)
+                       .with_for_update().execution_options(populate_existing=True))
+    if not invoice or not intent or intent.status != "ready" or not intent.eligible:
+        return None
+    if invoice.status in {"cancel_pending", "cancelled"} or invoice.linked_sync_id:
+        return None
+    if attempt.original is None:
+        attempt.epoch = route.epoch
+        attempt.original = _identity(invoice, intent)
+    elif attempt.original != _identity(invoice, intent):
+        raise HTTPException(409, "自动回款关联在核验期间已变化，请重新读取")
+    return invoice, intent
+
+
+def record_failure(db, invoice_id, attempt, reason):
+    """After rollback, only the unchanged ready reservation may receive an error."""
+    if attempt.original is None:
+        return
+    attempt.step = "failure"
+    locked = _lock_scheduled(db, invoice_id, attempt)
+    if locked:
+        invoice, intent = locked
+        if intent.receipt_id is None and not intent.attempt_token and not intent.lease_until:
+            if attempt.binding is not None:
+                fields = _fields(db, invoice, intent)
+                actual, _, _ = _capture(db, invoice, intent, fields, intent.created_by)
+                if actual != attempt.binding:
+                    db.rollback()
+                    return
+            intent.last_error = reason
+            intent.updated_at = beijing_now()
+            db.commit()
+            return
+    db.rollback()
+
+
+def _scheduled_snapshot(db, invoice_id, attempt):
+    locked = _lock_scheduled(db, invoice_id, attempt)
+    if not locked:
+        return None
+    invoice, intent = locked
+    # The scheduler transfers the reservation. Only the actual sender needs live grants.
+    actor = intent.created_by
+    if actor is None:
+        raise HTTPException(409, "自动回款缺少原登记人")
+    fields = _fields(db, invoice, intent)
+    if fields is None:
+        return None
+    request_key, auto_key = _keys(invoice_id)
+    collision = db.scalar(select(Receipt.id).where(or_(
+        Receipt.request_key == request_key, Receipt.auto_key == auto_key,
+        (Receipt.invoice_id == invoice_id) & (Receipt.source == "auto"))).limit(1))
+    if intent.receipt_id is not None or collision is not None:
+        raise HTTPException(409, "自动回款意向与原结果不一致，请人工核对")
+    binding, _, files = _capture(db, invoice, intent, fields, actor)
+    return invoice, intent, fields, actor, binding, files
+
+
+def generate_scheduled(db, invoice_id, attempt):
+    initial = _scheduled_snapshot(db, invoice_id, attempt)
+    if not initial:
+        db.rollback()
+        return
+    invoice, intent, _, actor, attempt.binding, files = initial
+    needs_fee = invoice.order_type != "presale" or intent.bank_charge is None
+    target = tuple(remote.invoice_binding(invoice))
+    db.commit()
+    attempt.step = "proofs"
+    proofs = attachments.verify_storage(files)
+    fee = None
+    if needs_fee:
+        attempt.step = "fees"
+        with remote.FeeReadSession(bind=db.get_bind()) as provider:
+            fee = fees.read_evidence(provider, target)
+    attempt.step = "convert"
+    final = _scheduled_snapshot(db, invoice_id, attempt)
+    if not final:
+        db.rollback()
+        return
+    invoice, intent, fields, _, actual, current_files = final
+    if actual != attempt.binding or current_files != proofs.bindings:
+        raise HTTPException(409, "自动回款关联在核验期间已变化，请重新读取")
+    if invoice.order_type != "presale":
+        rows = [{"cash_collection_id": identity, "currency": invoice.currency, "amount": value}
+                for identity, value, _ in fee.rows]
+        summary = balance.calculate(db, invoice, {"rows": rows}, exclude_intent=True, current=True)
+        balance.ensure_available(summary, fields.amount)
+    _convert(db, invoice, intent, fields, actor, fee, proofs)
+    db.commit()

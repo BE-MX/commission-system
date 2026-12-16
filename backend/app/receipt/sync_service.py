@@ -5,18 +5,20 @@ import json
 from datetime import timedelta
 from uuid import uuid4
 
+from fastapi import HTTPException
 from sqlalchemy import select, update
 
-from app.commerce_transition.service import digest as send_digest
+from app.commerce_transition.service import TransitionError, digest as send_digest
 from app.core.time import beijing_now
+from app.portal.authority import sync_lock_step
 from app.core.queue_scan import take
 from app.invoice import okki_client, legacy_sending
 from app.invoice.models import Invoice
 from app.invoice.settlement_guard import ensure_receipt_sendable
 from app.invoice.settlement_models import Receivable
-from app.receipt import attachments, balance, fees, remote, service, recovery
+from app.receipt import attachments, balance, fees, generation_service, remote, service, recovery
 from app.receipt.models import Receipt, ReceiptIntent, ReceiptAttempt
-from app.receipt.schemas import ReceiptFields
+from app.portal.errors import PortalError
 
 logger = logging.getLogger(__name__)
 
@@ -53,35 +55,42 @@ def release_targets(db):
 def generate_ready(db):
     ids = take(db.query(ReceiptIntent.invoice_id).filter(ReceiptIntent.status == "ready"),
                ReceiptIntent.invoice_id, "receipt_intent_ready", 20)
+    db.rollback()  # Discard the queue scan snapshot before live authorization.
     for invoice_id in ids:
+        attempt = generation_service.ScheduledAttempt()
         try:
-            legacy_sending.authorize(db, invoice_id)
-            invoice = db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update().one()
-            intent = db.query(ReceiptIntent).filter(ReceiptIntent.invoice_id == invoice_id).with_for_update().one()
-            if invoice.status in {"cancel_pending", "cancelled"} or invoice.linked_sync_id or intent.status != "ready" or not intent.eligible:
-                db.rollback()
-                continue
-            service.ensure_order_ready(db, invoice)
-            fields = ReceiptFields(amount=intent.amount, collection_date=intent.collection_date,
-                                   payment_type=intent.payment_type, attachment_ids=intent.attachment_ids,
-                                   remark=intent.remark or "",
-                                   purpose=intent.purpose or ("presale_deposit" if invoice.order_type == "presale" else "ordinary"),
-                                   bank_charge=(intent.bank_charge if intent.bank_charge is not None else
-                                       fees.allocate(db, invoice, intent.amount) if invoice.order_type == "presale" else 0))
-            row = service.new_row(db, invoice, fields, intent.created_by, f"auto_invoice_{invoice.id}",
-                                  f"auto_invoice_{invoice.id}", source="auto")
-            intent.status, intent.receipt_id = "converted", row.id
-            intent.last_error = None
-            db.commit()  # atomic transfer from intent reservation to receipt reservation
+            generation_service.generate_scheduled(db, invoice_id, attempt)
         except Exception as exc:
             db.rollback()
-            intent = db.query(ReceiptIntent).filter(ReceiptIntent.invoice_id == invoice_id).first()
-            if intent and intent.status == "ready":
-                intent.last_error = str(exc)[:500] if isinstance(exc, ValueError) else "自动回款生成暂未完成，请核查凭证与订单状态"
-                intent.updated_at = beijing_now()
-                db.commit()
-            logger.warning("receipt intent generation failed invoice=%s (%s)", invoice_id, type(exc).__name__)
-            print(f"[receipt] intent generation failed invoice={invoice_id} ({type(exc).__name__})", flush=True)
+            _generation_failure(invoice_id, attempt.step, exc)
+            reason = {
+                "proofs": "自动回款凭证核验失败，请核查凭证文件",
+                "fees": "自动回款手续费核验失败，请核查小满已有回款",
+                "convert": "自动回款生成失败，请核查订单余额、手续费和凭证关联",
+            }.get(attempt.step, "自动回款生成暂未完成，请核查凭证与订单状态")
+            try:
+                generation_service.record_failure(db, invoice_id, attempt, reason)
+            except Exception as conflict:
+                db.rollback()
+                _generation_failure(invoice_id, "failure", conflict)
+
+
+def _generation_failure(invoice_id, step, error):
+    if isinstance(error, (HTTPException, PortalError)):
+        status = error.status_code if isinstance(error, HTTPException) else error.status
+        category = "busy" if status == 503 else "denied" if status in (401, 403) else "conflict"
+    elif isinstance(error, TransitionError):
+        category, status = "route", 409
+    elif isinstance(error, okki_client.OkkiApiError):
+        category, status = "provider", 502
+    elif isinstance(error, ValueError):
+        category, status = "validation", 422
+    else:
+        category, status = "internal", 500
+    message = (f"[receipt] generation failed invoice={int(invoice_id)} step={step} "
+               f"category={category} status={int(status)}")
+    logger.warning(message)
+    print(message, flush=True)
 
 
 def recover_expired(db):
@@ -150,7 +159,8 @@ def deliver(db, receipt_id):
     invoice_id = row.invoice_id
     db.commit()  # End the lookup snapshot before the invoice locking read.
     # Portal -> platform -> authority -> invoice -> receipt.
-    ownership = legacy_sending.authorize(db, invoice_id)
+    with sync_lock_step(db, invoice_id, "receipt_prepare"):
+        ownership = legacy_sending.authorize(db, invoice_id)
     expected_epoch = ownership.epoch
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update().one()
     db.refresh(invoice)
@@ -200,7 +210,8 @@ def deliver(db, receipt_id):
             raise ValueError('发送前存在未提交业务修改，禁止外发回款')
         db.rollback()
         db.expire_all()  # Discard every provider-preparation RR snapshot before live grants.
-        legacy_sending.authorize(db, invoice_id, expected_epoch)
+        with sync_lock_step(db, invoice_id, "receipt_authorize"):
+            legacy_sending.authorize(db, invoice_id, expected_epoch)
         db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update().one()
         db.refresh(invoice)
         db.refresh(row, with_for_update=True)
@@ -252,7 +263,8 @@ def deliver(db, receipt_id):
     try:
         db.rollback()
         db.expire_all()
-        legacy_sending.authorize(db, invoice_id, expected_epoch)
+        with sync_lock_step(db, invoice_id, "receipt_send"):
+            legacy_sending.authorize(db, invoice_id, expected_epoch)
         invoice = db.query(Invoice).filter_by(id=invoice_id).populate_existing().with_for_update().one()
         row = db.query(Receipt).filter_by(id=receipt_id).populate_existing().with_for_update().one()
         sending_actor = _current_sender(db, invoice, row)
@@ -349,7 +361,8 @@ def refresh_accepted(db, receipt_id):
         data = remote.receipt_info(db, identity)
         # A verified bind may close the original claim: portal -> policy -> authority -> invoice.
         from app.portal.authority import lock_authority
-        lock_authority(db, force=True)
+        with sync_lock_step(db, row.invoice_id, "receipt_readback"):
+            lock_authority(db, force=True)
         legacy_sending.ownership.lock_recovery_scope(db, [row.invoice_id])
         db.query(Invoice).filter(Invoice.id == row.invoice_id).with_for_update().one()
         db.refresh(row, with_for_update=True)

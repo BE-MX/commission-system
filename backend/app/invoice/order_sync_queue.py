@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 
 from app.core.time import beijing_now
+from app.portal.authority import sync_lock_step
 from app.portal.errors import TransactionBusy
 from app.invoice import edit_authority, linked_sync_service as linked
 from app.invoice.models import OrdinaryOrderSyncTask as Task
@@ -116,7 +117,8 @@ def _original_result(db, row):
 
 
 def current(db, invoice_id, user):
-    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:sync', allow_portal_delegate=True)
+    with sync_lock_step(db, invoice_id, "order_current"):
+        invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:sync', allow_portal_delegate=True)
     row = _active(db, invoice.id)
     if row is None:
         row = db.scalar(select(Task).where(Task.invoice_id == invoice.id).order_by(*newest_order()).limit(1))
@@ -134,7 +136,8 @@ def current(db, invoice_id, user):
 
 def read_task(db, invoice_id, identity, user):
     """Read one original response after I/O, with today's authority and scope."""
-    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:sync', allow_portal_delegate=True)
+    with sync_lock_step(db, invoice_id, "order_read"):
+        invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:sync', allow_portal_delegate=True)
     row = db.scalar(select(Task).where(Task.id == identity, Task.invoice_id == invoice_id))
     result = _describe_for(row, actor['id'], order_only=edit_authority.portal_delegate_only(invoice, actor))
     db.commit()
@@ -148,7 +151,8 @@ def accept(db, invoice_id, user, *, with_created=False):
         return (task, created) if with_created else task
     from app.invoice import order_sync_execution as orders
     try:
-        invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:sync', allow_portal_delegate=True)
+        with sync_lock_step(db, invoice_id, "order_accept"):
+            invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:sync', allow_portal_delegate=True)
         linked.ensure_idle(invoice)
     except linked.LinkedSyncPending as error:
         db.rollback()
@@ -265,7 +269,8 @@ def _reconcile_uncertain(db, row, invoice, *, allow_followup):
 
 
 def resolve_original_order_review(db, invoice_id, identity, user, reason):
-    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:admin')
+    with sync_lock_step(db, invoice_id, "order_resolve"):
+        invoice, actor = edit_authority.prepare_recovery(db, invoice_id, user, 'invoice:admin')
     row = _active(db, invoice.id)
     if row is None or row.id != identity or row.status != 'uncertain' or not original_order_review(row):
         raise HTTPException(409, '该订单没有此待核对任务，请刷新订单')
@@ -290,7 +295,8 @@ def execute(db, identity, *, propagate_errors=False):
     expired_token = hint.run_token if hint.status == 'running' and (not hint.lease_until or hint.lease_until <= beijing_now()) else None
     db.rollback(); db.expire_all()
     try:
-        invoice, actor = edit_authority.prepare_recovery(db, invoice_id, {'sub': str(actor_id)}, 'invoice:sync', allow_portal_delegate=True)
+        with sync_lock_step(db, invoice_id, "order_execute"):
+            invoice, actor = edit_authority.prepare_recovery(db, invoice_id, {'sub': str(actor_id)}, 'invoice:sync', allow_portal_delegate=True)
         row = _active(db, invoice_id)
         if row is None or row.id != identity:
             db.rollback()
@@ -340,7 +346,8 @@ def execute(db, identity, *, propagate_errors=False):
                 from app.invoice import outbound_followup_service
                 from types import SimpleNamespace
                 db.rollback(); db.expire_all()
-                invoice, actor = edit_authority.prepare_recovery(db, invoice_id, {'sub':str(actor_id)}, 'invoice:sync', allow_portal_delegate=True)
+                with sync_lock_step(db, invoice_id, "order_finish"):
+                    invoice, actor = edit_authority.prepare_recovery(db, invoice_id, {'sub':str(actor_id)}, 'invoice:sync', allow_portal_delegate=True)
                 delegate = edit_authority.portal_delegate_only(invoice, actor)
                 db.commit()
                 if delegate:
