@@ -48,7 +48,7 @@ def retrieve_sources(db, actor: dict, queries: list[str]) -> list[dict]:
     """Return at most six complete readable published sections / 8000 chars.
 
     Uses a single unified retrieval pass instead of multi-round SQL LIKE loops.
-    Reserves one slot for the top red-line companion when one exists.
+    Reserves one slot for the top red-line companion when it has query-term overlap.
     Pure-read: never audits or commits.
     """
     if not access.has_platform(actor, "knowledge:read"):
@@ -84,12 +84,18 @@ def retrieve_sources(db, actor: dict, queries: list[str]) -> list[dict]:
     picked_keys: set[tuple[int, int, int]] = set()
     chars = 0
 
-    reserved_companion: tuple[tuple[int, int, int], dict, str] | None = None
-    if eligible_companions and (
-        not eligible_regulars
-        or len(eligible_regulars[0][2]) + len(eligible_companions[0][2]) <= MAX_TEXT_CHARS
-    ):
-        reserved_companion = eligible_companions[0]
+    reserved_companion = next(
+        (
+            comp
+            for comp in eligible_companions
+            if float(comp[1].get("score") or 0.0) > 0.0
+            and (
+                not eligible_regulars
+                or len(eligible_regulars[0][2]) + len(comp[2]) <= MAX_TEXT_CHARS
+            )
+        ),
+        None,
+    )
 
     if reserved_companion is not None:
         comp_key, comp_item, comp_text = reserved_companion

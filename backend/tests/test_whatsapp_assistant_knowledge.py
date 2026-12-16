@@ -252,3 +252,34 @@ def test_r3_item6_assistant_reserves_slot_for_top_redline_companion(db):
     no_redline_sources = knowledge.retrieve_sources(db, ACTOR, ["R3NoCompanionToken"])
     assert len(no_redline_sources) == 6
     assert all("R3NoCompanionToken" in s["text"] for s in no_redline_sources)
+
+
+def test_r4_item4_same_doc_zero_overlap_redline_does_not_take_reserved_slot(db):
+    doc_main, rev_main = document(
+        db,
+        "通用售后手册",
+        nodes=[
+            node("heading", "常规安装"),
+            node("paragraph", "R4ZeroOverlapSlotToken R4UniqueSingleDocToken 常规安装与护理指南。"),
+            node("heading", "开票禁令"),
+            node("paragraph", "严禁擅自更改正式商业发票币种。"),
+        ],
+    )
+    db.add(KnowledgeRevisionMeta(revision_id=rev_main.id, knowledge_type="product", is_active=True))
+    db.add(KnowledgeSectionMeta(revision_id=rev_main.id, section_index=1, content_hash="z" * 64, audience="redline"))
+    for idx in range(5):
+        _, r = document(db, f"R4Zero Extra {idx}", f"R4ZeroOverlapSlotToken 常规条目 {idx}。")
+        db.add(KnowledgeRevisionMeta(revision_id=r.id, knowledge_type="product", is_active=True))
+    db.commit()
+
+    # 6 regular hits + 1 same-document zero-overlap redline -> all 6 slots stay regular
+    sources = knowledge.retrieve_sources(db, ACTOR, ["R4ZeroOverlapSlotToken"])
+    assert len(sources) == 6
+    assert not any(s["document_id"] == doc_main.id and s["section_index"] == 1 for s in sources)
+    assert all("R4ZeroOverlapSlotToken" in s["text"] for s in sources)
+
+    # When fewer than 6 regular hits match, the same-doc zero-overlap redline still fills an unused slot
+    single_doc_sources = knowledge.retrieve_sources(db, ACTOR, ["R4UniqueSingleDocToken"])
+    assert len(single_doc_sources) == 2
+    assert any(s["document_id"] == doc_main.id and s["section_index"] == 1 for s in single_doc_sources)
+
