@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from fastapi import HTTPException
-from sqlalchemy import or_,select
+from sqlalchemy import event, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.storage.cos import StorageError
 from app.core.time import beijing_now
@@ -181,16 +181,25 @@ def _convert(db,invoice,intent,fields,original_actor,fee,proofs):
 
 @dataclass
 class ScheduledAttempt:
+    queued: tuple | None = None
     epoch: int | None = None
     original: str | None = None
     binding: str | None = None
     step: str = "capture"
 
 
-def _identity(invoice, intent):
+def _identity(*rows):
     values = [[getattr(row, column.name) for column in row.__table__.columns]
-              for row in (invoice, intent)]
+              for row in rows]
     return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def queued_intents(db, ids):
+    """Pin the exact ready rows seen by the queue before any authority lock can fail."""
+    rows = db.scalars(select(ReceiptIntent).where(
+        ReceiptIntent.invoice_id.in_(ids), ReceiptIntent.status == "ready"
+    ).execution_options(populate_existing=True))
+    return {row.invoice_id: (row.id, _identity(row)) for row in rows}
 
 
 def _lock_scheduled(db, invoice_id, attempt):
@@ -198,6 +207,11 @@ def _lock_scheduled(db, invoice_id, attempt):
 
     authority.fresh_boundary(db)
     with sync_lock_step(db, invoice_id, "receipt_" + attempt.step):
+        if attempt.step == "failure":
+            # The platform gate starts with UPDATE, so reserve its row without waiting first.
+            from app.commerce_transition.models import PlatformPolicy
+            lock_authority(db, force=True)
+            db.scalar(select(PlatformPolicy.id).where(PlatformPolicy.id == 1).with_for_update(nowait=True))
         route = legacy_sending.authorize(db, invoice_id, attempt.epoch)
     invoice = lock_document(db, invoice_id, force=True)
     intent = db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id == invoice_id)
@@ -214,26 +228,54 @@ def _lock_scheduled(db, invoice_id, attempt):
     return invoice, intent
 
 
+def _nowait_failure_reads(state):
+    # Apply NOWAIT to the existing locked reads in the route and binding checks only.
+    if state.is_select and getattr(state.statement, "_for_update_arg", None) is not None:
+        state.statement = state.statement.with_for_update(nowait=True)
+
+
+def _failure_target(db, invoice_id, attempt):
+    if attempt.original is None:
+        # A failed initial gate grants no business authority. Lock only the original
+        # intent for a diagnostic, never re-enter generation or change a reservation.
+        if not attempt.queued:
+            return None
+        identity, expected = attempt.queued
+        intent = db.scalar(select(ReceiptIntent).where(
+            ReceiptIntent.id == identity, ReceiptIntent.invoice_id == invoice_id,
+            ReceiptIntent.status == "ready").with_for_update(nowait=True)
+            .execution_options(populate_existing=True))
+        if intent and intent.eligible and _identity(intent) == expected:
+            return intent
+        return None
+
+    event.listen(db, "do_orm_execute", _nowait_failure_reads)
+    try:
+        locked = _lock_scheduled(db, invoice_id, attempt)
+        if not locked:
+            return None
+        invoice, intent = locked
+        if attempt.binding is not None:
+            fields = _fields(db, invoice, intent)
+            actual, _, _ = _capture(db, invoice, intent, fields, intent.created_by)
+            if actual != attempt.binding:
+                return None
+        return intent
+    finally:
+        event.remove(db, "do_orm_execute", _nowait_failure_reads)
+
+
 def record_failure(db, invoice_id, attempt, reason):
     """After rollback, only the unchanged ready reservation may receive an error."""
-    if attempt.original is None:
-        return
     attempt.step = "failure"
-    locked = _lock_scheduled(db, invoice_id, attempt)
-    if locked:
-        invoice, intent = locked
-        if intent.receipt_id is None and not intent.attempt_token and not intent.lease_until:
-            if attempt.binding is not None:
-                fields = _fields(db, invoice, intent)
-                actual, _, _ = _capture(db, invoice, intent, fields, intent.created_by)
-                if actual != attempt.binding:
-                    db.rollback()
-                    return
-            intent.last_error = reason
-            intent.updated_at = beijing_now()
-            db.commit()
-            return
-    db.rollback()
+    intent = _failure_target(db, invoice_id, attempt)
+    if (intent is None or intent.receipt_id is not None
+            or intent.attempt_token is not None or intent.lease_until is not None):
+        db.rollback()
+        return
+    intent.last_error = reason[:500]
+    intent.updated_at = beijing_now()
+    db.commit()
 
 
 def _scheduled_snapshot(db, invoice_id, attempt):

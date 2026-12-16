@@ -20,7 +20,7 @@ from app.invoice.models import (Invoice, InvoiceItem, InvoiceItemGroup, InvoiceD
 from app.invoice.settlement_models import ReceiptBatch, BatchAttachment
 from app.portal.errors import register_portal_error_handler
 from app.portal.models import AuthorityBarrier, Conversion, OrderRequest
-from app.receipt import receipt_index, sync_service
+from app.receipt import attachments, invoice_link, receipt_index, remote, sync_service
 from app.receipt.models import Receipt, ReceiptLog, ReceiptIntent, ReceiptIndexState, ReceiptAttachment
 from app.sales_return.models import ReturnEffect, ReturnReceipt
 from app.semifinished.models import InvoiceAllocation
@@ -41,7 +41,8 @@ def engine(mysql_engine, request):
                   ReceiptAttachment, InvoiceAllocation, ReturnEffect, ReturnReceipt, XiaomanSettings):
         Table(model.__tablename__, metadata, *(Column(c.name, c.type, primary_key=c.primary_key,
               nullable=not c.primary_key and not (model is Receipt and c.name == "created_by"),
-              unique=model is Receipt and c.name in {"request_key", "auto_key"}) for c in model.__table__.columns))
+              unique=(model is Receipt and c.name in {"request_key", "auto_key"}) or
+                     (model is ReceiptIntent and c.name == "invoice_id")) for c in model.__table__.columns))
     metadata.create_all(mysql_engine)
     with Session(mysql_engine) as db:
         db.execute(text("CREATE TABLE okki_product_skus (product_id BIGINT, sku_id BIGINT, disable_flag INT)"))
@@ -73,7 +74,7 @@ def engine(mysql_engine, request):
 def reset(engine):
     def clean():
         with Session(engine) as db:
-            for model in (ReceiptLog, Receipt, ReceiptIntent, AuthorityEvent, InvoiceAuthority,
+            for model in (ReceiptLog, Receipt, ReceiptIntent, ReceiptAttachment, AuthorityEvent, InvoiceAuthority,
                           InvoiceDelegateGrant, ArkUserRole, ArkRolePermission, ArkRole, ArkPermission,
                           ArkUser, XiaomanSettings):
                 db.query(model).delete()
@@ -407,3 +408,195 @@ def test_non_provider_session_keeps_callers_changes(engine, monkeypatch):
         db.rollback()
     with Session(engine) as db:
         assert db.get(Invoice, 3).surcharge_amount == 8 and db.get(XiaomanSettings, 1) is None
+
+_GENERIC = "自动回款生成暂未完成，请核查凭证与订单状态"
+_FEE_ERROR = "自动回款手续费核验失败，请核查小满已有回款"
+
+
+def assert_diagnostic(engine, expected):
+    with Session(engine) as db:
+        intent = db.query(ReceiptIntent).filter_by(invoice_id=3).one()
+        assert intent.status == "ready" and intent.receipt_id is None
+        assert intent.last_error == expected
+        assert invoice_link.describe(db, db.get(Invoice, 3))["last_error"] == expected
+        assert not db.query(Receipt).filter_by(invoice_id=3).count()
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("balance", "本次回款超过可登记余额，请刷新金额；待同步、失败和待核对单仍占用余额"),
+    ("fee", "剩余手续费超过本次回款金额，请核对已有回款"),
+    ("proof", "回款凭证文件缺失，请重新上传"),
+    ("upload", "回款凭证不存在或上传未完成"),
+    ("length", "核" * 500),
+], ids=["balance", "fee", "proof", "upload", "length"])
+def test_ready_business_error(engine, monkeypatch, tmp_path, capsys, caplog, case, expected):
+    from app.receipt import balance
+    ready(engine)
+    monkeypatch.setattr(remote, "order_receipts", lambda *args: [])
+    with Session(engine) as db:
+        intent = db.query(ReceiptIntent).one()
+        if case in ("balance", "length"):
+            intent.amount = 110
+            if case == "length":
+                def long_validation(*args):
+                    raise ValueError("核" * 501)
+                monkeypatch.setattr(balance, "ensure_available", long_validation)
+                monkeypatch.setattr(sync_service, "_BUSINESS_VALIDATORS",
+                                    (*sync_service._BUSINESS_VALIDATORS, long_validation))
+        elif case == "fee":
+            db.get(Invoice, 3).surcharge_amount = 51
+            monkeypatch.setattr(remote, "order_receipts", lambda *a: [{"cash_collection_id": "7", "amount": 50}])
+            monkeypatch.setattr(remote, "receipt_info", lambda *a: dict(order_id="3", currency="USD",
+                                amount=50, bank_charge=0, real_amount=50))
+        else:
+            intent.attachment_ids = ["proof"]
+            monkeypatch.setattr(attachments, "origin", lambda: None)
+            monkeypatch.setattr(attachments, "STORAGE_ROOT", tmp_path)
+            if case == "proof":
+                db.add(ReceiptAttachment(id="proof", storage_key="missing.png", created_by=1))
+        db.commit()
+        sync_service.generate_ready(db)
+    assert_diagnostic(engine, expected)
+    assert expected not in capsys.readouterr().out + caplog.text
+
+
+@pytest.mark.parametrize("kind", ["provider", "adapter", "json", "pydantic", "system", "subclass"])
+def test_ready_external_error(engine, monkeypatch, caplog, capsys, kind):
+    import json
+    from app.receipt.schemas import ReceiptFields
+    ready(engine)
+
+    def fail(*args):
+        if kind == "json":
+            raise json.JSONDecodeError("private response", "private response", 0)
+        if kind == "pydantic":
+            ReceiptFields.model_validate({"amount": "private response"})
+        if kind == "system":
+            raise RuntimeError("private response")
+        if kind == "subclass":
+            raise okki_client.OkkiApiError("private response")
+        raise ValueError("private response")
+
+    if kind == "adapter":
+        monkeypatch.setattr(sync_service.fees, "read_evidence", fail)
+    else:
+        monkeypatch.setattr(remote, "order_receipts", fail)
+    with Session(engine) as db:
+        sync_service.generate_ready(db)
+    assert_diagnostic(engine, _FEE_ERROR)
+    assert "private response" not in capsys.readouterr().out + caplog.text
+
+
+@pytest.mark.parametrize("case", ["frozen", "lock", "changed", "completed", "occupied", "lease", "linked", "replaced", "busy"])
+def test_first_lock_diagnostic(engine, monkeypatch, case):
+    from app.invoice import legacy_sending
+    from app.portal.errors import TransactionBusy
+
+    ready(engine)
+    original = legacy_sending.authorize
+    calls = []
+    with Session(engine) as other:
+        if case == "frozen":
+            original(other, 3).state = "frozen"
+            other.commit()
+
+        def deny(db, identity, *args, **kwargs):
+            calls.append(identity)
+            if case == "frozen":
+                return original(db, identity, *args, **kwargs)
+            row = other.query(ReceiptIntent).with_for_update().one()
+            if case == "changed":
+                row.remark = "changed"
+            elif case == "completed":
+                row.status = "converted"
+                row.receipt_id = 99
+            elif case == "occupied":
+                row.attempt_token = "running"
+            elif case == "lease":
+                row.lease_until = beijing_now() + timedelta(minutes=3)
+            elif case == "linked":
+                row.receipt_id = 99
+            elif case == "replaced":
+                other.delete(row)
+                other.commit()
+                ready(engine)
+            if case != "busy":
+                other.commit()
+            raise TransactionBusy()
+
+        monkeypatch.setattr(legacy_sending, "authorize", deny)
+        monkeypatch.setattr(remote, "order_receipts", lambda *a: pytest.fail("unexpected evidence"))
+        with Session(engine) as db:
+            t = perf_counter()
+            sync_service.generate_ready(db)
+            elapsed = perf_counter() - t
+        assert calls == [3]
+        if case == "busy":
+            assert elapsed < 2
+        other.rollback()
+    if case in ("completed", "linked"):
+        with Session(engine) as db:
+            row = db.query(ReceiptIntent).one()
+            assert row.status == ("converted" if case == "completed" else "ready")
+            assert row.receipt_id == 99 and row.last_error is None
+    else:
+        assert_diagnostic(engine, _GENERIC if case in ("lock", "frozen") else None)
+    if case == "frozen":
+        with Session(engine) as db:
+            assert db.get(InvoiceAuthority, 3).state == "frozen"
+            assert db.query(ReceiptLog).count() == 0
+
+@pytest.mark.parametrize("busy", ["intent", "authority", "policy"])
+def test_failure_write_never_waits(engine, monkeypatch, busy, capsys):
+    from app.portal.authority import lock_authority
+    ready(engine)
+    with Session(engine) as holder, Session(engine) as db:
+        def fail(*args):
+            if busy == "intent":
+                holder.query(ReceiptIntent).with_for_update().one()
+            elif busy == "authority":
+                lock_authority(holder, force=True)
+            else:
+                holder.get(PlatformPolicy, 1, with_for_update=True)
+            raise ValueError("private provider detail")
+
+        monkeypatch.setattr(remote, "order_receipts", fail)
+        t = perf_counter()
+        sync_service.generate_ready(db)
+        elapsed = perf_counter() - t
+        assert elapsed < 2, elapsed
+        assert not db.in_transaction()
+    output = capsys.readouterr().out
+    assert output.count("step=failure") == 1 and "private" not in output
+    print("failure NOWAIT", busy, elapsed)
+    assert_diagnostic(engine, None)
+
+
+def test_busy_initial_error_skips_to_next_intent(engine, monkeypatch):
+    from app.invoice import legacy_sending
+    from app.portal.errors import TransactionBusy
+    ready(engine)
+    original = legacy_sending.authorize
+    with Session(engine) as db, Session(engine) as holder:
+        db.add(ReceiptIntent(invoice_id=1, eligible=1, status="ready", created_by=1,
+            amount=10, payment_type="T/T", collection_date=beijing_now().date(), currency="USD",
+            customer_id="101", attachment_ids=[]))
+        db.commit()
+        holder.query(ReceiptIntent).filter_by(invoice_id=3).with_for_update().one()
+        attempts = []
+
+        def deny_first(session, identity, *args, **kwargs):
+            if identity == 3:
+                attempts.append(identity)
+                raise TransactionBusy()
+            return original(session, identity, *args, **kwargs)
+
+        monkeypatch.setattr(sync_service, "take", lambda *args: [3, 1])
+        monkeypatch.setattr(legacy_sending, "authorize", deny_first)
+        monkeypatch.setattr(remote, "order_receipts", lambda *args: [])
+        t = perf_counter()
+        sync_service.generate_ready(db)
+        assert perf_counter() - t < 2
+        assert attempts == [3]
+        assert db.query(Receipt).one().invoice_id == 1
+    assert_diagnostic(engine, None)

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 
 from app.commerce_transition.service import TransitionError, digest as send_digest
 from app.core.time import beijing_now
@@ -55,19 +56,16 @@ def release_targets(db):
 def generate_ready(db):
     ids = take(db.query(ReceiptIntent.invoice_id).filter(ReceiptIntent.status == "ready"),
                ReceiptIntent.invoice_id, "receipt_intent_ready", 20)
+    queued = generation_service.queued_intents(db, ids) if ids else {}
     db.rollback()  # Discard the queue scan snapshot before live authorization.
     for invoice_id in ids:
-        attempt = generation_service.ScheduledAttempt()
+        attempt = generation_service.ScheduledAttempt(queued=queued.get(invoice_id))
         try:
             generation_service.generate_scheduled(db, invoice_id, attempt)
         except Exception as exc:
             db.rollback()
             _generation_failure(invoice_id, attempt.step, exc)
-            reason = {
-                "proofs": "自动回款凭证核验失败，请核查凭证文件",
-                "fees": "自动回款手续费核验失败，请核查小满已有回款",
-                "convert": "自动回款生成失败，请核查订单余额、手续费和凭证关联",
-            }.get(attempt.step, "自动回款生成暂未完成，请核查凭证与订单状态")
+            reason = _failure_reason(exc, attempt)
             try:
                 generation_service.record_failure(db, invoice_id, attempt, reason)
             except Exception as conflict:
@@ -75,10 +73,42 @@ def generate_ready(db):
                 _generation_failure(invoice_id, "failure", conflict)
 
 
+# Pin the validator implementations, not replaceable provider call sites.
+_BUSINESS_VALIDATORS = (
+    balance.ensure_available, fees.calculate, fees.proportional, fees.read_evidence,
+    service.ensure_order_ready, attachments._checked_rows, attachments.verify_storage,
+    generation_service._convert, remote.money, remote.net_amount,
+)
+
+
+def _failure_reason(error, attempt):
+    generic = "自动回款生成暂未完成，请核查凭证与订单状态"
+    if attempt.original is None:
+        return generic
+    if type(error) is ValueError and len(error.args) == 1 and type(error.args[0]) is str:
+        # Only literal messages raised directly by local business validators are public.
+        # A provider, codec or driver can raise the same type inside a trusted caller.
+        trace = error.__traceback__
+        while trace and trace.tb_next:
+            trace = trace.tb_next
+        if trace:
+            origin = trace.tb_frame.f_code
+            if (any(origin is check.__code__ for check in _BUSINESS_VALIDATORS)
+                    and error.args[0] in origin.co_consts):
+                return error.args[0]
+    return {
+        "proofs": "自动回款凭证核验失败，请核查凭证文件",
+        "fees": "自动回款手续费核验失败，请核查小满已有回款",
+        "convert": "自动回款生成失败，请核查订单余额、手续费和凭证关联",
+    }.get(attempt.step, generic)
+
+
 def _generation_failure(invoice_id, step, error):
     if isinstance(error, (HTTPException, PortalError)):
         status = error.status_code if isinstance(error, HTTPException) else error.status
         category = "busy" if status == 503 else "denied" if status in (401, 403) else "conflict"
+    elif isinstance(error, OperationalError) and error.orig.args[:1] == (3572,):
+        category, status = "busy", 503  # MySQL ER_LOCK_NOWAIT
     elif isinstance(error, TransitionError):
         category, status = "route", 409
     elif isinstance(error, okki_client.OkkiApiError):
