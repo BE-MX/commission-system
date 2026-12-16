@@ -1,7 +1,9 @@
 """Run from the repository root with python -m scripts.public_catalog.cli."""
 import argparse
+import os
 import re
 import sys
+from contextlib import ExitStack
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +16,8 @@ from . import rules as r
 FILE = "public_catalog.json"
 HASH = FILE + ".sha256"
 LOG = "approval_records.jsonl"
+MARKER = ".writing"
+BUSY = "目录正在写入或上次写入中断，请暂停交付，确认写入结束并核对三份文件后再清理 .writing"
 META = ("approved_on", "approval_valid_until", "minimum_usable", "sheet_skus")
 KEYS = {*META, "action", "catalog_version", "catalog_sha256", "approval_version", "previous_version",
         "approval_sheet_sha256", "approver", "pilot_ready", "items", "built_by", "built_at"}
@@ -64,13 +68,16 @@ def check_record(rec, last):
             or action != "WITHDRAW" and date.fromisoformat(rec["approval_valid_until"]) < day):
         raise ValueError
     for pair in items.values():
-        if set(pair) != {"approved", "output"} or not all(map(is_hash, pair.values())):
+        if (set(pair) != {"approved", "output", "link_approved"}
+                or type(pair["link_approved"]) is not bool
+                or not is_hash(pair["approved"]) or not is_hash(pair["output"])):
             raise ValueError
     if action == "APPROVE":
         if rec["approval_version"] != version:
             raise ValueError
     elif (not last or not last["items"] or any(rec[k] != last[k] for k in (*META, "approval_version"))
-          or any(pair["approved"] != last["items"][sku]["approved"] for sku, pair in items.items())
+          or any(pair[key] != last["items"][sku][key] for sku, pair in items.items()
+                 for key in ("approved", "link_approved"))
           or action == "REUSE" and items.keys() != last["items"].keys()
           or action == "WITHDRAW" and (not items.keys() < last["items"].keys()
                                         or any(pair != last["items"][sku] for sku, pair in items.items()))):
@@ -97,7 +104,9 @@ def latest(folder):
     return last
 
 
-def verify(folder, rec):
+def verify(folder, rec, *, writing=False):
+    if not writing and (folder / MARKER).exists():
+        raise ValueError(BUSY)
     if not rec:
         raise ValueError("没有批准记录")
     raw = (folder / FILE).read_bytes()
@@ -114,10 +123,19 @@ def verify(folder, rec):
             or {i["sku"]: output_digest(i) for i in doc["items"]} !=
                {s: p["output"] for s, p in rec["items"].items()}):
         raise ValueError("版本或商品摘要与批准记录不符")
+    if any(i["alibaba_card"] and not rec["items"][i["sku"]]["link_approved"] for i in doc["items"]):
+        raise ValueError("含未获批准的链接")
     return doc
 
 
-def publish(folder, now, last, action, report, sheet_hash, operator):
+def write_synced(path, data, mode="wb"):
+    with path.open(mode) as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def publish(folder, now, last, action, report, sheet_hash, operator, cleanup):
     prev = last and last["catalog_version"]
     day = now.date().isoformat()
     serial = version_key(prev)[1] + 1 if prev and prev.startswith(day + ".") else 1
@@ -131,21 +149,23 @@ def publish(folder, now, last, action, report, sheet_hash, operator):
                approval_version=version if action == "APPROVE" else last["approval_version"],
                previous_version=prev, approval_sheet_sha256=sheet_hash, approver="亮哥",
                pilot_ready=usable >= report.meta["minimum_usable"], built_by=operator, built_at=doc["generated_at"],
-               items={i["sku"]: dict(approved=report.approved[i["sku"]], output=output_digest(i)) for i in items})
+               items={sku: dict(approved=report.approved[sku], output=output_digest(item),
+                                link_approved=report.link_approved[sku]) for sku, item in report.items.items()})
     try:
         check_record(rec, last)
     except ValueError as exc:
         raise ValueError("批准记录无效，请检查交付人、系统时间和版本") from exc
     with TemporaryDirectory(dir=folder) as temp:
         stage = Path(temp)
-        (stage / FILE).write_bytes(raw)
-        (stage / HASH).write_bytes((rec["catalog_sha256"] + "\n").encode())
+        write_synced(stage / FILE, raw)
+        write_synced(stage / HASH, (rec["catalog_sha256"] + "\n").encode())
         if verify(stage, rec) != doc:
             raise ValueError("回读文件与审批内容不一致")
+        # From the first replacement onwards, any interruption requires manual recovery.
+        cleanup.pop_all()
         for name in (FILE, HASH):
             (stage / name).replace(folder / name)
-        with (folder / LOG).open("ab") as stream:
-            stream.write(r.encode(rec))
+        write_synced(folder / LOG, r.encode(rec), "ab")
     print(version, doc["catalog_status"], f"可用商品数 {usable}", "可开始试点" if rec["pilot_ready"] else "不可开始试点")
 
 
@@ -164,17 +184,25 @@ def run(args, now):
         show(report)
         return int(bool(report.errors))
     folder = args.dir
+    lock = folder / MARKER
     if args.command == "verify":
+        if lock.exists():
+            raise ValueError(BUSY)
         doc = verify(folder, latest(folder))
+        if lock.exists():
+            raise ValueError(BUSY)
         print("核验通过", doc["catalog_version"], doc["catalog_status"], "有效截止", doc["valid_until"])
         return 0
     folder.mkdir(parents=True, exist_ok=True)
-    lock = folder / ".writing"
-    lock.touch(exist_ok=False)
-    try:
+    with ExitStack() as cleanup:
+        try:
+            lock.touch(exist_ok=False)
+        except FileExistsError as exc:
+            raise ValueError(BUSY) from exc
+        cleanup.callback(lock.unlink)
         last = latest(folder)
         if args.command == "withdraw":
-            doc = verify(folder, last)
+            doc = verify(folder, last, writing=True)
             if not doc["items"] or not args.all and args.sku not in last["items"]:
                 raise ValueError("目录已停用或没有该 SKU")
             report = r.Report(source=doc["source_updated_at"], end=doc["valid_until"],
@@ -184,6 +212,7 @@ def run(args, now):
                 if not args.all and args.sku != sku:
                     report.items[sku] = item
                     report.approved[sku] = last["items"][sku]["approved"]
+                    report.link_approved[sku] = last["items"][sku]["link_approved"]
             action, sheet_hash = "WITHDRAW", last["approval_sheet_sha256"]
         else:
             if args.reuse and not last:
@@ -194,10 +223,9 @@ def run(args, now):
             if report.errors or report.pending:
                 return 1
             action, sheet_hash = ("REUSE" if args.reuse else "APPROVE"), r.digest(raw)
-        publish(folder, now, last, action, report, sheet_hash, args.by)
-        return 0
-    finally:
+        publish(folder, now, last, action, report, sheet_hash, args.by, cleanup)
         lock.unlink()
+        return 0
 
 
 def main(argv=None):

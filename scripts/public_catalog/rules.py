@@ -4,11 +4,14 @@ import json
 import math
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 BJ = timezone(timedelta(hours=8))
 WEEK = timedelta(days=7)
@@ -20,7 +23,7 @@ CARD = FIELDS["alibaba_card"]["anyOf"][1]
 CATEGORIES = {v.replace("_", " ").title(): v for v in FIELDS["category"]["enum"]}
 GRADES = {v.title(): v for v in ATTR["grade"]["enum"]}
 UNITS = {"piece（片）": "piece", "strand（根）": "strand"}
-INTERNAL = re.compile(r"\bB\d+\b|SDD|幅度|[%％]", re.I)
+INTERNAL = re.compile(r"(?<![A-Za-z0-9])[Bb]\d+(?![A-Za-z0-9])|[Ss][Dd][Dd]|幅度|%")
 BAD_TEXT = re.compile(r"[<>\x00-\x1f\x7f-\x9f]|_x00[01][0-9a-f]_", re.I)
 URL = re.compile(r"://|www\.|(?:[\w-]+\.)+[a-z]{2,}\b", re.I)
 HEADERS = ("序号 SKU（方舟产品编号） 英文名称 产品族 工艺档 长度（英寸） 色号 单件克重（克） "
@@ -101,7 +104,7 @@ def schema_errors(value, spec=SCHEMA, path=""):
             yield path + " 包含非法文本"
         if not path.endswith((".canonical_url", ".alibaba_product_id")) and re.search(r"\d{11}", value):
             yield path + " 含长编号"
-        if path.endswith((".name_en", ".weft_width", ".tape_size")) and INTERNAL.search(value):
+        if path.endswith((".name_en", ".weft_width", ".tape_size")) and INTERNAL.search(unicodedata.normalize("NFKC", value)):
             yield path + " 含内部等级"
     elif kind == "number" and type(value) in (int, float):
         if not spec["exclusiveMinimum"] < value <= spec["maximum"] or re.search(r"\d{11}", str(value)):
@@ -118,6 +121,8 @@ def link_errors(pid, url, seen):
             yield "国际站域名或协议错误"
     except ValueError:
         yield "网址错误"
+    if not pid:
+        return
     if not re.search(r"(?<!\d)" + re.escape(pid) + r"(?!\d)", url):
         yield "编号和链接不一致"
     for key, value in ((("id", pid), url), (("url", url), pid)):
@@ -134,7 +139,7 @@ def validate(doc):
     items = doc["items"]
     ids = [i["sku"] for i in items]
     source = parse(doc["source_updated_at"])
-    if (not doc["catalog_version"].startswith(day + ".") or end > generated + WEEK
+    if (not doc["catalog_version"].startswith(day + ".") or end > generated + WEEK or source > generated
             or bool(items) != (doc["catalog_status"] == "ACTIVE")
             or ids != sorted(ids) or len(set(s.lower() for s in ids)) != len(ids)):
         raise ValueError("版本、有效期、目录状态或 SKU 错误")
@@ -161,6 +166,7 @@ class Report:
     notes: list = field(default_factory=list)
     items: dict = field(default_factory=dict)
     approved: dict = field(default_factory=dict)
+    link_approved: dict = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
     source: str = ""
     end: str = ""
@@ -178,30 +184,104 @@ def day_value(value, label, errors):
         return None
 
 
-def read_sheet(raw):
+def cell_value(cell):
+    value = cell.value
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def check_cell(cell, errors):
+    if cell.data_type in ("f", "e"):
+        errors.append(f"{cell.coordinate} 请用实际值替换公式或错误值")
+    if cell.comment:
+        errors.append(f"{cell.coordinate} 请将批注意见落实到表格后移除批注")
+    if cell.hyperlink and (cell.hyperlink.target != cell.value or cell.hyperlink.location
+                           or cell.hyperlink.display not in (None, cell.value)):
+        errors.append(f"{cell.coordinate} 请移除与单元格文字不同的超链接")
+    fmt = cell.number_format
+    if ";" in fmt or '"' in fmt:
+        errors.append(f"{cell.coordinate} 请清除自定义显示格式，使用常规、文本或日期格式")
+    elif type(cell.value) in (int, float) and fmt not in ("General", "@"):
+        precision = len(fmt.partition(".")[2])
+        if not re.fullmatch(r"0(?:\.[0#]+)?", fmt) or round(cell.value, precision) != cell.value:
+            errors.append(f"{cell.coordinate} 请改用常规格式，确保显示完整数值")
+
+
+def sheet_rows(sheet, errors):
+    from openpyxl.utils import get_column_letter
+
+    if sheet.sheet_state != "visible":
+        errors.append("请取消隐藏「商品审批」工作表")
+    labels, rows, cols = {}, [], []
+    hidden = {i for dim in sheet.column_dimensions.values() if dim.hidden
+              for i in range(dim.min, dim.max + 1)}
+    for n, row in enumerate(sheet.iter_rows(), 1):
+        if not cols:
+            names = [re.sub(r"\s", "", str(c.value)) for c in row]
+            if "英文名称" not in names and "SKU（方舟产品编号）" not in names:
+                for j, name in enumerate(names):
+                    for label, offset in META.items():
+                        if name != label and not (label == "最少可用商品数" and name.startswith(label + "（")):
+                            continue
+                        if label in labels:
+                            errors.append(f"{row[j].coordinate} 请删除重复的{label}标签")
+                            continue
+                        if j+offset >= len(row):
+                            raise ValueError(f"{row[j].coordinate} 请恢复{label}的模板布局")
+                        for gap in row[j+1:j+offset]:
+                            if gap.value is not None or gap.comment:
+                                errors.append(f"{gap.coordinate} 请移除多余内容，恢复{label}的模板合并布局")
+                        value = row[j+offset]
+                        for cell in (row[j], value):
+                            check_cell(cell, errors)
+                            if cell.column in hidden or sheet.row_dimensions[n].hidden:
+                                errors.append(f"{cell.coordinate} 请取消隐藏{label}所在行列")
+                        labels[label] = (n, cell_value(value))
+                continue
+            for name in HEADERS:
+                found = [c for c, text in zip(row, names) if text == name]
+                if not found:
+                    errors.append(f"第{n}行 请补齐表头「{name}」")
+                elif len(found) > 1:
+                    errors.append(f"{found[-1].coordinate} 请删除重复表头「{name}」")
+                else:
+                    cols.append(found[0].column-1)
+            if len(cols) != len(HEADERS):
+                raise ValueError("\n".join(errors))
+            for area in sheet.merged_cells.ranges:
+                if area.max_row >= n:
+                    errors.append(f"{area} 请取消合并并逐行填写")
+            for j in cols:
+                check_cell(row[j], errors)
+                if j+1 in hidden and j != cols[-1]:
+                    errors.append(f"请取消隐藏{get_column_letter(j+1)}列（{names[j]}）")
+        else:
+            cells = [row[j] for j in cols]
+            if not any(c.value is not None or c.comment for c in (*cells[:14], *cells[15:17])):
+                continue
+            for cell in (*cells[:14], *cells[15:17]):
+                check_cell(cell, errors)
+            rows.append((n, [cell_value(c) for c in cells]))
+        if sheet.row_dimensions[n].hidden or sheet.sheet_format.zeroHeight:
+            errors.append(f"第{n}行 请清除筛选并取消隐藏行")
+    if not cols:
+        raise ValueError("缺少商品审批表头")
+    return labels, rows
+
+
+def read_sheet(raw, errors):
     from openpyxl import load_workbook
 
-    book = load_workbook(BytesIO(raw), read_only=True, keep_links=False)
+    # openpyxl automatically renames duplicate tabs, obscuring which one was signed.
+    with ZipFile(BytesIO(raw)) as archive:
+        root = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        titles = [s.get("name") for s in root.findall("{*}sheets/{*}sheet")]
+        if titles.count("商品审批") != 1:
+            raise ValueError("请保留且只保留一个「商品审批」工作表")
+    book = load_workbook(BytesIO(raw), keep_links=False)
     try:
-        if "商品审批" not in book.sheetnames:
-            raise ValueError("缺少商品审批页")
-        rows = list(book["商品审批"].values)
+        return sheet_rows(book["商品审批"], errors)
     finally:
         book.close()
-    labels = {}
-    for index, row in enumerate(rows):
-        names = [re.sub(r"\s", "", str(x)) for x in row]
-        if "英文名称" in names or "SKU（方舟产品编号）" in names:
-            missing = [h for h in HEADERS if names.count(h) != 1]
-            if missing:
-                raise ValueError(f"第{index+1}行 缺列或重名 " + "、".join(missing))
-            cols = [names.index(h) for h in HEADERS]
-            return labels, [(n, [r[c] for c in cols]) for n, r in enumerate(rows[index+1:], index+2)]
-        for j, name in enumerate(names):
-            for label, offset in META.items():
-                if name == label or (label == "最少可用商品数" and name.startswith(label + "（")):
-                    labels[label] = (index+1, row[j+offset] if j+offset < len(row) else None)
-    raise ValueError("缺少商品审批表头")
 
 
 def approval(labels, report, now, prior):
@@ -218,6 +298,8 @@ def approval(labels, report, now, prior):
         if not isinstance(source, datetime):
             raise ValueError
         report.source = stamp(source.replace(tzinfo=BJ))
+        if parse(report.source) > now:
+            report.errors.append(f"第{cell('规格查询时间')[0]}行 规格查询时间晚于当前时间，请重新核实")
     except ValueError:
         report.errors.append(f"第{cell('规格查询时间')[0]}行 规格查询时间缺失或错误")
     decision = None
@@ -247,20 +329,31 @@ def approval(labels, report, now, prior):
 
 def card_for(row, now, report, seen, errors, prefix):
     pid, url, status, checked = row[10:14]
-    if status in ("否", "没有上架") or not any(v is not None for v in row[10:14]):
+    if status == "没有上架":
+        if any(v is not None for v in (pid, url, checked)):
+            errors.append("没有上架时请清空国际站商品编号、链接和核对日期")
         return None
-    if status != "是" or not pid or not url or not checked:
+    if not any(v is not None for v in row[10:14]):
+        return None
+    if status != "否" and (status != "是" or not pid or not url or not checked):
         errors.append("国际站信息有缺项或在架状态错误")
-    pid, url = str(pid or ""), str(url or "")
+    pid = str(pid) if pid is not None else ""
+    url = str(url) if url is not None else ""
+    for field, value in (("alibaba_product_id", pid), ("canonical_url", url)):
+        if value:
+            errors.extend(schema_errors(value, CARD["properties"][field], "." + field))
     if pid and url:
         errors.extend(link_errors(pid, url, seen))
-    day = day_value(checked, "核对日期", errors)
+    elif url:
+        errors.extend(link_errors("", url, {}))
+    day = day_value(checked, "核对日期", errors) if checked is not None else None
     if day and day > now.date():
         errors.append("核对日期晚于今天")
-    verified = midnight(day or now.date())
+    if status != "是" or not day:
+        return None
+    verified = midnight(day)
     card = dict(alibaba_product_id=pid, canonical_url=url, listing_status="ACTIVE",
                 verified_at=stamp(verified), valid_until=min(report.end, stamp(verified + WEEK)))
-    errors.extend(schema_errors(card, CARD))
     if verified + WEEK <= now:
         report.notes.append(prefix + "核对已满 7 天，请运营复核")
         return None
@@ -268,8 +361,8 @@ def card_for(row, now, report, seen, errors, prefix):
 
 
 def inspect(raw, now, prior=None):
-    labels, rows = read_sheet(raw)
     report = Report()
+    labels, rows = read_sheet(raw, report.errors)
     decision = approval(labels, report, now, prior)
     seen, ids = {}, {}
     for n, row in rows:
@@ -301,8 +394,13 @@ def inspect(raw, now, prior=None):
             errors.append("英文名称须填写非空文本，不接受公式")
         if isinstance(row[16], str) and (BAD_TEXT.search(row[16]) or URL.search(row[16])):
             errors.append("备注包含非法文本")
-        if not prior and row[15] not in (None, "批准", "不批准"):
-            errors.append("单行决定错误")
+        if row[15] not in (None, "批准", "不批准"):
+            errors.append("单行决定请选批准、不批准或留空，去掉首尾空格")
+        if prior and row[15] == "不批准":
+            errors.append(sku + " 已标为不批准，请用 withdraw 撤下")
+        link_approved = prior["items"][sku]["link_approved"] if prior else row[12] == "是"
+        if row[12] == "是" and not link_approved:
+            errors.append(sku + " 链接未获批准，请重签整表")
         attrs = dict(grade=GRADES.get(grade), length_inch=length, color_code=color, weight_g=weight,
                      pack_unit=UNITS.get(unit), weft_width=width, tape_size=tape, texture=None, hair_material=None)
         item = dict(sku=sku, name_en=name, category=category, public_attributes=attrs,
@@ -318,6 +416,7 @@ def inspect(raw, now, prior=None):
                 decision == "按单行决定" and row[15] == "批准"):
             report.items[sku] = item
             report.approved[sku] = approved
+            report.link_approved[sku] = link_approved
     if prior:
         for sku in prior["items"].keys() - report.items.keys():
             report.errors.append(sku + " 缺行，请用 withdraw 撤下")

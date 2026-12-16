@@ -9,9 +9,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from jsonschema import Draft202012Validator
 from openpyxl import load_workbook
+from openpyxl.comments import Comment
 
 from scripts.public_catalog import cli, lookup, rules as r
 
@@ -173,7 +175,7 @@ class Catalog(unittest.TestCase):
         both = url + "?ref=1600000000001"
         self.edit(L8=both, L9=both)
         self.assertIn("冲突", self.call(ok=False))
-        self.edit(K8="1600000000002", L8=url, M10="没有上架")
+        self.edit(K8="1600000000002", L8=url, K10=None, L10=None, M10="没有上架", N10=None)
         self.call()
         self.assertIsNone(self.doc()["items"][2]["alibaba_card"])
 
@@ -357,3 +359,208 @@ print(lookup.lookup(p, rules.digest(p.read_bytes()), 'search',
         for word in ("SDD", "B12", "standard 20"):
             result = lookup.lookup(self.file, sha, "search", at=NOW, keyword=word)
             self.assertEqual(result["status"], "NOT_FOUND")
+
+    def test_internal_boundaries(self):
+        for text in ("Standard B1发帘", "Standard_B12", "发帘Ｂ１", "Ｂ1", "B１２", "ＳＤＤ"):
+            with self.subTest(text=text):
+                self.edit(C8=text)
+                self.call(ok=False)
+                doc = r.decode((FIX / "catalog.json").read_bytes())
+                doc["items"][0]["name_en"] = text
+                with self.assertRaises(ValueError):
+                    r.validate(doc)
+        self.edit(C8="AB12 B12A", G8="#1B", G9="#2B")
+        self.call()
+
+    def test_listing_checks_when_off(self):
+        for changes in [dict(M8="没有上架"), dict(M8="否", N8="2027-01-01"),
+                        dict(M8="否", L8="https://example.org/1600000000001"),
+                        dict(M8="否", K8="123456"), dict(M8="否", L8=None, K8="bad"),
+                        dict(M8="否", K8=None, L8="bad")]:
+            with self.subTest(changes=changes):
+                self.edit(**changes)
+                self.call(ok=False)
+
+    def test_never_approved_link(self):
+        self.edit(M8="否")
+        self.call()
+        self.edit()
+        self.assertIn("重签", self.call("build", "--reuse", ok=False))
+        self.assertIsNone(self.doc()["items"][0]["alibaba_card"])
+
+    def test_link_approval_persists(self):
+        self.edit(N8="2026-12-11")
+        self.call()
+        self.assertIsNone(self.doc()["items"][0]["alibaba_card"])
+        self.edit(M8="否")
+        self.call("build", "--reuse")
+        self.call("withdraw", "--sku", "EX-2")
+        self.edit()
+        self.call("build", "--reuse")
+        self.assertIsNotNone(self.doc()["items"][0]["alibaba_card"])
+        rec = cli.latest(self.out)
+        self.assertTrue(rec["items"]["EX-1"]["link_approved"])
+        self.assertFalse(rec["items"]["EX-5"]["link_approved"])
+        rec["items"]["EX-5"]["link_approved"] = True
+        self.log.write_bytes(self.log.read_bytes().rsplit(b"\n", 2)[0] + b"\n" + r.encode(rec))
+        self.call("verify", ok=False)
+
+    def test_template_layout(self):
+        s = load_workbook(self.sheet).active
+        self.assertIn("C4:D4", map(str, s.merged_cells.ranges))
+        self.assertIn("\n", s["B7"].value)
+        self.assertTrue(s.column_dimensions["R"].hidden)
+        self.assertEqual([s[k].data_type for k in ("M5", "O8", "R8")], ["f"]*3)
+        self.call()
+
+    def test_visibility(self):
+        for change, location in [
+                (lambda s: s.merge_cells("P8:P9"), "P8:P9"),
+                (lambda s: s.merge_cells("S7:T7"), "S7:T7"),
+                (lambda s: setattr(s.row_dimensions[7], "hidden", True), "7"),
+                (lambda s: setattr(s.row_dimensions[9], "hidden", True), "9"),
+                (lambda s: s.column_dimensions.group("K", "N", hidden=True), "K"),
+                (lambda s: setattr(s.column_dimensions["P"], "hidden", True), "P"),
+                (lambda s: setattr(s.column_dimensions["H"], "hidden", True), "H"),
+                (lambda s: setattr(s, "sheet_state", "veryHidden"), "商品审批"),
+                (lambda s: setattr(s["A6"], "value", "整批决定"), "A6"),
+                (lambda s: setattr(s["T7"], "value", "决定"), "T7"),
+                (lambda s: setattr(s["P8"], "comment", Comment("不批准", "Example")), "P8"),
+                (lambda s: setattr(s["P8"], "number_format", ';;;' ), "P8"),
+                (lambda s: setattr(s["L8"], "hyperlink", "https://evil.example/"), "L8"),
+                (lambda s: setattr(s["G4"], "comment", Comment("未签", "Example")), "G4"),
+                (lambda s: setattr(s["C4"], "number_format", '0;0;0;"不批准"'), "C4")]:
+            with self.subTest(location=location):
+                book = load_workbook(FIX / "fictional.xlsx")
+                book.active["P8"] = "不批准"
+                change(book.active)
+                book.save(self.sheet)
+                self.assertIn(location, self.call(ok=False))
+
+    def rewrite_xml(self, name, old, new):
+        with ZipFile(self.sheet) as z:
+            parts = {key: z.read(key) for key in z.namelist()}
+        self.assertIn(old, parts[name])
+        parts[name] = parts[name].replace(old, new)
+        with ZipFile(self.sheet, "w") as z:
+            for key, value in parts.items():
+                z.writestr(key, value)
+
+    def test_ambiguous_sheet(self):
+        self.rewrite_xml("xl/workbook.xml", "材质说法".encode(), "商品审批".encode())
+        self.call(ok=False)
+
+    def test_formula_and_decision(self):
+        for cell, value in [("P8", " 不批准 "), ("P8", '="不批准"'), ("C4", '="全部批准"'),
+                            ("K8", "=1+2"), ("C8", '="Standard"'), ("P8", "批准 ")]:
+            self.edit(**{cell:value})
+            self.call(ok=False)
+        self.edit()
+        self.call()
+        self.edit(P8="不批准")
+        self.call("build", "--reuse", ok=False)
+
+    def test_write_barrier(self):
+        self.call()
+        marker = self.out / ".writing"
+        marker.touch()
+        for command in [("verify",), ("build", "--new"), ("withdraw", "--all")]:
+            with self.subTest(command=command):
+                self.assertIn("写入", self.call(*command, ok=False))
+        marker.unlink()
+        with patch.object(Path, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.call("withdraw", "--all")
+        self.assertTrue(marker.exists())
+        self.call("verify", ok=False)
+
+    def test_sync_failure(self):
+        self.call()
+        marker = self.out / ".writing"
+        with patch("os.fsync", side_effect=OSError("stage")):
+            self.call(ok=False)
+        self.assertFalse(marker.exists())
+        with patch("os.fsync", side_effect=[None, None, OSError("log")]):
+            self.call(ok=False)
+        self.assertTrue(marker.exists())
+        self.call("verify", ok=False)
+
+    def test_withdrawn_bad_clock(self):
+        self.call()
+        self.call("withdraw", "--all")
+        self.now -= timedelta(seconds=1)
+        self.assertIn(b"CLOCK_INVALID", self.query("EX-1"))
+
+    def test_query_edges(self):
+        self.edit(G8="#1B-2B", G9="Dark Brown")
+        self.call()
+        sha = r.digest(self.file.read_bytes())
+        for key, sku in [("  EX-1  ", "EX-1"), ("#1B-2B", "EX-1"), ("18in dark brown", "EX-2")]:
+            with self.subTest(key=key):
+                result = lookup.lookup(self.file, sha, "search", at=NOW, keyword=key)
+                self.assertEqual(result["status"], "OK")
+                self.assertEqual(result["data"]["items"][0]["sku"], sku)
+        with patch.object(Path, "read_bytes", side_effect=AssertionError), self.assertRaises(ValueError):
+            lookup.lookup(self.file, sha, "unknown", sku="EX-1")
+
+    def test_future_source(self):
+        self.edit(G5="2026-12-18 15:00:01")
+        self.call("check", ok=False)
+        self.call(ok=False)
+        doc = r.decode((FIX / "catalog.json").read_bytes())
+        for obj in [doc, *doc["items"]]:
+            obj["source_updated_at"] = "2026-12-18T07:00:01Z"
+        with self.assertRaises(ValueError):
+            r.validate(doc)
+
+    def test_integer_normalization(self):
+        self.call()
+        self.rewrite_xml("xl/worksheets/sheet1.xml", b"<v>18</v>", b"<v>18.0</v>")
+        self.rewrite_xml("xl/worksheets/sheet1.xml", b"<v>4</v>", b"<v>4.0</v>")
+        self.rewrite_xml("xl/worksheets/sheet1.xml", b"<v>20</v>", b"<v>20.0</v>")
+        self.call("build", "--reuse")
+        self.call()
+        attrs = self.doc()["items"][0]["public_attributes"]
+        self.assertIs(type(attrs["length_inch"]), int)
+        self.assertIs(type(attrs["weight_g"]), int)
+        self.assertIs(type(cli.latest(self.out)["minimum_usable"]), int)
+        for key in ("F8", "H8", "C5"):
+            self.edit(**{key:"18"})
+            self.call(ok=False)
+
+    def test_visible_values_match_input(self):
+        for address, value, fmt in [("H8", 2.5, "0"), ("H8", 2.555, "0.##"),
+                                    ("H8", 0.5, "0%"), ("C5", 4, "00000")]:
+            with self.subTest(address=address, fmt=fmt):
+                book = load_workbook(FIX / "fictional.xlsx")
+                book.active[address] = value
+                book.active[address].number_format = fmt
+                book.save(self.sheet)
+                self.assertIn(address, self.call(ok=False))
+        book = load_workbook(FIX / "fictional.xlsx")
+        book.active.unmerge_cells("A4:B4")
+        book.active["B4"] = "按单行决定"
+        book.save(self.sheet)
+        self.assertIn("B4", self.call(ok=False))
+
+    def test_second_replace_interrupted(self):
+        self.call()
+        original_replace = Path.replace
+        def fail_hash(path, target):
+            if target.name == cli.HASH:
+                raise OSError("hash")
+            return original_replace(path, target)
+
+        with patch.object(Path, "replace", fail_hash):
+            self.call("withdraw", "--all", ok=False)
+        self.assertTrue((self.out / ".writing").exists())
+        self.assertIn("写入", self.call("verify", ok=False))
+
+    def test_hidden_filter_and_empty_row(self):
+        book = load_workbook(self.sheet)
+        book.active.auto_filter.ref = "A7:Q13"
+        book.active.row_dimensions[14].hidden = True
+        book.save(self.sheet)
+        self.call()
+        book.active.row_dimensions[8].hidden = True
+        book.save(self.sheet)
+        self.assertIn("第8行", self.call(ok=False))

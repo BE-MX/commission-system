@@ -36,6 +36,13 @@ def matches(item, text):
     color = a["color_code"].lower().removeprefix("#")
     words = normalize(item["name_en"] + " " + item["category"]).split()
     text = normalize(text)
+    # Match composite colors before unit and word parsing splits them apart.
+    parts = normalize(color).split()
+    if len(parts) > 1:
+        pattern = r"(?<!\S)#?" + r"\s+".join(map(re.escape, parts)) + r"(?!\S)"
+        text, count = re.subn(pattern, " ", text)
+        if count and not text.strip():
+            return True
     for number, unit in UNIT.findall(text):
         key = "weight_g" if unit.startswith("g") else "length_inch"
         if Decimal(number) != Decimal(str(a[key])):
@@ -57,10 +64,12 @@ def search_args(keyword, category=None, limit=3):
             or any(c in keyword for c in "*?%") or type(limit) is not int or not 1 <= limit <= 5
             or category is not None and category not in r.CATEGORIES.values()):
         raise ValueError("搜索参数错误")
-    return keyword, category, limit
+    return keyword.strip(), category, limit
 
 
 def lookup(path, sha256, operation, *, at=None, **params):
+    if operation not in ("search", "link", "price"):
+        raise ValueError("未知查询操作")
     if operation == "search":
         try:
             keyword, category, limit = search_args(**params)
@@ -78,10 +87,10 @@ def lookup(path, sha256, operation, *, at=None, **params):
         return response(None, "CATALOG_INVALID")
     version = doc["catalog_version"]
     now = at or r.clock()
-    if doc["catalog_status"] == "WITHDRAWN":
-        return response(version, "CATALOG_WITHDRAWN")
     if now < r.parse(doc["generated_at"]):
         return response(version, "CLOCK_INVALID")
+    if doc["catalog_status"] == "WITHDRAWN":
+        return response(version, "CATALOG_WITHDRAWN")
     if now >= r.parse(doc["valid_until"]):
         return response(version, "EXPIRED", doc)
     items = doc["items"]
