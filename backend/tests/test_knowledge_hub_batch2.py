@@ -3388,8 +3388,8 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     finally:
         sa_client.close()
 
-    # 3. fit_agent_knowledge_payload: (a) trims regular snippets first before touching top-3 redlines or dropping items;
-    #    (b) cuts top-3 redline text proportionally down to >= 300 B floor before dropping regular items (never below 3)
+    # 3. fit_agent_knowledge_payload: (a) trims regular snippets first;
+    #    (b) drops tail regular items down to 3 before proportionally cutting top-3 redline text (>= 300 B floor)
     redline_entry = {
         "document_id": 1,
         "revision_id": 1,
@@ -3454,40 +3454,42 @@ def test_r3_item2_7_agent_redline_full_text_and_snippet_first_trimming(db, monke
     assert trailing_cond in fitted_trim["redlines"][0]["section_text"]
     assert "section_text" not in fitted_trim["items"][0]
 
-    # When budget forces shrinking past 48-char snippets, proportional redline cut (keeping >= 300 B) runs first
-    prop_cut_probe = {
-        "count": 6,
+    # When budget forces shrinking past 48-char snippets, tail regular items are dropped down to 3 first
+    drop_first_probe = {
+        "count": 4,
         "truncated": True,
-        "items": [dict(redline_stub), *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries]],
-        "redlines": [{**slim_rl, "section_text": "x" * 700, "section_text_truncated": True}],
-        "evidence_refs": sample_payload["evidence_refs"],
+        "items": [
+            dict(redline_stub),
+            *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries[:3]],
+        ],
+        "redlines": [dict(slim_rl)],
+        "evidence_refs": sample_payload["evidence_refs"][:4],
     }
-    prop_cut_bytes = len(json.dumps(prop_cut_probe, ensure_ascii=False).encode("utf-8")) + 20
-    fitted_prop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=prop_cut_bytes)
-    assert len(fitted_prop["redlines"]) == 1
-    assert len(fitted_prop["redlines"][0]["section_text"].encode("utf-8")) >= 300
-    assert fitted_prop["redlines"][0].get("section_text_truncated") is True
-    assert sum(1 for it in fitted_prop["items"] if not it.get("is_redline_companion")) == 5
+    drop_first_bytes = len(json.dumps(drop_first_probe, ensure_ascii=False).encode("utf-8")) + 20
+    fitted_drop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=drop_first_bytes)
+    assert len(fitted_drop["redlines"]) == 1
+    assert trailing_cond in fitted_drop["redlines"][0]["section_text"]
+    assert fitted_drop["redlines"][0].get("section_text_truncated") is False
+    assert sum(1 for it in fitted_drop["items"] if not it.get("is_redline_companion")) == 3
 
-    # Once top redline hits its >= 300 B floor, tail regular items are dropped down to 3 (never below 3)
-    floor_drop_probe = {
+    # Once regular items reach the 3-item floor, top-3 redline text is cut proportionally (keeping >= 300 B)
+    prop_cut_probe = {
         "count": 4,
         "truncated": True,
         "items": [
             {**redline_stub, "section_text_truncated": True},
             *[{**r, "snippet": r["snippet"][:48] + "…"} for r in regular_entries[:3]],
         ],
-        "redlines": [{**slim_rl, "section_text": "x" * 360, "section_text_truncated": True}],
+        "redlines": [{**slim_rl, "section_text": "x" * 500, "section_text_truncated": True}],
         "evidence_refs": sample_payload["evidence_refs"][:4],
     }
-    drop_reg_bytes = len(json.dumps(floor_drop_probe, ensure_ascii=False).encode("utf-8")) + 20
-    fitted_drop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=drop_reg_bytes)
-    assert any(it["evidence_ref"] == "knowledge:1:1:0" and "section_text" not in it for it in fitted_drop["items"])
-    assert len(fitted_drop["redlines"]) == 1
-    assert len(fitted_drop["redlines"][0]["section_text"].encode("utf-8")) >= 300
-    assert fitted_drop["redlines"][0].get("section_text_truncated") is True
-    assert len(fitted_drop["items"]) < 6
-    assert sum(1 for it in fitted_drop["items"] if not it.get("is_redline_companion")) >= 3
+    prop_cut_bytes = len(json.dumps(prop_cut_probe, ensure_ascii=False).encode("utf-8")) + 20
+    fitted_prop = service.fit_agent_knowledge_payload(sample_payload, max_bytes=prop_cut_bytes)
+    assert any(it["evidence_ref"] == "knowledge:1:1:0" and "section_text" not in it for it in fitted_prop["items"])
+    assert len(fitted_prop["redlines"]) == 1
+    assert len(fitted_prop["redlines"][0]["section_text"].encode("utf-8")) >= 300
+    assert fitted_prop["redlines"][0].get("section_text_truncated") is True
+    assert sum(1 for it in fitted_prop["items"] if not it.get("is_redline_companion")) == 3
 
     # 4. Section payload also trims regular section body/text before ever touching redline_companions
     sec_payload = {

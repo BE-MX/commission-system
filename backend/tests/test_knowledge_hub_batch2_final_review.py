@@ -793,3 +793,104 @@ def test_p1_item1_run_identity_12kb_customer_tool_cap_lookahead_degradation_and_
     with pytest.raises(ConflictError, match="Token 预算已用尽"):
         agent_service.prepare_agent_chat(db, claims=decode_run_token(claim_noev["run_token"]), messages=noev_msgs, tools=rep_tools, tool_choice="auto")
     assert len(captured_bodies) == calls_before
+
+
+def test_p2_item2_shrink_order_drops_tail_regulars_to_3_before_cutting_top3_redlines():
+    # Reviewer-reproduced case: 3 red lines * 2,400 B + 8 regular items (30-char titles)
+    rl_text = ("严禁未经总监书面签批口头承诺免运费退货或低于底线报价。" * 45).encode("utf-8")[:2400].decode("utf-8", errors="ignore")
+    while len(rl_text.encode("utf-8")) < 2380:
+        rl_text += "严"
+    assert 2380 <= len(rl_text.encode("utf-8")) <= 2400
+
+    redlines = []
+    items = []
+    evidence_refs = []
+    for i in range(3):
+        ref = f"knowledge:{10 + i}:{20 + i}:0"
+        rl_entry = {
+            "library_id": 1,
+            "library_name": "外贸业务知识库",
+            "library_category": "company",
+            "document_id": 10 + i,
+            "revision_id": 20 + i,
+            "version_no": 1,
+            "section_index": 0,
+            "chunk_no": 0,
+            "content_hash": f"{i:064x}",
+            "heading_path": [f"禁止条款 {i}"],
+            "title": f"外贸核心红线规范文档第{i}篇标题满三十个汉字说明"[:30],
+            "section_title": f"禁止条款 {i}",
+            "snippet": rl_text[:200],
+            "section_text": rl_text,
+            "score": 10.0 - i,
+            "knowledge_type": "sop",
+            "unit_kind": "rule",
+            "audience": "redline",
+            "customer_status": "none",
+            "authority_level": "policy",
+            "review_due": None,
+            "valid_until": None,
+            "disputed": False,
+            "is_redline_companion": True,
+            "evidence_ref": ref,
+        }
+        items.append({k: rl_entry[k] for k in knowledge_service._REDLINE_ITEM_STUB_KEYS if k in rl_entry})
+        redlines.append(rl_entry)
+        evidence_refs.append({
+            "evidence_ref": ref, "content_hash": rl_entry["content_hash"],
+            "evidence_content_hash": rl_entry["content_hash"], "audience": "redline",
+            "authority_level": "policy", "freshness": "current",
+        })
+
+    reg_title = "常规售后与客户跟进标准作业指导书文档标题三十字示例"[:30]
+    reg_snip = "收到客户退货或售后诉求后须核验签收时间、开箱视频与产品批次编码。" * 3
+    for j in range(8):
+        ref = f"knowledge:{100 + j}:{200 + j}:1"
+        items.append({
+            "library_id": 1,
+            "library_name": "外贸业务知识库",
+            "library_category": "company",
+            "document_id": 100 + j,
+            "revision_id": 200 + j,
+            "version_no": 1,
+            "section_index": 1,
+            "chunk_no": 0,
+            "content_hash": f"{100 + j:064x}",
+            "heading_path": [f"处理流程 {j}"],
+            "title": reg_title,
+            "section_title": f"处理流程 {j}",
+            "snippet": reg_snip,
+            "score": 5.0 - j * 0.1,
+            "knowledge_type": "sop",
+            "unit_kind": "sop",
+            "audience": "internal",
+            "customer_status": "none",
+            "authority_level": "sop",
+            "review_due": None,
+            "valid_until": None,
+            "disputed": False,
+            "is_redline_companion": False,
+            "evidence_ref": ref,
+        })
+        evidence_refs.append({
+            "evidence_ref": ref, "content_hash": f"{100 + j:064x}",
+            "evidence_content_hash": f"{100 + j:064x}", "audience": "internal",
+            "authority_level": "sop", "freshness": "current",
+        })
+
+    payload = {
+        "count": len(items),
+        "items": items,
+        "redlines": redlines,
+        "evidence_refs": evidence_refs,
+        "generation": 1,
+        "truncated": False,
+    }
+    raw = mcp_knowledge_tools._fit_ok(payload, max_bytes=12_000)
+    assert len(raw.encode("utf-8")) <= 12_000
+    data = json.loads(raw)["data"]
+    kept_regs = [it for it in data["items"] if not it.get("is_redline_companion") and it.get("audience") != "redline"]
+    assert len(kept_regs) == 3
+    assert len(data["redlines"]) == 3
+    for rl in data["redlines"]:
+        assert len(rl["section_text"].encode("utf-8")) >= 2_000

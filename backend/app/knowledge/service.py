@@ -1164,19 +1164,7 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
         if _json_utf8_len(out) <= max_bytes:
             return out
 
-        # 4. Cut top-3 red-line texts proportionally (never to empty; keep >= ~300 B each, flagged)
-        if isinstance(out.get("redlines"), list):
-            while _json_utf8_len(out) > max_bytes:
-                if not _proportionally_cut_top_redlines(
-                    out["redlines"],
-                    _json_utf8_len(out) - max_bytes,
-                ):
-                    break
-            _sync_stub_truncation()
-            if _json_utf8_len(out) <= max_bytes:
-                return out
-
-        # 5. Drop tail regular items, never below 3
+        # 4. Drop tail regular items, never below 3, before cutting top-3 red-line texts
         initial_regs = sum(1 for it in out["items"] if isinstance(it, dict) and not _is_redline(it))
         min_keep_regs = min(MIN_AGENT_REGULAR_ITEMS, initial_regs)
         while _json_utf8_len(out) > max_bytes:
@@ -1196,6 +1184,18 @@ def fit_agent_knowledge_payload(payload: dict, *, max_bytes: int = 12_000) -> di
             _sync_refs_and_count()
         if _json_utf8_len(out) <= max_bytes:
             return out
+
+        # 5. Cut top-3 red-line texts proportionally (never to empty; keep >= ~300 B each, flagged)
+        if isinstance(out.get("redlines"), list):
+            while _json_utf8_len(out) > max_bytes:
+                if not _proportionally_cut_top_redlines(
+                    out["redlines"],
+                    _json_utf8_len(out) - max_bytes,
+                ):
+                    break
+            _sync_stub_truncation()
+            if _json_utf8_len(out) <= max_bytes:
+                return out
 
         # 6. Omit tail redlines beyond top 3 with explicit omitted_redlines count
         omitted = int(out.get("omitted_redlines") or 0)
