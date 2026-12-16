@@ -71,11 +71,11 @@ def test_migration_upgrade_backfills_company_visibility_and_downgrades_cleanly()
 
         idx_row = conn.execute(
             sa.text(
-                "SELECT id, generation, is_disclosures_imported, disclosures_version "
+                "SELECT id, generation, is_disclosures_imported, has_skipped_mandatory, disclosures_version "
                 "FROM ark_knowledge_index_states"
             )
         ).fetchone()
-        assert idx_row == (1, 1, 0, 1)
+        assert idx_row == (1, 1, 0, 0, 1)
 
         reflected = sa.MetaData()
         reflected.reflect(conn)
@@ -122,8 +122,10 @@ def test_mysql_ddl_and_revision_metadata():
     assert "ark_knowledge_sections" in ddl
     assert "ark_knowledge_index_states" in ddl
     assert "is_disclosures_imported" in ddl
+    assert "has_skipped_mandatory" in ddl
     assert "disclosures_version" in ddl
     assert "ark_knowledge_revision_metas" in ddl
+    assert "has_empty_sections" in ddl
     assert "ark_knowledge_section_metas" in ddl
     assert "ark_knowledge_disclosures" in ddl
     assert "ark_knowledge_revision_flags" in ddl

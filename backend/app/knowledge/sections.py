@@ -6,11 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import logging
+import threading
 
-from sqlalchemy import exists
+from sqlalchemy import and_, exists, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
 from app.core.time import beijing_now
 from app.knowledge.content import extract_text
@@ -18,13 +18,16 @@ from app.knowledge.models import (
     KnowledgeDocument,
     KnowledgeIndexState,
     KnowledgeRevision,
+    KnowledgeRevisionMeta,
     KnowledgeSection,
 )
 
 logger = logging.getLogger(__name__)
 
 MAX_SECTION_CHUNK_CHARS = 1200
-_HEAL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kh-section-heal")
+BACKFILL_ADVISORY_LOCK_NAME = "ark_kh_section_backfill"
+_BACKFILL_LOCK = threading.Lock()
+_BACKFILL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kh-section-backfill")
 
 
 @dataclass(frozen=True)
@@ -146,19 +149,13 @@ def slice_document_sections(content: dict) -> list[SectionSlice]:
     return slices
 
 
-def rebuild_revision_sections(
-    db: Session,
+def _build_section_rows(
     document: KnowledgeDocument,
     revision: KnowledgeRevision,
+    sliced: list[SectionSlice],
+    now,
 ) -> list[KnowledgeSection]:
-    """Rebuild KnowledgeSection rows for a revision within the caller transaction."""
-    db.query(KnowledgeSection).filter(
-        KnowledgeSection.revision_id == revision.id
-    ).delete(synchronize_session=False)
-
-    now = beijing_now()
-    sliced = slice_document_sections(revision.content_json or {})
-    rows = [
+    return [
         KnowledgeSection(
             library_id=document.library_id,
             document_id=document.id,
@@ -175,10 +172,127 @@ def rebuild_revision_sections(
         )
         for item in sliced
     ]
+
+
+def _set_revision_empty_sections_flag(db: Session, revision_id: int, is_empty: bool) -> None:
+    now = beijing_now()
+    meta = (
+        db.query(KnowledgeRevisionMeta)
+        .filter(KnowledgeRevisionMeta.revision_id == revision_id)
+        .first()
+    )
+    if meta is not None:
+        if bool(meta.has_empty_sections) != bool(is_empty):
+            meta.has_empty_sections = bool(is_empty)
+            meta.updated_at = now
+        return
+    if not is_empty:
+        return
+    try:
+        with db.begin_nested():
+            db.add(
+                KnowledgeRevisionMeta(
+                    revision_id=revision_id,
+                    has_empty_sections=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.flush()
+    except IntegrityError as exc:
+        logger.warning("concurrent init on KnowledgeRevisionMeta revision_id=%s: %s", revision_id, exc)
+        print(f"[knowledge.sections] concurrent revision meta init rev={revision_id}: {exc}", flush=True)
+        db.query(KnowledgeRevisionMeta).filter(
+            KnowledgeRevisionMeta.revision_id == revision_id
+        ).update(
+            {
+                KnowledgeRevisionMeta.has_empty_sections: True,
+                KnowledgeRevisionMeta.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+
+
+def revision_has_built_sections(db: Session, revision_id: int) -> bool:
+    """Return True if sections already exist or the revision is explicitly marked empty-content."""
+    if (
+        db.query(KnowledgeSection.id)
+        .filter(KnowledgeSection.revision_id == revision_id)
+        .limit(1)
+        .first()
+        is not None
+    ):
+        return True
+    return (
+        db.query(KnowledgeRevisionMeta.id)
+        .filter(
+            KnowledgeRevisionMeta.revision_id == revision_id,
+            KnowledgeRevisionMeta.has_empty_sections.is_(True),
+        )
+        .limit(1)
+        .first()
+        is not None
+    )
+
+
+def rebuild_revision_sections(
+    db: Session,
+    document: KnowledgeDocument,
+    revision: KnowledgeRevision,
+) -> list[KnowledgeSection]:
+    """Rebuild KnowledgeSection rows for a revision within the caller transaction."""
+    has_existing = (
+        db.query(KnowledgeSection.id)
+        .filter(KnowledgeSection.revision_id == revision.id)
+        .limit(1)
+        .first()
+        is not None
+    )
+    if has_existing:
+        db.query(KnowledgeSection).filter(
+            KnowledgeSection.revision_id == revision.id
+        ).delete(synchronize_session=False)
+
+    now = beijing_now()
+    sliced = slice_document_sections(revision.content_json or {})
+    rows = _build_section_rows(document, revision, sliced, now)
     if rows:
         db.add_all(rows)
+        _set_revision_empty_sections_flag(db, revision.id, False)
+    else:
+        _set_revision_empty_sections_flag(db, revision.id, True)
     db.flush()
     return rows
+
+
+def insert_revision_sections_if_absent(
+    db: Session,
+    document: KnowledgeDocument,
+    revision: KnowledgeRevision,
+) -> bool:
+    """Idempotently build sections for a revision without deleting an empty range.
+
+    Returns True when rows or an empty-content marker were written, False when already present.
+    """
+    if revision_has_built_sections(db, revision.id):
+        return False
+
+    now = beijing_now()
+    sliced = slice_document_sections(revision.content_json or {})
+    rows = _build_section_rows(document, revision, sliced, now)
+    try:
+        with db.begin_nested():
+            if rows:
+                db.add_all(rows)
+                _set_revision_empty_sections_flag(db, revision.id, False)
+            else:
+                _set_revision_empty_sections_flag(db, revision.id, True)
+            db.flush()
+        return True
+    except IntegrityError as exc:
+        logger.warning("concurrent section backfill insert for revision_id=%s: %s", revision.id, exc)
+        print(f"[knowledge.sections] concurrent backfill insert rev={revision.id}: {exc}", flush=True)
+        return False
 
 
 def ensure_revision_sections(
@@ -195,6 +309,17 @@ def ensure_revision_sections(
     )
     if existing:
         return existing
+    if (
+        db.query(KnowledgeRevisionMeta.id)
+        .filter(
+            KnowledgeRevisionMeta.revision_id == revision.id,
+            KnowledgeRevisionMeta.has_empty_sections.is_(True),
+        )
+        .limit(1)
+        .first()
+        is not None
+    ):
+        return []
     return rebuild_revision_sections(db, document, revision)
 
 
@@ -210,6 +335,7 @@ def _ensure_state_row(db: Session, *, generation: int = 1) -> None:
                     id=1,
                     generation=generation,
                     is_disclosures_imported=False,
+                    has_skipped_mandatory=False,
                     disclosures_version=1,
                     updated_at=now,
                 )
@@ -268,18 +394,39 @@ def is_disclosures_imported(db: Session) -> bool:
     return bool(row[0]) if row else False
 
 
-def mark_disclosures_imported(db: Session) -> None:
-    """Mark historical disclosure import completed on the singleton state row (flush only)."""
+def has_skipped_mandatory(db: Session) -> bool:
+    """Return True when the latest historical disclosure import skipped a mandatory entry."""
+    row = (
+        db.query(KnowledgeIndexState.has_skipped_mandatory)
+        .filter(KnowledgeIndexState.id == 1)
+        .first()
+    )
+    return bool(row[0]) if row else False
+
+
+def set_disclosures_import_state(
+    db: Session,
+    *,
+    imported: bool,
+    has_skipped_mandatory: bool,
+) -> None:
+    """Update historical disclosure import completion and skipped-mandatory flags (flush only)."""
     now = beijing_now()
     _ensure_state_row(db)
     db.query(KnowledgeIndexState).filter(KnowledgeIndexState.id == 1).update(
         {
-            KnowledgeIndexState.is_disclosures_imported: True,
+            KnowledgeIndexState.is_disclosures_imported: bool(imported),
+            KnowledgeIndexState.has_skipped_mandatory: bool(has_skipped_mandatory),
             KnowledgeIndexState.updated_at: now,
         },
         synchronize_session=False,
     )
     db.flush()
+
+
+def mark_disclosures_imported(db: Session) -> None:
+    """Mark historical disclosure import completed on the singleton state row (flush only)."""
+    set_disclosures_import_state(db, imported=True, has_skipped_mandatory=False)
 
 
 def current_disclosures_version(db: Session) -> int:
@@ -320,7 +467,7 @@ def bump_disclosures_version(db: Session) -> int:
 
 
 def find_missing_published_revision_ids(db: Session, *, limit: int = 50) -> list[int]:
-    """Return published document revision IDs that currently lack KnowledgeSection rows."""
+    """Return published document revision IDs lacking sections and not marked empty-content."""
     rows = (
         db.query(KnowledgeDocument.published_revision_id)
         .filter(
@@ -328,6 +475,12 @@ def find_missing_published_revision_ids(db: Session, *, limit: int = 50) -> list
             KnowledgeDocument.node_type == "document",
             KnowledgeDocument.published_revision_id.isnot(None),
             ~exists().where(KnowledgeSection.revision_id == KnowledgeDocument.published_revision_id),
+            ~exists().where(
+                and_(
+                    KnowledgeRevisionMeta.revision_id == KnowledgeDocument.published_revision_id,
+                    KnowledgeRevisionMeta.has_empty_sections.is_(True),
+                )
+            ),
         )
         .order_by(KnowledgeDocument.id.asc())
         .limit(max(1, int(limit)))
@@ -336,95 +489,134 @@ def find_missing_published_revision_ids(db: Session, *, limit: int = 50) -> list
     return sorted({int(row[0]) for row in rows if row[0] is not None})
 
 
-def can_heal_persistently(db: Session) -> bool:
-    """Return True when a dedicated healer session can safely commit without disturbing caller tx."""
-    if db.new or db.dirty or db.deleted:
-        return False
-    bind = db.get_bind()
-    if bind is None:
-        return False
-    root_engine = getattr(bind, "engine", bind)
-    if isinstance(getattr(root_engine, "pool", None), StaticPool):
-        try:
-            conn = db.connection()
-            raw_conn = getattr(conn.connection, "dbapi_connection", conn.connection)
-            if bool(getattr(raw_conn, "in_transaction", False)):
-                return False
-        except Exception as exc:
-            logger.warning("unable to inspect StaticPool transaction state: %s", exc)
-            print(f"[knowledge.sections] StaticPool state check failed: {exc}", flush=True)
-            return False
-    return True
+def backfill_missing_published_sections(
+    session_factory=None,
+    *,
+    batch_size: int = 50,
+    max_batches: int = 10,
+) -> int:
+    """Backfill missing published sections in bounded batches with cross-instance exclusion."""
+    if not _BACKFILL_LOCK.acquire(blocking=False):
+        return 0
 
+    if session_factory is None:
+        from app.core.database import SessionLocal as default_session_factory
+        factory = default_session_factory
+    else:
+        factory = session_factory
 
-def _heal_sections_worker(bind, batch_size: int, max_batches: int, bump_gen: bool) -> int:
-    root_engine = getattr(bind, "engine", bind)
+    lock_db: Session | None = None
     total_healed = 0
-    for _ in range(max(1, int(max_batches))):
-        batch_healed = 0
-        with Session(bind=root_engine) as heal_db:
-            missing_ids = find_missing_published_revision_ids(heal_db, limit=batch_size)
-            if not missing_ids:
-                break
-            pairs = (
-                heal_db.query(KnowledgeDocument, KnowledgeRevision)
-                .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
-                .filter(
-                    KnowledgeDocument.deleted_at.is_(None),
-                    KnowledgeDocument.published_revision_id.in_(missing_ids),
-                )
-                .order_by(KnowledgeDocument.id.asc())
-                .all()
-            )
-            for doc, rev in pairs:
+    seen_failed_rev_ids: set[int] = set()
+    try:
+        probe_db = factory()
+        try:
+            bind = probe_db.get_bind()
+            dialect_name = bind.dialect.name if bind is not None else ""
+            if dialect_name == "mysql":
+                acquired = probe_db.execute(
+                    text("SELECT GET_LOCK(:lock_name, 0)"),
+                    {"lock_name": BACKFILL_ADVISORY_LOCK_NAME},
+                ).scalar()
+                if int(acquired or 0) != 1:
+                    probe_db.close()
+                    return 0
+                lock_db = probe_db
+            else:
+                probe_db.close()
+        except Exception:
+            probe_db.close()
+            raise
+
+        for _ in range(max(1, int(max_batches))):
+            batch_wrote = 0
+            missing_ids: list[int] = []
+            with factory() as batch_db:
                 try:
-                    with heal_db.begin_nested():
-                        rebuild_revision_sections(heal_db, doc, rev)
-                    batch_healed += 1
-                    total_healed += 1
+                    missing_ids = find_missing_published_revision_ids(batch_db, limit=batch_size)
+                    if not missing_ids:
+                        batch_db.rollback()
+                        break
+                    pairs = (
+                        batch_db.query(KnowledgeDocument, KnowledgeRevision)
+                        .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
+                        .filter(
+                            KnowledgeDocument.deleted_at.is_(None),
+                            KnowledgeDocument.published_revision_id.in_(missing_ids),
+                        )
+                        .order_by(KnowledgeDocument.id.asc())
+                        .all()
+                    )
+                    for doc, rev in pairs:
+                        try:
+                            if insert_revision_sections_if_absent(batch_db, doc, rev):
+                                batch_wrote += 1
+                        except Exception as exc:
+                            seen_failed_rev_ids.add(int(rev.id))
+                            logger.warning(
+                                "failed to backfill sections for document_id=%s revision_id=%s: %s",
+                                doc.id,
+                                rev.id,
+                                exc,
+                            )
+                            print(
+                                f"[knowledge.sections] backfill failed doc={doc.id} rev={rev.id}: {exc}",
+                                flush=True,
+                            )
+                    if batch_wrote > 0:
+                        bump_generation(batch_db)
+                        batch_db.commit()
+                        total_healed += batch_wrote
+                    else:
+                        batch_db.rollback()
                 except Exception as exc:
-                    logger.warning(
-                        "failed to backfill sections for document_id=%s revision_id=%s: %s",
-                        doc.id,
-                        rev.id,
-                        exc,
-                    )
-                    print(
-                        f"[knowledge.sections] backfill failed doc={doc.id} rev={rev.id}: {exc}",
-                        flush=True,
-                    )
-            if bump_gen and batch_healed > 0:
-                bump_generation(heal_db)
-            heal_db.commit()
-        if len(missing_ids) < batch_size:
-            break
+                    try:
+                        batch_db.rollback()
+                    except Exception as rb_exc:
+                        logger.warning("rollback failed during section backfill: %s", rb_exc)
+                        print(f"[knowledge.sections] backfill rollback failed: {rb_exc}", flush=True)
+                    logger.warning("knowledge section backfill batch failed: %s", exc)
+                    print(f"[knowledge.sections] backfill batch failed: {exc}", flush=True)
+                    break
+
+            if len(missing_ids) < batch_size or (
+                batch_wrote == 0 and set(missing_ids).issubset(seen_failed_rev_ids)
+            ):
+                break
+    except Exception as exc:
+        logger.warning("knowledge section backfill failed: %s", exc)
+        print(f"[knowledge.sections] backfill failed: {exc}", flush=True)
+    finally:
+        if lock_db is not None:
+            try:
+                lock_db.execute(
+                    text("SELECT RELEASE_LOCK(:lock_name)"),
+                    {"lock_name": BACKFILL_ADVISORY_LOCK_NAME},
+                )
+            except Exception as exc:
+                logger.warning("failed to release MySQL advisory lock %s: %s", BACKFILL_ADVISORY_LOCK_NAME, exc)
+                print(f"[knowledge.sections] release lock failed: {exc}", flush=True)
+            finally:
+                try:
+                    lock_db.close()
+                except Exception as close_exc:
+                    logger.warning("failed to close backfill lock session: %s", close_exc)
+                    print(f"[knowledge.sections] close lock session failed: {close_exc}", flush=True)
+        _BACKFILL_LOCK.release()
     return total_healed
 
 
-def heal_missing_published_sections(
-    bind,
-    *,
-    batch_size: int = 50,
-    max_batches: int = 4,
-    bump_gen: bool = False,
-) -> int:
-    """Persistently backfill missing published KnowledgeSection rows in bounded batches via worker session."""
-    if bind is None:
-        return 0
-    future = _HEAL_EXECUTOR.submit(_heal_sections_worker, bind, batch_size, max_batches, bump_gen)
-    return int(future.result(timeout=30))
-
-
-def trigger_startup_section_backfill(bind) -> None:
+def trigger_startup_section_backfill(session_factory=None) -> None:
     """Schedule bounded startup section backfill on the dedicated 1-worker thread pool."""
-    if bind is None:
-        return
-
     def _run_startup():
         try:
-            _heal_sections_worker(bind, 50, 10, True)
+            backfill_missing_published_sections(session_factory=session_factory, batch_size=50, max_batches=10)
         except Exception as exc:
             logger.warning("startup knowledge section backfill skipped/failed: %s", exc)
             print(f"[knowledge.sections] startup backfill skipped/failed: {exc}", flush=True)
 
-    _HEAL_EXECUTOR.submit(_run_startup)
+    try:
+        _BACKFILL_EXECUTOR.submit(_run_startup)
+    except Exception as exc:
+        logger.warning("unable to submit startup section backfill: %s", exc)
+        print(f"[knowledge.sections] submit startup backfill failed: {exc}", flush=True)

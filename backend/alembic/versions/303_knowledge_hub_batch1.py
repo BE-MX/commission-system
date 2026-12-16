@@ -79,6 +79,13 @@ def upgrade():
             comment="是否已完成对客口径历史配置导入切换",
         ),
         sa.Column(
+            "has_skipped_mandatory",
+            BOOL_FLAG,
+            nullable=False,
+            server_default=sa.text("0"),
+            comment="最近一次历史配置导入是否存在跳过的必带红线",
+        ),
+        sa.Column(
             "disclosures_version",
             sa.BigInteger(),
             nullable=False,
@@ -95,6 +102,7 @@ def upgrade():
         sa.column("id", sa.Integer),
         sa.column("generation", sa.BigInteger),
         sa.column("is_disclosures_imported", sa.Boolean),
+        sa.column("has_skipped_mandatory", sa.Boolean),
         sa.column("disclosures_version", sa.BigInteger),
         sa.column("updated_at", sa.DateTime),
     )
@@ -105,6 +113,7 @@ def upgrade():
                 "id": 1,
                 "generation": 1,
                 "is_disclosures_imported": False,
+                "has_skipped_mandatory": False,
                 "disclosures_version": 1,
                 "updated_at": beijing_now(),
             }
@@ -137,6 +146,13 @@ def upgrade():
             nullable=False,
             server_default=sa.text("0"),
             comment="是否随当前发布修订激活",
+        ),
+        sa.Column(
+            "has_empty_sections",
+            BOOL_FLAG,
+            nullable=False,
+            server_default=sa.text("0"),
+            comment="是否已确认正文切分为零段落",
         ),
         sa.Column("source_occurred_at", sa.DateTime(), nullable=True, comment="依据发生北京时间"),
         sa.Column("review_due_at", sa.DateTime(), nullable=True, comment="复审到期北京时间"),

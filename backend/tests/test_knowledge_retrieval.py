@@ -257,16 +257,19 @@ def test_code_tokens_idf_glossary_expansion_and_redline_companions(engine_sessio
         _publish(db, admin, lib.id, f"常规现货清单{idx}", [_para("常规现货清单仅供内部查询。")])
 
     hits = retrieval.search(db, reader, "请问 T1B/613 发套 现货", limit=4)
-    # Redline companions from same document + same knowledge_type share reserved slots without exceeding limit
-    assert len(hits) <= 4
-    assert hits[0]["document_id"] == doc_colors.id and hits[0]["section_index"] == 0
+    # Redline companions from same document + same knowledge_type are pinned on top without consuming limit slots
+    assert sum(1 for h in hits if not h["is_redline_companion"]) <= 4
+    assert any(h["document_id"] == doc_colors.id and h["section_index"] == 0 and not h["is_redline_companion"] for h in hits)
     assert any(h["document_id"] == doc_colors.id and h["section_index"] == 1 and h["is_redline_companion"] for h in hits)
     assert any(h["document_id"] == doc_other.id and h["is_redline_companion"] for h in hits)
+    first_normal_idx = next(idx for idx, h in enumerate(hits) if not h["is_redline_companion"])
+    assert all(h["is_redline_companion"] for h in hits[:first_normal_idx])
 
-    # Small limit (limit=1) keeps the real top hit and never pushes it out with companions
+    # Small limit (limit=1) keeps the real top hit and adds matching companions on top
     top_only = retrieval.search(db, reader, "请问 T1B/613 发套 现货", limit=1)
-    assert len(top_only) == 1
-    assert top_only[0]["document_id"] == doc_colors.id and top_only[0]["section_index"] == 0
+    assert sum(1 for h in top_only if not h["is_redline_companion"]) == 1
+    assert any(h["document_id"] == doc_colors.id and h["section_index"] == 0 and not h["is_redline_companion"] for h in top_only)
+    assert any(h["is_redline_companion"] for h in top_only)
 
     exact_num = retrieval.search(db, reader, "#1", limit=3)
     assert exact_num[0]["document_id"] == doc_colors.id

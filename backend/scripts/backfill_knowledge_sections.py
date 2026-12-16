@@ -18,6 +18,7 @@ from app.knowledge.models import (  # noqa: E402
     KnowledgeApprovalRequest,
     KnowledgeDocument,
     KnowledgeRevision,
+    KnowledgeRevisionMeta,
     KnowledgeSection,
 )
 from app.knowledge import sections  # noqa: E402
@@ -46,6 +47,14 @@ def backfill_sections(db: Session, *, dry_run: bool = False, force: bool = False
             for row in db.query(KnowledgeSection.revision_id)
             .filter(KnowledgeSection.revision_id.in_(target_rev_ids))
             .distinct()
+            .all()
+        } | {
+            row[0]
+            for row in db.query(KnowledgeRevisionMeta.revision_id)
+            .filter(
+                KnowledgeRevisionMeta.revision_id.in_(target_rev_ids),
+                KnowledgeRevisionMeta.has_empty_sections.is_(True),
+            )
             .all()
         }
 

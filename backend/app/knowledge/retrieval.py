@@ -318,15 +318,6 @@ def _index_one_section(
 
 
 def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnapshot:
-    missing_rev_ids = sections.find_missing_published_revision_ids(db, limit=50)
-    if missing_rev_ids and sections.can_heal_persistently(db):
-        sections.heal_missing_published_sections(
-            db.get_bind(),
-            batch_size=50,
-            max_batches=4,
-            bump_gen=False,
-        )
-
     stopwords = load_stopwords(db)
     glossary = load_glossary(db, stopwords)
 
@@ -360,15 +351,33 @@ def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnaps
     chunked_sections: set[tuple[int, int]] = set()
     full_text_by_rev_sec: dict[tuple[int, int], str] = {}
     revs_indexed_from_table: set[int] = set()
+    docs_by_section_id: dict[int, IndexedSection] = {}
+    secs_by_rev_mut: dict[int, list[IndexedSection]] = {}
     for sec, _, _, _ in rows:
         revs_indexed_from_table.add(sec.revision_id)
+        secs_by_rev_mut.setdefault(sec.revision_id, [])
         if sec.chunk_no == 0:
             full_text_by_rev_sec[(sec.revision_id, sec.section_index)] = sec.section_text or ""
         if sec.chunk_no >= 1:
             chunked_sections.add((sec.revision_id, sec.section_index))
 
-    docs_by_section_id: dict[int, IndexedSection] = {}
-    secs_by_rev_mut: dict[int, list[IndexedSection]] = {}
+    empty_marked_revs = (
+        db.query(KnowledgeRevisionMeta.revision_id)
+        .join(KnowledgeDocument, KnowledgeDocument.published_revision_id == KnowledgeRevisionMeta.revision_id)
+        .join(KnowledgeLibrary, KnowledgeLibrary.id == KnowledgeDocument.library_id)
+        .filter(
+            KnowledgeRevisionMeta.has_empty_sections.is_(True),
+            KnowledgeDocument.deleted_at.is_(None),
+            KnowledgeDocument.node_type == "document",
+            KnowledgeLibrary.deleted_at.is_(None),
+            KnowledgeLibrary.status == "active",
+        )
+        .all()
+    )
+    for (empty_rev_id,) in empty_marked_revs:
+        revs_indexed_from_table.add(empty_rev_id)
+        secs_by_rev_mut.setdefault(empty_rev_id, [])
+
     df_counter: Counter[str] = Counter()
     total_dl = 0.0
     corpus_doc_count = 0
@@ -402,9 +411,8 @@ def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnaps
             for tok in indexed.all_tokens:
                 df_counter[tok] += 1
 
-    # Any published revisions that still lack KnowledgeSection rows (e.g. open uncommitted StaticPool tx
-    # or beyond bounded batch budget) are sliced once here and cached in snapshot memory so subsequent
-    # searches never re-split on every query.
+    # Published revisions that still lack KnowledgeSection rows (e.g. before background backfill
+    # finishes or uncommitted fixture state) are sliced once here and cached in snapshot memory.
     missing_query = (
         db.query(KnowledgeDocument, KnowledgeRevision, KnowledgeLibrary.managed_by)
         .join(KnowledgeRevision, KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
@@ -432,6 +440,7 @@ def _build_snapshot(db: Session, engine_uid: str, generation: int) -> IndexSnaps
 
         synthetic_id = -1
         for document, revision, managed_by in still_missing:
+            secs_by_rev_mut.setdefault(revision.id, [])
             sliced = sections.slice_document_sections(revision.content_json or {})
             fb_chunked = {s.section_index for s in sliced if s.chunk_no >= 1}
             for s in sliced:
@@ -588,6 +597,27 @@ class _SecMetaView:
     audience: str
     valid_from: date | None
     valid_until: date | None
+
+
+def _collect_companions(
+    eligible_redlines: dict[tuple[int, int], tuple[float, IndexedSection, _SecMetaView]],
+    hit_doc_ids: set[int],
+    hit_ktypes: set[str],
+    all_query_token_set: frozenset[str],
+    rev_meta_by_rev_id: dict[int, dict[str, Any]],
+    exclude_pairs: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
+) -> list[tuple[bool, float, IndexedSection, _SecMetaView]]:
+    companions: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
+    for pair, (rl_score, rl_idx, rl_meta) in eligible_redlines.items():
+        if pair in exclude_pairs:
+            continue
+        same_doc = rl_idx.document_id in hit_doc_ids
+        rl_ktype = rev_meta_by_rev_id[rl_idx.revision_id]["knowledge_type"]
+        same_ktype_overlap = rl_ktype in hit_ktypes and bool(rl_idx.all_tokens & all_query_token_set)
+        if same_doc or same_ktype_overlap:
+            companions.append((same_doc, rl_score, rl_idx, rl_meta))
+    companions.sort(key=lambda item: (not item[0], -item[1], item[2].document_id, item[2].section_index))
+    return companions
 
 
 def search(
@@ -903,82 +933,42 @@ def search(
         key=lambda item: (-item[0], item[1].document_id, item[1].section_index, item[1].chunk_no),
     )
 
-    # 3. Redline companion recall: reserve companion slots inside limit without evicting top real hits
-    top_context = all_ranked[:limit]
-    hit_doc_ids = {item[1].document_id for item in top_context}
-    hit_ktypes = {
-        rev_meta_by_rev_id[item[1].revision_id]["knowledge_type"]
-        for item in top_context
-        if rev_meta_by_rev_id[item[1].revision_id]["knowledge_type"] != "general"
-    }
-
-    companions: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
-    for _pair, (rl_score, rl_idx, rl_meta) in eligible_redlines.items():
-        same_doc = rl_idx.document_id in hit_doc_ids
-        rl_ktype = rev_meta_by_rev_id[rl_idx.revision_id]["knowledge_type"]
-        same_ktype_overlap = rl_ktype in hit_ktypes and bool(rl_idx.all_tokens & all_query_token_set)
-        if same_doc or same_ktype_overlap:
-            companions.append((same_doc, rl_score, rl_idx, rl_meta))
-
-    companions.sort(key=lambda item: (not item[0], -item[1], item[2].document_id, item[2].section_index))
-    companion_pairs = {(item[2].document_id, item[2].section_index) for item in companions}
-    non_companion_ranked = [
-        item for item in all_ranked if (item[1].document_id, item[1].section_index) not in companion_pairs
-    ]
-
-    selected_normals: list[tuple[float, IndexedSection, _SecMetaView]] = []
-    selected_companions: list[tuple[float, IndexedSection, _SecMetaView]] = []
-    if non_companion_ranked:
-        max_companion_slots = min(len(companions), limit // 2)
-        normal_slots = max(1, limit - max_companion_slots)
-        selected_normals = list(non_companion_ranked[:normal_slots])
-        selected_pairs = {(idx.document_id, idx.section_index) for _, idx, _ in selected_normals}
-        companion_budget = max(0, limit - len(selected_normals))
-
-        for _same_doc, rl_score, rl_idx, rl_meta in companions:
-            if len(selected_companions) >= companion_budget:
-                break
-            pair = (rl_idx.document_id, rl_idx.section_index)
-            if pair in selected_pairs:
-                continue
-            selected_companions.append((rl_score, rl_idx, rl_meta))
-            selected_pairs.add(pair)
-
-        if len(selected_normals) + len(selected_companions) < limit:
-            for item in non_companion_ranked[len(selected_normals):]:
-                if len(selected_normals) + len(selected_companions) >= limit:
-                    break
-                pair = (item[1].document_id, item[1].section_index)
-                if pair not in selected_pairs:
-                    selected_normals.append(item)
-                    selected_pairs.add(pair)
+    # 3. Redline companion recall: pin matching redline companions on top without consuming top-K slots
+    ordered_entries: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
+    if req_audience == "redline":
+        ordered_entries = [(False, sc, idx, meta_obj) for sc, idx, meta_obj in all_ranked[:limit]]
     else:
-        selected_normals = [all_ranked[0]]
-        selected_pairs = {(all_ranked[0][1].document_id, all_ranked[0][1].section_index)}
-        if req_audience != "redline":
-            companion_budget = max(0, limit - len(selected_normals))
-            for _same_doc, rl_score, rl_idx, rl_meta in companions:
-                if len(selected_companions) >= companion_budget:
-                    break
-                pair = (rl_idx.document_id, rl_idx.section_index)
-                if pair in selected_pairs:
-                    continue
-                selected_companions.append((rl_score, rl_idx, rl_meta))
-                selected_pairs.add(pair)
-        if len(selected_normals) + len(selected_companions) < limit:
-            for item in all_ranked[1:]:
-                if len(selected_normals) + len(selected_companions) >= limit:
-                    break
-                pair = (item[1].document_id, item[1].section_index)
-                if pair not in selected_pairs:
-                    selected_normals.append(item)
-                    selected_pairs.add(pair)
+        non_redline_ranked = [item for item in all_ranked if item[2].audience != "redline"]
+        if non_redline_ranked:
+            selected_normals = list(non_redline_ranked[:limit])
+            context_items = all_ranked[:limit] + selected_normals
+            exclude_pairs: set[tuple[int, int]] = set()
+        else:
+            selected_normals = list(all_ranked[:limit])
+            context_items = selected_normals
+            exclude_pairs = {(idx.document_id, idx.section_index) for _, idx, _ in selected_normals}
 
-    ordered_entries: list[tuple[bool, float, IndexedSection, _SecMetaView]] = [
-        (False, sc, idx, meta_obj) for sc, idx, meta_obj in selected_normals
-    ] + [
-        (True, rl_score, rl_idx, rl_meta) for rl_score, rl_idx, rl_meta in selected_companions
-    ]
+        hit_doc_ids = {item[1].document_id for item in context_items}
+        hit_ktypes = {
+            rev_meta_by_rev_id[item[1].revision_id]["knowledge_type"]
+            for item in context_items
+            if rev_meta_by_rev_id[item[1].revision_id]["knowledge_type"] != "general"
+        }
+        companions = _collect_companions(
+            eligible_redlines,
+            hit_doc_ids,
+            hit_ktypes,
+            all_query_token_set,
+            rev_meta_by_rev_id,
+            exclude_pairs=exclude_pairs,
+        )
+        ordered_entries = [
+            (True, rl_score, rl_idx, rl_meta)
+            for _same_doc, rl_score, rl_idx, rl_meta in companions
+        ] + [
+            (False, sc, idx, meta_obj)
+            for sc, idx, meta_obj in selected_normals
+        ]
 
     # 4. Hydrate disclosure customer_status (enforce active, hash match, valid_until >= today, and not env-blocked)
     from app.whatsapp_translation.reply_profile import is_section_blocked_by_env

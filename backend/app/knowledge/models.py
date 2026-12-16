@@ -371,6 +371,13 @@ class KnowledgeIndexState(Base):
         server_default="0",
         comment="是否已完成对客口径历史配置导入切换",
     )
+    has_skipped_mandatory = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="最近一次历史配置导入是否存在跳过的必带红线",
+    )
     disclosures_version = Column(
         BigInteger,
         nullable=False,
@@ -412,6 +419,13 @@ class KnowledgeRevisionMeta(Base):
         default=False,
         server_default="0",
         comment="是否随当前发布修订激活",
+    )
+    has_empty_sections = Column(
+        _BOOL_FLAG_TYPE,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="是否已确认正文切分为零段落",
     )
     source_occurred_at = Column(DateTime, nullable=True, comment="依据发生北京时间")
     review_due_at = Column(DateTime, nullable=True, comment="复审到期北京时间")

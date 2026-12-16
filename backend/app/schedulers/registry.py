@@ -266,6 +266,8 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     def _knowledge_image_cleanup_job():
         with SessionLocal() as db:
             cleanup_expired_images(db)
+        from app.knowledge import sections as knowledge_sections
+        knowledge_sections.backfill_missing_published_sections()
 
     def _whatsapp_translation_pairing_cleanup_job():
         with SessionLocal() as db:
