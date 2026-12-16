@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_any_permission, require_permission
 from app.core.database import get_db
 from app.core.response import ok
-from app.knowledge import asset_service, disclosure_service, impact_registry, lifecycle_service, metadata_service, service
+from app.knowledge import asset_service, catalog, disclosure_service, impact_registry, lifecycle_service, metadata_service, service
 from app.knowledge import image_service
 from app.knowledge.schemas import (
     DisclosureApproveInput,
@@ -86,6 +86,30 @@ async def _read_image(upload: UploadFile) -> bytes:
         return b"".join(chunks)
     finally:
         await upload.close()
+
+
+@router.get("/catalog")
+def get_catalog(
+    library_ids: list[int] | None = Query(default=None),
+    knowledge_types: list[str] | None = Query(default=None),
+    markets: list[str] | None = Query(default=None),
+    include_sections: bool = Query(default=True),
+    max_docs: int = Query(default=200, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=32),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_any_permission(*READ)),
+):
+    return ok(_call(
+        catalog.list_catalog,
+        db,
+        user,
+        library_ids=library_ids,
+        knowledge_types=knowledge_types,
+        markets=markets,
+        include_sections=include_sections,
+        max_docs=max_docs,
+        cursor=cursor,
+    ))
 
 
 @router.get("/libraries")

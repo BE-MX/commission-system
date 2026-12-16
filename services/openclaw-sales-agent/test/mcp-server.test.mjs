@@ -27,8 +27,34 @@ test("MCP exposes only the Ark workflow and never returns the lease token", asyn
     },
     completeSearchJob: async () => ({ status: "completed" }),
     failSearchJob: async () => ({ status: "failed" }),
-    searchKnowledge: async () => ([{ document_id: 7, title: "Target buyers", version_no: 2 }]),
-    getKnowledgeDocument: async (documentId) => ({ document_id: documentId, title: "Target buyers", version_no: 2, content: "Salons" }),
+    listKnowledgeCatalog: async () => ({
+      generation: 1,
+      libraries: [{ id: 1, name: "Company", nodes: [] }],
+      type_counts: { product: 1 },
+      truncated: false,
+      next_cursor: null,
+    }),
+    searchKnowledge: async () => ({
+      items: [{ document_id: 7, revision_id: 9, section_index: 0, title: "Target buyers", version_no: 2, content_hash: "c".repeat(64) }],
+      redlines: [{ document_id: 7, revision_id: 9, section_index: 1, audience: "redline", title: "Target buyers" }],
+      evidence_refs: [{ evidence_ref: "knowledge:7:9:0", content_hash: "c".repeat(64) }],
+    }),
+    getKnowledgeSection: async (documentId, sectionIndex) => ({
+      document_id: documentId,
+      revision_id: 9,
+      version_no: 2,
+      section_index: sectionIndex,
+      content_hash: "c".repeat(64),
+      section_text: "Salons section",
+      redline_companions: [],
+    }),
+    getKnowledgeDocument: async (documentId, opts = {}) => ({
+      document_id: documentId,
+      title: "Target buyers",
+      version_no: 2,
+      content: opts?.outlineOnly ? "" : "Salons",
+      outline_only: Boolean(opts?.outlineOnly),
+    }),
     listResearchTasks: async () => ({ items: [] }),
     getResearchTaskContext: async (taskId) => ({ research_task_id: taskId, customer_id: 101, execution_contract: "external_research_run_v1", fact_contract: {version:"registered_research_facts_v1"} }),
     getCustomerOutreachContext: async (customerId) => ({ customer_id: customerId, current_profile_version_id: 33 }),
@@ -78,10 +104,12 @@ test("MCP exposes only the Ark workflow and never returns the lease token", asyn
       "ark_fail_search_job",
       "ark_get_customer_outreach_context",
       "ark_get_knowledge_document",
+      "ark_get_knowledge_section",
       "ark_get_research_task_context",
       "ark_get_search_job_context",
       "ark_heartbeat_research_task",
       "ark_heartbeat_search_job",
+      "ark_list_knowledge_catalog",
       "ark_list_research_tasks",
       "ark_list_search_jobs",
       "ark_monid_run",
@@ -153,4 +181,46 @@ test("MCP exposes only the Ark workflow and never returns the lease token", asyn
     },
   });
   assert.equal(submittedResearchLease, researchLeaseToken);
+
+  const catalogRes = await client.callTool({ name: "ark_list_knowledge_catalog", arguments: {} });
+  assert.equal(catalogRes.structuredContent.type_counts.product, 1);
+
+  const secRes = await client.callTool({ name: "ark_get_knowledge_section", arguments: { document_id: 7, section_index: 0 } });
+  assert.equal(secRes.structuredContent.content_hash, "c".repeat(64));
+
+  const docOutline = await client.callTool({ name: "ark_get_knowledge_document", arguments: { document_id: 7, outline_only: true } });
+  assert.equal(docOutline.structuredContent.outline_only, true);
+
+  // Paired section_index without content_hash must be rejected by Zod schema
+  const partialRefComplete = await client.callTool({
+    name: "ark_complete_research_task",
+    arguments: {
+      research_task_id: 7,
+      result_json: {
+        schema_version: "customer_research_v1",
+        input_hash: "a".repeat(64),
+        claims: [{ claim_id: "claim_1", section: "identity", statement: "Valid salon buyer", citation_ids: ["citation_1"] }],
+        citations: [{ citation_id: "citation_1", claim_id: "claim_1", tool_call_id: "t1", evidence_ref: "fact:8", evidence_content_hash: "b".repeat(64) }],
+        knowledge_references: [{ document_id: 7, revision_id: 9, version_no: 2, section_index: 0 }],
+        evidence_fact_ids: [8],
+      },
+    },
+  });
+  assert.equal(partialRefComplete.isError, true);
+
+  const fullSectionRefComplete = await client.callTool({
+    name: "ark_complete_research_task",
+    arguments: {
+      research_task_id: 7,
+      result_json: {
+        schema_version: "customer_research_v1",
+        input_hash: "a".repeat(64),
+        claims: [{ claim_id: "claim_1", section: "identity", statement: "Valid salon buyer", citation_ids: ["citation_1"] }],
+        citations: [{ citation_id: "citation_1", claim_id: "claim_1", tool_call_id: "t1", evidence_ref: "fact:8", evidence_content_hash: "b".repeat(64) }],
+        knowledge_references: [{ document_id: 7, revision_id: 9, version_no: 2, section_index: 0, content_hash: "c".repeat(64) }],
+        evidence_fact_ids: [8],
+      },
+    },
+  });
+  assert.equal(fullSectionRefComplete.isError, undefined);
 });

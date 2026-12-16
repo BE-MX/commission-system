@@ -164,6 +164,14 @@ class ResearchKnowledgeReference(BaseModel):
     document_id: int = Field(..., gt=0)
     revision_id: int = Field(..., gt=0)
     version_no: int = Field(..., gt=0)
+    section_index: int | None = Field(default=None, ge=0)
+    content_hash: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_section_pair(self):
+        if (self.section_index is None) != (self.content_hash is None):
+            raise ValueError("section_index 与 content_hash 必须同时提供")
+        return self
 
 
 class ResearchClaim(BaseModel):

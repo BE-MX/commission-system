@@ -620,6 +620,17 @@ def _collect_companions(
     return companions
 
 
+def _applicability_matches_markets(raw_app: Any, req_markets: set[str]) -> bool:
+    if not req_markets:
+        return True
+    if not isinstance(raw_app, dict):
+        return True
+    doc_markets = [str(x).strip() for x in (raw_app.get("markets") or []) if str(x).strip()]
+    if not doc_markets or "all" in doc_markets:
+        return True
+    return bool(set(doc_markets) & req_markets)
+
+
 def search(
     db: Session,
     identity: dict,
@@ -654,12 +665,16 @@ def search(
         db.query(
             KnowledgeDocument.id,
             KnowledgeDocument.library_id,
+            KnowledgeLibrary.name,
+            KnowledgeLibrary.category,
             KnowledgeRevision.id,
             KnowledgeRevision.version_no,
             KnowledgeRevisionMeta.knowledge_type,
             KnowledgeRevisionMeta.unit_kind,
             KnowledgeRevisionMeta.authority_level,
             KnowledgeRevisionMeta.review_due_at,
+            KnowledgeRevisionMeta.valid_until,
+            KnowledgeRevisionMeta.applicability,
         )
         .join(
             KnowledgeRevision,
@@ -680,6 +695,8 @@ def search(
         if not lib_ids:
             return []
         doc_query = doc_query.filter(KnowledgeDocument.library_id.in_(lib_ids))
+    if filters.get("library_category"):
+        doc_query = doc_query.filter(KnowledgeLibrary.category == str(filters["library_category"]))
 
     if not access.is_super_admin(identity):
         uid = access.user_id(identity)
@@ -707,23 +724,45 @@ def search(
     eligible_rev_ids: list[int] = []
 
     req_ktype = filters.get("knowledge_type")
+    req_ktypes = {str(x) for x in (filters.get("knowledge_types") or []) if str(x).strip()}
     req_ukind = filters.get("unit_kind")
+    req_markets = {str(x).strip() for x in (filters.get("markets") or []) if str(x).strip()}
 
-    for doc_id, lib_id, rev_id, version_no, raw_ktype, raw_ukind, raw_auth, raw_review_due in doc_rows:
+    for (
+        doc_id,
+        lib_id,
+        lib_name,
+        lib_cat,
+        rev_id,
+        version_no,
+        raw_ktype,
+        raw_ukind,
+        raw_auth,
+        raw_review_due,
+        raw_valid_until,
+        raw_app,
+    ) in doc_rows:
         ktype = raw_ktype or "general"
         ukind = raw_ukind or "rule"
         if req_ktype and ktype != req_ktype:
             continue
+        if req_ktypes and ktype not in req_ktypes:
+            continue
         if req_ukind and ukind != req_ukind:
+            continue
+        if req_markets and not _applicability_matches_markets(raw_app, req_markets):
             continue
         eligible_rev_ids.append(rev_id)
         doc_lib_by_rev_id[rev_id] = (doc_id, lib_id)
         rev_version_by_id[rev_id] = int(version_no)
         rev_meta_by_rev_id[rev_id] = {
+            "library_name": lib_name,
+            "library_category": lib_cat,
             "knowledge_type": ktype,
             "unit_kind": ukind,
             "authority_level": raw_auth or "standard",
             "review_due": raw_review_due,
+            "valid_until": raw_valid_until,
         }
 
     if not eligible_rev_ids:
@@ -904,6 +943,7 @@ def search(
         df_map = dict(live_df)
 
     req_audience = filters.get("audience")
+    req_audiences = {str(x).strip() for x in (filters.get("audiences") or []) if str(x).strip()}
     scored_by_pair: dict[tuple[int, int], tuple[float, IndexedSection, _SecMetaView]] = {}
     eligible_redlines: dict[tuple[int, int], tuple[float, IndexedSection, _SecMetaView]] = {}
 
@@ -918,6 +958,8 @@ def search(
                 eligible_redlines[pair] = (score, indexed, sec_meta)
 
         if req_audience and audience != req_audience:
+            continue
+        if req_audiences and audience not in req_audiences:
             continue
         if score <= 0.0:
             continue
@@ -1037,8 +1079,11 @@ def search(
             continue
 
         rev_meta = rev_meta_by_rev_id[indexed.revision_id]
+        eff_valid_until = sec_meta.valid_until or rev_meta["valid_until"]
         payload: dict[str, Any] = {
             "library_id": indexed.library_id,
+            "library_name": rev_meta["library_name"],
+            "library_category": rev_meta["library_category"],
             "document_id": indexed.document_id,
             "revision_id": indexed.revision_id,
             "version_no": rev_version_by_id[indexed.revision_id],
@@ -1056,6 +1101,7 @@ def search(
             "customer_status": cust_status,
             "authority_level": rev_meta["authority_level"],
             "review_due": rev_meta["review_due"].isoformat() if rev_meta["review_due"] else None,
+            "valid_until": eff_valid_until.isoformat() if eff_valid_until else None,
             "disputed": False,
             "is_redline_companion": is_companion,
         }

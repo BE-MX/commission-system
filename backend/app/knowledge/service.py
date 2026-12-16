@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 import hashlib
 
 from sqlalchemy import or_
@@ -619,14 +620,88 @@ def reject_request(db, identity: dict, approval_id: int, *, remark: str, commit:
     return approval
 
 
-def get_published_document(db, identity: dict, document_id: int, *, audit_action: str | None = None) -> dict:
+def _published_rev_meta_and_flags_check(db, revision: KnowledgeRevision, today: date) -> tuple[KnowledgeRevisionMeta | None, str]:
+    flagged = db.query(KnowledgeRevisionFlag.id).filter(
+        KnowledgeRevisionFlag.revision_id == revision.id,
+        KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+    ).first()
+    if flagged is not None:
+        raise NotFoundError("published document not found")
+    rev_meta = db.query(KnowledgeRevisionMeta).filter(
+        KnowledgeRevisionMeta.revision_id == revision.id
+    ).first()
+    if rev_meta is not None:
+        if (rev_meta.valid_from is not None and rev_meta.valid_from > today) or (
+            rev_meta.valid_until is not None and rev_meta.valid_until < today
+        ):
+            raise NotFoundError("knowledge document is outside validity window")
+    return rev_meta, (rev_meta.knowledge_type if rev_meta else "general")
+
+
+def get_published_document(
+    db,
+    identity: dict,
+    document_id: int,
+    *,
+    audit_action: str | None = None,
+    exclude_managed: bool = False,
+    outline_only: bool = False,
+) -> dict:
     _require_platform(identity, "knowledge:read")
     document = _document(db, identity, document_id, "read")
+    library = db.get(KnowledgeLibrary, document.library_id)
+    if exclude_managed and (library is None or library.managed_by is not None):
+        raise ForbiddenError("managed library excluded")
     if not document.published_revision_id:
         raise NotFoundError("published document not found")
     revision = db.query(KnowledgeRevision).filter(KnowledgeRevision.id == document.published_revision_id).first()
     if not revision:
         raise NotFoundError("published document not found")
+    today = beijing_today()
+    rev_meta = None
+    if exclude_managed:
+        rev_meta, _ = _published_rev_meta_and_flags_check(db, revision, today)
+    else:
+        rev_meta = db.query(KnowledgeRevisionMeta).filter(KnowledgeRevisionMeta.revision_id == revision.id).first()
+
+    from app.knowledge import sections as knowledge_sections
+
+    sec_rows = (
+        db.query(KnowledgeSection)
+        .filter(KnowledgeSection.revision_id == revision.id, KnowledgeSection.chunk_no == 0)
+        .order_by(KnowledgeSection.section_index.asc())
+        .all()
+    )
+    sec_metas = {
+        m.section_index: m
+        for m in db.query(KnowledgeSectionMeta).filter(KnowledgeSectionMeta.revision_id == revision.id).all()
+    }
+    sections_outline: list[dict] = []
+    if sec_rows:
+        for sec in sec_rows:
+            smeta = sec_metas.get(sec.section_index)
+            sections_outline.append({
+                "section_index": sec.section_index,
+                "heading_path": list(sec.heading_path or []),
+                "title": sec.title,
+                "audience": smeta.audience if smeta else "internal",
+                "content_hash": sec.content_hash,
+                "is_heading_only": bool(sec.is_heading_only),
+            })
+    else:
+        for sl in knowledge_sections.slice_document_sections(revision.content_json or {}):
+            if sl.chunk_no != 0:
+                continue
+            smeta = sec_metas.get(sl.section_index)
+            sections_outline.append({
+                "section_index": sl.section_index,
+                "heading_path": list(sl.heading_path or []),
+                "title": sl.title,
+                "audience": smeta.audience if smeta else "internal",
+                "content_hash": sl.content_hash,
+                "is_heading_only": sl.is_heading_only,
+            })
+
     if audit_action:
         _audit(db, identity, document.library_id, audit_action, "document", document.id, revision.id)
         db.commit()
@@ -634,10 +709,17 @@ def get_published_document(db, identity: dict, document_id: int, *, audit_action
         "document_id": document.id,
         "revision_id": revision.id,
         "library_id": document.library_id,
+        "library_name": library.name if library else "",
+        "library_category": library.category if library else "company",
         "title": revision.title,
-        "content_json": revision.content_json,
-        "content_text": revision.content_text,
+        "knowledge_type": rev_meta.knowledge_type if rev_meta else "general",
+        "unit_kind": rev_meta.unit_kind if rev_meta else "rule",
+        "authority_level": rev_meta.authority_level if rev_meta else "standard",
+        "content_json": None if outline_only else revision.content_json,
+        "content_text": "" if outline_only else revision.content_text,
         "version_no": revision.version_no,
+        "outline_only": bool(outline_only),
+        "sections_outline": sections_outline,
     }
 
 
@@ -778,10 +860,15 @@ def get_document_section(
     section_index: int,
     *,
     revision_id: int | None = None,
+    exclude_managed: bool = False,
+    audit_action: str | None = None,
 ) -> dict:
     """Read a published document section; returns 409 revision_superseded when revision is stale."""
     _require_platform(identity, "knowledge:read")
     document = _document(db, identity, document_id, "read")
+    library = db.get(KnowledgeLibrary, document.library_id)
+    if exclude_managed and (library is None or library.managed_by is not None):
+        raise ForbiddenError("managed library excluded")
     if not document.published_revision_id:
         raise NotFoundError("published document not found")
     if revision_id is not None and int(revision_id) != int(document.published_revision_id):
@@ -823,10 +910,11 @@ def get_document_section(
         is_heading_only = bool(sec_row.is_heading_only)
 
     rev_meta = db.query(KnowledgeRevisionMeta).filter(KnowledgeRevisionMeta.revision_id == revision.id).first()
-    sec_meta = db.query(KnowledgeSectionMeta).filter(
-        KnowledgeSectionMeta.revision_id == revision.id,
-        KnowledgeSectionMeta.section_index == section_index,
-    ).first()
+    all_sec_metas = {
+        row.section_index: row
+        for row in db.query(KnowledgeSectionMeta).filter(KnowledgeSectionMeta.revision_id == revision.id).all()
+    }
+    sec_meta = all_sec_metas.get(section_index)
     today = beijing_today()
     if rev_meta is not None:
         if (rev_meta.valid_from is not None and rev_meta.valid_from > today) or (
@@ -867,11 +955,88 @@ def get_document_section(
     else:
         customer_status = "none"
 
+    ktype = rev_meta.knowledge_type if rev_meta else "general"
+    auth_level = rev_meta.authority_level if rev_meta else "standard"
+    evidence_ref = f"knowledge:{document.id}:{revision.id}:{section_index}"
+    evidence_refs = [{
+        "evidence_ref": evidence_ref,
+        "content_hash": content_hash_val,
+        "evidence_content_hash": content_hash_val,
+        "audience": audience,
+        "authority_level": auth_level,
+        "freshness": "current",
+    }]
+
+    redline_companions: list[dict] = []
+    redline_indices = sorted(
+        idx for idx, m in all_sec_metas.items()
+        if idx != section_index
+        and m.audience == "redline"
+        and (m.valid_from is None or m.valid_from <= today)
+        and (m.valid_until is None or m.valid_until >= today)
+    )
+    if redline_indices:
+        from app.knowledge import sections
+
+        rl_rows = {
+            r.section_index: r
+            for r in db.query(KnowledgeSection).filter(
+                KnowledgeSection.revision_id == revision.id,
+                KnowledgeSection.section_index.in_(redline_indices),
+                KnowledgeSection.chunk_no == 0,
+            ).all()
+        }
+        rl_slices = {
+            s.section_index: s
+            for s in sections.slice_document_sections(revision.content_json or {})
+            if s.chunk_no == 0 and s.section_index in set(redline_indices)
+        } if len(rl_rows) < len(redline_indices) else {}
+        for ridx in redline_indices:
+            rl_src = rl_rows.get(ridx) or rl_slices.get(ridx)
+            if rl_src is None or rl_src.is_heading_only:
+                continue
+            rl_ref = f"knowledge:{document.id}:{revision.id}:{ridx}"
+            redline_companions.append({
+                "document_id": document.id,
+                "revision_id": revision.id,
+                "version_no": revision.version_no,
+                "section_index": ridx,
+                "heading_path": list(rl_src.heading_path or []),
+                "section_title": rl_src.title,
+                "section_text": rl_src.section_text,
+                "content_hash": rl_src.content_hash,
+                "audience": "redline",
+                "evidence_ref": rl_ref,
+            })
+            evidence_refs.append({
+                "evidence_ref": rl_ref,
+                "content_hash": rl_src.content_hash,
+                "evidence_content_hash": rl_src.content_hash,
+                "audience": "redline",
+                "authority_level": auth_level,
+                "freshness": "current",
+            })
+
+    if audit_action:
+        _audit(
+            db,
+            identity,
+            document.library_id,
+            audit_action,
+            "section",
+            document.id,
+            revision.id,
+            detail={"section_index": section_index},
+        )
+        db.commit()
+
     return {
         "document_id": document.id,
         "revision_id": revision.id,
         "version_no": revision.version_no,
         "library_id": document.library_id,
+        "library_name": library.name if library else "",
+        "library_category": library.category if library else "company",
         "section_index": section_index,
         "content_hash": content_hash_val,
         "heading_path": heading_path,
@@ -882,13 +1047,101 @@ def get_document_section(
         "is_heading_only": is_heading_only,
         "audience": audience,
         "customer_status": customer_status,
-        "knowledge_type": rev_meta.knowledge_type if rev_meta else "general",
+        "knowledge_type": ktype,
         "unit_kind": rev_meta.unit_kind if rev_meta else "rule",
-        "authority_level": rev_meta.authority_level if rev_meta else "standard",
+        "authority_level": auth_level,
         "valid_from": (sec_meta.valid_from if sec_meta and sec_meta.valid_from is not None else (rev_meta.valid_from if rev_meta else None)),
         "valid_until": (sec_meta.valid_until if sec_meta and sec_meta.valid_until is not None else (rev_meta.valid_until if rev_meta else None)),
         "en_text": sec_meta.en_text if sec_meta else None,
         "is_en_verified": bool(sec_meta.is_en_verified) if sec_meta else False,
+        "evidence_ref": evidence_ref,
+        "evidence_refs": evidence_refs,
+        "redline_companions": redline_companions,
+    }
+
+
+def search_sections(
+    db,
+    identity: dict,
+    query: str,
+    *,
+    library_ids: list[int] | None = None,
+    library_category: str | None = None,
+    knowledge_types: list[str] | None = None,
+    audiences: list[str] | None = None,
+    markets: list[str] | None = None,
+    top_k: int = 8,
+    audit_action: str | None = "agent_search",
+) -> dict:
+    """Unified section-level retrieval with redline companions pinned first and evidence_refs."""
+    _require_platform(identity, "knowledge:read")
+    clean_query = (query or "").strip()
+    from app.knowledge import retrieval, sections as knowledge_sections
+
+    generation = knowledge_sections.current_generation(db)
+    if not clean_query:
+        return {"items": [], "redlines": [], "evidence_refs": [], "generation": generation}
+
+    safe_top_k = max(1, min(int(top_k or 8), 20))
+    filters: dict = {}
+    if library_ids is not None:
+        filters["library_ids"] = list(library_ids)
+    if library_category:
+        filters["library_category"] = library_category
+    if knowledge_types:
+        filters["knowledge_types"] = list(knowledge_types)
+    if audiences:
+        filters["audiences"] = list(audiences)
+    if markets:
+        filters["markets"] = list(markets)
+
+    raw_hits = retrieval.search(
+        db,
+        identity,
+        clean_query,
+        filters=filters,
+        limit=safe_top_k,
+        purpose="agent",
+        include_section_text=True,
+        include_managed=False,
+    )
+
+    items: list[dict] = []
+    redlines: list[dict] = []
+    evidence_refs: list[dict] = []
+    for hit in raw_hits:
+        ref_str = f"knowledge:{hit['document_id']}:{hit['revision_id']}:{hit['section_index']}"
+        entry = {
+            **hit,
+            "evidence_ref": ref_str,
+        }
+        items.append(entry)
+        if hit.get("is_redline_companion") or hit.get("audience") == "redline":
+            redlines.append(entry)
+        evidence_refs.append({
+            "evidence_ref": ref_str,
+            "content_hash": hit["content_hash"],
+            "evidence_content_hash": hit["content_hash"],
+            "audience": hit["audience"],
+            "authority_level": hit["authority_level"],
+            "freshness": "current",
+        })
+
+    if audit_action and items:
+        detail = {
+            "query": clean_query[:128],
+            "result_count": len(items),
+            "redline_count": len(redlines),
+            "section_refs": [item["evidence_ref"] for item in items],
+        }
+        _audit(db, identity, items[0]["library_id"], audit_action, "search", None, detail=detail)
+        db.commit()
+
+    return {
+        "items": items,
+        "redlines": redlines,
+        "evidence_refs": evidence_refs,
+        "generation": generation,
     }
 
 

@@ -204,4 +204,33 @@ async def test_mcp_server_registers_commerce_lookup_tools():
     from app.mcp.server import mcp
 
     names = {tool.name for tool in await mcp.list_tools()}
-    assert {"get_standard_price", "find_product"} <= names
+    assert {"get_standard_price", "find_product", "list_product_catalog_specs"} <= names
+
+
+def test_list_product_catalog_specs_allows_knowledge_reader_without_leaking_prices(db):
+    from app.bootstrap.seed_knowledge_hub import seed_knowledge_hub_dicts_in_db
+    from app.mcp.price_tools import _list_product_catalog_specs
+
+    seed_knowledge_hub_dicts_in_db(db)
+    db.commit()
+
+    denied = json.loads(
+        _list_product_catalog_specs(
+            db,
+            {"sub": "2", "permissions": ["customer:read"], "roles": []},
+        )
+    )
+    assert denied["ok"] is False
+
+    allowed = json.loads(
+        _list_product_catalog_specs(
+            db,
+            {"sub": "2", "permissions": ["knowledge:read"], "roles": []},
+        )
+    )
+    assert allowed["ok"] is True
+    assert any(item["code"] == "genius_weft" for item in allowed["product_lines"])
+    dumped = json.dumps(allowed, ensure_ascii=False).lower()
+    assert "standard_reference_price" not in dumped
+    assert "available_stock" not in dumped
+    assert "customer_price" not in dumped

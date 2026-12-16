@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -11,8 +11,9 @@ from app.core.database import get_db
 from app.core.response import ok, page_result
 from app.customer import outreach_service
 from app.customer.access_service import CustomerAccessDenied, require_customer_access
-from app.knowledge import service as knowledge_service
-from app.knowledge.models import KnowledgeLibrary
+from app.core.time import beijing_today
+from app.knowledge import catalog as knowledge_catalog, service as knowledge_service
+from app.knowledge.models import KnowledgeLibrary, KnowledgeRevisionFlag, KnowledgeRevisionMeta
 from app.sales_automation import public_pool_service, service, enrichment_service
 from app.sales_automation.dependencies import require_sales_agent, require_sales_agent_for_identity_write
 from app.sales_automation.private_research_policy import (
@@ -44,6 +45,7 @@ def _knowledge_call(fn, *args, **kwargs):
 
 
 def _validate_knowledge_references(db: Session, agent: dict, references: list[dict]) -> None:
+    today = beijing_today()
     for reference in references:
         try:
             document_id = int(reference["document_id"])
@@ -51,22 +53,60 @@ def _validate_knowledge_references(db: Session, agent: dict, references: list[di
             version_no = int(reference["version_no"])
         except (KeyError, TypeError, ValueError) as exc:
             raise HTTPException(422, "企业知识库引用格式无效") from exc
-        row = _knowledge_call(
-            knowledge_service.get_published_document,
-            db,
-            agent,
-            document_id,
-            audit_action="sales_agent_research_reference",
-        )
-        if row["revision_id"] != revision_id or row["version_no"] != version_no:
-            raise HTTPException(409, "企业知识库引用版本已变化，请重新读取后提交")
+        raw_section_index = reference.get("section_index")
+        raw_content_hash = reference.get("content_hash")
+        if (raw_section_index is None) != (raw_content_hash is None):
+            raise HTTPException(422, "段落级知识引用必须同时提供 section_index 和 content_hash")
+
+        if raw_section_index is not None:
+            row = _knowledge_call(
+                knowledge_service.get_document_section,
+                db,
+                agent,
+                document_id,
+                int(raw_section_index),
+                exclude_managed=True,
+                audit_action="sales_agent_research_reference",
+            )
+            if (
+                row["revision_id"] != revision_id
+                or row["version_no"] != version_no
+                or row["content_hash"] != str(raw_content_hash)
+            ):
+                raise HTTPException(409, "企业知识库引用版本或段落内容已变化，请重新读取后提交")
+        else:
+            row = _knowledge_call(
+                knowledge_service.get_published_document,
+                db,
+                agent,
+                document_id,
+                audit_action="sales_agent_research_reference",
+            )
+            if row["revision_id"] != revision_id or row["version_no"] != version_no:
+                raise HTTPException(409, "企业知识库引用版本已变化，请重新读取后提交")
+            flagged = db.query(KnowledgeRevisionFlag.id).filter(
+                KnowledgeRevisionFlag.revision_id == revision_id,
+                KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+            ).first()
+            if flagged is not None:
+                raise HTTPException(409, "引用的企业知识修订已下架或被标记异常")
+            rev_meta = db.query(KnowledgeRevisionMeta).filter(
+                KnowledgeRevisionMeta.revision_id == revision_id
+            ).first()
+            if rev_meta is not None:
+                if (rev_meta.valid_from is not None and rev_meta.valid_from > today) or (
+                    rev_meta.valid_until is not None and rev_meta.valid_until < today
+                ):
+                    raise HTTPException(409, "引用的企业知识已不在有效期内")
+
         library = db.query(KnowledgeLibrary).filter(
             KnowledgeLibrary.id == row.get("library_id"),
             KnowledgeLibrary.status == "active",
             KnowledgeLibrary.deleted_at.is_(None),
+            KnowledgeLibrary.managed_by.is_(None),
         ).one_or_none()
         if library is None or library.category != "company":
-            raise HTTPException(409, "共享客户研究只能引用公司级知识库")
+            raise HTTPException(409, "共享客户研究只能引用非托管公司级知识库")
 
 
 def _research_context(db: Session, task_id: int, *, private_lease=False) -> dict:
@@ -138,21 +178,72 @@ def _research_context(db: Session, task_id: int, *, private_lease=False) -> dict
     return context
 
 
+@router.get("/agent/knowledge/catalog")
+def get_agent_knowledge_catalog(
+    knowledge_types: list[str] | None = Query(default=None),
+    markets: list[str] | None = Query(default=None),
+    include_sections: bool = Query(default=True),
+    max_docs: int = Query(default=200, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=32),
+    db: Session = Depends(get_db),
+    agent=Depends(require_sales_agent),
+):
+    return ok(_knowledge_call(
+        knowledge_catalog.list_catalog,
+        db,
+        agent,
+        library_category="company",
+        knowledge_types=knowledge_types,
+        markets=markets,
+        include_sections=include_sections,
+        max_docs=max_docs,
+        cursor=cursor,
+    ))
+
+
 @router.get("/agent/knowledge/search")
 def search_agent_knowledge(
     q: str = Query(..., min_length=1, max_length=128),
     limit: int = Query(10, ge=1, le=20),
     db: Session = Depends(get_db),
     agent=Depends(require_sales_agent),
+    knowledge_types: Annotated[list[str] | None, Query()] = None,
+    markets: Annotated[list[str] | None, Query()] = None,
 ):
     return ok(_knowledge_call(
-        knowledge_service.search_published,
+        knowledge_service.search_sections,
         db,
         agent,
         q,
-        limit=limit,
+        library_category="company",
+        knowledge_types=knowledge_types,
+        markets=markets,
+        top_k=limit,
         audit_action="sales_agent_knowledge_search",
     ))
+
+
+@router.get("/agent/knowledge/sections")
+def get_agent_knowledge_section(
+    document_id: int = Query(..., gt=0),
+    section_index: int = Query(..., ge=0),
+    revision_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    agent=Depends(require_sales_agent),
+):
+    row = _knowledge_call(
+        knowledge_service.get_document_section,
+        db,
+        agent,
+        document_id,
+        section_index,
+        revision_id=revision_id,
+        exclude_managed=True,
+        audit_action="sales_agent_knowledge_read",
+    )
+    if row.get("library_category") != "company":
+        raise HTTPException(403, "agent只能读取公司级知识库段落")
+    return ok(row)
 
 
 @router.get("/agent/knowledge/documents/{document_id}")
@@ -160,6 +251,7 @@ def get_agent_knowledge_document(
     document_id: int,
     db: Session = Depends(get_db),
     agent=Depends(require_sales_agent),
+    outline_only: Annotated[bool, Query()] = False,
 ):
     return ok(_knowledge_call(
         knowledge_service.get_published_document,
@@ -167,6 +259,8 @@ def get_agent_knowledge_document(
         agent,
         document_id,
         audit_action="sales_agent_knowledge_read",
+        exclude_managed=True,
+        outline_only=outline_only,
     ))
 
 

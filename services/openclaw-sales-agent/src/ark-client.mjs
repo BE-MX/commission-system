@@ -162,16 +162,51 @@ export class ArkClient {
     }
   }
 
-  searchKnowledge(query, limit = 10) {
+  listKnowledgeCatalog({
+    knowledgeTypes,
+    markets,
+    includeSections = true,
+    maxDocs = 200,
+    cursor,
+  } = {}) {
+    const params = new URLSearchParams({
+      include_sections: includeSections ? "true" : "false",
+      max_docs: String(Math.min(Math.max(Number(maxDocs) || 200, 1), 200)),
+    });
+    for (const kt of knowledgeTypes || []) params.append("knowledge_types", String(kt));
+    for (const m of markets || []) params.append("markets", String(m));
+    if (cursor) params.set("cursor", String(cursor));
+    return this.request(`/api/sales-automation/agent/knowledge/catalog?${params}`);
+  }
+
+  searchKnowledge(query, limit = 10, { knowledgeTypes, markets } = {}) {
     const cleanQuery = String(query || "").trim();
     if (!cleanQuery) throw new ArkApiError("知识库检索词不能为空");
     const boundedLimit = Math.min(Math.max(Number(limit) || 10, 1), 20);
     const params = new URLSearchParams({ q: cleanQuery, limit: String(boundedLimit) });
+    for (const kt of knowledgeTypes || []) params.append("knowledge_types", String(kt));
+    for (const m of markets || []) params.append("markets", String(m));
     return this.request(`/api/sales-automation/agent/knowledge/search?${params}`);
   }
 
-  getKnowledgeDocument(documentId) {
-    return this.request(`/api/sales-automation/agent/knowledge/documents/${integerId(documentId, "document_id")}`);
+  getKnowledgeSection(documentId, sectionIndex, revisionId = null) {
+    const secIdx = Number(sectionIndex);
+    if (!Number.isSafeInteger(secIdx) || secIdx < 0) {
+      throw new ArkApiError("section_index 必须是非负整数");
+    }
+    const params = new URLSearchParams({
+      document_id: String(integerId(documentId, "document_id")),
+      section_index: String(secIdx),
+    });
+    if (revisionId !== null && revisionId !== undefined) {
+      params.set("revision_id", String(integerId(revisionId, "revision_id")));
+    }
+    return this.request(`/api/sales-automation/agent/knowledge/sections?${params}`);
+  }
+
+  getKnowledgeDocument(documentId, { outlineOnly = false } = {}) {
+    const base = `/api/sales-automation/agent/knowledge/documents/${integerId(documentId, "document_id")}`;
+    return this.request(outlineOnly ? `${base}?outline_only=true` : base);
   }
 
   listResearchTasks(page = 1, pageSize = 20) {

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from app.core.time import beijing_today
 from app.core.time import beijing_now
 import logging
+import re
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -35,25 +36,61 @@ from app.sales_automation.models import SearchJob
 logger = logging.getLogger("commission.agent_runtime.evaluation")
 
 
+_KNOWLEDGE_EVIDENCE_RE = re.compile(r"^knowledge:([1-9][0-9]*):([1-9][0-9]*):(0|[1-9][0-9]*)$")
+
+
 def validate_claim_evidence(
     citations: list[dict], *, returned_evidence: list[dict],
     customer_id: int, profile_version: int | None,
 ) -> list[str]:
     """Reject claims not backed by the exact current tool evidence envelope."""
     errors: list[str] = []
-    returned = {
+    returned_facts = {
         (
             str(item.get("tool_call_id") or ""),
             str(item.get("evidence_ref") or ""),
             str(item.get("evidence_content_hash") or ""),
             item.get("customer_id"), item.get("profile_version"), item.get("freshness"),
         )
-        for item in returned_evidence if isinstance(item, dict)
+        for item in returned_evidence
+        if isinstance(item, dict) and not str(item.get("evidence_ref") or "").startswith("knowledge:")
     }
+    returned_knowledge = {
+        (
+            str(item.get("tool_call_id") or ""),
+            str(item.get("evidence_ref") or ""),
+            str(item.get("evidence_content_hash") or item.get("content_hash") or ""),
+        )
+        for item in returned_evidence
+        if isinstance(item, dict) and str(item.get("evidence_ref") or "").startswith("knowledge:")
+    }
+    has_fact = False
+    has_knowledge = False
     for index, item in enumerate(citations):
         if not isinstance(item, dict):
             errors.append(f"claim citation {index + 1} must be an object")
             continue
+        ref = str(item.get("evidence_ref") or "")
+        if ref.startswith("knowledge:"):
+            has_knowledge = True
+            for key in ("tool_call_id", "evidence_ref", "evidence_content_hash"):
+                if not item.get(key) and item.get(key) != 0:
+                    errors.append(f"claim citation {index + 1} is incomplete")
+                    break
+            else:
+                if _KNOWLEDGE_EVIDENCE_RE.fullmatch(ref) is None:
+                    errors.append(f"claim citation {index + 1} uses invalid knowledge reference")
+                else:
+                    kkey = (
+                        str(item["tool_call_id"]),
+                        ref,
+                        str(item["evidence_content_hash"]),
+                    )
+                    if kkey not in returned_knowledge:
+                        errors.append(f"claim citation {index + 1} was not returned by the tool call")
+            continue
+
+        has_fact = True
         required = (
             "claim_id", "tool_call_id", "evidence_ref", "evidence_content_hash",
             "customer_id", "profile_version", "freshness",
@@ -62,7 +99,7 @@ def validate_claim_evidence(
             errors.append(f"claim citation {index + 1} is incomplete")
             continue
         key = (
-            str(item["tool_call_id"]), str(item["evidence_ref"]),
+            str(item["tool_call_id"]), ref,
             str(item["evidence_content_hash"]), item["customer_id"],
             item["profile_version"], item["freshness"],
         )
@@ -70,8 +107,10 @@ def validate_claim_evidence(
             errors.append(f"claim citation {index + 1} crosses customer or profile version")
         elif item["freshness"] != "current":
             errors.append(f"claim citation {index + 1} uses stale evidence")
-        elif key not in returned:
+        elif key not in returned_facts:
             errors.append(f"claim citation {index + 1} was not returned by the tool call")
+    if has_knowledge and not has_fact:
+        errors.append("customer judgment requires at least one fact:* evidence item")
     return errors
 
 
@@ -129,17 +168,27 @@ def _copilot_artifact_is_evidence_bound(db: Session, artifact: AgentArtifact) ->
         db, citations=evidence, customer_id=customer_id, profile_version=profile_version,
         max_classification=policy.get("max_data_classification", "internal_business"),
         max_visibility=policy.get("max_visibility_scope", "customer_team"),
+        delegated_identity=artifact_service.delegated_run_identity(db, run),
     ):
         return False
     evidence_ids = {str(item["tool_call_id"]) for item in evidence}
-    if not evidence_ids:
+    fact_evidence_ids = {
+        str(item["tool_call_id"])
+        for item in evidence
+        if not str(item.get("evidence_ref") or "").startswith("knowledge:")
+    }
+    if not evidence_ids or not fact_evidence_ids:
         return False
     for field in ("key_findings", "risks", "recommended_actions"):
         for item in content.get(field) or []:
             if not isinstance(item, dict):
                 return False
             citations = item.get("evidence_call_ids") or []
-            if not citations or any(str(call_id) not in evidence_ids for call_id in citations):
+            if (
+                not citations
+                or any(str(call_id) not in evidence_ids for call_id in citations)
+                or not any(str(call_id) in fact_evidence_ids for call_id in citations)
+            ):
                 return False
     return True
 

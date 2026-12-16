@@ -96,9 +96,16 @@ test("ArkClient exposes published knowledge search and document reads through th
     const api = client(baseUrl);
     assert.equal((await api.searchKnowledge("hair buyers", 5))[0].document_id, 7);
     assert.equal((await api.getKnowledgeDocument(7)).version_no, 2);
+    await api.listKnowledgeCatalog({ knowledgeTypes: ["product"] });
+    await api.getKnowledgeSection(7, 1, 9);
+    await api.getKnowledgeDocument(7, { outlineOnly: true });
   });
   assert.equal(paths[0], "/api/sales-automation/agent/knowledge/search?q=hair+buyers&limit=5");
   assert.equal(paths[1], "/api/sales-automation/agent/knowledge/documents/7");
+  assert.match(paths[2], /^\/api\/sales-automation\/agent\/knowledge\/catalog\?/);
+  assert.match(paths[2], /knowledge_types=product/);
+  assert.equal(paths[3], "/api/sales-automation/agent/knowledge/sections?document_id=7&section_index=1&revision_id=9");
+  assert.equal(paths[4], "/api/sales-automation/agent/knowledge/documents/7?outline_only=true");
 });
 
 test("LeaseStore retains lease secrets in memory and requires an explicit claim", () => {

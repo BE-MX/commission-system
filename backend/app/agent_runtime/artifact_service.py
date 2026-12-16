@@ -53,6 +53,29 @@ def successful_tool_evidence(
     return calls, evidence
 
 
+def delegated_run_identity(db: Session, run: AgentRun) -> dict | None:
+    """Intersect live ArkUser privileges with frozen AgentRun snapshot privileges."""
+    from app.auth.models import ArkUser
+    from app.auth.service import get_user_permissions, get_user_roles
+
+    owner = db.query(ArkUser).filter(
+        ArkUser.id == run.owner_user_id,
+        ArkUser.is_active.is_(True),
+        ArkUser.deleted_at.is_(None),
+    ).one_or_none()
+    if owner is None:
+        return None
+    snapshot = run.context_snapshot or {}
+    snap_perms = set(snapshot.get("permissions") or [])
+    snap_roles = set(snapshot.get("roles") or [])
+    return {
+        "sub": str(owner.id),
+        "username": owner.username,
+        "permissions": sorted(set(get_user_permissions(owner)) & snap_perms),
+        "roles": sorted(set(get_user_roles(owner)) & snap_roles),
+    }
+
+
 def customer_evidence_scope(
     db: Session, run: AgentRun,
 ) -> tuple[int | None, int | None]:
@@ -123,17 +146,27 @@ def validate_output(
             for item in evidence
             if isinstance(item, dict) and item.get("tool_call_id")
         }
+        fact_evidence_ids = {
+            str(item.get("tool_call_id"))
+            for item in evidence
+            if isinstance(item, dict)
+            and item.get("tool_call_id")
+            and not str(item.get("evidence_ref") or "").startswith("knowledge:")
+        }
         if _ARABIC_QUANTITY_RE.search(str(content.get("summary") or "")):
             errors.append("summary 只能做不含数字的定性概括；定量结论必须放入带证据的结构化条目")
         for field in ("key_findings", "risks", "recommended_actions"):
             for index, item in enumerate(content.get(field) or []):
                 if not isinstance(item, dict):
                     continue
-                for call_id in item.get("evidence_call_ids") or []:
+                call_ids = item.get("evidence_call_ids") or []
+                for call_id in call_ids:
                     if call_id not in evidence_ids:
                         errors.append(f"{field}第 {index + 1} 条引用了未列入 evidence 的工具调用")
                     elif successful_tool_calls is not None and call_id not in successful_tool_calls:
                         errors.append(f"{field}第 {index + 1} 条未关联本任务成功的工具调用")
+                if call_ids and not any(str(call_id) in fact_evidence_ids for call_id in call_ids):
+                    errors.append(f"{field}第 {index + 1} 条至少需要一条客户事实(fact:*)证据，知识证据不能单独支撑客户判断")
     return errors
 
 
@@ -170,6 +203,7 @@ def create_artifact(
             profile_version=profile_version,
             max_classification=policy.get("max_data_classification", "internal_business"),
             max_visibility=policy.get("max_visibility_scope", "customer_team"),
+            delegated_identity=delegated_run_identity(db, run),
         ))
     if errors:
         raise ConflictError("成果校验失败: " + "; ".join(errors))

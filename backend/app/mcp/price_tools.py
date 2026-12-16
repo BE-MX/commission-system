@@ -8,7 +8,7 @@ from mcp.server.fastmcp import Context
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.database import SessionLocal
-from app.invoice import price_service, product_service
+from app.invoice import catalog_specs, price_service, product_service
 from app.mcp.auth import MCPAuthError, require_identity
 
 logger = logging.getLogger("commission.mcp.price_tools")
@@ -51,6 +51,36 @@ def _session():
 
 def _json(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, default=str)
+
+
+class ProductCatalogSpecsInput(BaseModel):
+    """Optional filters for read-only product specification vocabulary."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    terms: list[str] | None = Field(default=None, max_length=6, description="产品系列关键词（2..80 字符）")
+    length: str | None = Field(default=None, max_length=32, description="可选长度筛选")
+
+
+def _list_product_catalog_specs(
+    db,
+    identity: dict,
+    *,
+    terms: list[str] | None = None,
+    length: str | None = None,
+) -> str:
+    try:
+        res = catalog_specs.list_catalog_spec_vocabulary(db, identity, terms=terms, length=length)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("MCP product catalog specs lookup failed")
+        print(f"[mcp.price_tools] catalog specs failed type={type(exc).__name__}", flush=True)
+        return _json({"ok": False, "error": "产品规格词表查询失败"})
+    if res.get("status") == "permission_denied":
+        return _json({
+            "ok": False,
+            "error": "权限不足：需要 knowledge:read 或 invoice:read 相关权限",
+        })
+    return _json({"ok": True, **res})
 
 
 def _can_read_price(identity: dict) -> bool:
@@ -242,4 +272,28 @@ def register_price_tools(mcp) -> None:
                 color=params.color,
                 size=params.size,
                 unit=params.unit,
+            )
+
+    @mcp.tool(
+        name="list_product_catalog_specs",
+        annotations={
+            "title": "查询产品规格词表",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    )
+    async def list_product_catalog_specs(params: ProductCatalogSpecsInput, ctx: Context) -> str:
+        """只读返回标准产品线术语、系列名称与规格词表（不含价格、库存或客户信息），用于将知识卖点映射为标准查价参数。"""
+        with _session() as db:
+            try:
+                identity = require_identity(ctx, db, tool_name="list_product_catalog_specs")
+            except MCPAuthError as exc:
+                return _json({"ok": False, "error": str(exc)})
+            return _list_product_catalog_specs(
+                db,
+                identity,
+                terms=params.terms,
+                length=params.length,
             )

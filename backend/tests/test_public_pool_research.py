@@ -746,24 +746,29 @@ def test_agent_knowledge_search_and_read_delegate_to_published_acl_service(db, m
     identity = {"sub": "1", "permissions": ["sales_automation:invoke", "knowledge:read"]}
     calls = []
 
-    def fake_search(session, agent, query, *, limit, audit_action):
-        calls.append((session, agent, query, limit, audit_action))
-        return [{"document_id": 7, "revision_id": 9, "version_no": 3}]
+    def fake_search_sections(session, agent, query, *, library_category, knowledge_types, markets, top_k, audit_action):
+        calls.append((session, agent, query, library_category, top_k, audit_action))
+        return {
+            "items": [{"document_id": 7, "revision_id": 9, "version_no": 3, "section_index": 0}],
+            "redlines": [],
+            "evidence_refs": [{"evidence_ref": "knowledge:7:9:0"}],
+        }
 
-    def fake_get(session, agent, document_id, *, audit_action):
-        calls.append((session, agent, document_id, audit_action))
-        return {"document_id": document_id, "revision_id": 9, "version_no": 3}
+    def fake_get(session, agent, document_id, *, audit_action, exclude_managed, outline_only):
+        calls.append((session, agent, document_id, audit_action, exclude_managed, outline_only))
+        return {"document_id": document_id, "revision_id": 9, "version_no": 3, "outline_only": outline_only}
 
-    monkeypatch.setattr(knowledge_service, "search_published", fake_search)
+    monkeypatch.setattr(knowledge_service, "search_sections", fake_search_sections)
     monkeypatch.setattr(knowledge_service, "get_published_document", fake_get)
 
-    searched = agent_router.search_agent_knowledge("policy", 5, db, identity)
-    read = agent_router.get_agent_knowledge_document(7, db, identity)
+    searched = agent_router.search_agent_knowledge("policy", 5, db, identity, knowledge_types=None, markets=None)
+    read = agent_router.get_agent_knowledge_document(7, db, identity, outline_only=True)
 
-    assert searched["data"][0]["document_id"] == 7
+    assert searched["data"]["items"][0]["document_id"] == 7
     assert read["data"]["revision_id"] == 9
+    assert read["data"]["outline_only"] is True
     assert calls[0][-1] == "sales_agent_knowledge_search"
-    assert calls[1][-1] == "sales_agent_knowledge_read"
+    assert calls[1][-3:] == ("sales_agent_knowledge_read", True, True)
 
 
 def test_research_knowledge_references_are_exact_version_and_acl_checked(db, monkeypatch):

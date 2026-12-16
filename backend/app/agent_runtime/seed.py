@@ -30,9 +30,12 @@ _SHADOW_PROMPT = """你是莱莎方舟新客户开发影子 Agent。你只能针
 _CUSTOMER_EVIDENCE_PROMPT = (
     "\n成功工具事件只接受 payload.output 为已解析 JSON object 的规范形态，证据位于其中的 "
     "evidence_refs；不得提交 JSON 字符串或顶层 evidence_refs。每条 evidence 必须设置唯一 "
-    "claim_id，原样复制工具 evidence_refs 中的 evidence_ref、"
-    "evidence_content_hash、customer_id、profile_version、freshness，并回传成功调用的 "
-    "tool_call_id，以 source 填写对应工具名；不得自行改写这些字段。"
+    "claim_id 并回传成功调用的 tool_call_id 与 source 工具名，不得自行改写。"
+    "客户事实（evidence_ref 以 fact: 开头）必须原样复制 evidence_ref、evidence_content_hash、"
+    "customer_id、profile_version、freshness。"
+    "企业知识段落（evidence_ref 以 knowledge:<doc>:<rev>:<sec> 开头，仅作为公司口径或红线参考）"
+    "必须原样复制 evidence_ref、evidence_content_hash，并可附带 audience、authority_level、freshness。"
+    "每条客户判断与建议必须至少包含一条 fact:* 客户事实证据；知识证据不得单独支撑客户判断。"
 )
 _COPILOT_PROMPT += _CUSTOMER_EVIDENCE_PROMPT
 _REPURCHASE_PROMPT += _CUSTOMER_EVIDENCE_PROMPT
@@ -49,33 +52,58 @@ def _schema(required: list[str], properties: dict) -> dict:
 
 
 def _evidence_array(*, customer_envelope: bool = False) -> dict:
-    required = ["source", "tool_call_id"]
-    properties = {
-        "source": {"type": "string"},
-        "tool_call_id": {"type": "string"},
-        "source_url": {"type": "string"},
-    }
-    if customer_envelope:
-        required = [
+    if not customer_envelope:
+        return {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["source", "tool_call_id"],
+                "properties": {
+                    "source": {"type": "string"},
+                    "tool_call_id": {"type": "string"},
+                    "source_url": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+        }
+    fact_item_schema = {
+        "type": "object",
+        "required": [
             "claim_id", "tool_call_id", "source", "evidence_ref",
             "evidence_content_hash", "customer_id", "profile_version", "freshness",
-        ]
-        properties.update({
+        ],
+        "properties": {
             "claim_id": {"type": "string", "minLength": 1},
-            "evidence_ref": {"type": "string", "minLength": 1},
+            "tool_call_id": {"type": "string", "minLength": 1},
+            "source": {"type": "string", "minLength": 1},
+            "evidence_ref": {"type": "string", "pattern": "^fact:"},
             "evidence_content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
             "customer_id": {"type": "integer", "minimum": 1},
             "profile_version": {"type": "integer", "minimum": 1},
             "freshness": {"const": "current"},
-        })
+        },
+        "additionalProperties": False,
+    }
+    knowledge_item_schema = {
+        "type": "object",
+        "required": [
+            "evidence_ref", "tool_call_id", "source", "evidence_content_hash",
+        ],
+        "properties": {
+            "claim_id": {"type": "string", "minLength": 1},
+            "tool_call_id": {"type": "string", "minLength": 1},
+            "source": {"type": "string", "minLength": 1},
+            "evidence_ref": {"type": "string", "pattern": "^knowledge:"},
+            "evidence_content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+            "audience": {"type": "string"},
+            "authority_level": {"type": "string"},
+            "freshness": {"const": "current"},
+        },
+        "additionalProperties": False,
+    }
     return {
         "type": "array",
-        "items": {
-            "type": "object",
-            "required": required,
-            "properties": properties,
-            "additionalProperties": False,
-        },
+        "items": {"oneOf": [fact_item_schema, knowledge_item_schema]},
     }
 
 
@@ -102,18 +130,19 @@ def _cited_statement_array() -> dict:
 PROFILE_SEEDS = [
     {
         "profile_key": "customer_order_copilot",
-        "version": 5,
+        "version": 6,
         "name": "客户与订单经营副驾驶",
-        "description": "基于授权客户与订单事实生成可追溯经营建议",
+        "description": "基于授权客户与订单事实（可结合公司知识口径）生成可追溯经营建议",
         "runtime": "dsh",
         "mode": "interactive",
         "model_preset": "agent_runtime_copilot",
         "system_prompt": _COPILOT_PROMPT,
-        "skill_manifest": [{"name": "ark-customer-order-copilot", "version": "5"}],
+        "skill_manifest": [{"name": "ark-customer-order-copilot", "version": "6"}],
         "tool_allowlist": [
             "get_customer_profile", "get_customer_facts", "get_customer_orders",
             "search_customer_messages", "get_customer_actions", "get_customer_evidence",
             "get_customer_source_chunks",
+            "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
         "limits_json": {"max_steps": 12, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 12000},
         "policy_json": {
@@ -133,19 +162,20 @@ PROFILE_SEEDS = [
     },
     {
         "profile_key": "repurchase_risk_analyst",
-        "version": 5,
+        "version": 6,
         "name": "复购与流失干预分析",
         "description": "为规则召回客户生成有证据的行动卡草案",
         "runtime": "dsh",
         "mode": "scheduled",
         "model_preset": "agent_runtime_repurchase",
         "system_prompt": _REPURCHASE_PROMPT,
-        "skill_manifest": [{"name": "ark-repurchase-risk-analyst", "version": "5"}],
+        "skill_manifest": [{"name": "ark-repurchase-risk-analyst", "version": "6"}],
         "tool_allowlist": [
             "get_customer_profile", "get_customer_facts", "get_customer_orders",
             "get_customer_actions", "get_customer_evidence",
+            "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 8, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 8000},
+        "limits_json": {"max_steps": 12, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 8000},
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,

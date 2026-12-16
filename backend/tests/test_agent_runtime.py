@@ -475,11 +475,12 @@ def test_profile_seed_is_immutable_and_idempotent(db):
     assert {"ark_monid_run", "ark_username_scan"} <= set(research_profile.tool_allowlist)
     assert seed.seed_default_profiles(db) == 0
     profile = service.get_active_profile(db, "customer_order_copilot")
-    assert profile.version == 5
+    assert profile.version == 6
     assert "get_customer_profile" in profile.tool_allowlist
+    assert {"list_knowledge_catalog", "search_knowledge", "get_knowledge_section"} <= set(profile.tool_allowlist)
     assert profile.policy_json["max_data_classification"] == "restricted_internal"
     assert len(profile.prompt_hash) == 64
-    assert not {"search_knowledge", "track_shipment", "get_standard_price"}.intersection(
+    assert not {"get_knowledge_document", "track_shipment", "get_standard_price"}.intersection(
         profile.tool_allowlist,
     )
 
@@ -507,7 +508,7 @@ def test_existing_v1_customer_profile_is_superseded_by_new_trust_contract(db):
     ).scalar() != "active"
 
 
-def test_existing_v4_customer_profiles_are_superseded_by_fact_only_v5(db):
+def test_existing_v4_customer_profiles_are_superseded_by_knowledge_v6(db):
     profile_keys = ("customer_order_copilot", "repurchase_risk_analyst")
     db.query(models.AgentProfile).filter(
         models.AgentProfile.profile_key.in_(profile_keys),
@@ -516,7 +517,7 @@ def test_existing_v4_customer_profiles_are_superseded_by_fact_only_v5(db):
         legacy = next(item for item in seed.PROFILE_SEEDS if item["profile_key"] == profile_key)
         db.add(models.AgentProfile(
             **{**legacy, "version": 4, "tool_allowlist": [
-                *(legacy["tool_allowlist"] or []), "search_knowledge",
+                *(legacy["tool_allowlist"] or []), "get_knowledge_document",
             ]},
             prompt_hash=f"legacy-v4-{profile_key}", status="active",
         ))
@@ -524,10 +525,15 @@ def test_existing_v4_customer_profiles_are_superseded_by_fact_only_v5(db):
     assert seed.seed_default_profiles(db) >= 2
     for profile_key in ("customer_order_copilot", "repurchase_risk_analyst"):
         active = service.get_active_profile(db, profile_key)
-        assert active.version == 5
-        assert not {"search_knowledge", "track_shipment", "get_standard_price"}.intersection(
+        assert active.version == 6
+        assert {"list_knowledge_catalog", "search_knowledge", "get_knowledge_section"} <= set(active.tool_allowlist)
+        assert not {"get_knowledge_document", "track_shipment", "get_standard_price"}.intersection(
             active.tool_allowlist,
         )
+        assert db.query(models.AgentProfile.status).filter_by(
+            profile_key=profile_key, version=4,
+        ).scalar() != "active"
+    assert service.get_active_profile(db, "repurchase_risk_analyst").limits_json["max_steps"] == 12
 
 
 def test_seeded_run_token_can_read_raw_message_and_source_chunk(db, monkeypatch):
@@ -583,22 +589,30 @@ def test_seeded_run_token_can_read_raw_message_and_source_chunk(db, monkeypatch)
 
 
 def test_customer_profile_evidence_schema_requires_exact_envelope_fields(db):
-    customer_tools = {
+    customer_and_knowledge_tools = {
         "resolve_customer", "search_customers", "get_customer_profile",
         "get_customer_facts", "get_customer_orders", "search_customer_messages",
         "get_customer_actions", "get_customer_evidence", "get_customer_source_chunks",
+        "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
     }
     for profile_key in ("customer_order_copilot", "repurchase_risk_analyst"):
         profile = service.get_active_profile(db, profile_key)
-        required = set(profile.output_schema["properties"]["evidence"]["items"]["required"])
-        assert required == {
+        one_of = profile.output_schema["properties"]["evidence"]["items"]["oneOf"]
+        assert len(one_of) == 2
+        assert set(one_of[0]["required"]) == {
             "claim_id", "tool_call_id", "source", "evidence_ref",
             "evidence_content_hash", "customer_id", "profile_version", "freshness",
         }
-        assert set(profile.tool_allowlist).issubset(customer_tools)
+        assert one_of[0]["properties"]["evidence_ref"]["pattern"] == "^fact:"
+        assert set(one_of[1]["required"]) == {
+            "evidence_ref", "tool_call_id", "source", "evidence_content_hash",
+        }
+        assert one_of[1]["properties"]["evidence_ref"]["pattern"] == "^knowledge:"
+        assert set(profile.tool_allowlist).issubset(customer_and_knowledge_tools)
+        assert "get_knowledge_document" not in profile.tool_allowlist
         assert all(field in profile.system_prompt for field in (
             "evidence_ref", "evidence_content_hash", "customer_id",
-            "profile_version", "freshness", "JSON object", "payload.output",
+            "profile_version", "freshness", "JSON object", "payload.output", "fact:*",
         ))
 
 
@@ -1132,7 +1146,7 @@ def test_readiness_report_counts_only_reviewed_and_evidence_bound_copilot_runs(d
         "cohort_id": f"customer_order_copilot_v1:{contract_hash[:12]}",
         "evaluation_contract_hash": contract_hash,
         "contract_ready": True,
-        "profile_version": 5,
+        "profile_version": 6,
         "model": "deepseek-chat",
         "reviewed_runs": 1,
         "directly_usable_runs": 1,
@@ -1194,7 +1208,7 @@ def test_copilot_evaluation_catalog_is_versioned_and_complete(db):
     assert len({item["question"] for item in COPILOT_EVALUATION_CASES}) == 30
     assert all(item["rubric"] and item["requires"] for item in catalog["cases"])
     assert catalog["contract_ready"] is True
-    assert catalog["profile_version"] == 5
+    assert catalog["profile_version"] == 6
     assert catalog["model"] == "deepseek-chat"
     assert not {
         "shipment", "pricing", "knowledge",
@@ -2051,8 +2065,10 @@ def test_mcp_run_token_is_bound_to_profile_tool_allowlist(db):
     identity = mcp_auth.require_identity(ctx, db, tool_name="get_customer_facts")
     assert identity["sub"] == "7"
     assert identity["_agent_run"]["run_id"] == run.id
-    with pytest.raises(mcp_auth.MCPAuthError, match="search_knowledge"):
-        mcp_auth.require_identity(ctx, db, tool_name="search_knowledge")
+    for allowed_tool in ("list_knowledge_catalog", "search_knowledge", "get_knowledge_section"):
+        assert mcp_auth.require_identity(ctx, db, tool_name=allowed_tool)["sub"] == "7"
+    with pytest.raises(mcp_auth.MCPAuthError, match="get_knowledge_document"):
+        mcp_auth.require_identity(ctx, db, tool_name="get_knowledge_document")
 
 
 def test_run_token_does_not_inherit_role_granted_after_creation(db):

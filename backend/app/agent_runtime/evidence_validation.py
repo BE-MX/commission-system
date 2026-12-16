@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import re
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
-from app.core.time import beijing_now
+from app.core.time import beijing_now, beijing_today
 from app.customer.access_service import CLASSIFICATION_ORDER, VISIBILITY_ORDER
 from app.customer.evidence_contract import fact_evidence_content_hash
 from app.customer.logical_customer_service import logical_root_predicate
@@ -235,15 +237,170 @@ def _validate_provenance(
     return errors
 
 
+_KNOWLEDGE_REF_RE = re.compile(r"^knowledge:([1-9][0-9]*):([1-9][0-9]*):(0|[1-9][0-9]*)$")
+
+
+def _validate_knowledge_citations(
+    db: Session,
+    *,
+    knowledge_citations: list[tuple[int, dict, tuple[int, int, int]]],
+    delegated_identity: dict | None,
+) -> list[str]:
+    if delegated_identity is None:
+        return ["Ark knowledge evidence requires delegated run identity"]
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None or not sa_inspect(bind).has_table("ark_knowledge_documents"):
+        return ["Ark knowledge tables are unavailable"]
+
+    from app.knowledge import access, sections
+    from app.knowledge.models import (
+        KnowledgeDocument,
+        KnowledgeLibrary,
+        KnowledgeLibraryMember,
+        KnowledgeRevision,
+        KnowledgeRevisionFlag,
+        KnowledgeRevisionMeta,
+        KnowledgeSection,
+        KnowledgeSectionMeta,
+    )
+
+    if not access.has_platform(delegated_identity, "knowledge:read"):
+        return ["Ark delegated identity lacks knowledge:read permission"]
+
+    doc_ids = sorted({triple[0] for _, _, triple in knowledge_citations})
+    rev_ids = sorted({triple[1] for _, _, triple in knowledge_citations})
+
+    docs = {
+        row.id: row
+        for row in db.query(KnowledgeDocument).filter(KnowledgeDocument.id.in_(doc_ids)).all()
+    }
+    lib_ids = sorted({doc.library_id for doc in docs.values()})
+    libs = {
+        row.id: row
+        for row in db.query(KnowledgeLibrary).filter(KnowledgeLibrary.id.in_(lib_ids or [-1])).all()
+    }
+    member_lib_ids: set[int] = set()
+    if not access.is_super_admin(delegated_identity) and lib_ids:
+        uid = access.user_id(delegated_identity)
+        member_lib_ids = {
+            row[0]
+            for row in db.query(KnowledgeLibraryMember.library_id).filter(
+                KnowledgeLibraryMember.library_id.in_(lib_ids),
+                KnowledgeLibraryMember.user_id == uid,
+            ).all()
+        }
+    flagged_revs = {
+        row[0]
+        for row in db.query(KnowledgeRevisionFlag.revision_id).filter(
+            KnowledgeRevisionFlag.revision_id.in_(rev_ids),
+            KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+        ).all()
+    }
+    revs = {
+        row.id: row
+        for row in db.query(KnowledgeRevision).filter(KnowledgeRevision.id.in_(rev_ids)).all()
+    }
+    rev_metas = {
+        row.revision_id: row
+        for row in db.query(KnowledgeRevisionMeta).filter(KnowledgeRevisionMeta.revision_id.in_(rev_ids)).all()
+    }
+    sec_rows = {
+        (row.revision_id, row.section_index): row
+        for row in db.query(KnowledgeSection).filter(
+            KnowledgeSection.revision_id.in_(rev_ids),
+            KnowledgeSection.chunk_no == 0,
+        ).all()
+    }
+    sec_metas = {
+        (row.revision_id, row.section_index): row
+        for row in db.query(KnowledgeSectionMeta).filter(
+            KnowledgeSectionMeta.revision_id.in_(rev_ids),
+        ).all()
+    }
+
+    today = beijing_today()
+    errors: list[str] = []
+    for index, citation, (doc_id, rev_id, sec_idx) in knowledge_citations:
+        doc = docs.get(doc_id)
+        if (
+            doc is None
+            or doc.deleted_at is not None
+            or doc.node_type != "document"
+            or doc.status != "published"
+            or doc.published_revision_id != rev_id
+        ):
+            errors.append(f"Ark knowledge evidence {index + 1} document or published revision is inactive")
+            continue
+        lib = libs.get(doc.library_id)
+        if lib is None or lib.deleted_at is not None or lib.status != "active" or lib.managed_by is not None:
+            errors.append(f"Ark knowledge evidence {index + 1} library is inactive or managed")
+            continue
+        can_read = (
+            access.is_super_admin(delegated_identity)
+            or lib.id in member_lib_ids
+            or (lib.category == "company" and lib.visibility == "all_readers" and lib.managed_by is None)
+        )
+        if not can_read:
+            errors.append(f"Ark knowledge evidence {index + 1} violates library ACL")
+            continue
+        if rev_id in flagged_revs:
+            errors.append(f"Ark knowledge evidence {index + 1} revision is withdrawn or tainted")
+            continue
+        rmeta = rev_metas.get(rev_id)
+        if rmeta is not None and (
+            (rmeta.valid_from is not None and rmeta.valid_from > today)
+            or (rmeta.valid_until is not None and rmeta.valid_until < today)
+        ):
+            errors.append(f"Ark knowledge evidence {index + 1} document is outside validity window")
+            continue
+        smeta = sec_metas.get((rev_id, sec_idx))
+        if smeta is not None and (
+            (smeta.valid_from is not None and smeta.valid_from > today)
+            or (smeta.valid_until is not None and smeta.valid_until < today)
+        ):
+            errors.append(f"Ark knowledge evidence {index + 1} section is outside validity window")
+            continue
+
+        sec_row = sec_rows.get((rev_id, sec_idx))
+        sec_hash = sec_row.content_hash if sec_row is not None else None
+        if sec_hash is None:
+            rev = revs.get(rev_id)
+            if rev is not None:
+                match = next(
+                    (
+                        sl for sl in sections.slice_document_sections(rev.content_json or {})
+                        if sl.chunk_no == 0 and sl.section_index == sec_idx
+                    ),
+                    None,
+                )
+                sec_hash = match.content_hash if match is not None else None
+        if sec_hash is None:
+            errors.append(f"Ark knowledge evidence {index + 1} section not found")
+            continue
+        if citation.get("evidence_content_hash") != sec_hash:
+            errors.append(f"Ark knowledge evidence {index + 1} content hash does not match current section")
+    return errors
+
+
 def validate_ark_claim_evidence(
     db: Session, *, citations: list[dict], customer_id: int | None,
     profile_version: int | None, max_classification: str, max_visibility: str,
+    delegated_identity: dict | None = None,
 ) -> list[str]:
     if customer_id is None:
         return ["Ark customer scope is missing"]
-    errors, fact_ids = [], []
+    errors: list[str] = []
+    fact_entries: list[tuple[int, dict, int]] = []
+    knowledge_entries: list[tuple[int, dict, tuple[int, int, int]]] = []
     for index, citation in enumerate(citations):
         ref = str(citation.get("evidence_ref") or "") if isinstance(citation, dict) else ""
+        if ref.startswith("knowledge:"):
+            m = _KNOWLEDGE_REF_RE.fullmatch(ref)
+            if m is None:
+                errors.append(f"Ark evidence {index + 1} uses unsupported evidence_ref")
+            else:
+                knowledge_entries.append((index, citation, (int(m.group(1)), int(m.group(2)), int(m.group(3)))))
+            continue
         prefix, separator, raw_id = ref.partition(":")
         try:
             fact_id = int(raw_id) if separator and prefix == "fact" else None
@@ -252,13 +409,20 @@ def validate_ark_claim_evidence(
         if fact_id is None or fact_id <= 0:
             errors.append(f"Ark evidence {index + 1} uses unsupported evidence_ref")
         else:
-            fact_ids.append(fact_id)
+            fact_entries.append((index, citation, fact_id))
     if errors:
         return errors
-    facts, graph_errors = _load_fact_graph(db, root_ids=set(fact_ids), customer_id=customer_id)
+    if knowledge_entries and not fact_entries:
+        return ["Ark customer judgment requires at least one fact:* evidence item"]
+
+    facts, graph_errors = (
+        _load_fact_graph(db, root_ids={fid for _, _, fid in fact_entries}, customer_id=customer_id)
+        if fact_entries
+        else ({}, [])
+    )
     errors.extend(graph_errors)
     now = beijing_now()
-    for index, (citation, fact_id) in enumerate(zip(citations, fact_ids, strict=True)):
+    for index, citation, fact_id in fact_entries:
         fact = facts.get(fact_id)
         if fact is None:
             errors.append(f"Ark evidence {index + 1} is missing or crosses customer scope")
@@ -277,10 +441,17 @@ def validate_ark_claim_evidence(
                 max_visibility=max_visibility,
             )
         )
-    errors.extend(_validate_provenance(
-        db, facts=facts, root_ids=set(fact_ids), customer_id=customer_id,
-        max_classification=max_classification, max_visibility=max_visibility,
-    ))
+    if fact_entries:
+        errors.extend(_validate_provenance(
+            db, facts=facts, root_ids={fid for _, _, fid in fact_entries}, customer_id=customer_id,
+            max_classification=max_classification, max_visibility=max_visibility,
+        ))
+    if knowledge_entries:
+        errors.extend(_validate_knowledge_citations(
+            db,
+            knowledge_citations=knowledge_entries,
+            delegated_identity=delegated_identity,
+        ))
     return errors
 
 

@@ -52,8 +52,9 @@ def mount_mcp(app: FastAPI) -> None:
     app.mount("/mcp", _mcp_asgi_app)
     logger.info(
         "MCP server mounted at /mcp (tools: record_shipment/track_shipment/list_my_shipments"
-        "/list_asset_taxonomy/search_assets/search_knowledge/get_knowledge_document"
-        "/get_standard_price/find_product + nine governed Ark customer read tools)"
+        "/list_asset_taxonomy/search_assets/list_knowledge_catalog/search_knowledge"
+        "/get_knowledge_section/get_knowledge_document/list_product_catalog_specs"
+        "/get_standard_price/find_product + governed Ark customer read tools)"
     )
 
 

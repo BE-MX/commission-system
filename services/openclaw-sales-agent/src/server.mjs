@@ -49,7 +49,12 @@ const knowledgeReference = z.object({
   document_id: z.number().int().min(1),
   revision_id: z.number().int().min(1),
   version_no: z.number().int().min(1),
-});
+  section_index: z.number().int().min(0).optional(),
+  content_hash: z.string().min(1).max(128).optional(),
+}).strict().refine(
+  (value) => (value.section_index === undefined) === (value.content_hash === undefined),
+  "section_index and content_hash must be provided together",
+);
 const researchIndustryGate = z.object({
   research_task_id: z.number().int().min(1),
   industry_relevance: z.enum(["core", "adjacent", "uncertain", "irrelevant"]),
@@ -256,20 +261,57 @@ export function createServer(
     return data;
   }));
 
+  server.registerTool("ark_list_knowledge_catalog", {
+    description: "List ACL-authorized, non-managed company knowledge libraries, type counts, and published section outlines.",
+    inputSchema: z.object({
+      knowledge_types: z.array(z.string().min(1).max(64)).max(12).optional(),
+      markets: z.array(z.string().min(1).max(64)).max(12).optional(),
+      include_sections: z.boolean().default(true),
+      max_docs: z.number().int().min(1).max(200).default(200),
+      cursor: z.string().max(32).optional(),
+    }),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  }, safeTracked(({ knowledge_types: knowledgeTypes, markets, include_sections: includeSections, max_docs: maxDocs, cursor }) => (
+    client.listKnowledgeCatalog({ knowledgeTypes, markets, includeSections, maxDocs, cursor })
+  )));
+
   server.registerTool("ark_search_knowledge", {
-    description: "Search ACL-authorized, published Ark enterprise knowledge for product fit, exclusions, and sales criteria. Internal knowledge is not public customer evidence.",
+    description: "Search ACL-authorized, published Ark company knowledge by section with redline companions pinned first and evidence_refs. Internal knowledge is not public customer evidence.",
     inputSchema: z.object({
       query: z.string().min(1).max(128),
       limit: z.number().int().min(1).max(20).default(10),
+      knowledge_types: z.array(z.string().min(1).max(64)).max(12).optional(),
+      markets: z.array(z.string().min(1).max(64)).max(12).optional(),
     }),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  }, safeTracked(({ query, limit }) => client.searchKnowledge(query, limit)));
+  }, safeTracked(({ query, limit, knowledge_types: knowledgeTypes, markets }) => (
+    knowledgeTypes || markets
+      ? client.searchKnowledge(query, limit, { knowledgeTypes, markets })
+      : client.searchKnowledge(query, limit)
+  )));
+
+  server.registerTool("ark_get_knowledge_section", {
+    description: "Read one published company knowledge section returned by ark_list_knowledge_catalog or ark_search_knowledge, including redline companions and evidence_refs.",
+    inputSchema: z.object({
+      document_id: z.number().int().min(1),
+      section_index: z.number().int().min(0),
+      revision_id: z.number().int().min(1).optional(),
+    }),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  }, safeTracked(({ document_id: documentId, section_index: sectionIndex, revision_id: revisionId }) => (
+    client.getKnowledgeSection(documentId, sectionIndex, revisionId ?? null)
+  )));
 
   server.registerTool("ark_get_knowledge_document", {
-    description: "Read one ACL-authorized, published Ark enterprise knowledge document returned by ark_search_knowledge.",
-    inputSchema: z.object({ document_id: z.number().int().min(1) }),
+    description: "Read one ACL-authorized, published Ark company knowledge document (prefer ark_list_knowledge_catalog + ark_get_knowledge_section; pass outline_only=true for outlines only).",
+    inputSchema: z.object({
+      document_id: z.number().int().min(1),
+      outline_only: z.boolean().default(false),
+    }),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  }, safeTracked(({ document_id: documentId }) => client.getKnowledgeDocument(documentId)));
+  }, safeTracked(({ document_id: documentId, outline_only: outlineOnly }) => (
+    client.getKnowledgeDocument(documentId, { outlineOnly })
+  )));
 
   server.registerTool("ark_list_research_tasks", {
     description: "List claimable unified Ark customer research tasks.",
