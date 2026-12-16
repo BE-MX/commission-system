@@ -512,6 +512,32 @@ def evaluate_mode(dataset: dict[str, Any], *, mode: str, limit: int = 8) -> dict
             search_fn = lambda q_text, purpose: retrieval.search(  # noqa: E731
                 db, identity, q_text, limit=limit, purpose=purpose, include_section_text=True
             )
+        elif mode == "assistant":
+            from app.whatsapp import assistant_knowledge
+
+            sec_audiences = {
+                (int(row.revision_id), int(row.section_index)): row.audience
+                for row in db.query(k_models.KnowledgeSectionMeta).all()
+            }
+
+            def _assistant_eval_search(q_text: str, _purpose: str) -> list[dict[str, Any]]:
+                sources = assistant_knowledge.retrieve_sources(db, identity, [q_text])
+                return [
+                    {
+                        **src,
+                        "section_text": src.get("text", ""),
+                        "audience": sec_audiences.get((int(src["revision_id"]), int(src["section_index"])), "internal"),
+                    }
+                    for src in sources
+                ]
+
+            search_fn = _assistant_eval_search
+        elif mode == "search_published":
+            from app.knowledge import service as knowledge_service
+
+            search_fn = lambda q_text, _purpose: knowledge_service.search_published(  # noqa: E731
+                db, identity, q_text, limit=limit, audit_action=None
+            )
         else:
             search_fn = lambda q_text, _purpose: legacy_search_published(db, identity, q_text, limit=limit)  # noqa: E731
 
@@ -610,7 +636,7 @@ def evaluate_mode(dataset: dict[str, Any], *, mode: str, limit: int = 8) -> dict
 def main() -> int:
     parser = argparse.ArgumentParser(description="Knowledge Hub KH-0b / KH-2 evaluation harness")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH)
-    parser.add_argument("--mode", choices=("baseline", "retrieval", "compare"), default="compare")
+    parser.add_argument("--mode", choices=("baseline", "retrieval", "compare", "assistant", "search_published"), default="compare")
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--check-gates", action="store_true")
     parser.add_argument("--json", action="store_true")

@@ -94,8 +94,10 @@ _ISOLATED_KNOWLEDGE_TABLES = [
 @pytest.fixture(autouse=True)
 def _reset_retrieval_snapshot_cache():
     retrieval.reset_snapshot_cache()
+    sections.reset_parked_failed_revisions()
     yield
     retrieval.reset_snapshot_cache()
+    sections.reset_parked_failed_revisions()
 
 
 def _create_isolated_file_db(tmp_path, filename: str):
@@ -1856,7 +1858,8 @@ def test_p2_7_env_override_preserves_mandatory_flag_and_rejects_non_constraint_d
     assert res.auto_action == "handoff"
     assert "knowledge_unavailable" in res.risk_flags
 
-    # Override attempting to downgrade mandatory constraint to public_fact fails closed with 503
+    # Override attempting to downgrade mandatory constraint to public_fact fails closed by forcing constraint needs_review
+    # (auto hands off; manual still drafts without platform-wide 503).
     monkeypatch.setattr(
         settings,
         "WHATSAPP_REPLY_SOURCE_BINDINGS",
@@ -1872,6 +1875,233 @@ def test_p2_7_env_override_preserves_mandatory_flag_and_rejects_non_constraint_d
             }
         ],
     )
-    with pytest.raises(WhatsAppTranslationError) as exc_info:
-        reply_profile.source_profile(settings, db=db)
-    assert exc_info.value.status_code == 503
+    downgraded = reply_profile.source_profile(settings, db=db)
+    matched_downgraded = [b for b in downgraded if b.document_id == policy["document_id"]]
+    assert len(matched_downgraded) == 1
+    assert matched_downgraded[0].purpose == "constraint"
+    assert matched_downgraded[0].mandatory is True
+    assert matched_downgraded[0].disclosure_status == "needs_review"
+
+    res_downgraded = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert res_downgraded.auto_action == "handoff"
+    assert res_downgraded.reply_segments == []
+    assert "knowledge_unavailable" in res_downgraded.risk_flags
+
+    manual_downgraded = reply_service.suggest_reply(db, identity, request(mode="draft"))
+    assert manual_downgraded.reply_text == draft
+
+
+def test_a1_reimport_after_switch_stays_on_db_source_and_fails_closed(db, monkeypatch, tmp_path):
+    identity, _, library, _, _, settings = seed_reply(db, monkeypatch)
+    admin = {
+        "sub": str(identity.user_id),
+        "roles": ["super_admin"],
+        "permissions": ["knowledge:read", "knowledge:write", "knowledge:admin", "knowledge_disclosure:review"],
+    }
+    p1 = publish(db, admin, library.id, "Mandatory Policy", "Rule 1 mandatory red line.")
+    p2 = publish(db, admin, library.id, "Shareable Spec", "Color 1B natural black spec.")
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_BINDINGS", [])
+
+    profile_v1 = tmp_path / "profile_v1.json"
+    profile_v1.write_text(
+        json.dumps([
+            {
+                "document_id": p1["document_id"],
+                "revision_id": p1["revision_id"],
+                "section_index": 0,
+                "content_hash": content_hash(p1["content_text"]),
+                "policy_version": "v1",
+                "purpose": "constraint",
+                "mandatory": True,
+                "shareable_text": False,
+            },
+            {
+                "document_id": p2["document_id"],
+                "revision_id": p2["revision_id"],
+                "section_index": 0,
+                "content_hash": content_hash(p2["content_text"]),
+                "policy_version": "v1",
+                "purpose": "public_fact",
+                "mandatory": False,
+                "shareable_text": True,
+            },
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(profile_v1))
+
+    first = disclosure_service.import_disclosures_from_profile(db, admin)
+    assert first["import_completed"] is True
+    assert sections.is_disclosures_imported(db) is True
+
+    # Reviewer blocks p2 in DB; this review decision must survive later broken re-imports
+    d2 = db.query(KnowledgeDisclosure).filter(KnowledgeDisclosure.document_id == p2["document_id"]).one()
+    disclosure_service.block_disclosure(db, admin, d2.id, return_note="blocked by reviewer")
+    db.refresh(d2)
+    assert d2.status == "blocked"
+
+    # Re-import with a broken mandatory entry (which would also 503 if JSON profile became active again)
+    profile_v2 = tmp_path / "profile_v2.json"
+    profile_v2.write_text(
+        json.dumps([
+            {
+                "document_id": p1["document_id"],
+                "revision_id": p1["revision_id"],
+                "section_index": 0,
+                "content_hash": content_hash(p1["content_text"]),
+                "policy_version": "v2",
+                "purpose": "constraint",
+                "mandatory": True,
+                "shareable_text": False,
+            },
+            {
+                "document_id": p2["document_id"],
+                "revision_id": p2["revision_id"],
+                "section_index": 0,
+                "content_hash": content_hash(p2["content_text"]),
+                "policy_version": "v2",
+                "purpose": "public_fact",
+                "mandatory": True,
+                "shareable_text": False,
+            },
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings, "WHATSAPP_REPLY_SOURCE_PROFILE", str(profile_v2))
+
+    second = disclosure_service.import_disclosures_from_profile(db, admin)
+    assert second["mandatory_skipped"] == 1
+    assert second["import_completed"] is False
+
+    # Must stay on DB source, preserve reviewer block, and trigger the DB skipped-mandatory sentinel
+    assert sections.is_disclosures_imported(db) is True
+    assert sections.has_skipped_mandatory(db) is True
+    db.refresh(d2)
+    assert d2.status == "blocked"
+
+    loaded = reply_profile.source_profile(settings, db=db)
+    assert any(b.policy_version == "hub-import-incomplete" and b.mandatory for b in loaded)
+    blocked_p2 = [b for b in loaded if b.document_id == p2["document_id"]]
+    assert blocked_p2 and blocked_p2[0].disclosure_status == "blocked"
+
+    # Auto mode fails closed (handoff), manual mode still drafts (never 503)
+    draft = "Color 1B is available for sample orders."
+    mock_model(monkeypatch, generator=output(reply_text=draft, auto_action="reply", reply_segments=[draft]))
+    auto_res = reply_service.suggest_reply(db, identity, request(mode="auto"))
+    assert auto_res.auto_action == "handoff"
+    assert auto_res.reply_segments == []
+    assert "knowledge_unavailable" in auto_res.risk_flags
+
+    manual_res = reply_service.suggest_reply(db, identity, request(mode="draft"))
+    assert manual_res.reply_text == draft
+    assert all(src.document_id != p2["document_id"] for src in manual_res.sources)
+
+
+def test_a2_companions_capped_and_assistant_takes_regular_hits_first(db, monkeypatch):
+    identity, _, library, _, _, _ = seed_reply(db, monkeypatch)
+    admin = {"sub": str(identity.user_id), "roles": ["super_admin"], "permissions": ["knowledge:read", "knowledge:write", "knowledge:review"]}
+    reader = {"sub": str(identity.user_id), "roles": [], "permissions": ["knowledge:read"]}
+
+    # Document with 8 red-line sections and 1 answer section at index 8
+    blocks = []
+    for i in range(8):
+        blocks.append({"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": f"Redline {i}"}]})
+        overlap = " CrowdedAnswerTerm" if i in (2, 5, 7) else ""
+        blocks.append({"type": "paragraph", "content": [{"type": "text", "text": f"Mandatory guard clause {i}{overlap}."}]})
+    blocks.append({"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Direct Answer"}]})
+    blocks.append({"type": "paragraph", "content": [{"type": "text", "text": "CrowdedAnswerTerm genuine shipping answer body."}]})
+
+    doc = service.create_document(db, admin, library.id, title="Crowded Policy", content={"type": "doc", "content": blocks})
+    rev_id = doc.draft_revision_id
+    db.add(KnowledgeRevisionMeta(revision_id=rev_id, knowledge_type="product_spec", is_active=False))
+    for i in range(8):
+        db.add(KnowledgeSectionMeta(revision_id=rev_id, section_index=i, content_hash=f"{i:064x}", audience="redline"))
+    db.commit()
+    req = service.submit_document(db, admin, doc.id)
+    service.approve_request(db, admin, req.id)
+    db.commit()
+
+    hits = retrieval.search(db, reader, "CrowdedAnswerTerm", limit=4)
+    companions = [h for h in hits if h["is_redline_companion"]]
+    normals = [h for h in hits if not h["is_redline_companion"]]
+    assert len(companions) == retrieval.MAX_REDLINE_COMPANIONS == 3
+    assert {c["section_index"] for c in companions} == {2, 5, 7}
+    assert any(h["section_index"] == 8 for h in normals)
+
+    # Assistant has MAX_SOURCES=6; regular answer sections must never be crowded out
+    sources = assistant_knowledge.retrieve_sources(db, reader, ["CrowdedAnswerTerm"])
+    assert len(sources) <= 6
+    assert any(src["section_index"] == 8 for src in sources)
+    assert sources[0]["section_index"] == 8
+
+    # search_published adapter also retains the primary answer section first
+    pub_hits = service.search_published(db, reader, "CrowdedAnswerTerm", limit=2)
+    assert len(pub_hits) == 1
+    assert pub_hits[0]["section_index"] == 8
+    assert pub_hits[0]["is_redline_companion"] is False
+
+
+def test_a4_backfill_parks_failing_revisions_and_heals_beyond_batch_size(tmp_path, monkeypatch):
+    eng, TestSession = _create_isolated_file_db(tmp_path, "a4_backfill_starvation.sqlite")
+    try:
+        admin = {"sub": "1", "roles": ["super_admin"], "permissions": ["knowledge:read"]}
+        failing_rev_ids: set[int] = set()
+        expected_healed_rev_ids: set[int] = set()
+        with TestSession() as s:
+            lib = KnowledgeLibrary(name="A4 Backfill Lib", category="company", visibility="all_readers", status="active", created_by=1)
+            s.add(lib)
+            s.flush()
+            for idx in range(55):
+                doc = KnowledgeDocument(library_id=lib.id, title=f"Doc {idx}", node_type="document", status="published", created_by=1)
+                s.add(doc)
+                s.flush()
+                rev = KnowledgeRevision(
+                    document_id=doc.id,
+                    version_no=1,
+                    title=f"Doc {idx}",
+                    content_json=_doc_json(f"H{idx}", f"Body {idx}"),
+                    content_text=f"Body {idx}",
+                    created_by=1,
+                )
+                s.add(rev)
+                s.flush()
+                doc.published_revision_id = rev.id
+                if idx < 50:
+                    failing_rev_ids.add(rev.id)
+                else:
+                    expected_healed_rev_ids.add(rev.id)
+            s.commit()
+
+        real_insert = sections.insert_revision_sections_if_absent
+        attempted: list[int] = []
+
+        def flaky_insert(sess, doc, rev):
+            attempted.append(rev.id)
+            if rev.id in failing_rev_ids:
+                raise RuntimeError("simulated parse failure")
+            return real_insert(sess, doc, rev)
+
+        monkeypatch.setattr(sections, "insert_revision_sections_if_absent", flaky_insert)
+        # First 50 fail -> must NOT starve revisions 51..55 across batches
+        healed = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=50, max_batches=5)
+        assert healed == 5
+
+        with TestSession() as s:
+            healed_revs = {
+                row[0]
+                for row in s.query(KnowledgeSection.revision_id).filter(
+                    KnowledgeSection.revision_id.in_(expected_healed_rev_ids)
+                ).all()
+            }
+            assert healed_revs == expected_healed_rev_ids
+
+        # Second immediate run skips parked failing revisions without retrying all 50 again
+        attempted.clear()
+        healed_again = sections.backfill_missing_published_sections(session_factory=TestSession, batch_size=50, max_batches=5)
+        assert healed_again == 0
+        assert attempted == []
+    finally:
+        sections.reset_parked_failed_revisions()
+        eng.dispose()
+
+

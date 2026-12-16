@@ -161,7 +161,11 @@ export function useDisclosureReview() {
       const data = resp?.data || {}
       const skippedText = data.skipped ? `，跳过 ${data.skipped}` : ''
       if (data.mandatory_skipped > 0) {
-        msgWarning(`已导入 ${data.total || 0} 条，但有 ${data.mandatory_skipped} 条必带红线被跳过，已阻止切换至数据库授权模式以保持失败关闭`)
+        if (data.switched_to_db) {
+          msgWarning(`已导入 ${data.total || 0} 条，但有 ${data.mandatory_skipped} 条必带红线被跳过；系统已保持数据库授权模式，必带红线按失败关闭处理`)
+        } else {
+          msgWarning(`已导入 ${data.total || 0} 条，但有 ${data.mandatory_skipped} 条必带红线被跳过，已阻止切换至数据库授权模式以保持失败关闭`)
+        }
       } else {
         msgSuccessText(`已按哈希反查导入 ${data.total || 0} 条（生效 ${data.active || 0}，待审 ${data.needs_review || 0}${skippedText}）`)
       }

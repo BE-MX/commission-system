@@ -176,6 +176,7 @@ class TestSchedulerRegistration:
                 "customer_image_cleanup",
                 "knowledge_ai_queue",
                 "knowledge_image_cleanup",
+                "knowledge_section_backfill",
                 "runtime_heartbeat_monitor",
                 "operations_history_cleanup",
                 "agent_raw_event_redaction",
@@ -213,6 +214,13 @@ class TestSchedulerRegistration:
                 "waybill_photo_cleanup",
                 "domestic_adjustment_voucher_cleanup",
             }
+            backfill_job = scheduler.get_job("knowledge_section_backfill")
+            assert backfill_job.max_instances == 1
+            assert backfill_job.coalesce is True
+            assert backfill_job.misfire_grace_time == 3600
+            backfill_fields = {field.name: str(field) for field in backfill_job.trigger.fields}
+            assert backfill_fields["hour"] == "3"
+            assert backfill_fields["minute"] == "40"
             whatsapp_events = scheduler.get_job('whatsapp_event_sync')
             linked_queue = scheduler.get_job('invoice_linked_pending')
             ordinary_queue = scheduler.get_job('invoice_order_pending')

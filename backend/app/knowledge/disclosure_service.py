@@ -183,6 +183,7 @@ def _upsert_disclosure_row(
     status: str,
     actor_id: int,
     now: datetime,
+    preserve_existing_block: bool = False,
 ) -> KnowledgeDisclosure:
     row = existing_by_sec.get(section_index)
     if row is None:
@@ -210,6 +211,11 @@ def _upsert_disclosure_row(
         existing_by_sec[section_index] = row
         return row
 
+    effective_status = (
+        "blocked"
+        if preserve_existing_block and row.status == "blocked" and row.content_hash == content_hash and status != "blocked"
+        else status
+    )
     row.content_hash = content_hash
     row.purpose = purpose
     row.is_mandatory = is_mandatory
@@ -219,11 +225,12 @@ def _upsert_disclosure_row(
     row.applicability = applicability
     row.valid_until = valid_until
     row.policy_version = policy_version
-    row.status = status
-    row.return_note = "blocked on import" if status == "blocked" and not row.return_note else (
-        None if status == "active" else row.return_note
-    )
-    if status == "active":
+    row.status = effective_status
+    if effective_status == "blocked":
+        row.return_note = row.return_note or "blocked on import"
+    elif effective_status == "active":
+        row.return_note = None
+    if effective_status == "active":
         row.approved_by = actor_id
         row.approved_at = now
     else:
@@ -284,6 +291,7 @@ def import_disclosures_from_profile(
     bindings_data = loaded
 
     now = beijing_now()
+    already_imported = sections.is_disclosures_imported(db)
     skipped_entries: list[dict[str, Any]] = []
     mandatory_skipped_entries: list[dict[str, Any]] = []
     stats: dict[str, Any] = {
@@ -490,7 +498,7 @@ def import_disclosures_from_profile(
                     continue
                 claimed_indices.add(resolved_sec_idx)
                 status = "blocked" if item["raw_purpose"] == "blocked" else "active"
-                _upsert_disclosure_row(
+                row = _upsert_disclosure_row(
                     db,
                     existing_by_sec,
                     document_id=doc_id,
@@ -508,8 +516,9 @@ def import_disclosures_from_profile(
                     status=status,
                     actor_id=actor_id,
                     now=now,
+                    preserve_existing_block=already_imported,
                 )
-                stats[status] += 1
+                stats[row.status] += 1
             else:
                 unmatched_items.append(item)
 
@@ -538,7 +547,7 @@ def import_disclosures_from_profile(
 
             claimed_indices.add(resolved_sec_idx)
             status = "blocked" if item["raw_purpose"] == "blocked" else "needs_review"
-            _upsert_disclosure_row(
+            row = _upsert_disclosure_row(
                 db,
                 existing_by_sec,
                 document_id=doc_id,
@@ -556,18 +565,21 @@ def import_disclosures_from_profile(
                 status=status,
                 actor_id=actor_id,
                 now=now,
+                preserve_existing_block=already_imported,
             )
-            stats[status] += 1
+            stats[row.status] += 1
 
     stats["skipped"] = len(skipped_entries)
     stats["mandatory_skipped"] = len(mandatory_skipped_entries)
     imported_rows = stats["active"] + stats["needs_review"] + stats["blocked"]
     import_completed = len(mandatory_skipped_entries) == 0 and imported_rows > 0
+    effective_imported = bool(already_imported or import_completed)
     stats["import_completed"] = import_completed
+    stats["switched_to_db"] = effective_imported
     db.flush()
     sections.set_disclosures_import_state(
         db,
-        imported=import_completed,
+        imported=effective_imported,
         has_skipped_mandatory=len(mandatory_skipped_entries) > 0,
     )
     sections.bump_disclosures_version(db)

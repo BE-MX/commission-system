@@ -90,6 +90,8 @@ test('importDisclosures sends no client bindings and only write-guarded meta com
   assert.match(apiSrc, /export function importDisclosures\(\)\s*\{\s*return knowledgeClient\.post\('\/disclosures\/import',\s*\{\}\)/)
   assert.doesNotMatch(apiSrc, /bindings/)
   assert.match(compSrc, /mandatory_skipped/)
+  assert.match(compSrc, /switched_to_db/)
+  assert.match(compSrc, /保持数据库授权模式/)
 
   const allowedMetaFile = path.join(SRC_ROOT, 'views/knowledge/composables/useKnowledgeMetaPanel.js')
   const knowledgeDir = path.join(SRC_ROOT, 'views/knowledge')

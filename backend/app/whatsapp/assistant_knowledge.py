@@ -52,7 +52,9 @@ def retrieve_sources(db, actor: dict, queries: list[str]) -> list[dict]:
     selected: list[dict] = []
     seen_sources: set[tuple[int, int, int]] = set()
     chars = 0
-    for item in hits:
+    regular_hits = [item for item in hits if not item.get("is_redline_companion")]
+    companion_hits = [item for item in hits if item.get("is_redline_companion")]
+    for item in [*regular_hits, *companion_hits]:
         text = item.get("section_text") or ""
         if not text.strip() or len(text) > MAX_TEXT_CHARS:
             continue

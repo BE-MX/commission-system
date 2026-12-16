@@ -33,6 +33,7 @@ JOB_METADATA = {
     "sales_public_pool_daily": JobMetadata("公海背调日批次", "智能获客", "销售运营"),
     "runtime_heartbeat_monitor": JobMetadata("云端实例心跳巡检", "平台运维", "平台研发"),
     "operations_history_cleanup": JobMetadata("运行历史保留期清理", "平台运维", "平台研发"),
+    "knowledge_section_backfill": JobMetadata("知识库段落回填", "知识库", "平台研发"),
     "dingtalk_gmv_daily": JobMetadata("业务队 GMV 日报", "钉钉集成", "业务运营"),
     "battle_posters_noon": JobMetadata("战报海报 13:00", "临时战报", "业务运营"),
     "battle_posters_afternoon": JobMetadata("战报海报 17:01", "临时战报", "业务运营"),

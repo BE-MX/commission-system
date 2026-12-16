@@ -37,6 +37,7 @@ WEIGHT_HEADING_PATH = 2.0
 WEIGHT_ALIASES = 4.0
 WEIGHT_BODY = 1.0
 GLOSSARY_EXPANSION_WEIGHT = 0.6
+MAX_REDLINE_COMPANIONS = 3
 
 _EN_CODE_RE = re.compile(r'#[0-9A-Za-z/"]+|(?:\d+/)?[0-9A-Za-z]+(?:/[0-9A-Za-z]+)*|\d+"')
 _CN_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
@@ -606,18 +607,31 @@ def _collect_companions(
     all_query_token_set: frozenset[str],
     rev_meta_by_rev_id: dict[int, dict[str, Any]],
     exclude_pairs: set[tuple[int, int]] | frozenset[tuple[int, int]] = frozenset(),
+    *,
+    max_companions: int = MAX_REDLINE_COMPANIONS,
 ) -> list[tuple[bool, float, IndexedSection, _SecMetaView]]:
-    companions: list[tuple[bool, float, IndexedSection, _SecMetaView]] = []
+    ranked: list[tuple[bool, int, bool, float, IndexedSection, _SecMetaView]] = []
     for pair, (rl_score, rl_idx, rl_meta) in eligible_redlines.items():
         if pair in exclude_pairs:
             continue
         same_doc = rl_idx.document_id in hit_doc_ids
         rl_ktype = rev_meta_by_rev_id[rl_idx.revision_id]["knowledge_type"]
-        same_ktype_overlap = rl_ktype in hit_ktypes and bool(rl_idx.all_tokens & all_query_token_set)
+        overlap_count = len(rl_idx.all_tokens & all_query_token_set)
+        same_ktype_overlap = rl_ktype in hit_ktypes and overlap_count > 0
         if same_doc or same_ktype_overlap:
-            companions.append((same_doc, rl_score, rl_idx, rl_meta))
-    companions.sort(key=lambda item: (not item[0], -item[1], item[2].document_id, item[2].section_index))
-    return companions
+            ranked.append((overlap_count > 0, overlap_count, same_doc, rl_score, rl_idx, rl_meta))
+    ranked.sort(
+        key=lambda item: (
+            not item[0],
+            -item[1],
+            not item[2],
+            -item[3],
+            item[4].document_id,
+            item[4].section_index,
+        )
+    )
+    cap = max(0, int(max_companions))
+    return [(item[2], item[3], item[4], item[5]) for item in ranked[:cap]]
 
 
 def _applicability_matches_markets(raw_app: Any, req_markets: set[str]) -> bool:

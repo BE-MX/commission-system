@@ -59,6 +59,7 @@ JOB_RUNTIME_HEARTBEAT_MONITOR = "runtime_heartbeat_monitor"
 JOB_OPERATIONS_HISTORY_CLEANUP = "operations_history_cleanup"
 JOB_KNOWLEDGE_AI_QUEUE = "knowledge_ai_queue"
 JOB_KNOWLEDGE_IMAGE_CLEANUP = "knowledge_image_cleanup"
+JOB_KNOWLEDGE_SECTION_BACKFILL = "knowledge_section_backfill"
 JOB_AGENT_REPURCHASE_ENQUEUE = "agent_repurchase_enqueue"
 JOB_AGENT_LEASE_RECONCILE = "agent_lease_reconcile"
 JOB_AGENT_RAW_EVENT_REDACTION = "agent_raw_event_redaction"
@@ -266,6 +267,8 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     def _knowledge_image_cleanup_job():
         with SessionLocal() as db:
             cleanup_expired_images(db)
+
+    def _knowledge_section_backfill_job():
         from app.knowledge import sections as knowledge_sections
         knowledge_sections.backfill_missing_published_sections()
 
@@ -341,6 +344,18 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
         hour=3,
         minute=45,
         id=JOB_KNOWLEDGE_IMAGE_CLEANUP,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+    )
+    scheduler.add_job(
+        _knowledge_section_backfill_job,
+        trigger="cron",
+        hour=3,
+        minute=40,
+        timezone="Asia/Shanghai",
+        id=JOB_KNOWLEDGE_SECTION_BACKFILL,
         replace_existing=True,
         max_instances=1,
         coalesce=True,

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import logging
 import threading
+import time
 
 from sqlalchemy import and_, exists, text
 from sqlalchemy.exc import IntegrityError
@@ -26,8 +28,30 @@ logger = logging.getLogger(__name__)
 
 MAX_SECTION_CHUNK_CHARS = 1200
 BACKFILL_ADVISORY_LOCK_NAME = "ark_kh_section_backfill"
+_PARKED_FAILURE_TTL_SECONDS = 21600.0
 _BACKFILL_LOCK = threading.Lock()
+_PARKED_LOCK = threading.Lock()
+_PARKED_FAILED_REVISIONS: dict[int, float] = {}
 _BACKFILL_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kh-section-backfill")
+
+
+def reset_parked_failed_revisions() -> None:
+    """Clear cooldown parking state for failed section backfill revisions (tests/ops)."""
+    with _PARKED_LOCK:
+        _PARKED_FAILED_REVISIONS.clear()
+
+
+def _active_parked_revision_ids(now_mono: float) -> set[int]:
+    with _PARKED_LOCK:
+        expired = [rev_id for rev_id, until in _PARKED_FAILED_REVISIONS.items() if until <= now_mono]
+        for rev_id in expired:
+            _PARKED_FAILED_REVISIONS.pop(rev_id, None)
+        return set(_PARKED_FAILED_REVISIONS.keys())
+
+
+def _park_failed_revision(rev_id: int, now_mono: float) -> None:
+    with _PARKED_LOCK:
+        _PARKED_FAILED_REVISIONS[int(rev_id)] = now_mono + _PARKED_FAILURE_TTL_SECONDS
 
 
 @dataclass(frozen=True)
@@ -466,22 +490,31 @@ def bump_disclosures_version(db: Session) -> int:
     return current_disclosures_version(db)
 
 
-def find_missing_published_revision_ids(db: Session, *, limit: int = 50) -> list[int]:
+def find_missing_published_revision_ids(
+    db: Session,
+    *,
+    limit: int = 50,
+    exclude_revision_ids: Collection[int] = (),
+) -> list[int]:
     """Return published document revision IDs lacking sections and not marked empty-content."""
+    clauses = [
+        KnowledgeDocument.deleted_at.is_(None),
+        KnowledgeDocument.node_type == "document",
+        KnowledgeDocument.published_revision_id.isnot(None),
+        ~exists().where(KnowledgeSection.revision_id == KnowledgeDocument.published_revision_id),
+        ~exists().where(
+            and_(
+                KnowledgeRevisionMeta.revision_id == KnowledgeDocument.published_revision_id,
+                KnowledgeRevisionMeta.has_empty_sections.is_(True),
+            )
+        ),
+    ]
+    excluded = sorted({int(rev_id) for rev_id in exclude_revision_ids if rev_id is not None})
+    if excluded:
+        clauses.append(KnowledgeDocument.published_revision_id.notin_(excluded))
     rows = (
         db.query(KnowledgeDocument.published_revision_id)
-        .filter(
-            KnowledgeDocument.deleted_at.is_(None),
-            KnowledgeDocument.node_type == "document",
-            KnowledgeDocument.published_revision_id.isnot(None),
-            ~exists().where(KnowledgeSection.revision_id == KnowledgeDocument.published_revision_id),
-            ~exists().where(
-                and_(
-                    KnowledgeRevisionMeta.revision_id == KnowledgeDocument.published_revision_id,
-                    KnowledgeRevisionMeta.has_empty_sections.is_(True),
-                )
-            ),
-        )
+        .filter(*clauses)
         .order_by(KnowledgeDocument.id.asc())
         .limit(max(1, int(limit)))
         .all()
@@ -507,7 +540,7 @@ def backfill_missing_published_sections(
 
     lock_db: Session | None = None
     total_healed = 0
-    seen_failed_rev_ids: set[int] = set()
+    excluded_rev_ids = _active_parked_revision_ids(time.monotonic())
     try:
         probe_db = factory()
         try:
@@ -533,7 +566,11 @@ def backfill_missing_published_sections(
             missing_ids: list[int] = []
             with factory() as batch_db:
                 try:
-                    missing_ids = find_missing_published_revision_ids(batch_db, limit=batch_size)
+                    missing_ids = find_missing_published_revision_ids(
+                        batch_db,
+                        limit=batch_size,
+                        exclude_revision_ids=excluded_rev_ids,
+                    )
                     if not missing_ids:
                         batch_db.rollback()
                         break
@@ -552,7 +589,9 @@ def backfill_missing_published_sections(
                             if insert_revision_sections_if_absent(batch_db, doc, rev):
                                 batch_wrote += 1
                         except Exception as exc:
-                            seen_failed_rev_ids.add(int(rev.id))
+                            rev_id_int = int(rev.id)
+                            excluded_rev_ids.add(rev_id_int)
+                            _park_failed_revision(rev_id_int, time.monotonic())
                             logger.warning(
                                 "failed to backfill sections for document_id=%s revision_id=%s: %s",
                                 doc.id,
@@ -579,9 +618,7 @@ def backfill_missing_published_sections(
                     print(f"[knowledge.sections] backfill batch failed: {exc}", flush=True)
                     break
 
-            if len(missing_ids) < batch_size or (
-                batch_wrote == 0 and set(missing_ids).issubset(seen_failed_rev_ids)
-            ):
+            if len(missing_ids) < batch_size:
                 break
     except Exception as exc:
         logger.warning("knowledge section backfill failed: %s", exc)

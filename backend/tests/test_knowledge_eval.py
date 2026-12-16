@@ -53,3 +53,17 @@ def test_baseline_evaluation_runs_and_exposes_legacy_gaps():
     assert metrics["pollution_rate"] > 0.0
     assert metrics["must_include_recall"] < 0.85
     assert result["gates_passed"] is False
+
+
+def test_assistant_and_search_published_eval_modes_run_without_pollution():
+    keval = _load_knowledge_eval()
+    dataset = keval.load_dataset()
+    assistant_res = keval.evaluate_mode(dataset, mode="assistant", limit=8)
+    sp_res = keval.evaluate_mode(dataset, mode="search_published", limit=8)
+    assert assistant_res["mode"] == "assistant"
+    assert sp_res["mode"] == "search_published"
+    assert assistant_res["metrics"]["pollution_rate"] == 0.0
+    assert sp_res["metrics"]["pollution_rate"] == 0.0
+    assert sp_res["metrics"]["must_include_recall"] > 0.7
+    assert assistant_res["metrics"]["must_include_recall"] > 0.7
+

@@ -342,6 +342,24 @@ def source_profile(settings, db=None):
                         "policy_version": ov.policy_version,
                     }
                 )
+            elif matched.mandatory and ov.purpose != "constraint":
+                logger.warning(
+                    "Env override attempted to downgrade mandatory binding document_id=%s section_index=%s to purpose=%s; forcing constraint needs_review",
+                    matched.document_id,
+                    target_sec_idx,
+                    ov.purpose,
+                )
+                base[match_idx] = matched.model_copy(
+                    update={
+                        "revision_id": target_rev_id,
+                        "section_index": target_sec_idx,
+                        "purpose": "constraint",
+                        "mandatory": True,
+                        "disclosure_status": "needs_review",
+                        "shareable_text": False,
+                        "policy_version": ov.policy_version,
+                    }
+                )
             else:
                 updates = {
                     "revision_id": target_rev_id,
