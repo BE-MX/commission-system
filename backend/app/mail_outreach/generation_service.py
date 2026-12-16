@@ -501,6 +501,14 @@ def _evidence_snapshot(
     claims: list[dict] | None = None,
 ) -> dict:
     cited_sections = _cited_knowledge_sections(snapshot, claims)
+    legacy_version_ids = sorted({
+        claim["knowledge_version_id"]
+        for claim in (claims or [])
+        if isinstance(claim, dict)
+        and type(claim.get("knowledge_version_id")) is int
+        and not claim.get("evidence_ref")
+        and claim.get("section_index") is None
+    })
     return {
         "profile_version_id": snapshot["current_profile_version_id"],
         "fact_fingerprints": [{
@@ -508,7 +516,10 @@ def _evidence_snapshot(
             "fact_fingerprint": item["fact_fingerprint"],
         } for item in snapshot["evidence"]],
         "cited_knowledge_sections": cited_sections,
-        "knowledge_version_ids": sorted({item["knowledge_version_id"] for item in cited_sections}),
+        "knowledge_version_ids": sorted(
+            {item["knowledge_version_id"] for item in cited_sections} | set(legacy_version_ids)
+        ),
+        "legacy_knowledge_version_ids": legacy_version_ids,
         "contact_point_id": contact_point_id,
         "email": email,
         "captured_at": snapshot["captured_at"],
@@ -787,7 +798,14 @@ def create_human_revision(
         has_frozen_sections = "cited_knowledge_sections" in current_frozen
         raw_frozen_sections = current_frozen.get("cited_knowledge_sections")
         frozen_sections = raw_frozen_sections if isinstance(raw_frozen_sections, list) else []
-        frozen_rev_ids = set(current_frozen.get("knowledge_version_ids") or [])
+        if "legacy_knowledge_version_ids" in current_frozen:
+            raw_frozen_legacy = current_frozen.get("legacy_knowledge_version_ids")
+        else:
+            raw_frozen_legacy = current_frozen.get("knowledge_version_ids")
+        frozen_legacy_rev_ids = {
+            rid for rid in (raw_frozen_legacy if isinstance(raw_frozen_legacy, list) else [])
+            if type(rid) is int
+        }
         needs_fresh_knowledge = (
             isinstance(raw_claims, list)
             and any(
@@ -865,8 +883,15 @@ def create_human_revision(
                         elif not ev_ref and sec_idx is None:
                             if (
                                 type(rev_id) is not int
-                                or rev_id not in frozen_rev_ids
-                                or not verify_cited_knowledge_live(db, user, {"knowledge_version_ids": [rev_id]})
+                                or rev_id not in frozen_legacy_rev_ids
+                                or not verify_cited_knowledge_live(
+                                    db,
+                                    user,
+                                    {
+                                        "knowledge_version_ids": [rev_id],
+                                        "legacy_knowledge_version_ids": [rev_id],
+                                    },
+                                )
                             ):
                                 claim_flags.append({
                                     "code": "claim_evidence_dropped",
@@ -927,12 +952,14 @@ def create_human_revision(
             # Preserve the revision-level contract for unchanged legacy claims.
             next_snapshot.pop("cited_knowledge_sections", None)
             next_snapshot["knowledge_version_ids"] = sorted(carried_legacy_rev_ids)
+            next_snapshot["legacy_knowledge_version_ids"] = sorted(carried_legacy_rev_ids)
         else:
             next_snapshot["cited_knowledge_sections"] = merged_cited
             next_snapshot["knowledge_version_ids"] = sorted(
                 {s["knowledge_version_id"] for s in merged_cited if type(s.get("knowledge_version_id")) is int}
                 | carried_legacy_rev_ids
             )
+            next_snapshot["legacy_knowledge_version_ids"] = sorted(carried_legacy_rev_ids)
         next_snapshot["internal_test"] = internal_test
 
         revision = _new_revision(

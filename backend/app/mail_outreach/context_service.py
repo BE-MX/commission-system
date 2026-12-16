@@ -525,6 +525,13 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
     if raw_legacy is not None and not isinstance(raw_legacy, list):
         return False
     legacy_ids = raw_legacy or []
+    has_explicit_legacy = "legacy_knowledge_version_ids" in frozen
+    explicit_legacy_ids: list = []
+    if has_explicit_legacy:
+        raw_explicit_legacy = frozen.get("legacy_knowledge_version_ids")
+        if not isinstance(raw_explicit_legacy, list):
+            return False
+        explicit_legacy_ids = raw_explicit_legacy
     covered_rev_ids: set[int] = set()
 
     if "cited_knowledge_sections" in frozen:
@@ -661,11 +668,22 @@ def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapsho
         rev_id for rev_id in legacy_ids
         if type(rev_id) is not int or rev_id not in covered_rev_ids
     ]
-    if not uncovered_legacy_ids:
+    if has_explicit_legacy:
+        revision_check_ids: list = []
+        seen_rev_ints: set[int] = set()
+        for rev_id in [*explicit_legacy_ids, *uncovered_legacy_ids]:
+            if type(rev_id) is int:
+                if rev_id in seen_rev_ints:
+                    continue
+                seen_rev_ints.add(rev_id)
+            revision_check_ids.append(rev_id)
+    else:
+        revision_check_ids = uncovered_legacy_ids
+    if not revision_check_ids:
         return True
     if not user or not knowledge_access.has_platform(user, "knowledge:read"):
         return False
-    for rev_id in uncovered_legacy_ids:
+    for rev_id in revision_check_ids:
         if type(rev_id) is not int or rev_id <= 0:
             return False
         row = (

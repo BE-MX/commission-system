@@ -3929,6 +3929,137 @@ def test_r4_item2_redline_worst_case_payload_cap_dedup_and_single_section_read(d
     assert mega_data["section"]["section_text"]
 
 
+def test_r4_item3_explicit_legacy_knowledge_version_ids_blocks_same_revision_mixed_snapshot(db):
+    from app.mail_outreach import approval_service, generation_service
+    from app.mail_outreach.context_service import build_outreach_snapshot, verify_cited_knowledge_live
+    from app.mail_outreach.errors import MailOutreachError
+    from app.mail_outreach.schemas import ApproveRequest
+    from tests.mail_outreach_helpers import make_draft, make_mailbox
+
+    graph, admin_id, sales_id, comp_lib = _seed_mail_outreach_knowledge_fixture(db, query_token="R4SameRevMixToken")
+    doc_x = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="R4 同版本混合引用文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "首段样品条款"),
+                _para("R4SameRevMixToken 首单样品费可在大货抵扣"),
+                _heading(1, "次段交期条款"),
+                _para("R4SameRevMixToken 常规交期 10 个工作日"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_x.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    snap = build_outreach_snapshot(db, graph.access, sales_id, query_hint="R4SameRevMixToken")
+    sec0 = next(it for it in snap["knowledge_items"] if it["document_id"] == doc_x.id and it["section_index"] == 0)
+    rev_x1 = doc_x.published_revision_id
+    mixed_claims = [
+        {"claim": "客户行业", "fact_id": graph.fact.id, "knowledge_version_id": None},
+        {
+            "claim": "样品费抵扣",
+            "fact_id": None,
+            "knowledge_version_id": rev_x1,
+            "section_index": 0,
+            "evidence_ref": sec0["evidence_ref"],
+        },
+        {"claim": "常规交期", "fact_id": None, "knowledge_version_id": rev_x1},
+    ]
+    msg, rev1 = make_draft(db, graph, subject="SameRev Old", body_text="Body", claims=mixed_claims)
+    rev1.evidence_snapshot_json = {
+        "profile_version_id": graph.profile.id,
+        "fact_fingerprints": [{"fact_id": graph.fact.id, "fact_fingerprint": graph.fact.fact_fingerprint}],
+        "cited_knowledge_sections": [
+            {
+                "library_id": comp_lib.id,
+                "document_id": doc_x.id,
+                "knowledge_version_id": rev_x1,
+                "section_index": 0,
+                "content_hash": sec0["content_hash"],
+                "audience": sec0["audience"],
+            }
+        ],
+        "knowledge_version_ids": [rev_x1],
+        "contact_point_id": graph.point.id,
+        "email": "jane@acme.com",
+    }
+    db.flush()
+
+    edited = generation_service.create_human_revision(
+        db,
+        graph.access,
+        sales_id,
+        msg.id,
+        {"subject": "SameRev New"},
+    )
+    edit_rev = edited["current_revision"]
+    edited_snap = edit_rev["evidence_snapshot"]
+    assert len(edited_snap["cited_knowledge_sections"]) == 1
+    assert edited_snap["cited_knowledge_sections"][0]["section_index"] == 0
+    assert edited_snap["knowledge_version_ids"] == [rev_x1]
+    assert edited_snap["legacy_knowledge_version_ids"] == [rev_x1]
+    assert verify_cited_knowledge_live(db, sales_id, edited_snap) is True
+
+    # Publish rev_x2 changing ONLY section 1 (leaving section 0 hash identical)
+    service.save_document(
+        db,
+        admin_id,
+        doc_x.id,
+        title="R4 同版本混合引用文档",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "首段样品条款"),
+                _para("R4SameRevMixToken 首单样品费可在大货抵扣"),
+                _heading(1, "次段交期条款"),
+                _para("R4SameRevMixToken 常规交期调整为 25 个工作日"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_x.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # Explicit legacy_knowledge_version_ids must force revision-level check and block despite section 0 covering rev_x1
+    assert verify_cited_knowledge_live(db, sales_id, edited_snap) is False
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+    with pytest.raises(MailOutreachError) as exc_info:
+        approval_service.approve(
+            db,
+            graph.access,
+            sales_id,
+            msg.id,
+            ApproveRequest(
+                revision_id=edit_rev["id"],
+                mailbox_binding_id=mailbox.id,
+                expected_content_sha256=edit_rev["content_sha256"],
+                scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5),
+                reason="同版本混合legacy应阻断",
+            ),
+        )
+    assert exc_info.value.error_code == "knowledge_changed"
+
+    # Legacy snapshot WITHOUT legacy_knowledge_version_ids preserves old section-coverage behavior
+    old_style_snap = {
+        "cited_knowledge_sections": edited_snap["cited_knowledge_sections"],
+        "knowledge_version_ids": [rev_x1],
+    }
+    assert verify_cited_knowledge_live(db, sales_id, old_style_snap) is True
+
+    # Invalid explicit field fails closed
+    assert verify_cited_knowledge_live(
+        db,
+        sales_id,
+        {**edited_snap, "legacy_knowledge_version_ids": None},
+    ) is False
+
+
+
 
 
 
