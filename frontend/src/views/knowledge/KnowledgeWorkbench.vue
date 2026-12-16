@@ -45,6 +45,7 @@
         @delete="deleteNode"
         @ai-applied="handleAiApplied"
         @open-lifecycle="lifecycleDrawer = true"
+        @meta-saved="handleMetaSaved"
         @dirty-change="dirty = $event"
       />
     </div>
@@ -338,6 +339,13 @@ async function handleAiApplied() {
   if (!document.value?.id) return
   dirty.value = false
   await Promise.all([loadTree(), reloadDocument(document.value.id)])
+}
+
+function handleMetaSaved(meta) {
+  if (!document.value?.id || !meta) return
+  document.value.revision_id = meta.revision_id
+  document.value.version_no = meta.version_no
+  if (meta.forked) void loadTree()
 }
 
 function openApprovals() { approvalDrawer.value = true; return approvalsResource.load() }

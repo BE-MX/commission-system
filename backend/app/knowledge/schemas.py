@@ -75,8 +75,8 @@ class RevisionMetaUpdateInput(BaseModel):
     unit_kind: str | None = Field(default=None, max_length=32)
     applicability: Any = None
     authority_level: Literal["policy", "sop", "experience", "standard"] | None = None
-    source_occurred_at: datetime | None = None
-    review_due_at: datetime | None = None
+    source_occurred_at: datetime | date | None = None
+    review_due_at: datetime | date | None = None
     valid_from: date | None = None
     valid_until: date | None = None
     owner_user_id: int | None = Field(default=None, gt=0)

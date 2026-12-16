@@ -84,13 +84,14 @@ test('KnowledgeApprovalDialog shows snippet and flags; Workbench stays concise w
   }
 })
 
-test('importDisclosures sends no client bindings and no read-only knowledge view calls revision meta', () => {
+test('importDisclosures sends no client bindings and only write-guarded meta composable calls revision meta', () => {
   const apiSrc = fs.readFileSync(path.join(SRC_ROOT, 'api/knowledge.js'), 'utf8')
   const compSrc = fs.readFileSync(path.join(SRC_ROOT, 'views/knowledge/composables/useDisclosureReview.js'), 'utf8')
   assert.match(apiSrc, /export function importDisclosures\(\)\s*\{\s*return knowledgeClient\.post\('\/disclosures\/import',\s*\{\}\)/)
   assert.doesNotMatch(apiSrc, /bindings/)
   assert.match(compSrc, /mandatory_skipped/)
 
+  const allowedMetaFile = path.join(SRC_ROOT, 'views/knowledge/composables/useKnowledgeMetaPanel.js')
   const knowledgeDir = path.join(SRC_ROOT, 'views/knowledge')
   const stack = [knowledgeDir]
   while (stack.length) {
@@ -101,7 +102,11 @@ test('importDisclosures sends no client bindings and no read-only knowledge view
         stack.push(full)
       } else if (/\.(vue|js)$/.test(entry.name)) {
         const text = fs.readFileSync(full, 'utf8')
-        assert.doesNotMatch(text, /getRevisionMeta|\/revisions\/[^'"]*\/meta/, `${full} must not call /revisions/{id}/meta without write guard`)
+        if (full === allowedMetaFile) {
+          assert.match(text, /canAccessRevisionMeta/)
+        } else {
+          assert.doesNotMatch(text, /getRevisionMeta|updateRevisionMeta|\/revisions\/[^'"]*\/meta/, `${full} must not call /revisions/{id}/meta without write guard`)
+        }
       }
     }
   }

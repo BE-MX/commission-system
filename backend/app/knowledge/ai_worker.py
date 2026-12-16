@@ -14,7 +14,7 @@ from app.ai.text_snapshot import freeze_text_call_config
 from app.ai.provider_config import request_timeout
 from app.core.config import get_settings
 from app.core.database import SessionLocal
-from app.knowledge import ai_job_service, ai_prompt_service, service
+from app.knowledge import ai_job_service, ai_prompt_service, metadata_service, service
 from app.knowledge.models import (
     KnowledgeAiJob, KnowledgeAiJobSource, KnowledgeRevision, bj_now,
 )
@@ -141,7 +141,12 @@ def execute_claimed_job(job_id: int, lease_token: str) -> None:
             db.commit()
             response = chat(
                 db, preset_name=call_config.preset.preset_name,
-                messages=ai_prompt_service.build_messages(job, base, source_rows),
+                messages=ai_prompt_service.build_messages(
+                    job,
+                    base,
+                    source_rows,
+                    enum_domains=metadata_service.load_prompt_enum_domains(db),
+                ),
                 caller_module="knowledge_ai_optimization",
                 caller_user_id=job.owner_user_id, snapshot_mode="metadata",
                 trusted_text_snapshot=call_config,

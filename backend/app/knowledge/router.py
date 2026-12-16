@@ -299,6 +299,11 @@ def search(
     ))
 
 
+@router.get("/meta-options")
+def get_meta_options(db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*READ))):
+    return ok(_call(metadata_service.get_metadata_options, db, user))
+
+
 @router.get("/revisions/{revision_id}/meta")
 def get_revision_meta(revision_id: int, db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*WRITE))):
     return ok(_call(metadata_service.get_revision_meta, db, user, revision_id))

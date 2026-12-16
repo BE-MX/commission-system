@@ -264,8 +264,13 @@ def validate_verification(
         raise service.ValidationError("semantic verification did not pass")
 
 
-def build_messages(job: KnowledgeAiJob, base: KnowledgeRevision,
-                   sources: list[tuple[KnowledgeAiJobSource, KnowledgeRevision]]) -> list[dict]:
+def build_messages(
+    job: KnowledgeAiJob,
+    base: KnowledgeRevision,
+    sources: list[tuple[KnowledgeAiJobSource, KnowledgeRevision]],
+    *,
+    enum_domains: dict[str, list[dict[str, str]]] | None = None,
+) -> list[dict]:
     output_contract = {
         "title": "string",
         "content_json": {"type": "doc", "content": []},
@@ -323,6 +328,8 @@ def build_messages(job: KnowledgeAiJob, base: KnowledgeRevision,
         "original_text_blocks": _authored_blocks(base),
         "authorized_published_sources": source_payload,
     }
+    if enum_domains:
+        payload["knowledge_taxonomy_domains"] = enum_domains
     return [{
         "role": "user",
         "content": "你是企业知识文档优化器。严格只返回一个 JSON 对象，不要 Markdown 代码围栏或解释。\n"

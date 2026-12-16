@@ -107,6 +107,10 @@ export function blockDisclosure(disclosureId, returnNote = '') {
   return knowledgeClient.post(`/disclosures/${disclosureId}/block`, { return_note: returnNote })
 }
 
+export function getKnowledgeMetaOptions(config = {}) {
+  return knowledgeClient.get('/meta-options', { showLoading: false, suppressToast: true, ...config })
+}
+
 export function getRevisionMeta(revisionId, config = {}) {
   return knowledgeClient.get(`/revisions/${revisionId}/meta`, { showLoading: false, suppressToast: true, ...config })
 }

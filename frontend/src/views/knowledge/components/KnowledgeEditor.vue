@@ -31,7 +31,7 @@
       @open-insert="openInsertFromButton(editor, $event)"
     />
     <input ref="imageInput" class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" @change="onImageSelected" />
-    <div class="editor-body">
+    <div class="editor-body" :class="{ 'has-meta-panel': showMetaPanel }">
       <div
         ref="canvas"
         class="canvas-wrap"
@@ -67,7 +67,16 @@
           @select="selectInsertCommand(editor, $event)"
         />
       </div>
-      <EditorOutline :items="outline" @navigate="navigateOutline" />
+      <KnowledgeMetaPanel
+        v-if="showMetaPanel"
+        :document="document"
+        :can-save="actions.canSave"
+        :editor-dirty="dirty"
+        :outline="outline"
+        @navigate-outline="navigateOutline"
+        @meta-saved="$emit('meta-saved', $event)"
+      />
+      <EditorOutline v-else :items="outline" @navigate="navigateOutline" />
     </div>
     <AiOptimizationDrawer
       v-model="aiDrawer"
@@ -89,6 +98,7 @@ import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import { documentActions } from '../knowledgeState.js'
 import EditorOutline from './EditorOutline.vue'
+import KnowledgeMetaPanel from './KnowledgeMetaPanel.vue'
 import EditorSlashMenu from './EditorSlashMenu.vue'
 import EditorToolbar from './EditorToolbar.vue'
 import { contentForKnowledgeSave, createImageUploadId, knowledgeImageUploadError, pendingImageCount } from './knowledgeImageState.js'
@@ -100,7 +110,7 @@ import { createKnowledgeExtensions } from './knowledgeExtensions.js'
 import { useEditorInsertMenu } from './useEditorInsertMenu.js'
 import './knowledgeAuthoring.css'
 const props = defineProps({ document: { type: Object, default: null }, role: { type: String, default: 'viewer' }, saving: Boolean, externalControls: Boolean, structuredAuthoring: { type: Boolean, default: true } })
-const emit = defineEmits(['save', 'submit', 'dirty-change', 'delete', 'ai-applied', 'open-lifecycle'])
+const emit = defineEmits(['save', 'submit', 'dirty-change', 'delete', 'ai-applied', 'open-lifecycle', 'meta-saved'])
 const auth = useAuthStore()
 const canvas = ref(null)
 const imageInput = ref(null)
@@ -130,6 +140,7 @@ const saveTone = computed(() => {
 const pendingUploads = computed(() => { editorVersion.value; return pendingImageCount(editor.value?.getJSON() || {}) })
 const canUseAi = computed(() => auth.hasPermission('knowledge_ai:write') || auth.hasPermission('knowledge_ai:admin'))
 const canManageLifecycle = computed(() => auth.hasPermission('knowledge:admin') && props.role === 'admin')
+const showMetaPanel = computed(() => actions.value.canSave && (auth.hasPermission('knowledge:write') || auth.hasPermission('knowledge:admin')) && !props.externalControls)
 const editor = useEditor({
   editable: false,
   extensions: createKnowledgeExtensions({ editing: true, structuredAuthoring: props.structuredAuthoring }),
@@ -396,6 +407,7 @@ onBeforeUnmount(() => editor.value?.destroy())
 .header-actions { display: flex; flex-shrink: 0; gap: 6px; }
 .delete-action { color: var(--color-danger); }
 .editor-body { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr) 170px; }
+.editor-body.has-meta-panel { grid-template-columns: minmax(0, 1fr) 310px; }
 .canvas-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .document-canvas { box-sizing: border-box; height: 100%; overflow: auto; padding: 24px max(24px, calc((100% - 840px) / 2)); scroll-padding-top: 18px; }
 .document-canvas :deep(.tiptap) { min-height: 420px; color: var(--text-primary); font-size: 15px; line-height: 1.7; outline: none; }
@@ -427,7 +439,7 @@ onBeforeUnmount(() => editor.value?.destroy())
 .empty-editor { display: grid; flex: 1; place-items: center; background: var(--card-bg); }
 @keyframes dot-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (hover: hover) and (pointer: fine) { .bubble-toolbar button:hover { color: var(--button-primary); background: var(--button-primary-soft); } }
-@media (max-width: 1100px) { .editor-body { grid-template-columns: minmax(0, 1fr); } .editor-body :deep(.editor-outline) { display: none; } }
+@media (max-width: 1100px) { .editor-body, .editor-body.has-meta-panel { grid-template-columns: minmax(0, 1fr); } .editor-body :deep(.editor-outline), .editor-body :deep(.meta-panel) { display: none; } }
 @media (max-width: 900px) { .editor-header { flex-direction: column; padding: 12px 14px; } .document-canvas { padding: 18px 16px; } }
 @media (prefers-reduced-motion: reduce) {
   .save-dot.saving { animation: none; }

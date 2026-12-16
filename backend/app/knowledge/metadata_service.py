@@ -2,21 +2,128 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
 
+from sqlalchemy import inspect as sa_inspect
+
+from app.auth.models import ArkUser
 from app.core.time import beijing_now, to_beijing_naive
 from app.knowledge import access, sections
 from app.knowledge.models import (
     KnowledgeApprovalRequest,
+    KnowledgeDisclosure,
     KnowledgeDocument,
     KnowledgeRevision,
     KnowledgeRevisionMeta,
     KnowledgeSectionMeta,
 )
+from app.system.models import SysDict
 
 AUDIENCES = frozenset({"internal", "customer_request", "redline"})
 AUTHORITY_LEVELS = frozenset({"policy", "sop", "experience", "standard"})
+KNOWLEDGE_DICT_TYPES: tuple[str, ...] = (
+    "knowledge_type",
+    "knowledge_unit_kind",
+    "knowledge_market",
+    "knowledge_customer_type",
+    "knowledge_product_line",
+)
+_AUTHORITY_LEVEL_LABELS: tuple[dict[str, str], ...] = (
+    {"code": "policy", "label": "制度红线"},
+    {"code": "sop", "label": "标准 SOP"},
+    {"code": "standard", "label": "常规标准"},
+    {"code": "experience", "label": "实战经验"},
+)
+_AUDIENCE_LABELS: tuple[dict[str, str], ...] = (
+    {"code": "customer_request", "label": "对客口径"},
+    {"code": "internal", "label": "仅内部"},
+    {"code": "redline", "label": "禁用红线"},
+)
+
+
+def _normalize_applicability(raw: Any) -> Any:
+    if raw is None or not isinstance(raw, dict):
+        return raw
+    cleaned: dict[str, Any] = {}
+    for key, value in raw.items():
+        if isinstance(value, list):
+            seen: list[str] = []
+            for item in value:
+                text = str(item).strip()
+                if text and text not in seen:
+                    seen.append(text[:64])
+            cleaned[str(key)] = seen
+        else:
+            cleaned[str(key)] = value
+    return cleaned
+
+
+def _normalize_aliases(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    seen: list[str] = []
+    for item in raw:
+        text = str(item).strip()
+        if text and text[:80] not in seen:
+            seen.append(text[:80])
+    return seen[:20]
+
+
+def load_prompt_enum_domains(db) -> dict[str, list[dict[str, str]]]:
+    """Load active knowledge taxonomy enums from sys_dict at runtime (Red Line 7)."""
+    domains: dict[str, list[dict[str, str]]] = {dt: [] for dt in KNOWLEDGE_DICT_TYPES}
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None or not sa_inspect(bind).has_table(SysDict.__tablename__):
+        return domains
+    rows = (
+        db.query(SysDict)
+        .filter(SysDict.type.in_(KNOWLEDGE_DICT_TYPES), SysDict.is_active.is_(True))
+        .order_by(SysDict.sort.asc(), SysDict.id.asc())
+        .all()
+    )
+    for row in rows:
+        domains.setdefault(row.type, []).append({
+            "code": row.code,
+            "label": row.label,
+            **({"remark": row.remark} if row.remark else {}),
+        })
+    return domains
+
+
+def get_metadata_options(db, identity: dict | None = None) -> dict[str, Any]:
+    """Return active sys_dict taxonomy options and owner candidates for editor metadata panel."""
+    from app.knowledge import service
+
+    if identity is not None:
+        service._require_platform(identity, "knowledge:read")
+    options: dict[str, Any] = load_prompt_enum_domains(db)
+    options["authority_levels"] = [dict(item) for item in _AUTHORITY_LEVEL_LABELS]
+    options["audiences"] = [dict(item) for item in _AUDIENCE_LABELS]
+    owners: list[dict[str, Any]] = []
+    if identity is not None and (
+        access.is_super_admin(identity)
+        or bool(set(identity.get("permissions", [])) & {"knowledge:write", "knowledge:admin"})
+    ):
+        bind = db.get_bind() if hasattr(db, "get_bind") else None
+        if bind is not None and sa_inspect(bind).has_table(ArkUser.__tablename__):
+            user_rows = (
+                db.query(ArkUser)
+                .filter(ArkUser.is_active.is_(True), ArkUser.deleted_at.is_(None))
+                .order_by(ArkUser.id.asc())
+                .limit(200)
+                .all()
+            )
+            owners = [
+                {
+                    "id": u.id,
+                    "username": u.username,
+                    "display_name": (u.real_name or u.username).strip(),
+                }
+                for u in user_rows
+            ]
+    options["owners"] = owners
+    return options
 
 
 def _section_heading_key(heading_path: list[str] | None) -> tuple[str, ...] | None:
@@ -198,10 +305,58 @@ def get_revision_meta(db, identity: dict, revision_id: int) -> dict[str, Any]:
             KnowledgeSectionMeta.revision_id == revision.id
         ).all()
     }
+    disclosures_rows = (
+        db.query(KnowledgeDisclosure)
+        .filter(
+            KnowledgeDisclosure.document_id == document.id,
+            KnowledgeDisclosure.status != "retired",
+        )
+        .order_by(KnowledgeDisclosure.id.desc())
+        .all()
+    )
+    disc_by_exact: dict[tuple[int, int], KnowledgeDisclosure] = {}
+    disc_by_hash: dict[str, KnowledgeDisclosure] = {}
+    for drow in disclosures_rows:
+        disc_by_exact.setdefault((drow.revision_id, drow.section_index), drow)
+        if drow.content_hash:
+            disc_by_hash.setdefault(drow.content_hash, drow)
     base_slices = _base_section_slices(revision.content_json)
+    is_pending_revision = False
+    if document.pending_approval_id:
+        pending = db.query(KnowledgeApprovalRequest).filter(
+            KnowledgeApprovalRequest.id == document.pending_approval_id
+        ).first()
+        is_pending_revision = bool(
+            pending is not None and pending.status == "pending" and pending.revision_id == revision.id
+        )
+    section_items: list[dict[str, Any]] = []
+    for sl in base_slices:
+        sec_meta = sec_metas.get(sl.section_index)
+        disc = disc_by_exact.get((revision.id, sl.section_index)) or disc_by_hash.get(sl.content_hash)
+        section_items.append({
+            "section_index": sl.section_index,
+            "heading_path": sl.heading_path,
+            "title": sl.title,
+            "content_hash": sl.content_hash,
+            "is_heading_only": sl.is_heading_only,
+            "audience": sec_meta.audience if sec_meta else "internal",
+            "aliases": list(sec_meta.aliases or []) if sec_meta else [],
+            "en_text": sec_meta.en_text if sec_meta else None,
+            "is_en_verified": bool(sec_meta.is_en_verified) if sec_meta else False,
+            "valid_from": sec_meta.valid_from if sec_meta else None,
+            "valid_until": sec_meta.valid_until if sec_meta else None,
+            "applicability": sec_meta.applicability if sec_meta else None,
+            "disclosure_status": disc.status if disc else None,
+            "disclosure_is_shareable": bool(disc.is_shareable) if disc else False,
+            "disclosure_has_price_authority": bool(disc.has_price_authority) if disc else False,
+            "disclosure_return_note": disc.return_note if disc else None,
+        })
     return {
         "revision_id": revision.id,
         "document_id": document.id,
+        "document_status": document.status,
+        "pending_approval_id": document.pending_approval_id,
+        "is_pending_revision": is_pending_revision,
         "version_no": revision.version_no,
         "is_published": document.published_revision_id == revision.id,
         "knowledge_type": rev_meta.knowledge_type if rev_meta else "general",
@@ -214,23 +369,7 @@ def get_revision_meta(db, identity: dict, revision_id: int) -> dict[str, Any]:
         "valid_from": rev_meta.valid_from if rev_meta else None,
         "valid_until": rev_meta.valid_until if rev_meta else None,
         "owner_user_id": rev_meta.owner_user_id if rev_meta else None,
-        "sections": [
-            {
-                "section_index": sl.section_index,
-                "heading_path": sl.heading_path,
-                "title": sl.title,
-                "content_hash": sl.content_hash,
-                "is_heading_only": sl.is_heading_only,
-                "audience": sec_metas[sl.section_index].audience if sl.section_index in sec_metas else "internal",
-                "aliases": list(sec_metas[sl.section_index].aliases or []) if sl.section_index in sec_metas else [],
-                "en_text": sec_metas[sl.section_index].en_text if sl.section_index in sec_metas else None,
-                "is_en_verified": bool(sec_metas[sl.section_index].is_en_verified) if sl.section_index in sec_metas else False,
-                "valid_from": sec_metas[sl.section_index].valid_from if sl.section_index in sec_metas else None,
-                "valid_until": sec_metas[sl.section_index].valid_until if sl.section_index in sec_metas else None,
-                "applicability": sec_metas[sl.section_index].applicability if sl.section_index in sec_metas else None,
-            }
-            for sl in base_slices
-        ],
+        "sections": section_items,
     }
 
 
@@ -245,8 +384,14 @@ def _parse_date_opt(raw: Any) -> date | None:
 def _parse_dt_opt(raw: Any) -> datetime | None:
     if raw is None or raw == "":
         return None
-    dt = raw if isinstance(raw, datetime) else datetime.fromisoformat(str(raw))
-    return to_beijing_naive(dt)
+    if isinstance(raw, datetime):
+        return to_beijing_naive(raw)
+    if isinstance(raw, date):
+        return datetime.combine(raw, time.min)
+    text = str(raw).strip()
+    if len(text) == 10:
+        return datetime.combine(date.fromisoformat(text), time.min)
+    return to_beijing_naive(datetime.fromisoformat(text))
 
 
 def put_revision_meta(
@@ -311,7 +456,7 @@ def put_revision_meta(
     if "unit_kind" in payload and payload["unit_kind"] is not None:
         rev_meta.unit_kind = str(payload["unit_kind"]).strip() or "rule"
     if "applicability" in payload:
-        rev_meta.applicability = payload["applicability"]
+        rev_meta.applicability = _normalize_applicability(payload["applicability"])
     if "authority_level" in payload and payload["authority_level"] is not None:
         auth = str(payload["authority_level"]).strip()
         if auth not in AUTHORITY_LEVELS:
@@ -325,8 +470,19 @@ def put_revision_meta(
         rev_meta.valid_from = _parse_date_opt(payload["valid_from"])
     if "valid_until" in payload:
         rev_meta.valid_until = _parse_date_opt(payload["valid_until"])
+    if rev_meta.valid_from and rev_meta.valid_until and rev_meta.valid_until < rev_meta.valid_from:
+        raise service.ValidationError("valid_until cannot precede valid_from")
     if "owner_user_id" in payload:
-        rev_meta.owner_user_id = payload["owner_user_id"]
+        owner_id = payload["owner_user_id"]
+        if owner_id is not None:
+            owner_exists = db.query(ArkUser.id).filter(
+                ArkUser.id == int(owner_id),
+                ArkUser.is_active.is_(True),
+                ArkUser.deleted_at.is_(None),
+            ).first()
+            if owner_exists is None:
+                raise service.ValidationError("owner user not found")
+        rev_meta.owner_user_id = owner_id
     rev_meta.updated_at = now
 
     sec_items = payload.get("sections") or []
@@ -363,7 +519,7 @@ def put_revision_meta(
                     raise service.ValidationError("invalid section audience")
                 row.audience = aud
             if "aliases" in item:
-                row.aliases = list(item["aliases"] or [])
+                row.aliases = _normalize_aliases(item["aliases"])
             if "en_text" in item:
                 row.en_text = item["en_text"]
             if "is_en_verified" in item and item["is_en_verified"] is not None:
@@ -372,8 +528,10 @@ def put_revision_meta(
                 row.valid_from = _parse_date_opt(item["valid_from"])
             if "valid_until" in item:
                 row.valid_until = _parse_date_opt(item["valid_until"])
+            if row.valid_from and row.valid_until and row.valid_until < row.valid_from:
+                raise service.ValidationError("section valid_until cannot precede valid_from")
             if "applicability" in item:
-                row.applicability = item["applicability"]
+                row.applicability = _normalize_applicability(item["applicability"])
             row.updated_at = now
 
     service._audit(
