@@ -498,7 +498,7 @@ def _step_and_runtime_limits(db: Session, run: AgentRun, profile: AgentProfile) 
     prior_calls = db.query(func.count(AiCallLog.id)).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.task_id.like(f"agent-run-{run.id}-%"),
-        AiCallLog.status != "pending",
+        AiCallLog.status == "success",
         AiCallLog.tokens_used.isnot(None),
     ).scalar() or 0
     current_step = max(int(requested_steps), int(run.steps_used or 0), int(prior_calls) + 1)
@@ -657,6 +657,7 @@ def prepare_agent_chat(
         error_code = None
         error_message = None
         saw_done = False
+        stream_opened = False
         try:
             # prepare_agent_chat returns a lazy iterator. Mark the reservation
             # dispatched only when that iterator is actually advanced, before
@@ -672,6 +673,7 @@ def prepare_agent_chat(
             with httpx.Client(timeout=transport_http_timeout(timeout, transport_options(provider, preset)), verify=True, follow_redirects=False) as client:
                 with client.stream("POST", url, headers=headers, json=body) as response:
                     response.raise_for_status()
+                    stream_opened = True
                     for line in response.iter_lines():
                         now_monotonic = time.monotonic()
                         if now_monotonic >= absolute_deadline:
@@ -729,12 +731,15 @@ def prepare_agent_chat(
         except httpx.HTTPStatusError as exc:
             error_code = "UPSTREAM_HTTP_ERROR"
             error_message = f"上游模型请求失败 (HTTP {exc.response.status_code})"
+            logger.warning("Agent model upstream HTTP error: %s", exc.response.status_code)
+            print(f"[agent_gateway] upstream HTTP error: {exc.response.status_code}", flush=True)
             payload = {"error": {"message": error_message, "type": "upstream_error", "code": error_code}}
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
         except Exception as exc:  # noqa: BLE001
             error_code = "UPSTREAM_REQUEST_FAILED"
             error_message = "上游模型连接失败"
             logger.warning("Agent model stream failed: %s", type(exc).__name__)
+            print(f"[agent_gateway] model stream failed: {type(exc).__name__}", flush=True)
             payload = {"error": {"message": error_message, "type": "upstream_error", "code": error_code}}
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
         finally:
@@ -752,6 +757,13 @@ def prepare_agent_chat(
                     # Preserve the full charge even when the split is absent.
                     charged_completion += max(0, charged_total - charged_prompt - charged_completion)
                     accounting_source = "provider_usage"
+                elif status != "success" and not stream_opened:
+                    # Upstream rejected before returning a stream; release the
+                    # unconsumed reservation so retries are not penalized.
+                    charged_total = None
+                    charged_prompt = 0
+                    charged_completion = 0
+                    accounting_source = "upstream_rejected"
                 else:
                     # Missing usage, a partial stream, or consumer disconnect
                     # must not release the reservation and make hard budgets
@@ -780,8 +792,8 @@ def prepare_agent_chat(
                 }
                 current_log.status = status
                 current_log.finished_at = finished_at
-                current_log.tokens_prompt = charged_prompt
-                current_log.tokens_completion = charged_completion
+                current_log.tokens_prompt = None if accounting_source == "upstream_rejected" else charged_prompt
+                current_log.tokens_completion = None if accounting_source == "upstream_rejected" else charged_completion
                 current_log.tokens_used = charged_total
                 current_log.duration_ms = int((time.time() - started) * 1000)
                 current_log.error_code = error_code

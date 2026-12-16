@@ -1246,3 +1246,199 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
     b"".join(stream)
     assert captured["body"]["messages"][-1]["content"] == custom_instruction
     assert "tools" not in captured["body"]
+
+
+def test_p3_item5_upstream_error_on_last_step_allows_retry_conclusion(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(evidence_validation, "beijing_today", lambda: date(2026, 12, 15))
+    settings = _runtime_settings("p3-i5")
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(runtime_worker, "get_settings", lambda: settings)
+    monkeypatch.setattr(token_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(agent_service, "get_settings", lambda: settings)
+
+    runtime_seed.seed_default_profiles(db)
+    sales = _create_user(db, "p3-i5-sales", "Sales")
+    _grant_role(db, sales, "p3_i5_sales_role", ("agent_runtime:invoke", "customer:read", "knowledge:read"))
+    cust_fx = _setup_customer_with_dense_data(db, sales, suffix="5")
+    cust = cust_fx["customer"]
+    fact = cust_fx["facts"][0]
+    _seed_presets(db)
+    db.commit()
+
+    rep_prof = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    tools_by_name = _real_dsh_tools()
+    rep_tools = [tools_by_name[n] for n in (rep_prof.tool_allowlist or [])]
+    fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
+    fact_ev = {
+        "claim_id": "c-i5",
+        "tool_call_id": "t-fact-i5",
+        "source": "get_customer_facts",
+        "evidence_ref": f"fact:{fact.id}",
+        "evidence_content_hash": fact_hash,
+        "customer_id": cust.id,
+        "profile_version": 1,
+        "freshness": "current",
+    }
+
+    sess = runtime_service.create_session(
+        db,
+        {"profile_key": "repurchase_risk_analyst", "title": "P3 Item5 Retry", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=sales.id,
+        system_initiated=True,
+    )
+    run = runtime_service.create_run(
+        db,
+        sess.id,
+        {
+            "idempotency_key": "p3-i5-run",
+            "input": {"customer_id": cust.id, "question": "分析客户复购"},
+            "trigger_type": "schedule",
+            "business_ref_type": "customer",
+            "business_ref_id": str(cust.id),
+        },
+        user_id=sales.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["p3_i5_sales_role"],
+        system_initiated=True,
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final", runtimes=["dsh"])
+    seq = claim["next_sequence_no"]
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final",
+        lease_token=claim["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=seq, event_id="i5-start", event_type="run.started", actor_type="runtime", payload={}),
+            WorkerEventInput(sequence_no=seq + 1, event_id="i5-t1", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-fact-i5", "tool_name": "get_customer_facts"}),
+            WorkerEventInput(sequence_no=seq + 2, event_id="i5-t2", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t-fact-i5", "output": {"evidence_refs": [fact_ev]}}),
+        ],
+    )
+    seq += 3
+
+    mode_holder = {"mode": "ok", "body": None}
+
+    class _MockResp:
+        def __init__(self, mode: str):
+            self.mode = mode
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            if self.mode == "http_503":
+                req = agent_service.httpx.Request("POST", "https://models.example/v1/chat/completions")
+                resp = agent_service.httpx.Response(503, request=req)
+                raise agent_service.httpx.HTTPStatusError("upstream 503", request=req, response=resp)
+
+        def iter_lines(self):
+            yield 'data: {"id":"i5","choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}'
+            yield 'data: {"id":"i5","choices":[],"usage":{"prompt_tokens":300,"completion_tokens":80,"total_tokens":380}}'
+            yield "data: [DONE]"
+
+    class _MockClient:
+        def __init__(self, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def stream(self, *_a, **kw):
+            mode_holder["body"] = kw.get("json")
+            if mode_holder["mode"] == "connect_err":
+                raise agent_service.httpx.ConnectError("connection reset")
+            return _MockResp(mode_holder["mode"])
+
+    monkeypatch.setattr(agent_service.httpx, "Client", _MockClient)
+    claims = decode_run_token(claim["run_token"])
+    msgs = [{"role": "user", "content": "分析客户复购风险"}]
+
+    # Execute steps 1..3 successfully
+    for step in range(1, 4):
+        runtime_worker.append_worker_events(
+            db,
+            run.id,
+            worker_id="dsh-worker-final",
+            lease_token=claim["lease_token"],
+            events=[WorkerEventInput(sequence_no=seq, event_id=f"i5-m{step}", event_type="model.requested", actor_type="model", payload={"step": step})],
+        )
+        seq += 1
+        stream, _ = agent_service.prepare_agent_chat(
+            db, claims=claims, messages=msgs, tools=rep_tools, tool_choice="auto",
+        )
+        b"".join(stream)
+        assert "tools" in mode_holder["body"]
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{step}", "type": "function", "function": {"name": "mcp__ark__get_customer_facts", "arguments": "{}"}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"c{step}", "content": json.dumps({"ok": True, "data": {"items": [{"fact_id": fact.id}]}})})
+
+    # Step 4 (last step) fails first with HTTP 503, then ConnectError; tokens must be released & steps not inflated
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final",
+        lease_token=claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=seq, event_id="i5-m4", event_type="model.requested", actor_type="model", payload={"step": 4})],
+    )
+    seq += 1
+    db_run = db.get(runtime_models.AgentRun, run.id)
+    tokens_after_step3 = (db_run.prompt_tokens, db_run.completion_tokens)
+
+    for fail_mode, expected_code in (("http_503", "UPSTREAM_HTTP_ERROR"), ("connect_err", "UPSTREAM_REQUEST_FAILED")):
+        mode_holder["mode"] = fail_mode
+        fail_stream, _ = agent_service.prepare_agent_chat(
+            db, claims=claims, messages=msgs, tools=rep_tools, tool_choice="auto",
+        )
+        raw_err = b"".join(fail_stream).decode("utf-8")
+        assert expected_code in raw_err
+        latest_log = db.query(AiCallLog).order_by(AiCallLog.id.desc()).first()
+        assert latest_log.status == "error"
+        assert latest_log.error_code == expected_code
+        assert latest_log.tokens_used is None
+        assert latest_log.usage_detail["accounting_source"] == "upstream_rejected"
+        db.refresh(db_run)
+        assert (db_run.prompt_tokens, db_run.completion_tokens) == tokens_after_step3
+
+    # Retry on step 4 must succeed as the tool-free conclusion (must NOT raise step-limit ConflictError)
+    mode_holder["mode"] = "ok"
+    retry_stream, _ = agent_service.prepare_agent_chat(
+        db, claims=claims, messages=msgs, tools=rep_tools, tool_choice="auto",
+    )
+    b"".join(retry_stream)
+    assert "tools" not in mode_holder["body"]
+    assert "fact:*" in mode_holder["body"]["messages"][-1]["content"]
+
+    db.refresh(db_run)
+    completed, artifacts = runtime_worker.complete_run(
+        db,
+        run.id,
+        worker_id="dsh-worker-final",
+        lease_token=claim["lease_token"],
+        runtime_run_id="dsh-i5-run",
+        artifacts=[
+            ArtifactInput(
+                artifact_type="repurchase_action_card",
+                title="repurchase_risk_analyst",
+                content={
+                    "action_reason": "基于客户事实建议复购跟进",
+                    "suggested_next_action": "联系客户确认补货计划",
+                    "suggested_message": "您好，本次为您跟进发制品补货档期。",
+                    "evidence": [fact_ev],
+                },
+                evidence=[fact_ev],
+            )
+        ],
+        steps_used=4,
+        prompt_tokens=db_run.prompt_tokens,
+        completion_tokens=db_run.completion_tokens,
+        cost_usd=Decimal("0"),
+    )
+    assert completed.status == "completed"
+    assert len(artifacts) == 1
