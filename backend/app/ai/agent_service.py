@@ -78,6 +78,11 @@ _TOOL_ROUND_FRAMING_BYTES = 400
 _TOOL_ROUND_LOOKAHEAD_BYTES = int(_AGENT_RUN_TOOL_OUTPUT_CAP_BYTES * _TOOL_OUTPUT_ESCAPE_FACTOR) + _TOOL_ROUND_FRAMING_BYTES
 _MIN_FINAL_OUTPUT_TOKENS = 800
 _CUSTOMER_FACT_TOOLS = {"get_customer_facts", "get_customer_evidence"}
+_RELEASEABLE_TRANSPORT_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+)
 
 
 def _sha(value: str) -> str:
@@ -769,6 +774,7 @@ def prepare_agent_chat(
         error_message = None
         saw_done = False
         stream_opened = False
+        release_reservation = False
         try:
             # prepare_agent_chat returns a lazy iterator. Mark the reservation
             # dispatched only when that iterator is actually advanced, before
@@ -840,17 +846,22 @@ def prepare_agent_chat(
             error_message = "Agent Runtime 已停止接收模型流"
             raise
         except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            release_reservation = (not stream_opened) and (400 <= status_code < 500)
+            disposition = "releasing reservation" if release_reservation else "charging reservation"
             error_code = "UPSTREAM_HTTP_ERROR"
-            error_message = f"上游模型请求失败 (HTTP {exc.response.status_code})"
-            logger.warning("Agent model upstream HTTP error: %s", exc.response.status_code)
-            print(f"[agent_gateway] upstream HTTP error: {exc.response.status_code}", flush=True)
+            error_message = f"上游模型请求失败 (HTTP {status_code})"
+            logger.warning("Agent model upstream HTTP error: %s (%s)", status_code, disposition)
+            print(f"[agent_gateway] upstream HTTP error: {status_code} ({disposition})", flush=True)
             payload = {"error": {"message": error_message, "type": "upstream_error", "code": error_code}}
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
         except Exception as exc:  # noqa: BLE001
+            release_reservation = (not stream_opened) and isinstance(exc, _RELEASEABLE_TRANSPORT_ERRORS)
+            disposition = "releasing reservation" if release_reservation else "charging reservation"
             error_code = "UPSTREAM_REQUEST_FAILED"
             error_message = "上游模型连接失败"
-            logger.warning("Agent model stream failed: %s", type(exc).__name__)
-            print(f"[agent_gateway] model stream failed: {type(exc).__name__}", flush=True)
+            logger.warning("Agent model stream failed: %s (%s)", type(exc).__name__, disposition)
+            print(f"[agent_gateway] model stream failed: {type(exc).__name__} ({disposition})", flush=True)
             payload = {"error": {"message": error_message, "type": "upstream_error", "code": error_code}}
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
         finally:
@@ -868,9 +879,10 @@ def prepare_agent_chat(
                     # Preserve the full charge even when the split is absent.
                     charged_completion += max(0, charged_total - charged_prompt - charged_completion)
                     accounting_source = "provider_usage"
-                elif status != "success" and not stream_opened:
-                    # Upstream rejected before returning a stream; release the
-                    # unconsumed reservation so retries are not penalized.
+                elif status != "success" and release_reservation and not stream_opened:
+                    # Only release when the request could not reach or was
+                    # explicitly refused by the provider (connect/pool timeout
+                    # or HTTP 4xx); read timeouts, protocol errors and 5xx stay charged.
                     charged_total = None
                     charged_prompt = 0
                     charged_completion = 0

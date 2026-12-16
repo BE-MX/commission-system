@@ -6,6 +6,7 @@ import asyncio
 from datetime import date, datetime
 from decimal import Decimal
 import json
+import logging
 
 import pytest
 
@@ -884,3 +885,160 @@ def test_item2_per_profile_min_final_output_tokens_floor_and_lookahead_consisten
             db, claims=decode_run_token(c_look["run_token"]), messages=cop_msgs, tools=cop_tools, tool_choice="auto",
         )
     assert len(upstream_bodies) == calls_before
+
+
+@pytest.mark.parametrize(
+    ("case_key", "expected_error_code", "should_release", "expected_log_token"),
+    [
+        ("connect_error", "UPSTREAM_REQUEST_FAILED", True, "ConnectError"),
+        ("connect_timeout", "UPSTREAM_REQUEST_FAILED", True, "ConnectTimeout"),
+        ("pool_timeout", "UPSTREAM_REQUEST_FAILED", True, "PoolTimeout"),
+        ("http_400", "UPSTREAM_HTTP_ERROR", True, "400"),
+        ("http_429", "UPSTREAM_HTTP_ERROR", True, "429"),
+        ("read_timeout", "UPSTREAM_REQUEST_FAILED", False, "ReadTimeout"),
+        ("remote_protocol_error", "UPSTREAM_REQUEST_FAILED", False, "RemoteProtocolError"),
+        ("http_500", "UPSTREAM_HTTP_ERROR", False, "500"),
+        ("http_503", "UPSTREAM_HTTP_ERROR", False, "503"),
+    ],
+)
+def test_item3_reservation_release_matrix_and_dual_logging(
+    db, monkeypatch, caplog, capsys,
+    case_key: str, expected_error_code: str, should_release: bool, expected_log_token: str,
+):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 16))
+    settings = _runtime_settings(f"item3-{case_key}")
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    user = _create_user(db, f"item3-user-{case_key}", "User")
+    _grant_role(db, user, f"item3_role_{case_key}", ("agent_runtime:invoke", "customer:read"))
+    cust = _setup_customer_with_fact(db, user, suffix=f"i3-{case_key}")["customer"]
+    _seed_presets(db)
+    db.commit()
+
+    rep_prof = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    tools_by_name = _real_dsh_tools()
+    rep_tools = [tools_by_name[n] for n in (rep_prof.tool_allowlist or [])]
+
+    sess = runtime_service.create_session(
+        db,
+        {"profile_key": "repurchase_risk_analyst", "title": f"I3-{case_key}", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=user.id,
+        system_initiated=True,
+    )
+    run = runtime_service.create_run(
+        db,
+        sess.id,
+        {
+            "idempotency_key": f"i3-{case_key}",
+            "input": {"customer_id": cust.id, "question": "分析"},
+            "trigger_type": "schedule",
+            "business_ref_type": "customer",
+            "business_ref_id": str(cust.id),
+        },
+        user_id=user.id,
+        permissions=["agent_runtime:invoke", "customer:read"],
+        roles=[f"item3_role_{case_key}"],
+        system_initiated=True,
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=claim["next_sequence_no"], event_id=f"i3-{case_key}-s", event_type="run.started", actor_type="runtime", payload={})],
+    )
+
+    class _ErrResp:
+        def __init__(self, key: str):
+            self.key = key
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            req = agent_service.httpx.Request("POST", "https://models.example/v1/chat/completions")
+            if self.key == "http_400":
+                raise agent_service.httpx.HTTPStatusError("bad req", request=req, response=agent_service.httpx.Response(400, request=req))
+            if self.key == "http_429":
+                raise agent_service.httpx.HTTPStatusError("rate limit", request=req, response=agent_service.httpx.Response(429, request=req))
+            if self.key == "http_500":
+                raise agent_service.httpx.HTTPStatusError("internal", request=req, response=agent_service.httpx.Response(500, request=req))
+            if self.key == "http_503":
+                raise agent_service.httpx.HTTPStatusError("unavailable", request=req, response=agent_service.httpx.Response(503, request=req))
+            if self.key == "read_timeout":
+                raise agent_service.httpx.ReadTimeout("read timed out", request=req)
+            if self.key == "remote_protocol_error":
+                raise agent_service.httpx.RemoteProtocolError("peer closed without response", request=req)
+
+        def iter_lines(self):
+            return iter(())
+
+    class _ErrClient:
+        def __init__(self, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def stream(self, *_a, **_kw):
+            req = agent_service.httpx.Request("POST", "https://models.example/v1/chat/completions")
+            if case_key == "connect_error":
+                raise agent_service.httpx.ConnectError("connect reset", request=req)
+            if case_key == "connect_timeout":
+                raise agent_service.httpx.ConnectTimeout("connect timed out", request=req)
+            if case_key == "pool_timeout":
+                raise agent_service.httpx.PoolTimeout("pool exhausted", request=req)
+            return _ErrResp(case_key)
+
+    monkeypatch.setattr(agent_service.httpx, "Client", _ErrClient)
+    caplog.set_level(logging.WARNING, logger="commission.ai.agent_gateway")
+    capsys.readouterr()
+
+    stream, _ = agent_service.prepare_agent_chat(
+        db,
+        claims=decode_run_token(claim["run_token"]),
+        messages=[{"role": "user", "content": "分析客户"}],
+        tools=rep_tools,
+        tool_choice="auto",
+    )
+    reserved_log = db.query(AiCallLog).order_by(AiCallLog.id.desc()).first()
+    reserved_total = int(reserved_log.tokens_used)
+    reserved_prompt = int(reserved_log.usage_detail["reserved_prompt_tokens"])
+    reserved_comp = int(reserved_log.usage_detail["reserved_completion_tokens"])
+
+    raw = b"".join(stream).decode("utf-8")
+    assert expected_error_code in raw
+
+    log_row = db.get(AiCallLog, reserved_log.id)
+    run_row = db.get(runtime_models.AgentRun, run.id)
+    db.refresh(log_row)
+    db.refresh(run_row)
+    assert log_row.status == "error"
+    assert log_row.error_code == expected_error_code
+    if should_release:
+        assert log_row.tokens_used is None
+        assert log_row.tokens_prompt is None
+        assert log_row.tokens_completion is None
+        assert log_row.usage_detail["accounting_source"] == "upstream_rejected"
+        assert (run_row.prompt_tokens, run_row.completion_tokens) == (0, 0)
+    else:
+        assert log_row.tokens_used == reserved_total
+        assert log_row.tokens_prompt == reserved_prompt
+        assert log_row.tokens_completion == reserved_comp
+        assert log_row.usage_detail["accounting_source"] == "reservation"
+        assert (run_row.prompt_tokens, run_row.completion_tokens) == (reserved_prompt, reserved_comp)
+
+    expected_disp = "releasing reservation" if should_release else "charging reservation"
+    warn_text = "\n".join(rec.getMessage() for rec in caplog.records)
+    stdout_text = capsys.readouterr().out
+    assert expected_log_token in warn_text and expected_disp in warn_text
+    assert expected_log_token in stdout_text and expected_disp in stdout_text

@@ -1331,10 +1331,10 @@ def test_p3_item5_upstream_error_on_last_step_allows_retry_conclusion(db, monkey
             return False
 
         def raise_for_status(self):
-            if self.mode == "http_503":
+            if self.mode == "http_429":
                 req = agent_service.httpx.Request("POST", "https://models.example/v1/chat/completions")
-                resp = agent_service.httpx.Response(503, request=req)
-                raise agent_service.httpx.HTTPStatusError("upstream 503", request=req, response=resp)
+                resp = agent_service.httpx.Response(429, request=req)
+                raise agent_service.httpx.HTTPStatusError("upstream 429", request=req, response=resp)
 
         def iter_lines(self):
             yield 'data: {"id":"i5","choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}'
@@ -1379,7 +1379,7 @@ def test_p3_item5_upstream_error_on_last_step_allows_retry_conclusion(db, monkey
         msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{step}", "type": "function", "function": {"name": "mcp__ark__get_customer_facts", "arguments": "{}"}}]})
         msgs.append({"role": "tool", "tool_call_id": f"c{step}", "content": json.dumps({"ok": True, "data": {"items": [{"fact_id": fact.id}]}})})
 
-    # Step 4 (last step) fails first with HTTP 503, then ConnectError; tokens must be released & steps not inflated
+    # Step 4 (last step) fails first with HTTP 429, then ConnectError; tokens must be released & steps not inflated
     runtime_worker.append_worker_events(
         db,
         run.id,
@@ -1391,7 +1391,7 @@ def test_p3_item5_upstream_error_on_last_step_allows_retry_conclusion(db, monkey
     db_run = db.get(runtime_models.AgentRun, run.id)
     tokens_after_step3 = (db_run.prompt_tokens, db_run.completion_tokens)
 
-    for fail_mode, expected_code in (("http_503", "UPSTREAM_HTTP_ERROR"), ("connect_err", "UPSTREAM_REQUEST_FAILED")):
+    for fail_mode, expected_code in (("http_429", "UPSTREAM_HTTP_ERROR"), ("connect_err", "UPSTREAM_REQUEST_FAILED")):
         mode_holder["mode"] = fail_mode
         fail_stream, _ = agent_service.prepare_agent_chat(
             db, claims=claims, messages=msgs, tools=rep_tools, tool_choice="auto",
