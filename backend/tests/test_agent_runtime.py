@@ -533,8 +533,14 @@ def test_existing_v4_customer_profiles_are_superseded_by_knowledge_v6(db):
         assert db.query(models.AgentProfile.status).filter_by(
             profile_key=profile_key, version=4,
         ).scalar() != "active"
-    assert service.get_active_profile(db, "customer_order_copilot").limits_json["max_steps"] == 6
-    assert service.get_active_profile(db, "repurchase_risk_analyst").limits_json["max_steps"] == 6
+    cop_limits = service.get_active_profile(db, "customer_order_copilot").limits_json
+    rep_limits = service.get_active_profile(db, "repurchase_risk_analyst").limits_json
+    assert cop_limits["max_steps"] == 6
+    assert cop_limits["max_total_tokens"] == 132_000
+    assert "max_daily_share" not in cop_limits
+    assert rep_limits["max_steps"] == 4
+    assert rep_limits["max_total_tokens"] == 65_000
+    assert rep_limits["max_daily_share"] == 0.5
 
 
 def test_seeded_run_token_can_read_raw_message_and_source_chunk(db, monkeypatch):

@@ -3501,7 +3501,7 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
             "AGENT_RUNTIME_MAX_STEPS_PER_RUN": 20,
             "AGENT_RUNTIME_RUN_TIMEOUT_SECONDS": 600,
             "AGENT_RUNTIME_WORKER_LEASE_SECONDS": 180,
-            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 200_000,
+            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 2_000_000,
             "AGENT_RUNTIME_RUN_TOKEN_SECRET": "test-r3-secret-at-least-32-characters",
             "JWT_SECRET_KEY": "test-r3-jwt-secret-at-least-32-characters",
             "JWT_ALGORITHM": "HS256",
@@ -3558,8 +3558,9 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
         max_steps = int(profile.limits_json["max_steps"])
         max_total_tokens = int(profile.limits_json["max_total_tokens"])
         desired_output = int(profile.limits_json["max_output_tokens"])
-        assert max_steps == 6
-        assert max_total_tokens < 200_000
+        expected_steps = 6 if profile_key == "customer_order_copilot" else 4
+        assert max_steps == expected_steps
+        assert max_total_tokens <= 132_000
 
         run = runtime_models.AgentRun(
             id=900 + idx,
@@ -3584,12 +3585,18 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
         ]
 
         for step in range(1, max_steps + 1):
+            step_messages = (
+                governed_messages
+                if step < max_steps
+                else [*governed_messages, {"role": "user", "content": agent_service._FINAL_STEP_INSTRUCTION}]
+            )
+            step_tools = effective_tools if step < max_steps else []
             allowed_output, reserved_tokens, estimated_prompt = agent_service._reserve_budget(
                 db,
                 run,
                 profile,
-                messages=governed_messages,
-                tools=effective_tools,
+                messages=step_messages,
+                tools=step_tools,
                 desired_output_tokens=desired_output,
             )
             assert allowed_output == desired_output, f"{profile_key} step {step}/{max_steps}: clamped {allowed_output} < {desired_output}"
@@ -3630,7 +3637,401 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
 
         assert run.steps_used == max_steps
         assert run.prompt_tokens + run.completion_tokens <= max_total_tokens
-        assert run.prompt_tokens + run.completion_tokens <= 200_000
+        assert run.prompt_tokens + run.completion_tokens <= 2_000_000
+
+
+def test_option_a_item4_v6_profiles_complete_full_multistep_runs_with_real_mcp_tools_and_12kb_outputs(
+    db, monkeypatch,
+):
+    import asyncio
+    from app.agent_runtime import token_service
+    from app.agent_runtime.token_service import decode_run_token
+    from app.ai import agent_service
+    from app.ai.models import AiCallLog, AiPreset, AiProvider
+    from app.core.config import Settings
+    from app.mcp.server import mcp
+
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(service, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(evidence_validation, "beijing_today", lambda: date(2026, 12, 15))
+
+    runtime_seed.seed_default_profiles(db)
+    fx = _setup_kh3_knowledge_corpus(db)
+    sales_user = fx["reader"]
+
+    role = ArkRole(name="opt_a_i4_role", label="Option A I4 Role")
+    db.add(role)
+    db.flush()
+    for code in ("agent_runtime:invoke", "customer:read", "knowledge:read"):
+        perm = db.query(ArkPermission).filter(ArkPermission.code == code).one_or_none()
+        if perm is None:
+            perm = ArkPermission(code=code, module=code.split(":")[0], action=code.split(":")[1], label=code)
+            db.add(perm)
+            db.flush()
+        db.add(ArkRolePermission(role_id=role.id, permission_id=perm.id))
+    db.add(ArkUserRole(user_id=sales_user.id, role_id=role.id))
+
+    cust = CustomerAccount(
+        customer_code="C-OPT-A-I4",
+        display_name="Option A I4 Salon",
+        entity_type="registered_company",
+        identity_status="verified",
+        relationship_stage="qualified",
+        relationship_stage_changed_at=datetime(2026, 8, 1),
+        relationship_stage_reason="test",
+        record_status="active",
+        identity_confidence=1,
+        profile_completeness=80,
+        profile_input_seq=0,
+    )
+    db.add(cust)
+    db.flush()
+    cpv = CustomerProfileVersion(
+        customer_id=cust.id,
+        version_no=1,
+        profile_schema_version="customer_profile_v1",
+        canonicalization_version="jcs_v1",
+        input_seq=1,
+        profile_json={"identity": {"display_name": "Option A I4 Salon"}},
+        section_hashes={},
+        section_data_as_of={},
+        evidence_fact_ids=[],
+        change_summary={"changes": []},
+        compiler_version="test",
+        profile_fingerprint=f"{cust.id:064x}",
+        data_as_of=datetime(2026, 8, 1),
+        compiled_at=datetime(2026, 8, 1),
+    )
+    db.add(cpv)
+    db.flush()
+    cust.current_profile_version_id = cpv.id
+    db.add(CustomerAssignment(
+        customer_id=cust.id,
+        user_id=sales_user.id,
+        assignment_role="primary",
+        assignment_status="active",
+        assignment_source="manual",
+        effective_from=datetime(2026, 8, 1),
+        operated_by=sales_user.id,
+    ))
+    src = CustomerSourceRecord(
+        customer_id=cust.id,
+        source_system="website",
+        source_account_key="global",
+        authority_level="official_company",
+        source_entity_type="company_page",
+        external_record_id="opt-a-i4-src",
+        external_record_key_hash="d" * 64,
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        payload_schema_version="company_page_v1",
+        payload_json={"value": "VIP buyer"},
+        content_hash="e" * 64,
+        captured_at=datetime(2026, 8, 1),
+        processing_status="processed",
+    )
+    db.add(src)
+    db.flush()
+    fact = CustomerFact(
+        customer_id=cust.id,
+        subject_type="customer",
+        fact_key="business.industry",
+        value_type="string",
+        value_json={"value": "Hair salon"},
+        fact_layer="source",
+        verification_status="verified",
+        confidence=0.95,
+        confidence_method_version="test",
+        confidence_components_json={},
+        data_classification="internal_business",
+        visibility_scope="customer_team",
+        classification_reason="test",
+        source_record_id=src.id,
+        evidence_json={"source_record_ids": [src.id]},
+        fact_fingerprint="f" * 64,
+        observed_at=datetime(2026, 8, 1),
+    )
+    db.add(fact)
+    provider = AiProvider(
+        name="opt-a-i4-provider",
+        provider_type="direct",
+        api_base="https://models.example/v1",
+        api_type="openai",
+        is_enabled=True,
+    )
+    db.add(provider)
+    db.flush()
+    for p_name, max_tok in (("agent_runtime_copilot", 4000), ("agent_runtime_repurchase", 2500)):
+        if db.query(AiPreset).filter(AiPreset.preset_name == p_name).one_or_none() is None:
+            db.add(AiPreset(
+                preset_name=p_name,
+                provider_id=provider.id,
+                model="deepseek-chat",
+                system_prompt="",
+                parameters={"max_tokens": max_tok},
+                is_enabled=True,
+            ))
+    db.commit()
+
+    monkeypatch.delenv("AGENT_RUNTIME_DAILY_TOKEN_BUDGET", raising=False)
+    default_settings = Settings(
+        _env_file=None,
+        APP_ENV="development",
+        AGENT_RUNTIME_ENABLED=True,
+        AGENT_RUNTIME_DSH_ENABLED=True,
+        AGENT_RUNTIME_COPILOT_ENABLED=True,
+        AGENT_RUNTIME_REPURCHASE_ENABLED=True,
+        AGENT_RUNTIME_MAX_ACTIVE_PER_USER=10,
+        AGENT_RUNTIME_MAX_STEPS_PER_RUN=20,
+        AGENT_RUNTIME_RUN_TIMEOUT_SECONDS=600,
+        AGENT_RUNTIME_WORKER_LEASE_SECONDS=180,
+        AGENT_RUNTIME_RUN_TOKEN_SECRET="test-opt-a-i4-secret-32-characters",
+        JWT_SECRET_KEY="test-opt-a-i4-jwt-secret-32-characters",
+        JWT_ALGORITHM="HS256",
+        AGENT_RUNTIME_WORKER_RUNTIMES_JSON='{"dsh-worker-opt-a-i4":["dsh"]}',
+    )
+    assert default_settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET == 2_000_000
+    monkeypatch.setattr(runtime_service, "get_settings", lambda: default_settings)
+    monkeypatch.setattr(runtime_worker, "get_settings", lambda: default_settings)
+    monkeypatch.setattr(token_service, "get_settings", lambda: default_settings)
+    monkeypatch.setattr(agent_service, "get_settings", lambda: default_settings)
+
+    sec_info = service.get_document_section(db, fx["reader_id"], fx["doc1"].id, 0, exclude_managed=True)
+    fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
+    real_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": f"mcp__ark__{t.name}",
+                "description": t.description or "",
+                "parameters": t.inputSchema or {"type": "object", "properties": {}},
+            },
+        }
+        for t in asyncio.run(mcp.list_tools())
+    ]
+    tools_by_name = {item["function"]["name"].split("__", 2)[-1]: item for item in real_tools}
+    max_tool_output = json.dumps({"ok": True, "data": {"items": ["x" * 11_963]}}, ensure_ascii=False)
+    assert len(max_tool_output.encode("utf-8")) == 12_000
+
+    expectations = (
+        ("repurchase_risk_analyst", "repurchase_action_card", 4, 2500, 65_000, 0.5),
+        ("customer_order_copilot", "copilot_answer", 6, 4000, 132_000, None),
+    )
+
+    for profile_key, artifact_type, exp_steps, exp_output, exp_total_cap, exp_share in expectations:
+        db.query(AiCallLog).delete()
+        db.commit()
+        profile = runtime_service.get_active_profile(db, profile_key)
+        assert int(profile.limits_json["max_steps"]) == exp_steps
+        assert int(profile.limits_json["max_output_tokens"]) == exp_output
+        assert int(profile.limits_json["max_total_tokens"]) == exp_total_cap
+        assert profile.limits_json.get("max_daily_share") == exp_share
+
+        eff_tools = [tools_by_name[name] for name in (profile.tool_allowlist or [])]
+        sess = runtime_service.create_session(
+            db,
+            {"profile_key": profile_key, "title": f"I4-{profile_key}", "context_type": "customer", "context_id": str(cust.id)},
+            user_id=sales_user.id,
+            system_initiated=True,
+        )
+        run = runtime_service.create_run(
+            db,
+            sess.id,
+            {
+                "idempotency_key": f"opt-a-i4-{profile_key}",
+                "input": {"customer_id": cust.id, "question": "结合客户事实与企业知识给出完整分析"},
+                "trigger_type": "schedule" if profile_key == "repurchase_risk_analyst" else "user",
+                "business_ref_type": "customer",
+                "business_ref_id": str(cust.id),
+            },
+            user_id=sales_user.id,
+            permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+            roles=["opt_a_i4_role"],
+            system_initiated=profile_key == "repurchase_risk_analyst",
+        )
+        db.commit()
+        claim = runtime_worker.claim_run(db, worker_id="dsh-worker-opt-a-i4", runtimes=["dsh"])
+        seq = claim["next_sequence_no"]
+        runtime_worker.append_worker_events(
+            db,
+            run.id,
+            worker_id="dsh-worker-opt-a-i4",
+            lease_token=claim["lease_token"],
+            events=[
+                WorkerEventInput(sequence_no=seq, event_id=f"i4-{profile_key}-start", event_type="run.started", actor_type="runtime", payload={}),
+                WorkerEventInput(sequence_no=seq + 1, event_id=f"i4-{profile_key}-f1", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-fact", "tool_name": "get_customer_facts"}),
+                WorkerEventInput(
+                    sequence_no=seq + 2,
+                    event_id=f"i4-{profile_key}-f2",
+                    event_type="tool.succeeded",
+                    actor_type="tool",
+                    payload={"call_id": "t-fact", "output": {"evidence_refs": [{"evidence_ref": f"fact:{fact.id}", "evidence_content_hash": fact_hash, "customer_id": cust.id, "profile_version": 1, "freshness": "current"}]}},
+                ),
+                WorkerEventInput(sequence_no=seq + 3, event_id=f"i4-{profile_key}-k1", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-kn", "tool_name": "get_knowledge_section"}),
+                WorkerEventInput(
+                    sequence_no=seq + 4,
+                    event_id=f"i4-{profile_key}-k2",
+                    event_type="tool.succeeded",
+                    actor_type="tool",
+                    payload={"call_id": "t-kn", "output": {"evidence_refs": sec_info["evidence_refs"]}},
+                ),
+            ],
+        )
+
+        step_holder = {"prompt": 0, "comp": 0, "body": None}
+
+        class _StepResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_lines(self):
+                chunks = [
+                    {"id": "i4-step", "choices": [{"delta": {"content": "{}"}, "finish_reason": "stop"}]},
+                    {"id": "i4-step", "choices": [], "usage": {
+                        "prompt_tokens": step_holder["prompt"],
+                        "completion_tokens": step_holder["comp"],
+                        "total_tokens": step_holder["prompt"] + step_holder["comp"],
+                    }},
+                ]
+                for chunk in chunks:
+                    yield f"data: {json.dumps(chunk)}"
+                    yield ""
+                yield "data: [DONE]"
+                yield ""
+
+        class _StepClient:
+            def __init__(self, **_kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def stream(self, *_args, **kwargs):
+                step_holder["body"] = kwargs.get("json")
+                return _StepResponse()
+
+        monkeypatch.setattr(agent_service.httpx, "Client", _StepClient)
+        claims = decode_run_token(claim["run_token"])
+        messages = [{"role": "user", "content": "请结合客户事实与企业知识给出完整分析。"}]
+
+        for step in range(1, exp_steps + 1):
+            db_run = db.get(runtime_models.AgentRun, run.id)
+            if step < exp_steps:
+                est_bytes = len(json.dumps(
+                    {"messages": [{"role": "system", "content": profile.system_prompt}, *messages], "tools": eff_tools},
+                    ensure_ascii=False, sort_keys=True, default=str,
+                ).encode("utf-8"))
+                step_holder["prompt"] = (est_bytes + 2) // 3
+                step_holder["comp"] = 350
+            else:
+                est_bytes = len(json.dumps(
+                    {
+                        "messages": [
+                            {"role": "system", "content": profile.system_prompt},
+                            *messages,
+                            {"role": "user", "content": agent_service._FINAL_STEP_INSTRUCTION},
+                        ],
+                        "tools": [],
+                    },
+                    ensure_ascii=False, sort_keys=True, default=str,
+                ).encode("utf-8"))
+                step_holder["prompt"] = (est_bytes + 2) // 3
+                step_holder["comp"] = exp_output
+
+            stream, _ = agent_service.prepare_agent_chat(
+                db,
+                claims=claims,
+                messages=messages,
+                tools=eff_tools,
+                tool_choice="auto",
+            )
+            b"".join(stream)
+            assert step_holder["body"]["max_tokens"] == exp_output
+            if step < exp_steps:
+                assert "tools" in step_holder["body"]
+                call_id = f"call_{step}"
+                messages.append({
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"id": call_id, "type": "function", "function": {"name": "mcp__ark__get_knowledge_section", "arguments": '{"document_id":341,"section_index":12}'}}],
+                })
+                messages.append({"role": "tool", "tool_call_id": call_id, "content": max_tool_output})
+            else:
+                assert "tools" not in step_holder["body"]
+
+        db.refresh(db_run)
+        assert db_run.prompt_tokens + db_run.completion_tokens <= exp_total_cap
+
+        fact_ev = {
+            "claim_id": "c-f",
+            "tool_call_id": "t-fact",
+            "source": "get_customer_facts",
+            "evidence_ref": f"fact:{fact.id}",
+            "evidence_content_hash": fact_hash,
+            "customer_id": cust.id,
+            "profile_version": 1,
+            "freshness": "current",
+        }
+        kn_ev = {
+            "claim_id": "c-k",
+            "tool_call_id": "t-kn",
+            "source": "get_knowledge_section",
+            "evidence_ref": sec_info["evidence_ref"],
+            "evidence_content_hash": sec_info["content_hash"],
+            "audience": "customer_request",
+            "authority_level": "policy",
+            "freshness": "current",
+        }
+        if artifact_type == "repurchase_action_card":
+            content = {
+                "action_reason": "发廊复购潜力高且符合公司口径",
+                "suggested_next_action": "联系客户安排补货",
+                "suggested_message": "Checking in on your next restock.",
+                "evidence": [fact_ev, kn_ev],
+            }
+        else:
+            content = {
+                "summary": "发廊客户符合政策支持条件",
+                "key_findings": [{"text": "客户属于发廊行业", "evidence_call_ids": ["t-fact", "t-kn"]}],
+                "risks": [],
+                "recommended_actions": [{"text": "按标准政策报价跟进", "evidence_call_ids": ["t-fact"]}],
+                "evidence": [fact_ev, kn_ev],
+                "open_questions": [],
+            }
+        completed_run, artifacts = runtime_worker.complete_run(
+            db,
+            run.id,
+            worker_id="dsh-worker-opt-a-i4",
+            lease_token=claim["lease_token"],
+            runtime_run_id=f"opt-a-i4-{profile_key}",
+            artifacts=[
+                ArtifactInput(
+                    artifact_type=artifact_type,
+                    title=f"Option A {profile_key}",
+                    content=content,
+                    evidence=[fact_ev, kn_ev],
+                )
+            ],
+            steps_used=exp_steps,
+            prompt_tokens=db_run.prompt_tokens,
+            completion_tokens=db_run.completion_tokens,
+            cost_usd=Decimal("0"),
+        )
+        assert completed_run.status == "completed"
+        assert completed_run.steps_used == exp_steps
+        assert len(artifacts) == 1 and artifacts[0].validation_status == "valid"
+
 
 
 def test_r3_item5_allowed_knowledge_types_logs_operational_error(caplog, capsys):

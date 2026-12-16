@@ -128,21 +128,33 @@ def _cited_statement_array() -> dict:
     }
 
 
-# Multi-step budget arithmetic for v6 profiles (bounded by AGENT_RUNTIME_DAILY_TOKEN_BUDGET = 200,000):
-# `_reserve_budget` reserves `estimated_prompt_bytes + desired_output_tokens` on each step against both
-# `run_remaining = max_total_tokens - run.prompt_tokens - run.completion_tokens - E_k` and `daily_remaining`.
-# Measured step-1 base UTF-8 bytes B with real MCP tools:
-#   - customer_order_copilot v6 (10 tools): B = 11,536 B (tools 9,938 B), max_output_tokens O = 4,000
-#   - repurchase_risk_analyst v6 (8 tools): B = 9,194 B (tools 7,919 B), max_output_tokens O = 2,500
-# Assuming max-size tool outputs (12,000 B = MAX_MCP_KNOWLEDGE_BYTES / MAX_SOURCE_CHARS) + ~400 B
-# assistant tool_call & JSON framing per step (dM = 12,400 B), step k has E_k = B + (k - 1) * dM.
-# At max_steps=12, E_12=147,936 B and steps 1..11 accumulate ~273.5k tokens (at 3 B/tok + 350 tok/step),
-# requiring >425k tokens (> 200k daily budget). Aligning both profiles to max_steps=6 (5 tool calls + 1
-# synthesis step) keeps step-6 reservation and worker_service.complete_run inside both caps:
-#   - copilot v6 (max_steps=6): E_6=73,536 B, acc_1..5=61,310 tok -> step-6 reserve=138,846 <= 150,000;
-#     settled completion total = 89,822 <= 150,000 < 200,000 daily budget.
-#   - repurchase v6 (max_steps=6): E_6=71,194 B, acc_1..5=57,408 tok -> step-6 reserve=131,102 <= 140,000;
-#     settled completion total = 83,640 <= 140,000 < 200,000 daily budget.
+# Multi-step budget arithmetic for v6 profiles under Option A:
+#   - Global daily pool: AGENT_RUNTIME_DAILY_TOKEN_BUDGET = 2,000,000 (config.py default).
+#   - Per-profile daily share: repurchase_risk_analyst max_daily_share = 0.5 (1,000,000 tok/day);
+#     customer_order_copilot has no max_daily_share (bounded only by global pool & run cap).
+#   - On steps 1..(K - 1), `prepare_agent_chat` reserves `E_k + desired_output_tokens` with tools;
+#     on step K = max_steps (or earlier if remaining budget only covers tool-free conclusion),
+#     tools are omitted and `_FINAL_STEP_INSTRUCTION` (+359 B) is appended for graceful synthesis.
+# Measured step-1 UTF-8 bytes with real MCP tool definitions (and `mcp__ark__` DSH prefixes):
+#   - customer_order_copilot v6 (10 tools, max_steps=6, O=4,000):
+#       B_tools = 11,957 B (raw) / 12,057 B (mcp__ark__; tools = 10,171 / 10,271 B),
+#       B_notools = 1,788 B, B_final = 2,147 B.
+#     With dM = 12,400 B per round (12,000 B max tool output + ~400 B framing) and conservative
+#     intermediate settlement `ceil(E_k / 3) + 350` tok/step:
+#       steps 1..5 settle acc_1..5 = 63,013 (raw) / 63,180 (mcp__ark__) tok;
+#       step 6 tool-free E_6_final = 2,147 + 5 * 12,400 = 64,147 B
+#       -> step-6 peak reserve = 131,160 (raw) / 131,327 (mcp__ark__) <= 132,000 (smallest 1k cap);
+#       -> settled total = 88,396 (raw) / 88,563 (mcp__ark__) <= 132,000.
+#   - repurchase_risk_analyst v6 (8 tools, max_steps=4, O=2,500, max_daily_share=0.5):
+#       B_tools = 9,615 B (raw) / 9,695 B (mcp__ark__; tools = 8,152 / 8,232 B),
+#       B_notools = 1,465 B, B_final = 1,824 B.
+#     With dM = 12,400 B per round:
+#       steps 1..3 settle acc_1..3 = 23,066 (raw) / 23,146 (mcp__ark__) tok;
+#       step 4 tool-free E_4_final = 1,824 + 3 * 12,400 = 39,024 B
+#       -> step-4 peak reserve = 64,590 (raw) / 64,670 (mcp__ark__) <= 65,000 (smallest 1k cap);
+#       -> settled total = 38,574 (raw) / 38,654 (mcp__ark__) <= 65,000.
+# Note: `seed_default_profiles` below only logs drift when a version already exists in DB;
+# an existing dev DB seeded with old v6 limits keeps its stored `limits_json` until re-seeded.
 PROFILE_SEEDS = [
     {
         "profile_key": "customer_order_copilot",
@@ -160,7 +172,7 @@ PROFILE_SEEDS = [
             "get_customer_source_chunks",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 150000},
+        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 132000},
         "policy_json": {
             "read_only": True, "human_confirm_business_write": True, "evidence_required": True,
             "claim_evidence_required": True,
@@ -191,7 +203,7 @@ PROFILE_SEEDS = [
             "get_customer_actions", "get_customer_evidence",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 6, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 140000, "max_daily_share": 0.5},
+        "limits_json": {"max_steps": 4, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 65000, "max_daily_share": 0.5},
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,
