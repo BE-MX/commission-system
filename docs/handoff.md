@@ -1,3 +1,9 @@
+## 2026-12-16 北京历史发布目录清理工具合并回 main（已合并，未推送，新版未安装，Claude）
+
+- 经亮哥批准（待办 223），`codex/beijing-checkout-retention`（`5876f47d`）以合并提交 `8730ff57` 合入本地 main，基点 `c2c5abf9`，无冲突。只合这一条，共 6 个提交、5 个新增文件，都在 `deploy/` 下，没有改动已有文件，无数据库迁移。用途、保留规则和安装步骤见[北京历史发布工作树](../deploy/checkout-retention.md)。
+- 合并后在 Windows 上跑 `deploy/tests/test_checkout_retention.py`：43 项通过，5 项只适用于 Linux 的跳过。约定检查无违规，设计检查仅有 1 条已登记的对比度提示。
+- 北京此前已用旧版工具删除批准清单内的 166 份历史发布目录，本地留存的执行清单逐份记为已删除。本次合并没有连接服务器。新版安装另行进行，结果见待办 223。
+
 ## 2026-12-15 选色工具图片加载优化已发布（北京与新加坡静态站）
 
 - [北京站](https://color-guide.leshine.cloud/) 和 [新加坡站](https://color-guide.leshine.work/) 使用相同制品 `5f62a1a275689b2d98f3ff33463b64b41e957f8c12c0c03585080a4f57834ea7`。两站均已通过 HTTPS 逐文件核对 293 个文件，203 个按内容命名的图片资源启用长期缓存。构建与验收见[选色工具部署](../deploy/color-guide.md)。
