@@ -1,3 +1,10 @@
+## 2026-12-16 发票同步占锁、回款生成测试和发票进度恢复合并回 main（已合并，随本次推送，未部署，Claude）
+
+- 经亮哥批准（待办 241），三条分支依次以合并提交合入 main，基点 `88dcc96b`，无数据库迁移：`codex/invoice-sync-lock-duration`（`251d59e8`，合并提交 `eccae70c`）缩短订单同步和回款生成的占锁时间；`codex/presale-receipt-net-guard`（`369a13ff`，合并提交 `b5ab66c7`）只改测试，核对预售收款金额和定时发送授权；`codex/investigate-invoice-progress-503`（`ce5c4bba`，合并提交 `1309819f`）让发票进度在服务器暂时不可用（503）后自动恢复查询，切到方舟其他页面时暂停查询。
+- 只有 `backend/tests/portal_mysql/test_mysql_receipt_generation.py` 一处冲突，整份采用 `codex/presale-receipt-net-guard` 的版本，已核对逐字一致。
+- 测试在不含 `.env` 的临时检出里跑，数据库用一次性的本机 MySQL 8.4.11，没有连生产。三条分支改过的后台测试 177 项全过，网页测试 46 项全过，网页构建成功，约定检查无违规。隔离数据库：回款生成 9 项和 55 项、占锁 48 项全过；回款权限 13 通过、21 失败，基点同为 13 通过、21 失败，失败项逐条同名，原因是隔离库缺少相关数据表。新增失败 0。没有跑全量测试。
+- main 推送经批准仅此一次，以远端 main 包含本条为准。未部署，线上行为不变；发布需另行授权。
+
 ## 2026-12-16 北京历史发布目录清理工具合并回 main（已合并，未推送，新版未安装，Claude）
 
 - 经亮哥批准（待办 223），`codex/beijing-checkout-retention`（`5876f47d`）以合并提交 `8730ff57` 合入本地 main，基点 `c2c5abf9`，无冲突。只合这一条，共 6 个提交、5 个新增文件，都在 `deploy/` 下，没有改动已有文件，无数据库迁移。用途、保留规则和安装步骤见[北京历史发布工作树](../deploy/checkout-retention.md)。
