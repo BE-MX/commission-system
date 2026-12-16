@@ -226,8 +226,8 @@ def test_track_scope_read_all_sees_any(db):
 EXPECTED_MCP_TOOLS = {
     "record_shipment", "track_shipment", "list_my_shipments",
     "list_asset_taxonomy", "search_assets",
-    "search_knowledge", "get_knowledge_document",
-    "get_standard_price", "find_product",
+    "list_knowledge_catalog", "search_knowledge", "get_knowledge_section", "get_knowledge_document",
+    "list_product_catalog_specs", "get_standard_price", "find_product",
     "resolve_customer", "search_customers", "get_customer_profile",
     "get_customer_facts", "get_customer_orders", "search_customer_messages",
     "get_customer_actions", "get_customer_evidence", "get_customer_source_chunks",
