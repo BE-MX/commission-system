@@ -25,6 +25,7 @@ namespace ArkPrint
             public List<ChannelRow> channels { get; set; }
             public Dictionary<string,string> routes { get; set; }
             public string key { get; set; }
+            public string submit_key { get; set; }
             public bool sandbox { get; set; }
             public List<Node> devices { get; set; }
             public List<Order> jobs { get; set; }
@@ -45,6 +46,7 @@ namespace ArkPrint
         {
             public long id;
             public string pdf, receipt;
+            public bool test_source;
         }
     }
 
@@ -104,7 +106,7 @@ namespace ArkPrint
                 args["role"] = Role;
                 args["device_id"] = c.DeviceId;
                 args["device_name"] = c.DeviceName;
-                args["version"] = "1.1.0";
+                args["version"] = "1.2.0";
                 args["printer"] = row == null ? "" : row.Printer;
                 args["paused"] = row != null && row.Paused;
                 args["error"] = Error;

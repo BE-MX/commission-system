@@ -104,9 +104,9 @@ namespace ArkPrint
             Show("PrinterPanel", local);
             Label("ModeHint").Text = Mode == "SERVER" ? "管理所有渠道和设备，监看队列及打印记录。本机不打印。" :
                                      Mode == "PRINTER" ? "每个渠道可分别绑定一台本机打印机。" :
-                                     "管理所有渠道和设备，同时在本机打印多个渠道的面单。";
+                                     "管理所有渠道和设备，同时在本机打印多个渠道的任务。";
             Label("ServerHint").Text = SameUrl && saved.HasServerKey ? "已保存。留空沿用，填写后替换。" : "填写管理员提供的服务器管理密钥。";
-            Label("PrinterHint").Text = "逐个粘贴密钥，点击「识别并绑定」。同一渠道再次识别可更换密钥。";
+            Label("PrinterHint").Text = "逐个粘贴打印端密钥并识别。同一渠道可重新识别以更换密钥。请勿填写测试站提交密钥。";
             Label("ModelHint").Text = scanning ? "正在查找本机打印机…" :
                 scanError != "" ? scanError : printers.Length == 0 ? "未找到可用的打印机。请检查驱动和连接，再刷新列表。" :
                 bindings.Count == 0 ? "请先识别打印端密钥。" : "";
@@ -137,12 +137,13 @@ namespace ArkPrint
                 Caption(line, title + " · " + hint, hint.StartsWith("请") ? "Bad" : "Ink");
                 var picker = new ComboBox { Margin = new Thickness(0,6,0,0) };
                 System.Windows.Automation.AutomationProperties.SetName(picker, row.Code + " 本机打印机");
-                bool missing = !String.IsNullOrEmpty(row.Printer) && !printers.Contains(row.Printer);
-                picker.ItemsSource = missing ? printers.Concat(new[] { row.Printer }).ToArray() : printers;
-                picker.SelectedItem = row.Printer;
-                test.IsEnabled = printers.Contains(row.Printer);
+                string match = printers.FirstOrDefault(p => String.Equals(p, row.Printer, StringComparison.OrdinalIgnoreCase));
+                bool missing = !String.IsNullOrEmpty(row.Printer) && match == null;
+                picker.ItemsSource = printers;
+                picker.SelectedItem = match;
+                test.IsEnabled = match != null;
                 panel.Children.Add(picker);
-                var warning = Caption(panel, "未找到已选打印机，请检查连接或重新选择。", "Bad");
+                var warning = Caption(panel, "未找到已选打印机「" + row.Printer + "」，请检查连接或重新选择。", "Bad");
                 warning.Visibility = missing && !scanning ? Visibility.Visible : Visibility.Collapsed;
                 picker.SelectionChanged += (s, e) => {
                     row.Printer = (string)picker.SelectedItem;
@@ -157,11 +158,16 @@ namespace ArkPrint
         {
             if (scanning) return;
             scanning = true;
+            Show("Excluded", false);
+            Label("ExcludedDetails").Text = "";
             Action("Scan").IsEnabled = false;
             Hints();
             try
             {
-                printers = await Task.Run(() => Bridge.Printers());
+                var scan = await Task.Run(() => Bridge.Printers());
+                printers = scan.Available.ToArray();
+                Label("ExcludedDetails").Text = String.Join("\n", scan.Excluded);
+                Show("Excluded", scan.Excluded.Count > 0);
                 scanError = "";
             }
             catch (Exception ex) { scanError = Reason(ex); printers = new string[0]; }
@@ -200,7 +206,7 @@ namespace ArkPrint
             if (save && !Confirm("确定保存本机设置吗？" +
                 (removed.Length == 0 ? "" : "将移除以下绑定及密钥：" + String.Join("、", removed) + "。已领取的任务仍可能出纸。") +
                 (saved.HasServerKey && !config.Server ? "将清除本机服务器密钥。" : "") +
-                (config.Bindings.Any(b => !b.Paused) ? "服务运行时，未暂停的打印机会自动接单。" : ""))) return;
+                (config.Bindings.Any(b => !b.Paused) ? "服务运行时，未暂停的打印机会自动接单，测试站任务也会实际出纸。" : ""))) return;
             Run(save ? "正在保存…" : "正在测试连接…", () => {
                 if (!save) return Bridge.Test(config, server, supplied);
                 Bridge.Save(config, server, supplied);

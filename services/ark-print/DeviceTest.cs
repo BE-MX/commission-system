@@ -69,14 +69,55 @@ namespace ArkPrint
             throw new DeviceError("打印组件自检失败，未拦截无效面单。");
         }
 
+        private static bool Physical(string name, PrinterInfo2 info, Dictionary<string, PortInfo2> local)
+        {
+            return Exclusion(name, info, local).Length == 0;
+        }
+
         // Memory only. Never enumerate/open printers or call StartDoc, even on failure.
         public static void SelfTest()
         {
-            var ports = new HashSet<string> { "USB009", "USB002" };
+            var ports = new Dictionary<string, PortInfo2>(StringComparer.OrdinalIgnoreCase) {
+                { "USB009", new PortInfo2 { Monitor = "厂商端口", Description = "4BARCODE4B-2074A", Type = 3 } },
+                { "USB002", new PortInfo2 { Description = "USB 虚拟打印机端口", Type = 3 } }
+            };
             var dhl = new PrinterInfo2 { Name = "DHL", Port = "USB009", Driver = "4BARCODE 4B-2074A" };
             var fedex = new PrinterInfo2 { Name = "FedEx", Port = "USB002", Driver = "TSC TDP-245 Plus" };
             AssertDevice(Physical("DHL", dhl, ports) && Physical("FedEx", fedex, ports) &&
                 !Physical("Default", dhl, ports) && Check("").Length > 0, "本机打印队列校验异常");
+            AssertDevice(Physical("dhl", dhl, ports), "打印机名称大小写匹配异常");
+            var thermal = fedex;
+            thermal.Name = thermal.Driver;
+            AssertDevice(Physical("TSC TDP-245 Plus", thermal, ports), "TSC 设备未列出");
+            thermal = dhl;
+            thermal.Name = thermal.Driver;
+            AssertDevice(Physical("4BARCODE 4B-2074A", thermal, ports), "4BARCODE 设备未列出");
+            var probes = new Dictionary<string, PortInfo2>();
+            foreach (string monitor in new[] { "USB Monitor", "USB 监视器", "Vendor USB Monitor" })
+            {
+                probes[dhl.Port] = new PortInfo2 { Monitor = monitor, Type = 3 };
+                AssertDevice(Physical(dhl.Name, dhl, probes), "USB 打印端口识别异常");
+            }
+            foreach (string monitor in new[] { null, "", "Unknown", "Local Monitor", "Vendor Virtual USB Monitor", "Print to File Monitor" })
+            {
+                probes[dhl.Port] = new PortInfo2 { Monitor = monitor, Type = 3 };
+                AssertDevice(!Physical(dhl.Name, dhl, probes), "未核实的 USB 端口被放行");
+            }
+            probes[dhl.Port] = new PortInfo2 { Description = "4BARCODE4B-2074A", Type = 3 };
+            AssertDevice(Physical(dhl.Name, dhl, probes), "缺少监视器名称时未识别匹配的 USB 型号");
+            probes[dhl.Port] = new PortInfo2 { Description = "USB File Output", Type = 3 };
+            AssertDevice(!Physical(dhl.Name, dhl, probes), "未拦截 USB 文件输出");
+            probes[dhl.Port] = new PortInfo2 { Monitor = "USB Monitor", Type = 5 };
+            AssertDevice(!Physical(dhl.Name, dhl, probes), "未拦截重定向端口");
+            var unsafeQueue = dhl;
+            unsafeQueue.Port = "USB009,USB002";
+            AssertDevice(!Physical("DHL", unsafeQueue, ports), "未拦截打印池");
+            unsafeQueue = dhl;
+            unsafeQueue.Attributes = 0x8000;
+            AssertDevice(!Physical("DHL", unsafeQueue, ports), "未拦截远程桌面重定向");
+            unsafeQueue = dhl;
+            unsafeQueue.Driver = "Kingsoft Virtual Printer Driver";
+            AssertDevice(!Physical("DHL", unsafeQueue, ports), "未拦截本机虚拟驱动");
             fedex.Name = @"\\PACK-A\FedEx";
             fedex.Attributes = 0x10;
             ports.Clear();

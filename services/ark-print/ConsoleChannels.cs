@@ -9,7 +9,8 @@ namespace ArkPrint
     {
         static string Describe(ChannelRow row)
         {
-            return String.IsNullOrEmpty(row.Name) || row.Name == row.Code ? row.Code : row.Name + " (" + row.Code + ")";
+            string name = String.IsNullOrEmpty(row.Name) || row.Name == row.Code ? row.Code : row.Name + " (" + row.Code + ")";
+            return row.test_source ? "测试站专用 · " + name : name;
         }
 
         string DisplayCode(string code)
@@ -71,16 +72,18 @@ namespace ArkPrint
             foreach (var row in snapshot.Channels)
             {
                 var line = Line(channels);
-                AddButton(line, row.Paused ? "恢复" : "暂停", () => ChangeChannel(row.Code));
+                AddButton(line, row.Paused ? "恢复" : "暂停", () => ChangeChannel(row));
                 AddButton(line, "改名", () => EditChannel(row));
-                if (!row.Builtin)
-                {
-                    var reset = AddButton(line, "重置密钥", () => ResetKey(row));
-                    reset.IsEnabled = row.Paused && !snapshot.Jobs.Any(j => j.Channel == row.Code && j.Status == "printing");
-                    reset.ToolTip = "暂停渠道并等待打印中的任务结束后，才可重置密钥。";
-                    ToolTipService.SetShowOnDisabled(reset, true);
-                }
+                bool idle = row.Paused && !snapshot.Jobs.Any(j => j.Channel == row.Code && j.Status == "printing");
+                if (!row.Builtin && !row.test_source) AddReset(line, row, false, idle);
                 Caption(line, (row.Paused ? "已暂停  ·  " : "已启用  ·  ") + Describe(row), row.Paused ? "Warn" : "OK");
+                if (row.test_source)
+                {
+                    var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,5,0,0) };
+                    channels.Children.Add(actions);
+                    AddReset(actions, row, false, idle);
+                    AddReset(actions, row, true, idle && !snapshot.Jobs.Any(j => j.Channel == row.Code && j.Status == "pending"));
+                }
             }
             foreach (string carrier in new[] { "DHL", "FEDEX" })
             {
@@ -88,7 +91,7 @@ namespace ArkPrint
                 var line = Line(routes);
                 bool known = snapshot.Routes.TryGetValue(carrier, out target);
                 AddButton(line, "更改渠道", () => SelectRoute(carrier, target)).IsEnabled =
-                    known && snapshot.Channels.Any(c => !c.Paused && c.Code != target);
+                    known && snapshot.Channels.Any(c => c.CanRoute(target));
                 Caption(line, Channel(carrier) + "    →    " + (known ? DisplayCode(target) : "未读取到当前渠道"));
             }
         }
@@ -116,7 +119,7 @@ namespace ArkPrint
             Caption(panel, "当前渠道：" + DisplayCode(current));
             Caption(panel, "仅更改新任务，已排队的任务仍按原渠道打印。", "Muted");
             var picker = new ComboBox();
-            foreach (var row in snapshot.Channels.Where(c => !c.Paused && c.Code != current))
+            foreach (var row in snapshot.Channels.Where(c => c.CanRoute(current)))
                 picker.Items.Add(new ComboBoxItem { Content = Describe(row), Tag = row.Code });
             panel.Children.Add(picker);
             var dialog = Dialog("选择 " + Channel(carrier) + " 的打印渠道", panel, "确认更改");
@@ -140,6 +143,14 @@ namespace ArkPrint
             Caption(panel, "渠道名称（最多 48 字）");
             var name = new TextBox { Text = create ? "" : row.Name };
             panel.Children.Add(name);
+            var test = new CheckBox { Content = "测试站专用（例如 QR1）", Margin = new Thickness(0,14,0,0) };
+            if (create) panel.Children.Add(test);
+            var hint = Caption(panel, "新渠道默认暂停。保存后不能更改用途。", "Muted");
+            if (!create) hint.Visibility = row.test_source ? Visibility.Visible : Visibility.Collapsed;
+            const string testHint = "测试站专用，不能分配快递面单。打印端须使用 1.2.0 或更高版本，恢复后会实际出纸。";
+            if (!create && row.test_source) hint.Text = testHint;
+            test.Checked += (s,e) => hint.Text = "新渠道默认暂停。" + testHint;
+            test.Unchecked += (s,e) => hint.Text = "新渠道默认暂停。保存后不能更改用途。";
             var warning = Caption(panel, "", "Bad");
             string id = "", title = "";
             var dialog = Dialog(create ? "新增打印渠道" : "更改渠道名称", panel, create ? "新增并生成密钥" : "保存名称", () => {
@@ -153,33 +164,63 @@ namespace ArkPrint
                 return false;
             });
             if (dialog.ShowDialog() != true) return;
-            string key = null;
+            bool source = create && test.IsChecked == true;
+            Wire.Payload result = null;
             Run("正在保存渠道…", () => {
-                key = Bridge.Channel(id, title, create);
-                return id + " 渠道已保存。";
-            }, completed: () => { if (create) ShowKey(id, key); });
+                result = Bridge.Channel(id, title, create, source);
+                return id + (create ? " 渠道已新增，当前已暂停。" : " 渠道名称已保存。");
+            }, completed: () => { if (create) ShowKeys(id, result, true, source); });
         }
 
-        void ResetKey(ChannelRow row)
+        void AddReset(Panel panel, ChannelRow row, bool source, bool enabled)
         {
-            if (!Confirm("确定重置 " + Describe(row) + " 的打印密钥吗？旧密钥将立即失效，请在所有绑定该渠道的电脑上更新密钥后再恢复接单。")) return;
-            string key = null;
+            string title = source ? "重置提交密钥" : row.test_source ? "重置打印端密钥" : "重置密钥";
+            var button = AddButton(panel, title, () => ResetKey(row, source));
+            button.IsEnabled = enabled;
+            button.ToolTip = source ? "请先暂停渠道，确保没有等待或正在打印的任务，再重置测试站提交密钥。"
+                : "暂停渠道并等待打印中的任务结束后，才可重置打印端密钥。";
+            ToolTipService.SetShowOnDisabled(button, true);
+        }
+
+        void ResetKey(ChannelRow row, bool source)
+        {
+            string kind = source ? "测试站提交密钥" : "打印端密钥";
+            string effect = source ? "请在测试站更新提交密钥，打印端无需调整。"
+                : "请在所有绑定该渠道的电脑上更新打印端密钥后再恢复接单。";
+            if (!Confirm("确定重置 " + Describe(row) + " 的" + kind + "吗？原" + kind + "将立即失效。" + effect)) return;
+            Wire.Payload result = null;
             Run("正在重置密钥…", () => {
-                key = Bridge.Rotate(row.Code);
-                return row.Code + " 密钥已重置。";
-            }, completed: () => ShowKey(row.Code, key));
+                result = Bridge.Rotate(row.Code, source);
+                return row.Code + " " + kind + "已重置。";
+            }, completed: () => ShowKeys(row.Code, result, !source, source));
         }
 
-        void ShowKey(string code, string key)
+        void KeyField(StackPanel panel, string title, string key)
         {
-            if (String.IsNullOrEmpty(key)) { Message("未收到密钥，请刷新渠道状态后再处理。", "Bad"); return; }
+            Caption(panel, title);
+            if (String.IsNullOrWhiteSpace(key))
+            {
+                Caption(panel, "未收到此密钥，请刷新渠道状态后再处理。", "Bad");
+                return;
+            }
+            var field = new TextBox { Text = key, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                MinHeight = 65, IsUndoEnabled = false };
+            System.Windows.Automation.AutomationProperties.SetName(field, title);
+            panel.Children.Add(field);
+        }
+
+        void ShowKeys(string code, Wire.Payload result, bool printer, bool source)
+        {
             var panel = new StackPanel();
             Caption(panel, "密钥仅显示一次，请手动复制并妥善保存。关闭后无法再次查看。", "Warn");
-            var field = new TextBox { Text = key, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-                Height = Double.NaN, MinHeight = 70, IsUndoEnabled = false };
-            panel.Children.Add(field);
-            Dialog(code + " 打印端密钥", panel, "关闭").ShowDialog();
-            field.Clear();
+            if (printer) KeyField(panel, "打印端密钥 · 在打印电脑连接办公室网址后识别并绑定", result.key);
+            if (source) KeyField(panel, "测试站提交密钥 · 仅用于测试站服务配置", result.submit_key);
+            try { Dialog(code + " 渠道密钥", panel, "关闭").ShowDialog(); }
+            finally
+            {
+                foreach (var field in panel.Children.OfType<TextBox>()) field.Clear();
+                result.key = result.submit_key = null;
+            }
         }
     }
 }

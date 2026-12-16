@@ -2,10 +2,57 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
 using System.Web.Script.Serialization;
 
 namespace ArkPrint
 {
+    internal sealed partial class ConsoleWindow
+    {
+        // Measure the real channel controls without showing a window or starting the refresh timer.
+        internal void CheckChannels(Action<bool> check)
+        {
+            saved = new Config { Mode = "SERVER", HasServerKey = true };
+            var row = new ChannelRow { Code = "QR1", Name = "Test station", test_source = true };
+            snapshot.Sandbox = true;
+            snapshot.Channels.Add(row);
+            snapshot.Holds[row.Code] = false;
+            snapshot.Routes["DHL"] = "DHL";
+            menu.SelectedIndex = 0;
+            Render();
+            var list = Get<StackPanel>("ChannelList");
+            var route = Get<StackPanel>("Routes").Children.OfType<DockPanel>().First();
+            check(!route.Children.OfType<Button>().Single().IsEnabled);
+            check(Label("Connection").Text.Contains("实际出纸") && DisplayCode("QR1").Contains("测试站专用"));
+            var actions = list.Children.OfType<WrapPanel>().Single();
+            list.Measure(new Size(385, Double.PositiveInfinity));
+            list.Arrange(new Rect(0, 0, 385, list.DesiredSize.Height));
+            check(actions.Children.OfType<Button>().All(b => b.ActualWidth > 90 && !b.IsEnabled &&
+                b.TranslatePoint(new Point(b.ActualWidth, 0), list).X <= list.ActualWidth));
+            row.Paused = snapshot.Holds[row.Code] = true;
+            var job = new JobRow { Id = 4294967297L, Carrier = "TEST", Channel = "QR1", Status = "pending", TrackingNo = "REF" };
+            snapshot.Jobs.Add(job);
+            RenderChannels();
+            var buttons = list.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
+            check(buttons.Length == 2 && buttons[0].IsEnabled && !buttons[1].IsEnabled);
+            menu.SelectedIndex = 1;
+            var grid = Get<DataGrid>("Jobs");
+            grid.SelectedIndex = 0;
+            check(Action("CancelJob").IsEnabled && Label("JobDetail").Text.Contains("测试站 · QR1 · REF"));
+            job.Status = "printing";
+            Render();
+            check(!Action("CancelJob").IsEnabled && list.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().All(b => !b.IsEnabled));
+            job.Status = "sent";
+            Render();
+            check(list.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().All(b => b.IsEnabled));
+            menu.SelectedIndex = 2;
+            Get<TextBox>("Search").Text = "测试站";
+            check(grid.Items.Count == 1 && ((JobItem)grid.Items[0]).Id == job.Id);
+        }
+    }
+
     internal static class SelfTest
     {
         static int count;
@@ -73,6 +120,8 @@ namespace ArkPrint
             Assert(Profile.Current().Key("DHL") == key && Bridge.Load().DeviceId == c.DeviceId);
             Bridge.Save(c,"",keys);
             Assert(Bridge.Load().Bindings[0].HasKey && !Bridge.Load().HasServerKey);
+            Assert(Bridge.SavedPrinter(binding.Printer.ToLowerInvariant()) == binding.Printer);
+            Reject(() => Bridge.SavedPrinter("Other printer"));
             Assert(!Encoding.UTF8.GetString(Store.Memory["Config"]).Contains(key));
             var other = Bridge.Load();
             other.Bindings[0].Code = "FEDEX";
@@ -126,6 +175,21 @@ namespace ArkPrint
             };
             Reject(() => restarted.Tick(p, "DHL"));
             Assert(!stub.Sent && stub.Reports == 5);
+            foreach (bool test in new[] { false, true })
+            {
+                stub.Next = Label();
+                stub.Next.test_source = test;
+                bool before = false, atLimit = true;
+                restarted.Spool = (data,printer,title,valid) => {
+                    elapsed += (test ? 360L : 540L) * System.Diagnostics.Stopwatch.Frequency - 1;
+                    before = valid();
+                    elapsed++;
+                    atLimit = valid();
+                    throw new InvalidOperationException("expired");
+                };
+                Reject(() => restarted.Tick(p, "DHL"));
+                Assert(before && !atLimit && !stub.Sent);
+            }
             c.Bindings.Add(new PrinterBinding { Code = "WH-2", Printer = "Second USB" });
             keys["WH-2"] = key;
             Reject(() => Bridge.Save(c, "", keys));
@@ -186,7 +250,8 @@ namespace ArkPrint
             var wire = new JavaScriptSerializer().Deserialize<Wire>(
                 "{\"code\":200,\"data\":{\"devices\":[{\"online\":true}],\"jobs\":[{\"id\":4294967297}],\"paused\":{\"DHL\":false}}}");
             Assert(wire.data.devices[0].online && wire.data.jobs[0].id==4294967297L && !wire.data.paused["DHL"]);
-            Console.WriteLine("Configuration, queue, disconnect and restart checks passed: " + count);
+            new ConsoleWindow().CheckChannels(Assert);
+            Console.WriteLine("Configuration, queue, disconnect, restart and WPF channel checks passed: " + count);
         }
     }
 }

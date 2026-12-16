@@ -212,7 +212,7 @@
                             <StackPanel x:Name="ChannelList"/>
                             <Separator Margin="0,16,0,12" Background="{StaticResource Line}"/>
                             <TextBlock Style="{StaticResource Heading}" Text="快递与打印渠道"/>
-                            <TextBlock Style="{StaticResource Hint}" Text="更改后仅影响新任务，已排队的任务仍按原渠道打印。"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="更改只影响新任务。测试站专用渠道不能接收快递面单。"/>
                             <StackPanel x:Name="Routes"/>
                         </StackPanel>
                     </Border>
@@ -246,14 +246,14 @@
                         <TextBlock x:Name="JobCount" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0"/>
                         <ComboBox x:Name="Filter" Width="102" Margin="0,0,10,0" AutomationProperties.Name="按状态筛选"/>
                         <TextBlock Text="查找" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBox x:Name="Search" ToolTip="按运单号、任务号、渠道、打印机或设备名称查找" AutomationProperties.Name="查找运单、任务、渠道、打印机或设备"/>
+                        <TextBox x:Name="Search" ToolTip="按运单号、测试标识、任务号、渠道、打印机或设备名称查找" AutomationProperties.Name="查找运单、测试标识、任务、渠道、打印机或设备"/>
                     </DockPanel>
                     <DataGrid x:Name="Jobs" Grid.Row="1" AutomationProperties.Name="打印任务">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="任务号" Binding="{Binding Id}" Width="75" ElementStyle="{StaticResource Cell}"/>
-                            <DataGridTextColumn Header="快递" Binding="{Binding Carrier}" Width="72" ElementStyle="{StaticResource Cell}"/>
+                            <DataGridTextColumn Header="来源" Binding="{Binding Carrier}" Width="72" ElementStyle="{StaticResource Cell}"/>
                             <DataGridTextColumn Header="打印渠道" Binding="{Binding PrintChannel}" Width="100" ElementStyle="{StaticResource Cell}"/>
-                            <DataGridTextColumn Header="运单号" Binding="{Binding TrackingNo}" Width="*" MinWidth="120" ElementStyle="{StaticResource Cell}"/>
+                            <DataGridTextColumn Header="运单号 / 测试标识" Binding="{Binding TrackingNo}" Width="*" MinWidth="142" ElementStyle="{StaticResource Cell}"/>
                             <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="105" ElementStyle="{StaticResource Status}"/>
                             <DataGridTextColumn Header="设备" Binding="{Binding DeviceName}" Width="*" MinWidth="90" ElementStyle="{StaticResource Cell}"/>
                             <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="162" ElementStyle="{StaticResource Cell}"/>
@@ -315,6 +315,9 @@
                                 </DockPanel>
                                 <TextBlock x:Name="ModelHint" Style="{StaticResource Hint}" Margin="0,7,0,0"/>
                                 <StackPanel x:Name="Bindings"/>
+                                <Expander x:Name="Excluded" Header="查看未列出的打印机" Visibility="Collapsed" Margin="0,10,0,0">
+                                    <TextBlock x:Name="ExcludedDetails" Style="{StaticResource Hint}" Margin="20,6,0,0"/>
+                                </Expander>
                             </StackPanel>
                         </Border>
                     </StackPanel>

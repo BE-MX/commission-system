@@ -33,7 +33,7 @@ namespace ArkPrint
             run.Style = (System.Windows.Style)Window.FindResource(service == "正在运行" ? (object)typeof(Button) : "Primary");
             run.IsEnabled = service == "正在运行" || (Ready && service == "已停止");
             Label("Connection").Text = !Ready ? "请先在「连接设置」中完成配置。" :
-                (Connected ? (snapshot.Sandbox ? "已连接测试环境" : "已连接正式环境") : "尚未连接方舟") + "    " + saved.Url;
+                (Connected ? (snapshot.Sandbox ? "物流测试模式，正式面单停发，测试站任务仍会实际出纸。" : "已连接方舟，物流正式模式") : "尚未连接方舟") + "    " + saved.Url;
             Label("BindingInfo").Text = service == "未安装" ? "未找到 Windows 服务，请重新运行安装程序。" :
                 !Ready || saved.Local ? "" : "本机管理打印服务，不接收打印任务。";
             Show("BindingInfo", Label("BindingInfo").Text != "");
@@ -92,7 +92,7 @@ namespace ArkPrint
             Label("JobCount").Text = Connected ? items.Length + " 条" : "";
             Show("JobEmpty", items.Length == 0);
             Label("JobEmpty").Text = Empty(query != "" || filter.SelectedIndex > 0 ? "没有匹配的任务，请调整筛选条件。" :
-                snapshot.Sandbox ? "测试环境不下发正式面单。" : page == 1 ? "当前没有等待或正在打印的任务。" : "暂无打印记录。");
+                page == 1 ? "当前没有等待或正在打印的任务。" : "暂无打印记录。");
             Show("CancelJob", page == 1 && saved.Server && Ready);
             JobDetails();
         }
@@ -105,7 +105,7 @@ namespace ArkPrint
             Action("CancelJob").IsEnabled = saved.Server && Connected && row != null && row.Job.Status == "pending";
             info.Text = row == null ? menu.SelectedIndex == 1 ? "选择任务可查看排队时间和打印机。" :
                 "已提交表示 Windows 已接收任务，实际出纸请在打印机上核对。" :
-                "任务 " + row.Id + "    " + row.TrackingNo + "    排队时间 " + row.Job.CreatedAt +
+                "任务 " + row.Id + "    " + (row.IsTest ? "测试站 · " + row.PrintChannel + " · " : "") + row.TrackingNo + "    排队时间 " + row.Job.CreatedAt +
                 (String.IsNullOrEmpty(row.Job.Printer) ? "" : "\n打印机    " + row.Job.Printer) +
                 (String.IsNullOrEmpty(row.Error) ? "" : "\n" + row.Error);
         }
@@ -114,9 +114,14 @@ namespace ArkPrint
         {
             var item = Get<DataGrid>("Jobs").SelectedItem as JobItem;
             if (busy || !Connected || !saved.Server || item == null || item.Job.Status != "pending") return;
-            if (!Confirm("确定取消任务 " + item.Id + "（" + item.Carrier + " " + item.TrackingNo +
-                "）的本次排队吗？运单将保留，已开始打印的任务无法撤回。")) return;
-            Run("正在取消排队…", () => { Bridge.Cancel(item.Id); return "已取消本次排队，运单已保留。"; }, pending: Action("CancelJob"));
+            string prompt = item.IsTest
+                ? "确定取消测试站任务 " + item.Id + "（" + item.PrintChannel + " · " + item.TrackingNo + "）的本次排队吗？"
+                : "确定取消任务 " + item.Id + "（" + item.Carrier + " " + item.TrackingNo + "）的本次排队吗？运单将保留。";
+            if (!Confirm(prompt + "已开始打印的任务无法撤回。")) return;
+            Run("正在取消排队…", () => {
+                Bridge.Cancel(item.Id);
+                return item.IsTest ? "已取消测试站任务的本次排队。" : "已取消本次排队，运单已保留。";
+            }, pending: Action("CancelJob"));
         }
 
         sealed class DeviceItem
@@ -136,13 +141,14 @@ namespace ArkPrint
             public JobRow Job;
             public Brush Tone { get; set; }
             public long Id { get { return Job.Id; } }
-            public string Carrier { get { return Channel(Job.Carrier); } }
+            public bool IsTest { get { return Job.Carrier == "TEST"; } }
+            public string Carrier { get { return IsTest ? "测试站" : Channel(Job.Carrier); } }
             public string PrintChannel { get { return Job.Channel; } }
             public string TrackingNo { get { return Job.TrackingNo; } }
             public string DeviceName { get { return Job.DeviceName; } }
             public string UpdatedAt { get { return Job.UpdatedAt; } }
             public string Error { get { return Job.Error; } }
-            public string SearchText { get { return String.Join(" ", Id, Carrier, PrintChannel, TrackingNo, DeviceName, Job.Printer); } }
+            public string SearchText { get { return String.Join(" ", Id, Carrier, Job.Carrier, PrintChannel, TrackingNo, DeviceName, Job.Printer); } }
             public string State
             {
                 get

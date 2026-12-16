@@ -181,7 +181,7 @@ namespace ArkPrint
         {
             if (busy) return;
             bool start = snapshot.ServiceState == "已停止";
-            if (!Confirm(start ? "确定启动本机服务吗？服务将按已保存的设置运行，启用的打印端会自动领取正式打印任务。"
+            if (!Confirm(start ? "确定启动本机服务吗？服务将按已保存的设置运行，已启用的打印端会自动接单，测试站任务也会实际出纸。"
                                : "确定停止本机服务吗？本机将停止处理新任务，其他设备的服务不受影响。")) return;
             Run(start ? "正在启动服务…" : "正在停止服务…", () => {
                 Bridge.SetRunning(start);
@@ -189,14 +189,15 @@ namespace ArkPrint
             }, pending: Action("RunService"));
         }
 
-        void ChangeChannel(string carrier)
+        void ChangeChannel(ChannelRow row)
         {
+            string carrier = row.Code;
             bool hold;
             if (busy || !saved.Server || !snapshot.Holds.TryGetValue(carrier, out hold)) return;
             string verb = hold ? "恢复" : "暂停";
-            string name = Channel(carrier);
+            string name = Describe(row);
             if (!Confirm("确定" + verb + "所有 " + name + " 打印端接单吗？" +
-                (hold ? "已启用的设备将继续领取等待中的任务。" : "已领取的任务仍可能出纸。"))) return;
+                (hold ? (row.test_source ? "测试站任务会实际出纸，请先核对打印机和纸张。" : "已启用的设备将继续领取等待中的任务。") : "已领取的任务仍可能出纸。"))) return;
             Run("正在" + verb + "渠道…", () => {
                 Bridge.Hold(carrier, !hold);
                 return name + " 渠道已" + verb + "。";
@@ -209,8 +210,8 @@ namespace ArkPrint
             var config = Draft();
             var row = config.Bindings.Single(b => b.Code == binding.Code);
             row.Paused = !row.Paused;
-            if (!Confirm("确定" + (row.Paused ? "暂停" : "恢复") + "本机 " + row.Code + " 接单吗？" +
-                (row.Paused ? "已领取的任务仍可能出纸。" : "服务运行期间会自动领取本渠道的任务。"))) return;
+            if (!Confirm("确定" + (row.Paused ? "暂停" : "恢复") + "本机 " + DisplayCode(row.Code) + " 接单吗？" +
+                (row.Paused ? "已领取的任务仍可能出纸。" : "服务运行期间会自动接单，测试站任务也会实际出纸。"))) return;
             Run("正在更新本机设置…", () => {
                 Bridge.Save(config, "", new System.Collections.Generic.Dictionary<string, string>());
                 return row.Code + (row.Paused ? " 已暂停本机接单。" : " 已允许本机接单。");

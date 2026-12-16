@@ -60,10 +60,10 @@ namespace ArkPrint
             Verify(end.Jobs.Exists(row => row.Status == "sent" && row.Printer == original.Printer && row.UpdatedAt.Length == 19));
             Verify(end.Jobs.Exists(row => row.Status == "cancelled"));
             Verify(new Hub(p,code).Status().Devices.Count == 1);
-            string firstKey = Bridge.Channel("WH-2", "Warehouse", true);
+            string firstKey = Bridge.Channel("WH-2", "Warehouse", true).key;
             Verify(Bridge.Channels(c.Url, firstKey)[0].Paused);
-            Verify(Bridge.Channel("WH-2", "Second", false) == "");
-            string key = Bridge.Rotate("WH-2");
+            Verify(Bridge.Channel("WH-2", "Second", false).key == null);
+            string key = Bridge.Rotate("WH-2", false).key;
             Verify(key != firstKey);
             var rows = Bridge.Channels(c.Url, key);
             Verify(rows.Count == 1 && rows[0].Name == "Second" && !rows[0].Builtin);
@@ -92,6 +92,49 @@ namespace ArkPrint
             Bridge.Save(c, "", null);
             var merged = Bridge.Read();
             Verify(merged.Channels.Count == 2 && merged.Jobs.Count == 3 && merged.Devices.Count == 2);
+            c.Mode = "BOTH";
+            Bridge.Save(c, admin, null);
+            var test = Bridge.Channel("QR1", "Test station", true, true);
+            Verify(!String.IsNullOrEmpty(test.key) && !String.IsNullOrEmpty(test.submit_key) && test.key != test.submit_key);
+            Verify(Bridge.Channel("QR1", "QR labels", false).submit_key == null);
+            var qrRow = Bridge.Channels(c.Url, test.key)[0];
+            Verify(qrRow.test_source && qrRow.Paused && qrRow.Name == "QR labels");
+            try { Bridge.Channels(c.Url, test.submit_key); Verify(false); }
+            catch (HubError ex) { Verify(ex.Code == 401); }
+            var source = Bridge.Rotate("QR1", true);
+            Verify(source.key == null && source.submit_key != null && source.submit_key != test.submit_key);
+            var printer = Bridge.Rotate("QR1", false);
+            Verify(printer.submit_key == null && printer.key != null && printer.key != test.key);
+            c.Bindings.Add(new PrinterBinding { Code = "QR1", Printer = "QR USB" });
+            Bridge.Save(c, "", new Dictionary<string,string> { {"QR1",printer.key} });
+            p = Profile.Current();
+            Bridge.Hold("QR1", false);
+            Verify(!api.Status().Channels.Find(ch => ch.Code == "QR1").CanRoute(code));
+            try { Bridge.Route(code, "QR1"); Verify(false); }
+            catch (HubError ex) { Verify(ex.Code == 409 && ex.Message.Contains("测试专用渠道")); }
+            Verify(api.Status().Routes[code] == "WH-2");
+            var qr = new Worker { Inspect = name => "", Spool = (data,name,title,valid) => {
+                Verify(name == "QR USB" && data.Length > 100 && valid());
+                copies++;
+            }};
+            qr.Tick(p, "QR1");
+            Console.WriteLine("SUBMIT");
+            Verify(Console.ReadLine() == "READY");
+            var pending = api.Status();
+            Verify(pending.Sandbox && pending.Jobs.Count == 1 && pending.Jobs[0].Carrier == "TEST" &&
+                pending.Jobs[0].Channel == "QR1" && pending.Jobs[0].TrackingNo.Length > 0);
+            Bridge.Hold("QR1", true);
+            try { Bridge.Rotate("QR1", true); Verify(false); }
+            catch (HubError ex) { Verify(ex.Code == 409); }
+            Bridge.Cancel(pending.Jobs[0].Id);
+            Bridge.Hold("QR1", false);
+            Console.WriteLine("SUBMIT");
+            Verify(Console.ReadLine() == "READY");
+            qr.Tick(p, "QR1");
+            qr.Tick(p, "QR1");
+            var result = new Hub(p, "QR1").Status();
+            Verify(copies == 3 && result.Jobs.Count == 2 && result.Jobs.Exists(j => j.Status == "cancelled") &&
+                result.Jobs.Exists(j => j.Status == "sent" && j.Printer == "QR USB"));
             Console.WriteLine("OK");
         }
     }
