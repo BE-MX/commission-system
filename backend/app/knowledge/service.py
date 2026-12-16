@@ -152,6 +152,69 @@ def create_library(
     return row
 
 
+def update_library(
+    db,
+    identity: dict,
+    library_id: int,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    visibility: str | None = None,
+) -> KnowledgeLibrary:
+    _require_platform(identity, "knowledge:admin")
+    row = db.query(KnowledgeLibrary).filter(
+        KnowledgeLibrary.id == library_id,
+        KnowledgeLibrary.deleted_at.is_(None),
+        KnowledgeLibrary.status == "active",
+    ).with_for_update().first()
+    if not row or not access.can(db, identity, library_id, "admin"):
+        raise NotFoundError("knowledge library not found")
+    if row.managed_by is not None:
+        raise ValidationError("managed libraries cannot change visibility")
+    if visibility is not None:
+        if visibility not in {"members", "all_readers"}:
+            raise ValidationError("invalid knowledge library visibility")
+        if visibility == "all_readers" and row.category != "company":
+            raise ValidationError("all_readers visibility is only allowed for company libraries")
+
+    changed = False
+    visibility_changed = False
+    if name is not None:
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValidationError("library name is required")
+        if clean_name != row.name:
+            row.name = clean_name
+            changed = True
+    if description is not None and description != row.description:
+        row.description = description
+        changed = True
+    if visibility is not None and visibility != row.visibility:
+        row.visibility = visibility
+        changed = True
+        visibility_changed = True
+
+    if not changed:
+        return row
+
+    _audit(
+        db,
+        identity,
+        row.id,
+        "update_library",
+        "library",
+        row.id,
+        detail={"visibility": row.visibility, "visibility_changed": visibility_changed},
+    )
+    if visibility_changed:
+        from app.knowledge import sections
+
+        sections.bump_generation(db)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 def list_libraries(db, identity: dict) -> list[dict]:
     _require_platform(identity, "knowledge:read")
     query = db.query(KnowledgeLibrary).filter(

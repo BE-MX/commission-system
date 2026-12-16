@@ -146,3 +146,28 @@ export function listRevisionFlags(params = {}, config = {}) {
 export function getRevisionImpact(revisionId, config = {}) {
   return knowledgeClient.get(`/revisions/${revisionId}/impact`, { showLoading: false, suppressToast: true, ...config })
 }
+
+export function getKnowledgeVisibilityDiagnosis(params = {}, config = {}) {
+  return knowledgeClient.get('/admin/visibility', {
+    params,
+    showLoading: false,
+    suppressToast: true,
+    ...config,
+  })
+}
+
+export function updateKnowledgeLibrary(libraryId, data) {
+  return knowledgeClient.patch(`/libraries/${libraryId}`, data)
+}
+
+export function getKnowledgeLibraryMembers(libraryId, config = {}) {
+  return knowledgeClient.get(`/libraries/${libraryId}/members`, {
+    showLoading: false,
+    suppressToast: true,
+    ...config,
+  })
+}
+
+export function replaceKnowledgeLibraryMembers(libraryId, members) {
+  return knowledgeClient.put(`/libraries/${libraryId}/members`, { members })
+}

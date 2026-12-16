@@ -23,6 +23,7 @@ from app.knowledge.models import (
     KnowledgeLibrary,
     KnowledgeLibraryMember,
     KnowledgeRevision,
+    KnowledgeRevisionFlag,
     KnowledgeRevisionMeta,
     bj_now,
 )
@@ -451,6 +452,7 @@ def _source_library_is_readable(db, identity: dict, library_id: int) -> bool:
         KnowledgeLibrary.id == library_id,
         KnowledgeLibrary.status == "active",
         KnowledgeLibrary.deleted_at.is_(None),
+        KnowledgeLibrary.managed_by.is_(None),
     ).first()
     return bool(active and access.can(db, identity, library_id, "read"))
 
@@ -473,6 +475,12 @@ def _job_sources_are_readable(db, identity: dict, job_id: int) -> bool:
             KnowledgeRevision.id == source.revision_id,
         ).first()
         if not document_revision:
+            return False
+        flagged = db.query(KnowledgeRevisionFlag.id).filter(
+            KnowledgeRevisionFlag.revision_id == source.revision_id,
+            KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+        ).first()
+        if flagged is not None:
             return False
     return True
 

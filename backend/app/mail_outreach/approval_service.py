@@ -158,12 +158,9 @@ def approve(db: Session, access: CustomerAccess, user: dict, message_id: int, pa
     if blocking:
         detail = "；".join(str(flag.get("detail") or flag["code"]) for flag in blocking[:3])
         raise conflict(f"存在阻断性风险标记，不可批准：{detail}", error_code="risk_blocked")
-    knowledge_ids = (revision.evidence_snapshot_json or {}).get("knowledge_version_ids", [])
-    if knowledge_ids:
-        from app.mail_outreach.context_service import build_outreach_snapshot
-        published = build_outreach_snapshot(db, access, user=user)["knowledge_items"]
-        if not set(knowledge_ids).issubset({x["knowledge_version_id"] for x in published}):
-            raise conflict("引用的公司知识已变化或无权访问，请重新生成", error_code="knowledge_changed")
+    from app.mail_outreach.context_service import verify_cited_knowledge_live
+    if not verify_cited_knowledge_live(db, user, revision.evidence_snapshot_json):
+        raise conflict("引用的公司知识已变化或无权访问，请重新生成", error_code="knowledge_changed")
 
     # 审批时点资格复查（临发复查属 worker 阶段，P1 不做）
     eligibility = evaluate_email_eligibility(

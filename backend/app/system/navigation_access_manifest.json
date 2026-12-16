@@ -1,5 +1,5 @@
 {
-  "source_sha256": "ff329f4d648411a51788b0bf2d29352fb6f77b0b02dd44238a8f909849438983",
+  "source_sha256": "10d5d7d6558440a01fb96992810aa73a1f7983cece71e554c944d157b922dbf0",
   "favorite_access": {
     "CrossBorderReview": [
       {
@@ -612,6 +612,25 @@
       },
       {
         "permission": "knowledge_ai:admin"
+      },
+      {
+        "anyPermission": [
+          "knowledge:read",
+          "knowledge:write",
+          "knowledge:review",
+          "knowledge:admin",
+          "knowledge_ai:write",
+          "knowledge_ai:admin",
+          "knowledge_disclosure:review"
+        ]
+      }
+    ],
+    "KnowledgeCoverageDiagnosis": [
+      {
+        "permission": "knowledge:admin"
+      },
+      {
+        "permission": "knowledge:admin"
       },
       {
         "anyPermission": [

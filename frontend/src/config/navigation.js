@@ -374,6 +374,17 @@ export const NAV_ENTRIES = [
       permission: 'knowledge_ai:admin',
     },
   },
+  {
+    path: '/knowledge/manage/diagnosis',
+    name: 'KnowledgeCoverageDiagnosis',
+    component: () => import('@/views/knowledge/CoverageDiagnosis.vue'),
+    title: '可见性与覆盖诊断',
+    permission: 'knowledge:admin',
+    menu: {
+      group: 'knowledge', title: '覆盖诊断', icon: DataAnalysis, order: 25,
+      permission: 'knowledge:admin',
+    },
+  },
 
   // ── 人员管理 ───────────────────────────────────────────
   {

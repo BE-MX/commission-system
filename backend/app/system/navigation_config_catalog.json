@@ -1,5 +1,5 @@
 {
-  "source_sha256": "ff329f4d648411a51788b0bf2d29352fb6f77b0b02dd44238a8f909849438983",
+  "source_sha256": "10d5d7d6558440a01fb96992810aa73a1f7983cece71e554c944d157b922dbf0",
   "nodes": [
     {
       "id": "customerPortal",
@@ -883,6 +883,26 @@
       "path": "/knowledge/ai-settings",
       "external": false,
       "rule": "knowledge_ai:admin / knowledge_ai:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
+      "business": "",
+      "phase": false
+    },
+    {
+      "id": "KnowledgeCoverageDiagnosis",
+      "kind": "page",
+      "label": "覆盖诊断",
+      "icon": "DataAnalysis",
+      "parent": "knowledge",
+      "order": 25,
+      "visible": true,
+      "builtin": true,
+      "protected": false,
+      "badge": "",
+      "badgePlace": "text",
+      "badgeTone": "gold",
+      "titleSync": false,
+      "path": "/knowledge/manage/diagnosis",
+      "external": false,
+      "rule": "knowledge:admin / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
       "business": "",
       "phase": false
     },

@@ -46,9 +46,12 @@ from app.knowledge import (
 )
 from app.knowledge.models import (
     KnowledgeAiJob,
+    KnowledgeAiProfile,
+    KnowledgeAiProfileSource,
     KnowledgeDisclosure,
     KnowledgeDocument,
     KnowledgeLibrary,
+    KnowledgeLibraryMember,
     KnowledgeRevision,
     KnowledgeRevisionMeta,
 )
@@ -951,4 +954,457 @@ def test_kh3_agent_runtime_v6_knowledge_evidence_acl_and_fact_floor(db, monkeypa
         delegated_identity=artifact_service.delegated_run_identity(db, run),
     )
     assert any("withdrawn or tainted" in err for err in tainted_errs)
+
+
+# ---------------------------------------------------------------------------
+# KH-4: visibility linkage, mail_outreach fix & coverage diagnosis
+# ---------------------------------------------------------------------------
+
+
+def test_kh4_library_visibility_update_acl_linkage_and_generation_bump(db):
+    from app.ai.models import AiPreset, AiProvider
+    from app.knowledge import ai_job_service
+    from app.whatsapp import assistant_knowledge
+
+    admin = _create_user(db, "kh4-admin", "知识管理员")
+    reader = _create_user(db, "kh4-reader", "普通业务员")
+    db.commit()
+
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    reader_id = _actor(reader.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="公司标准话术", category="company", visibility="members")
+    dept_lib = service.create_library(db, admin_id, name="外贸二部内部库", category="department", visibility="members")
+    managed_lib = KnowledgeLibrary(
+        name="系统公告库",
+        category="company",
+        visibility="all_readers",
+        managed_by="announcement",
+        status="active",
+        created_by=admin.id,
+    )
+    db.add(managed_lib)
+    db.flush()
+    db.add(KnowledgeLibraryMember(library_id=managed_lib.id, user_id=admin.id, role="admin", created_by=admin.id))
+    db.flush()
+
+    doc = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="样品政策",
+        content={"type": "doc", "content": [_heading(1, "样品规则"), _para("样品按标准单价收费，Kh4VisToken 60天内首单抵扣")]},
+    )
+    service.submit_document(db, admin_id, doc.id)
+    req = service.list_approvals(db, admin_id)[0]
+    service.approve_request(db, admin_id, req["id"])
+    db.commit()
+
+    provider = AiProvider(name="kh4-p", provider_type="openai", api_base="https://api.example.com", api_key="sk-x", is_enabled=True)
+    db.add(provider)
+    db.flush()
+    preset = AiPreset(
+        provider_id=provider.id,
+        preset_name="kh4-preset",
+        model="gpt-4o-mini",
+        system_prompt="s",
+        parameters={},
+        is_enabled=True,
+    )
+    db.add(preset)
+    db.flush()
+    ai_profile = KnowledgeAiProfile(
+        name="kh4-ai-prof",
+        preset_id=preset.id,
+        allow_cross_library=True,
+        created_by=admin.id,
+    )
+    db.add(ai_profile)
+    db.flush()
+    db.add(KnowledgeAiProfileSource(profile_id=ai_profile.id, library_id=comp_lib.id))
+    db.commit()
+
+    reader_client = _knowledge_client(db, reader_id)
+    assert reader_client.patch(f"/api/knowledge/libraries/{comp_lib.id}", json={"visibility": "all_readers"}).status_code == 403
+
+    admin_client = _knowledge_client(db, admin_id)
+    assert admin_client.patch(f"/api/knowledge/libraries/{dept_lib.id}", json={"visibility": "all_readers"}).status_code == 422
+    assert admin_client.patch(f"/api/knowledge/libraries/{managed_lib.id}", json={"visibility": "members"}).status_code == 422
+
+    # Initially members-only: non-member reader sees nothing across catalog, retrieval, assistant, or AI job sources
+    assert catalog.list_catalog(db, reader_id)["libraries"] == []
+    assert retrieval.search(db, reader_id, "Kh4VisToken") == []
+    assert assistant_knowledge.retrieve_sources(db, reader_id, ["Kh4VisToken"]) == []
+    assert ai_job_service.allowed_source_library_ids(db, reader_id, ai_profile, dept_lib.id) == []
+
+    gen_before = sections.current_generation(db)
+    resp = admin_client.patch(f"/api/knowledge/libraries/{comp_lib.id}", json={"visibility": "all_readers"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["visibility"] == "all_readers"
+    assert sections.current_generation(db) > gen_before
+
+    # Immediate linkage across catalog, retrieval, assistant + revalidation, and ai_job_service
+    assert [lib["id"] for lib in catalog.list_catalog(db, reader_id)["libraries"]] == [comp_lib.id]
+    assert len(retrieval.search(db, reader_id, "Kh4VisToken")) == 1
+    sources = assistant_knowledge.retrieve_sources(db, reader_id, ["Kh4VisToken"])
+    assert len(sources) == 1
+    assert assistant_knowledge.revalidate_sources(db, reader_id, sources, fresh=True) is True
+    assert ai_job_service.allowed_source_library_ids(db, reader_id, ai_profile, dept_lib.id) == [comp_lib.id]
+
+    # Toggling back to members immediately revokes all consumers
+    resp_off = admin_client.patch(f"/api/knowledge/libraries/{comp_lib.id}", json={"visibility": "members"})
+    assert resp_off.status_code == 200
+    assert retrieval.search(db, reader_id, "Kh4VisToken") == []
+    assert assistant_knowledge.revalidate_sources(db, reader_id, sources, fresh=True) is False
+    assert ai_job_service.allowed_source_library_ids(db, reader_id, ai_profile, dept_lib.id) == []
+
+
+def test_kh4_mail_outreach_excludes_managed_and_rechecks_only_cited_sections(db, monkeypatch):
+    from app.mail_outreach import approval_service, generation_service, worker_service
+    from app.mail_outreach.context_service import build_outreach_snapshot, verify_cited_knowledge_live
+    from app.mail_outreach.errors import MailOutreachError
+    from app.mail_outreach.models import MailOutreachSendJob
+    from app.mail_outreach.schemas import ApproveRequest
+    from app.mail_outreach.worker_schemas import HeartbeatRequest
+    from tests.mail_outreach_helpers import make_mailbox, seed_graph
+
+    monkeypatch.setattr(core_time, "beijing_today", core_time.beijing_today)
+    graph = seed_graph(db)
+    graph.fact.value_json = {"focus": "Kh4SampleMoqTerm"}
+    role = ArkRole(name="kh4-sales", label="销售")
+    db.add(role)
+    db.flush()
+    for code in ("mail_outreach:write", "knowledge:read", "customer:write", "customer:read_all"):
+        perm_row = db.query(ArkPermission).filter(ArkPermission.code == code).first()
+        if perm_row is None:
+            mod, act = code.split(":", 1)
+            perm_row = ArkPermission(code=code, module=mod, action=act, label=code, kind="action")
+            db.add(perm_row)
+            db.flush()
+        db.add(ArkRolePermission(role_id=role.id, permission_id=perm_row.id))
+    db.add(ArkUserRole(user_id=graph.user.id, role_id=role.id))
+
+    admin = _create_user(db, "kh4-mo-admin", "知识库管理")
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    sales_id = _actor(graph.user.id, "knowledge:read", "mail_outreach:write", "customer:write", "customer:read_all")
+
+    comp_lib = service.create_library(db, admin_id, name="产品知识库", category="company", visibility="all_readers")
+    managed_lib = KnowledgeLibrary(
+        name="企业公告通知",
+        category="company",
+        visibility="all_readers",
+        managed_by="announcement",
+        status="active",
+        created_by=admin.id,
+    )
+    db.add(managed_lib)
+    db.flush()
+
+    ann_doc = KnowledgeDocument(library_id=managed_lib.id, title="假日放假公告", node_type="document", status="published", created_by=admin.id)
+    db.add(ann_doc)
+    db.flush()
+    ann_rev = KnowledgeRevision(document_id=ann_doc.id, version_no=1, title="假日放假公告", content_json={"type": "doc", "content": [_para("SampleMOQAnnouncementTrap 2026放假安排")]}, content_text="SampleMOQAnnouncementTrap 2026放假安排", created_by=admin.id)
+    db.add(ann_rev)
+    db.flush()
+    ann_doc.published_revision_id = ann_rev.id
+    sections.ensure_revision_sections(db, ann_doc, ann_rev)
+
+    # Company doc with 2 sections + an unrelated company doc
+    doc_sample = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="打样与交期政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "样品政策"),
+                _para("Kh4SampleMoqTerm 首单样品支持先付费后抵扣大货"),
+                _heading(1, "包装备注"),
+                _para("Kh4OtherSectionNote 默认采用中性透明袋包装"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_sample.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    doc_other = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="仓库盘点通知",
+        content={"type": "doc", "content": [_heading(1, "盘点"), _para("月底盘点暂停出库一天")]},
+    )
+    service.submit_document(db, admin_id, doc_other.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # Retrieval excludes managed announcement library and retrieves relevant sample section
+    snapshot = build_outreach_snapshot(db, graph.access, sales_id, query_hint="Kh4SampleMoqTerm")
+    assert all(item["library_id"] != managed_lib.id for item in snapshot["knowledge_items"])
+    sample_items = [item for item in snapshot["knowledge_items"] if item["document_id"] == doc_sample.id and item["section_index"] == 0]
+    assert len(sample_items) == 1
+    cited_item = sample_items[0]
+
+    # Mock AI returning draft #1 citing ONLY section 0 of doc_sample
+    def _chat_cited(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Sample policy for Acme",
+                "body_text": "Hi Jane, we can credit the sample cost toward your bulk order.",
+                "language": "en",
+                "meaning_summary": "说明样品费可在首单抵扣。",
+                "angle": "样品合作",
+                "cta": "确认样品规格",
+                "claims": [
+                    {"claim": "客户从事发制品", "fact_id": graph.fact.id, "knowledge_version_id": None},
+                    {
+                        "claim": "样品费可抵扣首单",
+                        "fact_id": None,
+                        "knowledge_version_id": cited_item["knowledge_version_id"],
+                        "section_index": 0,
+                    },
+                ],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 1,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_cited)
+    draft_cited = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="kh4-cited-001",
+    )
+    snap_cited = draft_cited["current_revision"]["evidence_snapshot"]
+    assert len(snap_cited["cited_knowledge_sections"]) == 1
+    assert snap_cited["cited_knowledge_sections"][0]["document_id"] == doc_sample.id
+    assert snap_cited["cited_knowledge_sections"][0]["section_index"] == 0
+    assert snap_cited["knowledge_version_ids"] == [cited_item["knowledge_version_id"]]
+
+    # Mock AI returning draft #2 with NO knowledge citation (facts only)
+    def _chat_uncited(db_arg, **kwargs):
+        return {
+            "content": json.dumps({
+                "ready": True,
+                "missing_requirements": [],
+                "subject": "Quick intro for Acme",
+                "body_text": "Hi Jane, reaching out regarding your purchasing plans.",
+                "language": "en",
+                "meaning_summary": "常规问候。",
+                "angle": "初访",
+                "cta": "约通话",
+                "claims": [{"claim": "客户从事发制品", "fact_id": graph.fact.id, "knowledge_version_id": None}],
+                "risk_flags": [],
+            }, ensure_ascii=False),
+            "log_id": 2,
+        }
+
+    monkeypatch.setattr("app.mail_outreach.generation_service.chat", _chat_uncited)
+    draft_uncited = generation_service.generate_draft(
+        db,
+        graph.access,
+        sales_id,
+        customer_id=graph.customer.id,
+        contact_id=graph.contact.id,
+        contact_point_id=graph.point.id,
+        relationship_goal="first_intro",
+        request_key="kh4-uncited-002",
+    )
+    snap_uncited = draft_uncited["current_revision"]["evidence_snapshot"]
+    assert snap_uncited["cited_knowledge_sections"] == []
+    assert snap_uncited["knowledge_version_ids"] == []
+
+    # Now mutate the managed announcement AND withdraw uncited doc_other AND edit section 1 of doc_sample
+    ann_rev.content_text = "公告已更新"
+    lifecycle_service.withdraw_document(db, admin_id, doc_other.id, reason="盘点结束")
+    service.save_document(
+        db,
+        admin_id,
+        doc_sample.id,
+        title="打样与交期政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "样品政策"),
+                _para("Kh4SampleMoqTerm 首单样品支持先付费后抵扣大货"),
+                _heading(1, "包装备注"),
+                _para("Kh4OtherSectionNote 已改用定制品牌盒包装"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_sample.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    # Neither uncited-doc withdrawal, announcement edit, nor sibling-section edit blocks Draft #1 or Draft #2!
+    assert verify_cited_knowledge_live(db, sales_id, snap_uncited) is True
+    assert verify_cited_knowledge_live(db, sales_id, snap_cited) is True
+
+    mailbox = make_mailbox(db, owner_user_id=graph.user.id)
+    approved = approval_service.approve(
+        db,
+        graph.access,
+        sales_id,
+        draft_cited["id"],
+        ApproveRequest(
+            revision_id=draft_cited["current_revision"]["id"],
+            mailbox_binding_id=mailbox.id,
+            expected_content_sha256=draft_cited["current_revision"]["content_sha256"],
+            scheduled_at_utc=datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1),
+            reason="核对无误",
+        ),
+    )
+
+    # Worker pre-send authorize check also passes cleanly before the cited section changes
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "MAIL_OUTREACH_SEND_ENABLED", True)
+    monkeypatch.setattr(get_settings(), "MAIL_OUTREACH_ALLOWED_RECIPIENTS", "jane@acme.com")
+    worker_service.heartbeat(db, "worker-1", mailbox.id, HeartbeatRequest(sender_email=mailbox.sender_email, auth_status="active"))
+    claimed = worker_service.claim(db, "worker-1", mailbox.id)
+
+    # Now mutate the ACTUAL cited section 0 of doc_sample!
+    service.save_document(
+        db,
+        admin_id,
+        doc_sample.id,
+        title="打样与交期政策",
+        content={
+            "type": "doc",
+            "content": [
+                _heading(1, "样品政策"),
+                _para("Kh4SampleMoqTerm 样品费不再抵扣首单金额"),
+                _heading(1, "包装备注"),
+                _para("Kh4OtherSectionNote 已改用定制品牌盒包装"),
+            ],
+        },
+    )
+    service.submit_document(db, admin_id, doc_sample.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+    db.commit()
+
+    assert verify_cited_knowledge_live(db, sales_id, snap_cited) is False
+    # Draft #2 (no knowledge cited) is STILL unaffected!
+    assert verify_cited_knowledge_live(db, sales_id, snap_uncited) is True
+    # Worker pre-send check blocks the approved job citing the modified section with knowledge_changed
+    job = db.get(MailOutreachSendJob, approved["job"]["id"])
+    with pytest.raises(MailOutreachError) as exc_info:
+        worker_service.authorize(db, "worker-1", job.id, claimed["fencing_token"])
+    assert exc_info.value.error_code == "send_precheck_failed"
+    assert "knowledge_changed" in exc_info.value.message
+    db.refresh(job)
+    assert job.status == "needs_review"
+
+
+def test_kh4_admin_visibility_diagnosis_endpoint(db):
+    from app.mcp.models import MCPToken
+
+    seed_knowledge_hub_dicts_in_db(db)
+    runtime_seed.seed_default_profiles(db)
+
+    perm_read = db.query(ArkPermission).filter(ArkPermission.code == "knowledge:read").first()
+    if perm_read is None:
+        perm_read = ArkPermission(code="knowledge:read", module="knowledge", action="read", label="读取知识库", kind="action")
+        db.add(perm_read)
+        db.flush()
+    role = ArkRole(name="kh4-viewer-role", label="知识只读")
+    db.add(role)
+    db.flush()
+    db.add(ArkRolePermission(role_id=role.id, permission_id=perm_read.id))
+
+    admin = _create_user(db, "kh4-diag-admin", "诊断管理员")
+    sales = _create_user(db, "kh4-diag-sales", "张销售")
+    db.add(ArkUserRole(user_id=sales.id, role_id=role.id))
+    db.flush()
+
+    admin_id = _actor(admin.id, "knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin")
+    sales_id = _actor(sales.id, "knowledge:read")
+
+    comp_lib = service.create_library(db, admin_id, name="产品公共库", category="company", visibility="all_readers")
+    priv_lib = service.create_library(db, admin_id, name="管理层策略库", category="company", visibility="members")
+    managed_lib = KnowledgeLibrary(
+        name="托管公告库",
+        category="company",
+        visibility="all_readers",
+        managed_by="announcement",
+        status="active",
+        created_by=admin.id,
+    )
+    db.add(managed_lib)
+    db.flush()
+
+    d_prod = service.create_document(
+        db,
+        admin_id,
+        comp_lib.id,
+        title="蕾丝工艺",
+        content={"type": "doc", "content": [_heading(1, "Swiss Lace"), _para("透气高强度瑞士蕾丝工艺详情")]},
+    )
+    metadata_service.put_revision_meta(db, admin_id, d_prod.draft_revision_id, {"knowledge_type": "product"})
+    service.submit_document(db, admin_id, d_prod.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    d_sop = service.create_document(
+        db,
+        admin_id,
+        priv_lib.id,
+        title="大客审批规则",
+        content={"type": "doc", "content": [_heading(1, "特批流程"), _para("需主管审批")]},
+    )
+    metadata_service.put_revision_meta(db, admin_id, d_sop.draft_revision_id, {"knowledge_type": "sop"})
+    service.submit_document(db, admin_id, d_sop.id)
+    service.approve_request(db, admin_id, service.list_approvals(db, admin_id)[0]["id"])
+
+    db.add(MCPToken(token_hash="c" * 64, user_id=sales.id, label="OpenClaw Mac Mini", is_active=True, created_by=admin.id))
+    db.commit()
+
+    non_admin_client = _knowledge_client(db, sales_id)
+    assert non_admin_client.get(f"/api/knowledge/admin/visibility?user_id={sales.id}").status_code == 403
+
+    gen_before = sections.current_generation(db)
+    admin_client = _knowledge_client(db, admin_id)
+    resp = admin_client.get(f"/api/knowledge/admin/visibility?user_id={sales.id}")
+    assert resp.status_code == 200, resp.text
+    # Pure-read: never mutates generation
+    assert sections.current_generation(db) == gen_before
+
+    data = resp.json()["data"]
+    assert data["target_user"]["id"] == sales.id
+    assert data["target_user"]["has_knowledge_read"] is True
+
+    libs_by_id = {item["id"]: item for item in data["libraries"]}
+    assert libs_by_id[comp_lib.id]["accessible"] is True
+    assert libs_by_id[comp_lib.id]["access_mode"] == "company_all_readers"
+    assert libs_by_id[priv_lib.id]["accessible"] is False
+    assert libs_by_id[priv_lib.id]["access_mode"] == "no_access"
+    assert libs_by_id[priv_lib.id]["can_add_member"] is True
+    assert libs_by_id[managed_lib.id]["searchable_by_agent"] is False
+    assert libs_by_id[managed_lib.id]["access_mode"] == "managed_excluded"
+
+    cats = {item["code"]: item for item in data["categories"]}
+    assert len(cats) == 12
+    assert cats["product"]["coverage_status"] == "covered"
+    assert cats["product"]["visible_docs"] == 1
+    assert cats["sop"]["coverage_status"] == "blocked_by_acl"
+    assert cats["sop"]["total_docs"] == 1 and cats["sop"]["visible_docs"] == 0
+    assert cats["faq"]["coverage_status"] == "gap"
+
+    assert data["mcp_tokens"]["active_count"] == 1
+    assert data["mcp_tokens"]["tokens"][0]["label"] == "OpenClaw Mac Mini"
+    assert "token_hash" not in data["mcp_tokens"]["tokens"][0]
+
+    profiles_by_key = {p["profile_key"]: p for p in data["agent_profiles"]}
+    assert profiles_by_key["customer_order_copilot"]["version"] == 6
+    assert profiles_by_key["customer_order_copilot"]["has_full_doc_tool"] is False
+    assert "list_knowledge_catalog" in profiles_by_key["customer_order_copilot"]["knowledge_tools"]
+    assert len(data["channels"]) == 5
+
 

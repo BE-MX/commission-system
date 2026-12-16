@@ -14,6 +14,13 @@ class LibraryCreate(BaseModel):
     visibility: Literal["members", "all_readers"] = "members"
 
 
+class LibraryUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    visibility: Literal["members", "all_readers"] | None = None
+
+
 class MemberInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_id: int = Field(gt=0)

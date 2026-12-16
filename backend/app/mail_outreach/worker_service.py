@@ -169,17 +169,17 @@ def _precheck(db, mailbox, message, job):
         eligibility = evaluate_email_eligibility(db, access, message.customer_id,
             message.contact_id, message.contact_point_id, exclude_job_id=job.id)
         reasons.extend(eligibility["missing"])
+        from app.mail_outreach.context_service import verify_cited_knowledge_live
         snapshot = build_outreach_snapshot(db, access, user=user)
         frozen = revision.evidence_snapshot_json or {}
         actual_facts = {x["fact_id"]: x["fact_fingerprint"] for x in snapshot["evidence"]}
-        actual_knowledge = {x["knowledge_version_id"] for x in snapshot["knowledge_items"]}
         if (frozen.get("profile_version_id") != snapshot["current_profile_version_id"]
                 or frozen.get("contact_point_id") != message.contact_point_id
                 or frozen.get("email") != job.to_email_snapshot
                 or any(actual_facts.get(x["fact_id"]) != x["fact_fingerprint"]
                        for x in frozen.get("fact_fingerprints", []))):
             reasons.append("evidence_changed")
-        if not set(frozen.get("knowledge_version_ids", [])).issubset(actual_knowledge):
+        if not verify_cited_knowledge_live(db, user, frozen):
             reasons.append("knowledge_changed")
         contact = next((x for x in snapshot["contacts"] if x["contact_id"] == message.contact_id), {})
         if ((contact.get("default_language") or snapshot["default_language"]) != revision.language_tag

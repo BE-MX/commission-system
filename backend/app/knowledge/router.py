@@ -7,7 +7,16 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_any_permission, require_permission
 from app.core.database import get_db
 from app.core.response import ok
-from app.knowledge import asset_service, catalog, disclosure_service, impact_registry, lifecycle_service, metadata_service, service
+from app.knowledge import (
+    asset_service,
+    catalog,
+    disclosure_service,
+    impact_registry,
+    lifecycle_service,
+    metadata_service,
+    service,
+    visibility_service,
+)
 from app.knowledge import image_service
 from app.knowledge.schemas import (
     DisclosureApproveInput,
@@ -17,6 +26,7 @@ from app.knowledge.schemas import (
     DocumentCreate,
     DocumentSave,
     LibraryCreate,
+    LibraryUpdate,
     MembersReplace,
     RevertInput,
     ReviewInput,
@@ -133,6 +143,24 @@ def create_library(payload: LibraryCreate, db: Session = Depends(get_db), user: 
 @router.get("/libraries/{library_id}")
 def get_library(library_id: int, db: Session = Depends(get_db), user: dict = Depends(require_any_permission(*READ))):
     return ok(_call(service.get_library, db, user, library_id))
+
+
+@router.patch("/libraries/{library_id}")
+def update_library(
+    library_id: int,
+    payload: LibraryUpdate,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_library(_call(
+        service.update_library,
+        db,
+        user,
+        library_id,
+        name=payload.name,
+        description=payload.description,
+        visibility=payload.visibility,
+    )))
 
 
 @router.delete("/libraries/{library_id}")
@@ -643,3 +671,12 @@ def apply_ai_job(
     user: dict = Depends(require_any_permission(*AI_WRITE)),
 ):
     return ok(_call(ai_job_service.apply_job, db, user, job_id))
+
+
+@router.get("/admin/visibility")
+def get_admin_visibility(
+    user_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(visibility_service.get_visibility_diagnosis, db, user, target_user_id=user_id))

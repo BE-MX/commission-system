@@ -1203,14 +1203,17 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `GET /tokens` — 列出 token（不含明文，含 user/label/is_active/last_used_at）
   - `DELETE /tokens/{token_id}` — 吊销 token（软停用 is_active=False）
 - `/api/pm` — PM 项目资料协作站（`pm/router.py`，独立站点 pm.leshine.work 的后端；**不接平台 RBAC**：`POST /entry` 白名单换 HMAC token，其余端点走 `require_pm_member` 验签+每请求回查白名单；详见文末「PM 项目资料协作站」节）
-- `/mcp` — **MCP streamable-http 端点**（非 REST，`backend/app/mcp/server.py`，mount 子 ASGI 应用；stateless JSON）。业务员用个人 token（`Authorization: Bearer <token>`）以自己的 agent 接入。九个工具：
+- `/mcp` — **MCP streamable-http 端点**（非 REST，`backend/app/mcp/server.py`，mount 子 ASGI 应用；stateless JSON）。业务员用个人 token（`Authorization: Bearer <token>`）以自己的 agent 接入。十二个工具：
   - `record_shipment(waybill_no, carrier[DHL/FEDEX], recipient_name, recipient_country, ship_date)` — 录单+启动跟踪+立即回状态（需 `tracking:write`；复用 `upload_service.create_waybill_with_tracking`；归属落调用者）
   - `track_shipment(waybill_no, refresh=false)` — 查状态与轨迹（需 `tracking:read`；**先 `apply_data_scope` 归属校验**，非本人且无 `read_all` 视为未跟踪，不泄露他人 PII；复用 `shipment_service.get_shipment_detail`，refresh 时先 `polling_service.refresh_single`）
   - `list_my_shipments(status?, keyword?, limit?)` — 列本人名下运单（需 `tracking:read`；复用 `shipment_service.list_shipments`，`apply_data_scope` 按 dingtalk_user_id 归属过滤）
   - `list_asset_taxonomy()` — 素材库标签词表发现（需 `asset:read`；返回可见维度/值/英文别名/用法说明；`app/mcp/asset_tools.py`）
   - `search_assets(content_category?, content_type?, product_type?, color_code?, color_family?, texture?, shoot_style?, process_step?, theme?, year?, media_trait?, file_type?, orientation?, keyword?, limit?)` — 素材检索（需 `asset:read`；参数自由字符串，运行时按 value/name_en/aliases 三路解析，产品族值自动展开子级；解析失败回相近候选；**结果侧过滤 AssetPermission**（all/specific 含本人可见，design_dept/sales 仅 admin），返回 24h 签名下载 URL）
-  - `search_knowledge(query, limit?)` — 检索当前账号有库级权限的已发布知识，草稿和待审版本不返回（需 `knowledge:read` + 对应知识库成员权限）
-  - `get_knowledge_document(document_id)` — 读取单篇有权访问的已发布文档纯文本，不返回附件、编辑器 JSON 或原文件下载地址
+  - `list_knowledge_catalog(library_ids?, knowledge_types?, markets?, include_sections?, max_docs?, cursor?)` — 浏览有权限的非托管知识库目录计数与已发布文档大纲（需 `knowledge:read` + 库 ACL）
+  - `search_knowledge(query, knowledge_types?, audiences?, markets?, unit_kind?, library_id?, limit?)` — 段落级检索已发布知识（含红线伴随召回，排除托管库，需 `knowledge:read` + 库 ACL）
+  - `get_knowledge_section(document_id, section_index, revision_id?)` — 按段落读取正文、内容哈希与同文档红线约束（修订过期返回 `revision_superseded`，排除托管库）
+  - `get_knowledge_document(document_id, outline_only=false)` — 读取单篇外部可读已发布文档（内置 Agent 禁用；排除托管库）
+  - `list_product_catalog_specs(series?, keyword?, limit?)` — 只读标准产品系列、规格长度与单位词表（需 `knowledge:read` 或 `invoice*:read`；不含报价、成本、库存与客户数据）
   - `find_product(model, color, size, unit)` — 按四个精确维度匹配结构化产品目录（需 `invoice_price:read`；不提供整目录导出）
   - `get_standard_price(product_display, length, unit, color)` — 查询一个标准价格矩阵格（需 `invoice_price:read`；只返回标准参考价，不接受 `customer_id`，不返回客户价或调价规则；正式报价仍需人工确认）
 - `https://leshine.cloud/mcp/social-customer/` — **独立云端社媒客户查询 MCP**（Streamable HTTP、stateless JSON、Bearer token、systemd `social-customer-mcp`、不经过 frp）。唯一工具 `social_customer_search(params)`：`email`/`social_account`/`contact_phone` 三选一精确查询，返回公司、客户简称、联系人、双方邮箱、电话、社交平台/账号、负责人；负责人为空固定返回“未进入私海”；limit 默认 20、最大 50。完整说明见 `docs/social-customer-mcp.md`。
@@ -1919,8 +1922,10 @@ Agent 接口只接受可撤销的 MCP opaque token，且账号必须具有 `sale
 | GET | `/agent/leads/{id}` | invoke | 读取公司、联系人与最新研究上下文 |
 | POST | `/agent/leads/{id}/contacts` | invoke | 幂等完善联系人；`valid/risky/invalid` 必须同时给出邮箱与验证时间 |
 | POST | `/agent/leads/{id}/research` | invoke | 提交摘要、触达角度及带 URL/采集时间/置信度的事实 |
-| GET | `/agent/knowledge/search?q=&limit=` | invoke + knowledge:read + 库 ACL | 检索当前 Agent 账号可见的已发布企业知识；写 MCP 读取审计，草稿/待审版本不返回 |
-| GET | `/agent/knowledge/documents/{id}` | invoke + knowledge:read + 库 ACL | 读取搜索命中的已发布知识正文与版本号；无库 ACL 统一 404 |
+| GET | `/agent/knowledge/catalog` | invoke + knowledge:read + 库 ACL | 浏览非托管知识库目录与已发布文档大纲（支持 `library_ids`、`knowledge_types`、`markets`、`max_docs`、`cursor`） |
+| GET | `/agent/knowledge/search?q=&limit=` | invoke + knowledge:read + 库 ACL | 段落级检索当前 Agent 账号可见的非托管已发布企业知识；含红线伴随召回，写 MCP 读取审计 |
+| GET | `/agent/knowledge/sections?document_id=&section_index=&revision_id=` | invoke + knowledge:read + 库 ACL | 按段落读取已发布正文、内容哈希与同文档红线伴随段落；修订过期返回 409 `revision_superseded` |
+| GET | `/agent/knowledge/documents/{id}?outline_only=` | invoke + knowledge:read + 库 ACL | 读取搜索命中的外部可读已发布知识正文或大纲；无库 ACL 统一 404 |
 | GET | `/agent/public-pool/tasks` | invoke | 列出 `pending` 或租约过期的公海背调任务 |
 | GET | `/agent/public-pool/tasks/{id}/context` | invoke | 返回可信 OKKI/智能获客种子、来源类型、分档研究重点和评分维度上限 |
 | POST | `/agent/public-pool/tasks/{id}/claim` | invoke | 领取 15 分钟租约 |
@@ -1945,10 +1950,14 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 
 | Method | Path | Platform permission | Purpose |
 | --- | --- | --- | --- |
-| GET | `/libraries` | 任一 `knowledge:*` | 当前账号可见知识库；每项返回 `category` |
+| GET | `/libraries` | 任一 `knowledge:*` | 当前账号可见知识库；每项返回 `category` 与 `visibility` |
 | POST | `/libraries` | `knowledge:admin` | 创建知识库并将创建者设为 admin；请求必填 `category=company|department|personal` |
-| GET | `/libraries/{id}` | 任一 `knowledge:*` | 知识库详情；返回 `category` |
+| GET | `/libraries/{id}` | 任一 `knowledge:*` | 知识库详情；返回 `category` 与 `visibility` |
+| PATCH | `/libraries/{id}` | `knowledge:admin` + 库 admin | 更新非托管知识库名称、描述或可见范围（仅公司库支持 `all_readers`），切换可见范围时递增检索代次 |
 | DELETE | `/libraries/{id}` | `knowledge:admin` + 库 admin | 软删除知识库及全部节点，并取消关联待审批 |
+| GET | `/catalog` | 任一 `knowledge:*` | 统一目录与文档大纲（含 `type_counts`、游标分页与非托管过滤） |
+| GET | `/meta-options` | 任一 `knowledge:*` | 从 `sys_dict` 读取知识分类、单元类型、市场、客户类型、产品线及负责人候选 |
+| GET | `/admin/visibility?user_id=` | `knowledge:admin` | 纯只读可见性与 12 类知识覆盖诊断（库 ACL、MCP token、Agent 工具白名单与消费者链路状态） |
 | GET/PUT | `/libraries/{id}/members` | `knowledge:admin` + 库 admin | 读取或整体替换成员 ACL；读取项含 `user_id`、`username`、`real_name`、`role`；保存遇到停用、删除或不存在账号时，422 `detail.invalid_user_ids` 返回需移除的账号 ID |
 | GET | `/libraries/{id}/member-candidates?q=&limit=20` | `knowledge:admin` + 库 admin | 按方舟用户名或姓名搜索启用账号；`q` 最长 50 字符，`limit` 范围 1~20，仅返回 `user_id`、`username`、`real_name` |
 | GET | `/libraries/{id}/tree` | 任一 `knowledge:*` | 目录树；只读者看不到未发布文档 |

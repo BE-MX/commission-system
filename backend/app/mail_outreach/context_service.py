@@ -6,13 +6,14 @@
 鉴权模式沿用：入参为已完成 require_customer_access 的 CustomerAccess。
 """
 
+import hashlib
 import json
 import re
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.core.time import beijing_now
+from app.core.time import beijing_now, beijing_today
 from app.customer.access_service import CustomerAccess, apply_record_access
 from app.customer.models import (
     CustomerAccount,
@@ -54,7 +55,59 @@ def _point_quick_missing(
     return missing
 
 
-def build_outreach_snapshot(db: Session, access: CustomerAccess, user: dict | None = None) -> dict:
+def _sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _meta_dates_valid(meta, today) -> bool:
+    if meta is None:
+        return True
+    if meta.valid_from is not None and meta.valid_from > today:
+        return False
+    if meta.valid_until is not None and meta.valid_until < today:
+        return False
+    return True
+
+
+def _outreach_query_text(
+    query_hint: str | None,
+    customer: CustomerAccount,
+    contacts: dict[int, CustomerContact],
+    rel_by_contact: dict[int, CustomerContactRelationship],
+    facts: list[CustomerFact],
+) -> str:
+    parts: list[str] = []
+    if query_hint and query_hint.strip():
+        parts.append(query_hint.strip()[:120])
+    if customer.primary_country_code:
+        parts.append(customer.primary_country_code)
+    for cid in sorted(contacts)[:4]:
+        rel = rel_by_contact.get(cid)
+        if rel:
+            if rel.job_title:
+                parts.append(rel.job_title[:60])
+            if rel.buying_role:
+                parts.append(rel.buying_role[:40])
+    for fact in facts[:5]:
+        if fact.fact_key:
+            parts.append(fact.fact_key.replace(".", " "))
+        value = fact.value_json
+        if isinstance(value, dict):
+            for key, item in list(value.items())[:4]:
+                if isinstance(item, str) and item.strip() and "@" not in item:
+                    parts.append(item.strip()[:80])
+                elif isinstance(key, str):
+                    parts.append(key[:40])
+    return " ".join(parts)[:320].strip()
+
+
+def build_outreach_snapshot(
+    db: Session,
+    access: CustomerAccess,
+    user: dict | None = None,
+    *,
+    query_hint: str | None = None,
+) -> dict:
     """组装触达安全快照；所有查询过 access.allowed_classifications() 投影。"""
     customer_id = access.customer_id
     customer = db.query(CustomerAccount).filter(CustomerAccount.id == customer_id).one_or_none()
@@ -208,23 +261,346 @@ def build_outreach_snapshot(db: Session, access: CustomerAccess, user: dict | No
             if fact.source_record_id in sources else None,
         } for fact in facts],
         "contact_candidates": recipient_candidates,
-        "knowledge_items": _company_knowledge(db, user) if user else [],
+        "knowledge_items": _company_knowledge(
+            db,
+            user,
+            query_text=_outreach_query_text(query_hint, customer, contacts, rel_by_contact, facts),
+        ) if user else [],
         "captured_at": beijing_now().isoformat(),
     }
 
 
-__all__ = ["build_outreach_snapshot"]
+__all__ = ["build_outreach_snapshot", "verify_cited_knowledge_live"]
 
 
-def _company_knowledge(db: Session, user: dict) -> list[dict]:
-    """Only active company libraries and their current published revisions pass ACL."""
-    from app.knowledge import access as knowledge_access
-    from app.knowledge.models import KnowledgeDocument, KnowledgeLibrary, KnowledgeRevision
+def _format_knowledge_section_item(
+    *,
+    library_id: int,
+    document_id: int,
+    revision_id: int,
+    section_index: int,
+    content_hash: str,
+    title: str,
+    text: str,
+    heading_path: list[str] | None = None,
+    audience: str | None = None,
+    customer_status: str | None = None,
+) -> dict:
+    return {
+        "knowledge_version_id": revision_id,
+        "document_id": document_id,
+        "library_id": library_id,
+        "section_index": section_index,
+        "content_hash": content_hash,
+        "evidence_ref": f"knowledge:{document_id}:{revision_id}:{section_index}",
+        "heading_path": heading_path or [],
+        "audience": audience,
+        "customer_status": customer_status,
+        "title": title,
+        "content_text": (text or "")[:4000],
+    }
+
+
+def _company_knowledge(db: Session, user: dict, *, query_text: str = "") -> list[dict]:
+    """Only active non-managed company libraries pass ACL; return relevant section-level items."""
+    from app.knowledge import access as knowledge_access, retrieval, sections
+    from app.knowledge.models import (
+        KnowledgeDocument,
+        KnowledgeLibrary,
+        KnowledgeRevision,
+        KnowledgeRevisionMeta,
+        KnowledgeSection,
+        KnowledgeSectionMeta,
+    )
+
     if not knowledge_access.has_platform(user, "knowledge:read"):
         return []
-    libraries = db.query(KnowledgeLibrary).filter(KnowledgeLibrary.category == "company", KnowledgeLibrary.status == "active", KnowledgeLibrary.deleted_at.is_(None)).all()
+    libraries = db.query(KnowledgeLibrary).filter(
+        KnowledgeLibrary.category == "company",
+        KnowledgeLibrary.status == "active",
+        KnowledgeLibrary.deleted_at.is_(None),
+        KnowledgeLibrary.managed_by.is_(None),
+    ).all()
     allowed = [library.id for library in libraries if knowledge_access.can(db, user, library.id, "read")]
     if not allowed:
         return []
-    rows = db.query(KnowledgeDocument, KnowledgeRevision).join(KnowledgeRevision, (KnowledgeRevision.id == KnowledgeDocument.published_revision_id) & (KnowledgeRevision.document_id == KnowledgeDocument.id)).filter(KnowledgeDocument.library_id.in_(allowed), KnowledgeDocument.deleted_at.is_(None), KnowledgeDocument.node_type == "document").order_by(KnowledgeDocument.id).limit(20).all()
-    return [{"knowledge_version_id": revision.id, "document_id": doc.id, "library_id": doc.library_id, "title": revision.title, "content_text": revision.content_text[:12000]} for doc, revision in rows]
+
+    max_items = 8
+    items: list[dict] = []
+    seen_keys: set[tuple[int, int, int]] = set()
+    clean_query = (query_text or "").strip()
+    if clean_query and retrieval.tokenize_text(clean_query):
+        hits = retrieval.search(
+            db,
+            user,
+            clean_query,
+            filters={"library_ids": allowed},
+            limit=max_items,
+            purpose="mail_outreach",
+            include_section_text=True,
+            include_managed=False,
+        )
+        for hit in hits:
+            key = (hit["document_id"], hit["revision_id"], hit["section_index"])
+            if key in seen_keys:
+                continue
+            text = hit.get("section_text") or hit.get("snippet") or ""
+            if not text.strip():
+                continue
+            seen_keys.add(key)
+            items.append(_format_knowledge_section_item(
+                library_id=hit["library_id"],
+                document_id=hit["document_id"],
+                revision_id=hit["revision_id"],
+                section_index=hit["section_index"],
+                content_hash=hit["content_hash"],
+                title=hit["title"],
+                text=text,
+                heading_path=hit.get("heading_path") or [],
+                audience=hit.get("audience"),
+                customer_status=hit.get("customer_status"),
+            ))
+            if len(items) >= max_items:
+                return items
+        if items:
+            return items
+
+    today = beijing_today()
+    rows = (
+        db.query(KnowledgeDocument, KnowledgeRevision)
+        .join(
+            KnowledgeRevision,
+            (KnowledgeRevision.id == KnowledgeDocument.published_revision_id)
+            & (KnowledgeRevision.document_id == KnowledgeDocument.id),
+        )
+        .join(KnowledgeLibrary, KnowledgeLibrary.id == KnowledgeDocument.library_id)
+        .outerjoin(KnowledgeRevisionMeta, KnowledgeRevisionMeta.revision_id == KnowledgeRevision.id)
+        .filter(
+            KnowledgeDocument.library_id.in_(allowed),
+            *retrieval.published_document_liveness_clauses(today, include_managed=False),
+        )
+        .order_by(KnowledgeDocument.id.asc())
+        .limit(max_items)
+        .all()
+    )
+    for doc, revision in rows:
+        sec_meta_map = {
+            row.section_index: row
+            for row in db.query(KnowledgeSectionMeta).filter(
+                KnowledgeSectionMeta.revision_id == revision.id
+            ).all()
+        }
+        sec_rows = (
+            db.query(KnowledgeSection)
+            .filter(
+                KnowledgeSection.revision_id == revision.id,
+                KnowledgeSection.chunk_no == 0,
+            )
+            .order_by(KnowledgeSection.section_index.asc())
+            .all()
+        )
+        if sec_rows:
+            for sec in sec_rows:
+                meta = sec_meta_map.get(sec.section_index)
+                if not _meta_dates_valid(meta, today):
+                    continue
+                if not (sec.section_text or "").strip():
+                    continue
+                items.append(_format_knowledge_section_item(
+                    library_id=doc.library_id,
+                    document_id=doc.id,
+                    revision_id=revision.id,
+                    section_index=sec.section_index,
+                    content_hash=sec.content_hash,
+                    title=revision.title,
+                    text=sec.section_text,
+                    heading_path=sec.heading_path or [],
+                    audience=meta.audience if meta is not None else "internal",
+                ))
+                if len(items) >= max_items:
+                    return items
+            continue
+
+        base_slices = [
+            sl for sl in sections.slice_document_sections(revision.content_json or {})
+            if sl.chunk_no == 0
+        ]
+        if base_slices:
+            for sl in base_slices:
+                meta = sec_meta_map.get(sl.section_index)
+                if not _meta_dates_valid(meta, today) or not (sl.section_text or "").strip():
+                    continue
+                items.append(_format_knowledge_section_item(
+                    library_id=doc.library_id,
+                    document_id=doc.id,
+                    revision_id=revision.id,
+                    section_index=sl.section_index,
+                    content_hash=sl.content_hash,
+                    title=revision.title,
+                    text=sl.section_text,
+                    heading_path=sl.heading_path or [],
+                    audience=meta.audience if meta is not None else "internal",
+                ))
+                if len(items) >= max_items:
+                    return items
+        elif (revision.content_text or "").strip():
+            meta = sec_meta_map.get(0)
+            if _meta_dates_valid(meta, today):
+                items.append(_format_knowledge_section_item(
+                    library_id=doc.library_id,
+                    document_id=doc.id,
+                    revision_id=revision.id,
+                    section_index=0,
+                    content_hash=_sha256_text(revision.content_text),
+                    title=revision.title,
+                    text=revision.content_text,
+                    heading_path=[],
+                    audience=meta.audience if meta is not None else "internal",
+                ))
+                if len(items) >= max_items:
+                    return items
+    return items
+
+
+def verify_cited_knowledge_live(db: Session, user: dict | None, evidence_snapshot: dict | None) -> bool:
+    """Re-verify ONLY knowledge sections actually cited in frozen claims."""
+    from app.knowledge import access as knowledge_access, sections
+    from app.knowledge.models import (
+        KnowledgeDocument,
+        KnowledgeLibrary,
+        KnowledgeRevision,
+        KnowledgeRevisionFlag,
+        KnowledgeRevisionMeta,
+        KnowledgeSection,
+        KnowledgeSectionMeta,
+    )
+
+    frozen = evidence_snapshot or {}
+    today = beijing_today()
+    if "cited_knowledge_sections" in frozen:
+        cited = frozen.get("cited_knowledge_sections") or []
+        if not cited:
+            return True
+        if not user or not knowledge_access.has_platform(user, "knowledge:read"):
+            return False
+        for item in cited:
+            if not isinstance(item, dict):
+                return False
+            doc_id = item.get("document_id")
+            if type(doc_id) is not int or doc_id <= 0:
+                return False
+            doc = db.query(KnowledgeDocument).filter(
+                KnowledgeDocument.id == doc_id,
+                KnowledgeDocument.deleted_at.is_(None),
+                KnowledgeDocument.node_type == "document",
+                KnowledgeDocument.published_revision_id.is_not(None),
+            ).first()
+            if doc is None:
+                return False
+            lib = db.query(KnowledgeLibrary).filter(
+                KnowledgeLibrary.id == doc.library_id,
+                KnowledgeLibrary.category == "company",
+                KnowledgeLibrary.status == "active",
+                KnowledgeLibrary.deleted_at.is_(None),
+                KnowledgeLibrary.managed_by.is_(None),
+            ).first()
+            if lib is None or not knowledge_access.can(db, user, lib.id, "read"):
+                return False
+            pub_rev_id = doc.published_revision_id
+            revision = db.query(KnowledgeRevision).filter(
+                KnowledgeRevision.id == pub_rev_id,
+                KnowledgeRevision.document_id == doc.id,
+            ).first()
+            if revision is None:
+                return False
+            flagged = db.query(KnowledgeRevisionFlag.id).filter(
+                KnowledgeRevisionFlag.revision_id == pub_rev_id,
+                KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+            ).first()
+            if flagged is not None:
+                return False
+            rev_meta = db.query(KnowledgeRevisionMeta).filter(
+                KnowledgeRevisionMeta.revision_id == pub_rev_id,
+            ).first()
+            if not _meta_dates_valid(rev_meta, today):
+                return False
+
+            expected_hash = item.get("content_hash")
+            if expected_hash:
+                sec_meta_map = {
+                    row.section_index: row
+                    for row in db.query(KnowledgeSectionMeta).filter(
+                        KnowledgeSectionMeta.revision_id == pub_rev_id
+                    ).all()
+                }
+                base_rows = db.query(KnowledgeSection).filter(
+                    KnowledgeSection.revision_id == pub_rev_id,
+                    KnowledgeSection.chunk_no == 0,
+                ).all()
+                if base_rows:
+                    matched = any(
+                        row.content_hash == expected_hash
+                        and _meta_dates_valid(sec_meta_map.get(row.section_index), today)
+                        for row in base_rows
+                    )
+                else:
+                    base_slices = [
+                        sl for sl in sections.slice_document_sections(revision.content_json or {})
+                        if sl.chunk_no == 0
+                    ]
+                    if base_slices:
+                        matched = any(
+                            sl.content_hash == expected_hash
+                            and _meta_dates_valid(sec_meta_map.get(sl.section_index), today)
+                            for sl in base_slices
+                        )
+                    elif (revision.content_text or "").strip():
+                        matched = (
+                            _sha256_text(revision.content_text) == expected_hash
+                            and _meta_dates_valid(sec_meta_map.get(0), today)
+                        )
+                    else:
+                        matched = False
+                if not matched:
+                    return False
+            else:
+                if pub_rev_id != item.get("knowledge_version_id"):
+                    return False
+        return True
+
+    legacy_ids = frozen.get("knowledge_version_ids") or []
+    if not legacy_ids:
+        return True
+    if not user or not knowledge_access.has_platform(user, "knowledge:read"):
+        return False
+    for rev_id in legacy_ids:
+        if type(rev_id) is not int or rev_id <= 0:
+            return False
+        row = (
+            db.query(KnowledgeDocument, KnowledgeLibrary)
+            .join(KnowledgeLibrary, KnowledgeLibrary.id == KnowledgeDocument.library_id)
+            .filter(
+                KnowledgeDocument.published_revision_id == rev_id,
+                KnowledgeDocument.deleted_at.is_(None),
+                KnowledgeDocument.node_type == "document",
+                KnowledgeLibrary.category == "company",
+                KnowledgeLibrary.status == "active",
+                KnowledgeLibrary.deleted_at.is_(None),
+                KnowledgeLibrary.managed_by.is_(None),
+            )
+            .first()
+        )
+        if row is None or not knowledge_access.can(db, user, row[1].id, "read"):
+            return False
+        flagged = db.query(KnowledgeRevisionFlag.id).filter(
+            KnowledgeRevisionFlag.revision_id == rev_id,
+            KnowledgeRevisionFlag.flag.in_(("withdrawn", "tainted")),
+        ).first()
+        if flagged is not None:
+            return False
+        rev_meta = db.query(KnowledgeRevisionMeta).filter(
+            KnowledgeRevisionMeta.revision_id == rev_id,
+        ).first()
+        if not _meta_dates_valid(rev_meta, today):
+            return False
+    return True

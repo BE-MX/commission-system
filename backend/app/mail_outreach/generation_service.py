@@ -163,11 +163,28 @@ def _screen_content(subject: str, body_text: str) -> list[dict]:
     return flags
 
 
-def _validate_claims(claims: list, valid_fact_ids: set[int], valid_knowledge_ids: set[int] | None = None) -> tuple[list, list[dict]]:
-    """逐条校验 claim 的 fact_id 是否在快照证据集合内；不在则剔除并记风险。"""
+def _validate_claims(
+    claims: list,
+    valid_fact_ids: set[int],
+    valid_knowledge_ids: set[int] | None = None,
+    knowledge_items: list[dict] | None = None,
+) -> tuple[list, list[dict]]:
+    """逐条校验 claim 的 fact_id / knowledge 引用是否在快照证据集合内；不在则剔除并记风险。"""
     kept: list[dict] = []
     flags: list[dict] = []
     valid_knowledge_ids = valid_knowledge_ids or set()
+    sections_by_key: dict[tuple[int, int], dict] = {}
+    items_by_ref: dict[str, dict] = {}
+    if knowledge_items:
+        for item in knowledge_items:
+            rev_id = item.get("knowledge_version_id")
+            sec_idx = item.get("section_index")
+            if isinstance(rev_id, int) and isinstance(sec_idx, int):
+                sections_by_key[(rev_id, sec_idx)] = item
+            ref = item.get("evidence_ref")
+            if ref:
+                items_by_ref[ref] = item
+
     if not isinstance(claims, list):
         return [], [{"code": "claim_dropped", "detail": "claims 必须是数组"}]
     for claim in claims:
@@ -176,8 +193,40 @@ def _validate_claims(claims: list, valid_fact_ids: set[int], valid_knowledge_ids
             continue
         fact_id = claim.get("fact_id")
         knowledge_version_id = claim.get("knowledge_version_id")
-        if ((fact_id is not None and (type(fact_id) is not int or fact_id not in valid_fact_ids))
-                or (knowledge_version_id is not None and (type(knowledge_version_id) is not int or knowledge_version_id not in valid_knowledge_ids))):
+        section_index = claim.get("section_index")
+        evidence_ref = claim.get("evidence_ref")
+        normalized = dict(claim)
+        if evidence_ref is not None:
+            if not isinstance(evidence_ref, str) or not evidence_ref.startswith("knowledge:") or evidence_ref not in items_by_ref:
+                flags.append({
+                    "code": "claim_evidence_dropped",
+                    "detail": "claim 引用了快照外或无权访问的证据，已剔除",
+                })
+                continue
+            matched = items_by_ref[evidence_ref]
+            if knowledge_version_id is None:
+                knowledge_version_id = matched["knowledge_version_id"]
+                normalized["knowledge_version_id"] = knowledge_version_id
+            if section_index is None:
+                section_index = matched["section_index"]
+                normalized["section_index"] = section_index
+            if (knowledge_version_id, section_index) != (matched["knowledge_version_id"], matched["section_index"]):
+                flags.append({
+                    "code": "claim_evidence_dropped",
+                    "detail": "claim 引用了快照外或无权访问的证据，已剔除",
+                })
+                continue
+
+        if (
+            (fact_id is not None and (type(fact_id) is not int or fact_id not in valid_fact_ids))
+            or (knowledge_version_id is not None and (type(knowledge_version_id) is not int or knowledge_version_id not in valid_knowledge_ids))
+            or (section_index is not None and (
+                type(section_index) is not int
+                or section_index < 0
+                or knowledge_version_id is None
+                or (sections_by_key and (knowledge_version_id, section_index) not in sections_by_key)
+            ))
+        ):
             flags.append({
                 "code": "claim_evidence_dropped",
                 "detail": "claim 引用了快照外或无权访问的证据，已剔除",
@@ -186,7 +235,7 @@ def _validate_claims(claims: list, valid_fact_ids: set[int], valid_knowledge_ids
         if fact_id is None and knowledge_version_id is None:
             flags.append({"code": "claim_dropped", "detail": "claim 无证据引用，已剔除"})
             continue
-        kept.append(claim)
+        kept.append(normalized)
     return kept, flags
 
 
@@ -279,7 +328,12 @@ def _generate_payload_with_ai(
         require_internal_test_content(str(data.get("subject") or ""), data.get("claims"))
 
     valid_fact_ids = {item["fact_id"] for item in snapshot["evidence"]}
-    claims, claim_flags = _validate_claims(data.get("claims") or [], valid_fact_ids, {item["knowledge_version_id"] for item in snapshot["knowledge_items"]})
+    claims, claim_flags = _validate_claims(
+        data.get("claims") or [],
+        valid_fact_ids,
+        {item["knowledge_version_id"] for item in snapshot["knowledge_items"]},
+        snapshot["knowledge_items"],
+    )
     subject = str(data.get("subject") or "").strip()
     body_text = str(data.get("body_text") or "").strip()
     risk_flags: list[dict] = []
@@ -310,20 +364,60 @@ def _generate_payload_with_ai(
     }
 
 
+def _cited_knowledge_sections(snapshot: dict, claims: list[dict] | None) -> list[dict]:
+    if not claims:
+        return []
+    knowledge_items = snapshot.get("knowledge_items") or []
+    cited: list[dict] = []
+    seen: set[tuple[int, int, int | None]] = set()
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        rev_id = claim.get("knowledge_version_id")
+        sec_idx = claim.get("section_index")
+        ev_ref = claim.get("evidence_ref")
+        if rev_id is None and not ev_ref:
+            continue
+        for item in knowledge_items:
+            if ev_ref and item.get("evidence_ref") == ev_ref:
+                matches = True
+            elif rev_id is not None and sec_idx is not None:
+                matches = item.get("knowledge_version_id") == rev_id and item.get("section_index") == sec_idx
+            else:
+                matches = rev_id is not None and item.get("knowledge_version_id") == rev_id
+            if not matches:
+                continue
+            key = (item["document_id"], item["knowledge_version_id"], item.get("section_index"))
+            if key in seen:
+                continue
+            seen.add(key)
+            cited.append({
+                "library_id": item["library_id"],
+                "document_id": item["document_id"],
+                "knowledge_version_id": item["knowledge_version_id"],
+                "section_index": item.get("section_index"),
+                "content_hash": item.get("content_hash"),
+            })
+    return cited
+
+
 def _evidence_snapshot(
     snapshot: dict,
     *,
     contact_point_id: int,
     email: str,
     request_key: str | None,
+    claims: list[dict] | None = None,
 ) -> dict:
+    cited_sections = _cited_knowledge_sections(snapshot, claims)
     return {
         "profile_version_id": snapshot["current_profile_version_id"],
         "fact_fingerprints": [{
             "fact_id": item["fact_id"],
             "fact_fingerprint": item["fact_fingerprint"],
         } for item in snapshot["evidence"]],
-        "knowledge_version_ids": [item["knowledge_version_id"] for item in snapshot["knowledge_items"]],
+        "cited_knowledge_sections": cited_sections,
+        "knowledge_version_ids": sorted({item["knowledge_version_id"] for item in cited_sections}),
         "contact_point_id": contact_point_id,
         "email": email,
         "captured_at": snapshot["captured_at"],
@@ -441,7 +535,7 @@ def _generate_revision(
 ) -> MailOutreachRevision:
     """资格评估 →（合格才）AI 生成 → 落 revision；不合格返回缺项错误。"""
     expected_revision_id = message.current_revision_id
-    snapshot = build_outreach_snapshot(db, access, user=user)
+    snapshot = build_outreach_snapshot(db, access, user=user, query_hint=message.relationship_goal)
     eligibility = evaluate_email_eligibility(
         db, access, message.customer_id, message.contact_id, message.contact_point_id,
     )
@@ -488,6 +582,7 @@ def _generate_revision(
             contact_point_id=message.contact_point_id,
             email=point.normalized_value,
             request_key=request_key,
+            claims=generated["claims"],
         ), "internal_test": internal_test},
     )
 
@@ -595,7 +690,7 @@ def create_human_revision(
             revision_no=current.revision_no + 1, request_key=None, user=user, internal_test=internal_test,
         )
     else:
-        snapshot = build_outreach_snapshot(db, access, user=user)
+        snapshot = build_outreach_snapshot(db, access, user=user, query_hint=message.relationship_goal)
         customer, contact, point = _load_parties(db, message)
         subject = (edits.get("subject") or current.subject).strip()[:255]
         body_text = edits.get("body_text") or current.body_text
@@ -604,6 +699,7 @@ def create_human_revision(
             edits.get("claims") if edits.get("claims") is not None else current.claims_json,
             valid_fact_ids,
             {item["knowledge_version_id"] for item in snapshot["knowledge_items"]},
+            snapshot["knowledge_items"],
         )
         if internal_test:
             require_internal_test_content(subject, claims)
@@ -637,6 +733,7 @@ def create_human_revision(
                 contact_point_id=message.contact_point_id,
                 email=point.normalized_value,
                 request_key=None,
+                claims=claims,
             ), "internal_test": internal_test},
         )
 
