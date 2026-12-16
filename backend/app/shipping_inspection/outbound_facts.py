@@ -20,7 +20,8 @@ READ='outbound-sync-read'
 FINISH='outbound-sync-finish'
 REVIEW='outbound-sync-review'
 LEGACY_REVIEW='outbound-sync-legacy-review'  # Admin review of a pre-protocol task.
-SCOPES=(START,SEND,FACT,READ,FINISH,REVIEW,LEGACY_REVIEW)
+RECEIPT_REVIEW='outbound-sync-receipt-review'
+SCOPES=(START,SEND,FACT,READ,FINISH,REVIEW,LEGACY_REVIEW,RECEIPT_REVIEW)
 
 
 @event.listens_for(ShippingOperationEvent,'before_update')

@@ -126,7 +126,9 @@ async function upload() {
 
 function emitUpdate() { emit('update', rows.value.map(r => ({ ...r }))) }
 
-const pending = () => rows.value.some(r => ['queued', 'running'].includes(r.asr_status) || r.organize_status === 'running')
+function pending() {
+  return rows.value.some(r => ['queued', 'running'].includes(r.asr_status) || r.organize_status === 'running')
+}
 
 function schedule() {
   clearTimeout(timer)

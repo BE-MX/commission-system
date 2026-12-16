@@ -26,6 +26,7 @@
             :remote-method="c.searchCustomers" :loading="c.searching.value" placeholder="店名 / 编号 / 微信备注"
             :disabled="c.form.value.historical_only || !!c.form.value.source_task_id" class="full" @change="c.loadCustomerContext"
           >
+            <template #empty>{{ c.searching.value ? '搜索中…' : c.customerSearchHint.value }}</template>
             <el-option v-for="opt in c.customerOptions.value" :key="opt.id" :value="opt.id" :label="opt.shop_name"
                        :disabled="!opt.writable">
               <span>{{ opt.shop_name }}</span>
@@ -130,7 +131,9 @@
         </div>
         <el-form-item label="客户">
           <el-select v-model="c.form.value.customer_id" filterable remote clearable :remote-method="c.searchCustomers"
+                     placeholder="店名 / 编号 / 微信备注"
                      :loading="c.searching.value" :disabled="!!c.form.value.source_task_id" class="full" @change="c.loadCustomerContext">
+            <template #empty>{{ c.searching.value ? '搜索中…' : c.customerSearchHint.value }}</template>
             <el-option v-for="opt in c.customerOptions.value" :key="opt.id" :value="opt.id" :label="opt.shop_name"
                        :disabled="!opt.writable">
               <span>{{ opt.shop_name }}</span>
