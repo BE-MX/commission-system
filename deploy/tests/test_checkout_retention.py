@@ -22,7 +22,115 @@ A, B, C = [char * 40 for char in 'abc']
 @pytest.fixture(autouse=True)
 def local_cleanup_account(monkeypatch, tmp_path):
     uid = tmp_path.stat().st_uid
-    monkeypatch.setattr(retention, 'cleanup_uid', lambda: uid)
+    lookup = Mock(return_value=SimpleNamespace(pw_uid=uid))
+    monkeypatch.setitem(sys.modules, 'pwd', SimpleNamespace(getpwnam=lookup))
+    return lookup
+
+
+def test_cleanup_uid_uses_ubuntu(local_cleanup_account, monkeypatch):
+    monkeypatch.setattr(os, 'getuid', lambda: 0, raising=False)
+    local_cleanup_account.return_value.pw_uid = 73921
+    assert retention.cleanup_uid() == 73921
+    local_cleanup_account.assert_called_once_with('ubuntu')
+
+
+@pytest.mark.parametrize('target', ['checkouts', 'registrations', 'admin', 'logs', 'index', 'nested'])
+def test_directory_guards_before_git_status(repository, monkeypatch, capsys, target):
+    path, git = repository
+    rev = path.name
+    admin = retention.ROOT / '.git/worktrees' / rev
+    nested = path / 'colorwork-workbench/node_modules/cache'
+    nested.mkdir(parents=True)
+    (admin / 'logs').mkdir(exist_ok=True)
+    bad = dict(checkouts=path.parent, registrations=admin.parent, admin=admin,
+               logs=admin / 'logs', index=admin / 'index', nested=nested)[target]
+    assert bad.exists()
+
+    def inventory():
+        refs = collections.defaultdict(set)
+        return {rev: dict(identity=1, reasons=refs[rev], created='old')}, refs
+
+    monkeypatch.setattr(retention, 'inventory', inventory)
+    monkeypatch.setattr(retention, 'references', Mock())
+    monkeypatch.setattr(retention, 'runtime_references', Mock())
+    if os.name == 'nt':
+        monkeypatch.setattr(retention, 'allocated', lambda info: info.st_size)
+    snapshot = retention.batch_snapshot()
+    assert not snapshot[rev]['reasons']
+    original = os.lstat
+
+    def different_owner(name, *args, **kwargs):
+        info = original(name, *args, **kwargs)
+        if Path(name) == bad:
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid + 1,
+                                   st_dev=info.st_dev, st_ino=info.st_ino)
+        return info
+
+    expected = 'Git 登记文件' if target == 'index' else '目录不属于'
+    monkeypatch.setattr(os, 'lstat', different_owner)
+    status = Mock(wraps=retention.check_clean)
+    monkeypatch.setattr(retention, 'check_clean', status)
+    assert retention.preview(True) == 0
+    output = capsys.readouterr().out
+    assert '保留,old,' + rev + ',' + expected in output
+    status.assert_not_called()
+    with pytest.raises(RuntimeError, match=expected):
+        retention.remove_one(rev, snapshot)
+    status.assert_not_called()
+    assert path.exists() and retention.matching_git(path) and not list(retention.AUDIT.iterdir())
+
+
+@pytest.mark.parametrize('failure', ['missing', 'file', 'unreadable', 'replaced', 'registration'])
+def test_scan_failure_is_local(state, monkeypatch, failure):
+    base = retention.BASE
+    registrations = retention.ROOT / '.git/worktrees'
+    refs = collections.defaultdict(set)
+    for name in (A, B):
+        (base / name).mkdir()
+        (registrations / name).mkdir(parents=True)
+    bad = base / A
+    if failure in ('missing', 'file'):
+        bad.rmdir()
+        if failure == 'file':
+            bad.touch()
+    else:
+        sub = (registrations / A if failure == 'registration' else bad) / 'sub'
+        sub.mkdir()
+        original = os.scandir
+
+        def scandir(folder):
+            if Path(folder) == sub:
+                if failure != 'replaced':
+                    raise PermissionError()
+                sub.rename(sub.with_name('old'))
+                sub.mkdir()
+            return original(folder)
+
+        monkeypatch.setattr(os, 'scandir', scandir)
+    retention.scan_trees({A: {}, B: {}}, refs)
+    assert any('扫描' in message for message in refs[A])
+    assert not refs[B]
+
+
+def test_disappearing_checkout_during_birth_lookup(state, monkeypatch):
+    base = retention.BASE
+    (base / A).mkdir()
+    (base / B).mkdir()
+    monkeypatch.setattr(retention, 'records', lambda *_: ({A: 100, B: 100}, C, {}, C))
+    monkeypatch.setattr(retention, 'git', lambda *_: C)
+
+    def stat_command(*args):
+        if base / A in args:
+            if (base / A).exists():
+                (base / A).rmdir()
+            raise subprocess.CalledProcessError(1, args)
+        assert args[-1] == base / B
+        return '10\n'
+
+    monkeypatch.setattr(retention, 'command', stat_command)
+    rows, refs = retention.inventory()
+    assert '工作树目录消失或无法读取' in refs[A]
+    assert rows[B]['identity'] == ((base / B).stat().st_ino, '10', C)
 
 
 @pytest.mark.parametrize('owner,mode,reason', [
@@ -221,14 +329,22 @@ def test_service_sources_and_boundaries(tmp_path):
 
 
 def test_snapshot_drift(state, monkeypatch):
-    original = {A: dict(identity=(1, '10', A), reasons=set())}
-    for latest in ({}, {A: dict(identity=(2, '10', A), reasons=set())}):
-        monkeypatch.setattr(retention, 'inventory', lambda: (latest, {}))
+    def row(inode, head=A):
+        return dict(identity=(inode, '10', head), reasons=set())
+    original = {A: row(1), B: row(3)}
+    monkeypatch.setattr(retention, 'inventory', lambda: (latest, {}))
+    for latest in ({A: row(1), B: row(3), C: row(4)}, {A: row(1, C), B: row(3, C)}):
         with pytest.raises(RuntimeError):
             retention.validate_snapshot(original)
-    latest = {A: dict(identity=(1, '10', A), reasons={'new reference'})}
+    latest = {A: row(2), B: row(3)}
     retention.validate_snapshot(original)
-    assert original[A]['reasons'] == {'new reference'}
+    assert any('替换' in message for message in original[A]['reasons'])
+    assert not original[B]['reasons']
+    latest = {B: row(3)}
+    latest[B]['reasons'].add('new reference')
+    retention.validate_snapshot(original)
+    assert any('消失' in message for message in original[A]['reasons'])
+    assert original[B]['reasons'] == {'new reference'}
 
 
 def test_approval_validation(tmp_path):

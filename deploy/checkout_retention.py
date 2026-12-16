@@ -276,13 +276,28 @@ def inventory():
     paths = sorted(BASE.iterdir())
     if not paths:
         return {}, refs
-    births = command('stat', '-c', '%W', '--', *paths).splitlines()
+    try:
+        births = command('stat', '-c', '%W', '--', *paths).splitlines()
+    except subprocess.CalledProcessError:
+        births = []
+        for path in paths:
+            try:
+                births.append(command('stat', '-c', '%W', '--', path).strip())
+            except subprocess.CalledProcessError:
+                births.append('0')
     rows = {}
     eligible = set()
     for p, stamp in zip(paths, births, strict=True):
         rev = p.name
         reasons = refs[rev]
-        if not SHA.fullmatch(rev) or not stat.S_ISDIR(p.lstat().st_mode) or p.resolve() != p:
+        try:
+            info = p.lstat()
+            real = stat.S_ISDIR(info.st_mode) and p.resolve(strict=True) == p
+        except OSError:
+            reasons.add('工作树目录消失或无法读取')
+            rows[rev] = dict(identity=(None, stamp, head), created=None, reasons=reasons)
+            continue
+        if not SHA.fullmatch(rev) or not real:
             reasons.add('非标准目录或软链接')
         elif rev not in valid or rev not in prepared:
             reasons.add('缺少匹配的独立工作树登记或准备记录')
@@ -298,7 +313,7 @@ def inventory():
             reasons.add('目录晚于准备记录或无记录')
         if int(stamp) <= 0 or int(stamp) >= time.time() - 7 * 86400:
             reasons.add('七天内创建或创建日期未知')
-        rows[rev] = dict(identity=(p.lstat().st_ino, stamp, head), created=datetime.fromtimestamp(int(stamp), ZONE).isoformat()
+        rows[rev] = dict(identity=(info.st_ino, stamp, head), created=datetime.fromtimestamp(int(stamp), ZONE).isoformat()
                          if int(stamp) > 0 else None, reasons=reasons)
     for rev in sorted(eligible, key=lambda name: (completed[name], name), reverse=True)[:5]:
         refs[rev].add('最近五个可回退版本')
@@ -327,7 +342,7 @@ def cleanup_uid():
 def directory_problem(info, uid):
     # Unlink requires access to the parent, even for a read-only file.
     if not stat.S_ISDIR(info.st_mode):
-        raise ValueError('Directory replaced during scan')
+        raise NotADirectoryError('Directory replaced during scan')
     if info.st_uid != uid:
         return '目录不属于清理账号 ubuntu'
     if info.st_mode & stat.S_IRWXU != stat.S_IRWXU:
@@ -335,25 +350,44 @@ def directory_problem(info, uid):
     return None
 
 
+def checked_directory(folder, uid, reasons, label):
+    info = os.lstat(folder)
+    problem = directory_problem(info, uid)
+    if problem:
+        reasons.add(problem + '（' + label + '）')
+    return info
+
+
+def check_registration(folder, uid, reasons):
+    before = checked_directory(folder, uid, reasons, 'Git 登记')
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                check_registration(entry.path, uid, reasons)
+            else:
+                info = os.lstat(entry.path)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or not info.st_mode & stat.S_IRUSR:
+                    reasons.add('Git 登记文件异常、异主或不可读')
+    if not os.path.samestat(before, os.lstat(folder)):
+        reasons.add('Git 登记目录扫描期间被替换')
+
+
 def scan_trees(rows, refs, estimate=False):
     # One pass over all worktrees. Track owners until the last link is seen.
     shared = {}
     sizes = collections.Counter()
     uid = cleanup_uid()
-    parent_problem = directory_problem(BASE.lstat(), uid)
+    registrations = ROOT / '.git/worktrees'
     for index, rev in enumerate(rows):
         root = BASE / rev
-        if not SHA.fullmatch(rev) or root.is_symlink() or not root.is_dir():
+        if not SHA.fullmatch(rev):
+            refs[rev].add('非标准工作树名称')
             continue
         modules = str(root / 'colorwork-workbench/node_modules') + os.sep
         bit = 1 << index
-        if parent_problem:
-            refs[rev].add(parent_problem + '（checkouts）')
 
         def visit(folder):
-            problem = directory_problem(os.lstat(folder), uid)
-            if problem:
-                refs[rev].add(problem)
+            before = checked_directory(folder, uid, refs[rev], '工作树')
             with os.scandir(folder) as entries:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
@@ -385,7 +419,19 @@ def scan_trees(rows, refs, estimate=False):
                                 continue
                             del shared[key]
                         sizes[owners] += allocated(info)
-        visit(root)
+            if not os.path.samestat(before, os.lstat(folder)):
+                refs[rev].add('工作树目录扫描期间被替换')
+
+        try:
+            checked_directory(BASE, uid, refs[rev], 'checkouts')
+            visit(root)
+        except OSError:
+            refs[rev].add('工作树扫描失败，目录或条目不可读、消失或被替换')
+        try:
+            checked_directory(registrations, uid, refs[rev], 'Git 登记父目录')
+            check_registration(registrations / rev, uid, refs[rev])
+        except OSError:
+            refs[rev].add('Git 登记扫描失败，目录或条目不可读、消失或被替换')
     return sizes
 
 
@@ -572,11 +618,16 @@ def apply(revisions):
 def validate_snapshot(rows):
     with deployment_lock():
         latest, _ = inventory()
-        if latest.keys() != rows.keys():
+        if latest.keys() - rows.keys():
             raise RuntimeError('Checkout inventory changed')
         for name, row in rows.items():
+            if name not in latest:
+                row['reasons'].add('工作树在扫描期间消失')
+                continue
             if latest[name]['identity'] != row['identity']:
-                raise RuntimeError('Checkout replaced')
+                if latest[name]['identity'][2] != row['identity'][2]:
+                    raise RuntimeError('Live revision changed')
+                row['reasons'].add('工作树在扫描期间被替换或无法核实')
             row['reasons'].update(latest[name]['reasons'])
 
 
