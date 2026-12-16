@@ -23,17 +23,34 @@ def ready(device, now):
             not device.is_paused and not device.error and bool(device.printer))
 
 
-def binding(db, carrier):
-    channel = db.get(PrintChannel, carrier)
-    if not channel or channel.is_paused or not channel.device_id:
-        return ""
-    device = db.get(PrintDevice, (carrier, channel.device_id))
-    return device.printer if ready(device, beijing_now()) else ""
+def destination(db, carrier):
+    # One hop only. A built-in channel may also be another carrier's destination.
+    return db.scalar(select(PrintChannel.route_to).where(PrintChannel.carrier == carrier)) or carrier
+
+
+def for_channel(code):
+    return (PrintJob.channel_code == code) | (PrintJob.channel_code.is_(None) & (Shipment.carrier == code))
+
+
+def active(db, code):
+    return db.scalar(select(PrintJob.id).join(Shipment).where(
+        for_channel(code), PrintJob.status == "printing").limit(1))
+
+
+def printers(db, codes):
+    if not codes:
+        return {}
+    now = beijing_now()
+    query = select(PrintDevice).join(PrintChannel, (PrintChannel.carrier == PrintDevice.role) &
+                                     (PrintChannel.device_id == PrintDevice.device_id)).where(
+        PrintChannel.carrier.in_(codes), PrintChannel.is_paused.is_(False))
+    return {device.role: device.printer for device in db.scalars(query) if ready(device, now)}
 
 
 def enqueue(db, row, actor, source_version):
     now = beijing_now()
-    db.add(PrintJob(shipment_id=row.id, status="pending", created_at=now, updated_at=now,
+    db.add(PrintJob(shipment_id=row.id, channel_code=destination(db, row.carrier),
+                    status="pending", created_at=now, updated_at=now,
                     created_by=actor, source_version=source_version))
 
 
@@ -42,7 +59,9 @@ def expire(db, carrier=None):
     query = update(PrintJob).where(
         PrintJob.status == "printing", PrintJob.updated_at <= now - RECEIPT_WINDOW)
     if carrier:
-        query = query.where(PrintJob.shipment_id.in_(select(Shipment.id).where(Shipment.carrier == carrier)))
+        query = query.where((PrintJob.channel_code == carrier) | (
+            PrintJob.channel_code.is_(None) &
+            PrintJob.shipment_id.in_(select(Shipment.id).where(Shipment.carrier == carrier))))
     db.execute(query.values(status="failed", error=UNCONFIRMED, updated_at=now, receipt_hash=None)
                .execution_options(synchronize_session=False))
 
@@ -64,10 +83,18 @@ def lock_channel(db, carrier):
     return channel
 
 
+def lock_binding(db, body):
+    channel = lock_channel(db, body.role)
+    # The manager may have revoked a key between authentication and the write lock.
+    if channel.key_hash != body._key_hash:
+        raise HTTPException(401, "渠道密钥已更换，请重新绑定。")
+    return channel
+
+
 def _next(db, carrier):
     return db.execute(select(PrintJob.id, Shipment.id, Shipment.invoice_id)
                       .join(Shipment, PrintJob.shipment_id == Shipment.id)
-                      .where(PrintJob.status == "pending", Shipment.carrier == carrier, Shipment.sandbox.is_(False))
+                      .where(PrintJob.status == "pending", for_channel(carrier), Shipment.sandbox.is_(False))
                       .order_by(PrintJob.id).limit(1)).first()
 
 
@@ -75,7 +102,7 @@ def _reserve(db, body, candidate):
     from app.invoice.linked_sync_service import edit_version
     from app.invoice.service import get_invoice
 
-    channel = lock_channel(db, body.role)
+    channel = lock_binding(db, body)
     if channel.is_paused or channel.device_id != body.device_id:
         return None
     device = db.get(PrintDevice, (body.role, body.device_id), with_for_update=True)
@@ -89,12 +116,11 @@ def _reserve(db, body, candidate):
     invoice = get_invoice(db, invoice_id, for_update=True)
     row = db.get(Shipment, shipment_id, with_for_update=True)
     job = db.get(PrintJob, job_id, with_for_update=True)
-    if (not row or row.carrier != body.role or row.sandbox or row.invoice_id != invoice_id or
-            not job or job.shipment_id != row.id or job.status != "pending"):
+    if (not row or row.sandbox or row.invoice_id != invoice_id or
+            not job or job.shipment_id != row.id or job.status != "pending" or
+            (job.channel_code or row.carrier) != body.role):
         return None
-    active = db.scalar(select(PrintJob.id).join(Shipment).where(
-        Shipment.carrier == body.role, PrintJob.status == "printing").limit(1))
-    if active:
+    if active(db, body.role):
         return None
 
     job.updated_at = beijing_now()
@@ -152,7 +178,7 @@ def finish(db, body):
         if (not job or job.device_id != body.device_id or job.device_name != body.device_name or
                 job.printer != body.printer or not job.receipt_hash or
                 not compare_digest(job.receipt_hash, sha256(body.receipt.encode()).hexdigest()) or
-                db.get(Shipment, job.shipment_id).carrier != body.role):
+                (job.channel_code or db.get(Shipment, job.shipment_id).carrier) != body.role):
             raise HTTPException(409, "回执无效或已超时，请核对打印结果。")
         status = "sent" if body.sent else "failed"
         if job.status == status:

@@ -22,12 +22,13 @@
             <strong v-if="selected.tracking_no" class="tracking">{{ selected.tracking_no }}</strong>
             <span v-if="selected.reference && selected.status !== 'created'">参考号 {{ selected.reference }}</span>
             <StatusBadge v-if="selected.print_status" :value="selected.print_status" :dictionary="printStatus" />
+            <span v-if="selected.print_channel && !data.sandbox">打印渠道 {{ selected.print_channel }}</span>
             <span v-if="selected.printer && !data.sandbox">{{ selected.printer }}</span>
           </div>
           <el-alert v-if="selected.error" type="error" :title="selected.error" :closable="false" />
           <el-alert v-if="selected.status === 'uncertain'" type="warning" :closable="false"
             title="请联系物流负责人向承运商核对是否已生成运单。核实前不能重复建单。" />
-          <el-alert v-if="selected.print_status === 'pending' && !data.printer" type="warning" :closable="false"
+          <el-alert v-if="selected.print_status === 'pending' && !selected.printer" type="warning" :closable="false"
             title="打印助手暂未就绪，恢复后会自动打印。如需手动打印，请先在服务器端取消排队。" />
           <el-alert v-if="selected.print_error" type="warning" :title="selected.print_error" :closable="false" />
           <InvoiceLabelPreview v-if="selected.status === 'created'" :key="selected.id"
@@ -100,7 +101,7 @@ async function confirm(body) {
       + '。' + previousHint.value
       + '将向承运商发送收寄件信息、品名、数量、货值和原产地。国内 9610 等报关手续仍需另办。'
       + (sandbox ? '仅提交测试环境，不产生正式运费。' : '正式下单可能产生运费。运费寄付，关税收方支付。') + printHint.value
-    : '将重印 ' + selected.value.carrier + ' 运单 ' + selected.value.tracking_no + '，请先确认没有重复打印。'
+    : '将重印 ' + selected.value.carrier + ' 运单 ' + selected.value.tracking_no + '，将按当前渠道设置排队，请先确认没有重复打印。'
   try {
     await confirmAction(message, title, {
       type: 'warning', closeOnClickModal: false, cancelButtonText: '取消',

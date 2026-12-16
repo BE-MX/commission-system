@@ -42,6 +42,7 @@ def describe(row, job):
         "tracking_no": row.tracking_no or "", "page_count": row.page_count or 0,
         "reference": row.reference, "created_at": to_beijing_time(row.created_at),
         "print_job_id": job.id if job else None,
+        "print_channel": (job.channel_code or row.carrier) if job else "",
         "printer": job.printer or "" if job else "",
         "print_status": job.status if job else ("sandbox" if row.sandbox and status == "created" else None),
         "print_error": job.error or "" if job else "",

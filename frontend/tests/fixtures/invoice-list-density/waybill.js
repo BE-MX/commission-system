@@ -68,7 +68,8 @@ export function mockWaybill(rows, state) {
       } else {
         const id = data.shipments.length + 1
         data.shipment = { id, status: 'created', created_at: currentBeijingDateTime(), tracking_no: 'TEST-' + key + '-' + id,
-          carrier: data.carrier, printer: data.printer, page_count: 2, print_job_id: data.sandbox ? null : id * 100,
+          carrier: data.carrier, print_channel: data.sandbox ? '' : key === '10' ? 'OLD' : 'PACK_2',
+          printer: key === '10' ? '' : data.printer, page_count: 2, print_job_id: data.sandbox ? null : id * 100,
           print_status: data.sandbox ? 'sandbox' : 'pending' }
         data.shipments.unshift(data.shipment)
         data.revision = String(id).padStart(64, '0')

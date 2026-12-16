@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,7 +29,7 @@ namespace ArkPrint
             Get<UIElement>(name).Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        bool Ready { get { return (!saved.Server || saved.HasServerKey) && (!saved.Local || saved.HasPrinterKey); } }
+        bool Ready { get { return (!saved.Server || saved.HasServerKey) && (!saved.Local || (saved.Bindings.Count > 0 && saved.Bindings.All(b => b.HasKey))); } }
 
         public ConsoleWindow()
         {
@@ -49,12 +50,9 @@ namespace ArkPrint
             Get<DataGrid>("Jobs").SelectionChanged += (s, e) => JobDetails();
             Get<ComboBox>("Filter").SelectionChanged += (s, e) => ListJobs();
             Get<TextBox>("Search").TextChanged += (s, e) => ListJobs();
-            Action("Dhl").Click += (s, e) => ChangeChannel("DHL");
-            Action("Fedex").Click += (s, e) => ChangeChannel("FEDEX");
+            Action("NewChannel").Click += (s, e) => EditChannel(null);
             Action("RunService").Click += (s, e) => ChangeService();
-            Action("Pause").Click += (s, e) => PauseLocal();
             Action("CancelJob").Click += (s, e) => CancelJob();
-            Action("Page").Click += (s, e) => PrintSample();
             Action("Refresh").Click += (s, e) => Refresh(true);
             Window.PreviewKeyDown += (s, e) => { if (e.Key == Key.F5) { e.Handled = true; Refresh(true); } };
             WireSettings();
@@ -148,7 +146,7 @@ namespace ArkPrint
             }
         }
 
-        async void Run(string progress, Func<string> task, bool reload = false, Button pending = null)
+        async void Run(string progress, Func<string> task, bool reload = false, Button pending = null, Action completed = null)
         {
             if (busy) return;
             busy = true;
@@ -167,6 +165,7 @@ namespace ArkPrint
                     Render();
                 }
                 Message(status, "OK");
+                if (completed != null) completed();
             }
             catch (Exception ex) { Message(Reason(ex), "Bad"); }
             finally
@@ -201,27 +200,26 @@ namespace ArkPrint
             Run("正在" + verb + "渠道…", () => {
                 Bridge.Hold(carrier, !hold);
                 return name + " 渠道已" + verb + "。";
-            }, pending: Action(carrier == "DHL" ? "Dhl" : "Fedex"));
+            });
         }
 
-        void PauseLocal()
+        void PauseLocal(PrinterBinding binding)
         {
             if (editing) { Message("请先保存连接设置，再调整本机接单状态。", "Warn"); return; }
-            bool pause = !saved.Paused;
-            if (!Confirm(pause ? "确定暂停本机接单吗？已领取的任务仍可能出纸。"
-                               : "确定恢复本机接单吗？服务运行期间会自动领取本渠道的任务。")) return;
             var config = Draft();
-            config.Paused = pause;
+            var row = config.Bindings.Single(b => b.Code == binding.Code);
+            row.Paused = !row.Paused;
+            if (!Confirm("确定" + (row.Paused ? "暂停" : "恢复") + "本机 " + row.Code + " 接单吗？" +
+                (row.Paused ? "已领取的任务仍可能出纸。" : "服务运行期间会自动领取本渠道的任务。"))) return;
             Run("正在更新本机设置…", () => {
-                Bridge.Save(config, "", "");
-                return pause ? "本机已设置为暂停接单。" : "本机已设置为允许接单。";
+                Bridge.Save(config, "", new System.Collections.Generic.Dictionary<string, string>());
+                return row.Code + (row.Paused ? " 已暂停本机接单。" : " 已允许本机接单。");
             }, true);
         }
 
-        void PrintSample()
+        void PrintSample(string printer)
         {
-            var printer = saved.Printer;
-            if (!Confirm("确定向已保存的打印机「" + printer + "」发送一张测试页吗？会实际用纸，请先核对设备和纸张。")) return;
+            if (!Confirm("确定向打印机「" + printer + "」发送一张测试页吗？会实际用纸，请先核对设备和纸张。")) return;
             Run("正在发送测试页…", () => {
                 Bridge.TestPage(printer);
                 return "测试页已提交给 Windows，请检查打印机是否出纸。";

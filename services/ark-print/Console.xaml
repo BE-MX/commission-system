@@ -200,25 +200,20 @@
                             </DockPanel>
                             <TextBlock x:Name="Connection" Style="{StaticResource Hint}" Margin="0,10,0,0"/>
                             <TextBlock x:Name="BindingInfo" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                            <WrapPanel x:Name="LocalActions" Margin="0,12,0,0">
-                                <Button x:Name="Pause" Margin="0,0,10,0" Content="暂停本机接单"/>
-                                <Button x:Name="Page" Content="打印测试页"/>
-                            </WrapPanel>
+                            <StackPanel x:Name="LocalActions"/>
                         </StackPanel>
                     </Border>
                     <Border x:Name="Channels" Style="{StaticResource Panel}">
                         <StackPanel>
-                            <TextBlock Style="{StaticResource Heading}" Text="渠道管理"/>
-                            <UniformGrid Columns="2" Margin="0,12,0,0">
-                                <DockPanel Margin="0,0,14,0">
-                                    <Button x:Name="Dhl" DockPanel.Dock="Right" Content="暂停" IsEnabled="False"/>
-                                    <TextBlock x:Name="DhlStatus" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                </DockPanel>
-                                <DockPanel Margin="14,0,0,0">
-                                    <Button x:Name="Fedex" DockPanel.Dock="Right" Content="暂停" IsEnabled="False"/>
-                                    <TextBlock x:Name="FedexStatus" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                </DockPanel>
-                            </UniformGrid>
+                            <DockPanel>
+                                <Button x:Name="NewChannel" DockPanel.Dock="Right" Content="新增渠道" Style="{StaticResource Primary}"/>
+                                <TextBlock Style="{StaticResource Heading}" Text="渠道管理" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <StackPanel x:Name="ChannelList"/>
+                            <Separator Margin="0,16,0,12" Background="{StaticResource Line}"/>
+                            <TextBlock Style="{StaticResource Heading}" Text="快递与打印渠道"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="更改后仅影响新任务，已排队的任务仍按原渠道打印。"/>
+                            <StackPanel x:Name="Routes"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Panel}" Padding="0">
@@ -256,7 +251,8 @@
                     <DataGrid x:Name="Jobs" Grid.Row="1" AutomationProperties.Name="打印任务">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="任务号" Binding="{Binding Id}" Width="75" ElementStyle="{StaticResource Cell}"/>
-                            <DataGridTextColumn Header="渠道" Binding="{Binding Carrier}" Width="72" ElementStyle="{StaticResource Cell}"/>
+                            <DataGridTextColumn Header="快递" Binding="{Binding Carrier}" Width="72" ElementStyle="{StaticResource Cell}"/>
+                            <DataGridTextColumn Header="打印渠道" Binding="{Binding PrintChannel}" Width="100" ElementStyle="{StaticResource Cell}"/>
                             <DataGridTextColumn Header="运单号" Binding="{Binding TrackingNo}" Width="*" MinWidth="120" ElementStyle="{StaticResource Cell}"/>
                             <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="105" ElementStyle="{StaticResource Status}"/>
                             <DataGridTextColumn Header="设备" Binding="{Binding DeviceName}" Width="*" MinWidth="90" ElementStyle="{StaticResource Cell}"/>
@@ -303,12 +299,7 @@
                                 </StackPanel>
                                 <StackPanel x:Name="PrinterFields" Margin="0,10,0,0">
                                     <DockPanel>
-                                        <TextBlock Text="快递渠道" Width="100" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="Carrier" HorizontalAlignment="Left" Width="116" AutomationProperties.Name="快递渠道">
-                                            <ComboBoxItem Content="DHL"/><ComboBoxItem Content="FedEx"/>
-                                        </ComboBox>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,10,0,0">
+                                        <Button x:Name="Identify" Content="识别并绑定" DockPanel.Dock="Right" Margin="10,0,0,0"/>
                                         <TextBlock Text="打印端密钥" Width="100" VerticalAlignment="Center"/>
                                         <PasswordBox x:Name="PrinterKey" AutomationProperties.Name="打印端密钥"/>
                                     </DockPanel>
@@ -318,13 +309,12 @@
                         </Border>
                         <Border Style="{StaticResource Panel}" x:Name="PrinterPanel">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Heading}" Text="3    选择本机打印机" Margin="0,0,0,12"/>
                                 <DockPanel>
-                                    <Button x:Name="Scan" Content="刷新列表" DockPanel.Dock="Right" Margin="10,0,0,0"/>
-                                    <ComboBox x:Name="Printer" AutomationProperties.Name="本机打印机" IsTextSearchEnabled="True"/>
+                                    <Button x:Name="Scan" Content="刷新列表" DockPanel.Dock="Right"/>
+                                    <TextBlock Style="{StaticResource Heading}" Text="3    绑定本机打印机" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <TextBlock x:Name="ModelHint" Style="{StaticResource Hint}" Margin="0,7,0,0"/>
-                                <CheckBox x:Name="Paused" Content="暂停本机接单" Margin="0,13,0,0" VerticalContentAlignment="Center"/>
+                                <StackPanel x:Name="Bindings"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

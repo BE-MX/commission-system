@@ -1,5 +1,7 @@
 """Machine-only endpoints. Per-role assistant keys replace employee sessions."""
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -7,20 +9,59 @@ from app.core.response import ok
 from app.invoice.read_authority import PRIVATE_HEADERS
 from app.invoice_shipping import print_hub as hub, print_queue
 
-router = APIRouter()
+
+class PrivateRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def private(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # The default response includes input values, potentially a pasted key or receipt.
+                raise HTTPException(422, "请检查打印助手提交的字段和版本。", headers=PRIVATE_HEADERS) from None
+
+        return private
 
 
-def _require_assistant(request: Request, response: Response):
+router = APIRouter(route_class=PrivateRoute)
+
+
+def _require_assistant(request: Request, response: Response, db: Session = Depends(get_db)):
     response.headers.update(PRIVATE_HEADERS)
     if request.url.scheme != "https":
         raise HTTPException(403, "请使用 HTTPS 连接方舟打印助手。")
-    return hub.authenticate(request.headers.get("authorization", ""))
+    return hub.authenticate(db, request.headers.get("authorization", ""))
+
+
+@router.post("/channels")
+def channels(body: hub.Discovery, role=Depends(_require_assistant), db: Session = Depends(get_db)):
+    return ok({"channels": hub.describe(hub.channels(db, role[0]))})
+
+
+@router.post("/channel")
+def channel(body: hub.Channel, role=Depends(_require_assistant), db: Session = Depends(get_db)):
+    hub.authorize(body, role, manager=True)
+    return ok(hub.save_channel(db, body))
+
+
+@router.post("/rotate")
+def rotate(body: hub.Rotate, role=Depends(_require_assistant), db: Session = Depends(get_db)):
+    hub.authorize(body, role, manager=True)
+    return ok(hub.rotate(db, body))
+
+
+@router.post("/route")
+def route(body: hub.Route, role=Depends(_require_assistant), db: Session = Depends(get_db)):
+    hub.authorize(body, role, manager=True)
+    hub.route(db, body)
+    return ok({})
 
 
 @router.post("/status")
 def status(body: hub.Device, role=Depends(_require_assistant), db: Session = Depends(get_db)):
     hub.authorize(body, role)
-    return ok(hub.status(db, role))
+    return ok(hub.status(db, role[0]))
 
 
 @router.post("/heartbeat")
@@ -32,26 +73,26 @@ def heartbeat(body: hub.Device, role=Depends(_require_assistant), db: Session = 
 
 @router.post("/pause")
 def pause(body: hub.Pause, role=Depends(_require_assistant), db: Session = Depends(get_db)):
-    hub.authorize(body, role, ("SERVER",))
+    hub.authorize(body, role, manager=True)
     hub.pause(db, body)
     return ok({})
 
 
 @router.post("/cancel")
 def cancel(body: hub.JobRequest, role=Depends(_require_assistant), db: Session = Depends(get_db)):
-    hub.authorize(body, role, ("SERVER",))
+    hub.authorize(body, role, manager=True)
     print_queue.cancel(db, body)
     return ok({})
 
 
 @router.post("/claim")
 def claim(body: hub.Device, role=Depends(_require_assistant), db: Session = Depends(get_db)):
-    hub.authorize(body, role, hub.CARRIERS)
+    hub.authorize(body, role, manager=False)
     return ok({"job": print_queue.claim(db, body)})
 
 
 @router.post("/finish")
 def finish(body: hub.Finish, role=Depends(_require_assistant), db: Session = Depends(get_db)):
-    hub.authorize(body, role, hub.CARRIERS)
+    hub.authorize(body, role, manager=False)
     print_queue.finish(db, body)
     return ok({})

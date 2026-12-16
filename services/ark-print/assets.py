@@ -34,7 +34,7 @@ for x in [88, 97, 113, 119, 130, 141, 161, 167]:
 image.save("Ark.ico", sizes=[(s,s) for s in (16,24,32,48,64,128,256)])
 guide = (here / "Guide.txt").read_text(encoding="utf-8-sig")
 Path("Guide.txt").write_text(guide, encoding="utf-8-sig")
-notice = """方舟打印助手 1.0
+notice = """方舟打印助手 1.1
 
 安装后，请从桌面或开始菜单打开「方舟打印助手」，选择服务器端、打印端或兼用模式。安装程序会注册 Windows 自动启动服务。首次安装在保存有效配置前不会领取任务。
 
