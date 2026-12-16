@@ -43,7 +43,7 @@ def test_machine_credentials_and_channel_isolation(shipping, monkeypatch):
     assert all_data["paused"] == {"DHL": False, "FEDEX": False}
     assert len(all_data["devices"]) == 3 and all(d["online"] for d in all_data["devices"])
     assert all_data["jobs"][0]["tracking_no"] == item["tracking_no"]
-    assert set(all_data["jobs"][0]) == {"id", "carrier", "tracking_no", "printer", "status",
+    assert set(all_data["jobs"][0]) == {"id", "carrier", "channel", "tracking_no", "printer", "status",
                                        "error", "created_at", "updated_at", "device_name"}
     settings = get_settings()
     assert settings.PRINT_DHL_KEY not in repr(settings)

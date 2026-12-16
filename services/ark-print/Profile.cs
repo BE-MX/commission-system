@@ -1,5 +1,7 @@
 using Microsoft.Win32;
 using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -37,6 +39,20 @@ namespace ArkPrint
                     RegistryRights.ChangePermissions | RegistryRights.ReadKey))
                     secured.SetAccessControl(acl);
             }
+#endif
+        }
+
+        internal static string[] RuntimeNames()
+        {
+#if SELFTEST
+            return new List<string>(Memory.Keys).ToArray();
+#else
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(Runtime))
+                    return key == null ? new string[0] : key.GetValueNames();
+            }
+            catch (Exception) { throw new InvalidOperationException("无法检查待发送回执，请由管理员检查权限。"); }
 #endif
         }
 
@@ -92,8 +108,33 @@ namespace ArkPrint
         public string ServerKey { get; set; }
         public string PrinterKey { get; set; }
         public string Revision { get; set; }
-        public string Key(string role) { return role == "SERVER" ? ServerKey : PrinterKey; }
-        internal static Profile Current() { return Store.Get<Profile>("Config"); }
+        public Dictionary<string,string> Keys = new Dictionary<string,string>();
+        public string Key(string role) { return role == "SERVER" ? ServerKey : Keys[role]; }
+        internal static Profile Current()
+        {
+            var p = Store.Get<Profile>("Config");
+            if (p != null && p.Settings.Local && p.Settings.Bindings.Count == 0 && p.PrinterKey != null)
+            {
+                var c = p.Settings;
+                c.Bindings.Add(new PrinterBinding { Code = c.Carrier, Printer = c.Printer, Paused = c.Paused, HasKey = true });
+                p.Keys.Add(c.Carrier, p.PrinterKey);
+                p.PrinterKey = null;
+            }
+            return p;
+        }
+
+        internal IEnumerable<string> Roles()
+        {
+            if (Settings.Server) yield return "SERVER";
+            foreach (var row in Settings.Bindings) yield return row.Code;
+        }
+
+        internal static bool ValidCode(string code)
+        {
+            return code != "SERVER" && Regex.IsMatch(code ?? "", @"\A[A-Z][A-Z0-9_-]{0,7}\z");
+        }
+
+        internal static string DiscoveryKey(string key) { return Secret(key, null, "连接"); }
 
         static string Secret(string supplied, string previous, string label)
         {
@@ -115,30 +156,37 @@ namespace ArkPrint
             return url.GetLeftPart(UriPartial.Authority);
         }
 
-        internal static Profile Compose(Config input, string serverKey, string printerKey)
+        internal static Profile Compose(Config input, string serverKey, Dictionary<string,string> printerKeys)
         {
             var old = Current();
             var c = new Config {
-                Url = Origin(input.Url), Mode = input.Mode, Carrier = input.Carrier,
-                Printer = (input.Printer ?? "").Trim(), Paused = input.Paused,
+                Url = Origin(input.Url), Mode = input.Mode,
                 DeviceId = old != null ? old.Settings.DeviceId : input.DeviceId
             };
             Guid id;
             if (!Guid.TryParseExact(c.DeviceId, "N", out id)) c.DeviceId = Guid.NewGuid().ToString("N");
             if (!c.Server && !c.Local) throw new InvalidOperationException("请先选择运行模式。");
-            if (c.Local && c.Carrier != "DHL" && c.Carrier != "FEDEX")
-                throw new InvalidOperationException("请选择打印渠道。");
-            if (c.Local && (c.Printer.Length == 0 || c.Printer.Length > 255 || c.Printer.IndexOf('\0') >= 0))
-                throw new InvalidOperationException("请选择这台电脑已安装的打印机。");
+            if (c.Local && input.Bindings.Count == 0) throw new InvalidOperationException("请至少绑定一个打印渠道。");
             bool same = old != null && old.Settings.Url == c.Url;
             var result = new Profile { Settings = c, Revision = Guid.NewGuid().ToString("N") };
             if (c.Server) result.ServerKey = Secret(serverKey, same ? old.ServerKey : null, "服务器管理");
-            if (c.Local) result.PrinterKey = Secret(printerKey,
-                same && c.Carrier == old.Settings.Carrier ? old.PrinterKey : null, c.Carrier + " 打印");
-            if (c.Server && c.Local && result.ServerKey == result.PrinterKey)
-                throw new InvalidOperationException("服务器管理密钥和打印渠道密钥必须分开配置。");
             c.HasServerKey = c.Server;
-            c.HasPrinterKey = c.Local;
+            if (c.Local) foreach (var row in input.Bindings)
+            {
+                if (!ValidCode(row.Code) || result.Keys.ContainsKey(row.Code))
+                    throw new InvalidOperationException("打印渠道无效或重复，请重新选择。");
+                string printer = (row.Printer ?? "").Trim();
+                if (printer.Length == 0 || printer.Length > 255 || printer.IndexOf('\0') >= 0)
+                    throw new InvalidOperationException("请选择这台电脑已安装的打印机。");
+                string supplied = null, previous = null;
+                if (printerKeys != null) printerKeys.TryGetValue(row.Code, out supplied);
+                if (same) old.Keys.TryGetValue(row.Code, out previous);
+                string key = Secret(supplied, previous, row.Code + " 打印");
+                if (key == result.ServerKey || result.Keys.ContainsValue(key))
+                    throw new InvalidOperationException("管理端和每个打印渠道必须使用各自的密钥。");
+                result.Keys.Add(row.Code, key);
+                c.Bindings.Add(new PrinterBinding { Code = row.Code, Printer = printer, Paused = row.Paused, HasKey = true });
+            }
             return result;
         }
     }

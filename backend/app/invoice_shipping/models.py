@@ -38,11 +38,13 @@ class PrintJob(Base):
     __table_args__ = (
         Index("idx_inv_print_shipment", "shipment_id", "id"),
         Index("idx_inv_print_queue", "status", "id"),
+        Index("idx_inv_print_channel", "channel_code", "status", "id"),
         {"comment": "订单面单自动打印和补打任务"},
     )
 
     id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True, comment="打印任务")
     shipment_id = Column(BigInteger, ForeignKey("ark_invoice_shipments.id", ondelete="RESTRICT"), nullable=False, comment="关联物流单")
+    channel_code = Column(String(8), comment="入队确定的打印渠道，旧任务按原承运商")
     status = Column(String(16), nullable=False, comment="pending/printing/sent/failed/cancelled")
     source_version = Column(String(64), nullable=False, comment="建单或人工补打时确认的发票快照摘要")
     device_id = Column(String(32), comment="认领打印端或撤销排队的管理端标识")
@@ -57,20 +59,26 @@ class PrintJob(Base):
 
 class PrintChannel(Base):
     __tablename__ = "ark_invoice_print_channels"
-    __table_args__ = {"comment": "方舟打印助手渠道控制及当前打印端"}
+    __table_args__ = (
+        Index("uq_inv_print_key_hash", "key_hash", unique=True),
+        {"comment": "方舟打印助手渠道控制及当前打印端"},
+    )
 
-    carrier = Column(String(8), primary_key=True, comment="打印渠道 DHL/FEDEX")
+    carrier = Column(String(8), primary_key=True, comment="打印渠道代码")
+    display_name = Column(String(48), comment="打印渠道显示名称")
+    key_hash = Column(String(64), comment="自定义渠道随机密钥的 SHA-256 摘要")
+    route_to = Column(String(8), comment="预置承运商新任务的目标渠道，空为本渠道")
     is_paused = Column(Boolean, nullable=False, comment="服务器是否暂停发放")
     device_id = Column(String(32), comment="当前独占渠道的打印端")
-    changed_by_device_id = Column(String(32), comment="最后切换暂停状态的管理端")
-    changed_at = Column(DateTime, comment="暂停或恢复时间（北京时间）")
+    changed_by_device_id = Column(String(32), comment="最后修改渠道的管理端")
+    changed_at = Column(DateTime, comment="渠道管理时间（北京时间）")
 
 
 class PrintDevice(Base):
     __tablename__ = "ark_invoice_print_devices"
     __table_args__ = {"comment": "方舟打印助手各角色最近心跳"}
 
-    role = Column(String(8), primary_key=True, comment="助手身份 SERVER/DHL/FEDEX")
+    role = Column(String(8), primary_key=True, comment="助手身份 SERVER 或打印渠道代码")
     device_id = Column(String(32), primary_key=True, comment="助手安装标识")
     device_name = Column(String(128), nullable=False, comment="电脑名称")
     printer = Column(String(255), nullable=False, comment="本机打印机队列")

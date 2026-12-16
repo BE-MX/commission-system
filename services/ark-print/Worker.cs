@@ -17,6 +17,20 @@ namespace ArkPrint
         public long Id;
         public string Token, Message, Url, DeviceId, DeviceName, Carrier, Printer;
         public bool Sent;
+
+        // A 1.0 receipt stays in its original slot until acknowledged, even after upgrade.
+        internal static IEnumerable<Receipt> Pending()
+        {
+            var legacy = Store.Get<Receipt>("Receipt");
+            if (legacy != null) yield return legacy;
+            // A claim can finish after an administrator has removed a binding.
+            foreach (var name in Store.RuntimeNames())
+            {
+                if (!name.StartsWith("Receipt.", StringComparison.Ordinal)) continue;
+                var receipt = Store.Get<Receipt>(name);
+                if (receipt != null) yield return receipt;
+            }
+        }
     }
 
     internal sealed class Worker
@@ -30,14 +44,15 @@ namespace ArkPrint
         DateTime nextBeat = DateTime.MinValue;
         string deviceError = "";
 
-        void Confirm(Profile p, Receipt receipt)
+        void Confirm(Profile p, Receipt receipt, string slot)
         {
             var c = p.Settings;
-            if (receipt.Url != c.Url || c.DeviceId != receipt.DeviceId || !c.Local || receipt.Carrier != c.Carrier)
+            if (receipt.Url != c.Url || c.DeviceId != receipt.DeviceId || !c.Local || !p.Keys.ContainsKey(receipt.Carrier))
                 throw new InvalidOperationException("上次打印回执未送达，请恢复原服务器和打印渠道后再继续。");
             // Changing the selected printer must not make an outstanding receipt refer to a new queue.
             var original = new Profile { Settings = new Config { Url = receipt.Url, DeviceName = receipt.DeviceName,
-                DeviceId = receipt.DeviceId, Carrier = receipt.Carrier, Printer = receipt.Printer }, PrinterKey = p.PrinterKey };
+                DeviceId = receipt.DeviceId }, Keys = { { receipt.Carrier, p.Key(receipt.Carrier) } } };
+            original.Settings.Bindings.Add(new PrinterBinding { Code = receipt.Carrier, Printer = receipt.Printer });
             try
             {
                 Connect(original, receipt.Carrier).Post("finish", new Dictionary<string,object> {
@@ -47,41 +62,44 @@ namespace ArkPrint
             catch (HubError ex)
             {
                 if (ex.Code != 409) throw;
-                Store.Put("Receipt", null);
+                Store.Put(slot, null);
                 throw new InvalidOperationException("任务 #" + receipt.Id + " 回执已过期，请核实出纸和打印记录。");
             }
-            Store.Put("Receipt", null);
+            Store.Put(slot, null);
         }
 
-        void Dispatch(Profile p, Wire.Ticket job, long started)
+        void Dispatch(Profile p, PrinterBinding row, Wire.Ticket job, long started)
         {
             var c = p.Settings;
             if (job.id <= 0 || String.IsNullOrEmpty(job.receipt) || job.receipt.Length != 64)
                 throw new InvalidOperationException("服务器未提供有效回执，未提交打印，请核对该任务。");
             var r = new Receipt { Id = job.id, Token = job.receipt, DeviceId = c.DeviceId, DeviceName = c.DeviceName,
-                Url = c.Url, Printer = c.Printer, Carrier = c.Carrier, Message = "服务中断，无法确认打印结果，请核对是否已出纸。" };
-            Store.Put("Receipt", r);
+                Url = c.Url, Printer = row.Printer, Carrier = row.Code, Message = "服务中断，无法确认打印结果，请核对是否已出纸。" };
+            Store.Put("Receipt." + row.Code, r);
             try
             {
                 Func<bool> valid = () => {
                     var current = Profile.Current();
                     long age = Clock() - started;
                     return age >= 0 && age < 540L * System.Diagnostics.Stopwatch.Frequency &&
-                        !Stopping() && current != null && current.Revision == p.Revision;
+                        !Stopping() && current != null && current.Settings.Url == c.Url &&
+                        current.Settings.DeviceId == c.DeviceId && current.Settings.Local &&
+                        current.Settings.Bindings.Exists(item => item.Code == row.Code &&
+                            item.Printer == row.Printer && !item.Paused) && current.Key(row.Code) == p.Key(row.Code);
                 };
                 if (!valid())
                     throw new InvalidOperationException("任务已过期、配置变更或服务停止，未打印，请核对后补打。");
                 var pdf = Convert.FromBase64String(job.pdf);
                 if (pdf.Length < 5 || pdf.Length > 8388608 || System.Text.Encoding.ASCII.GetString(pdf,0,5) != "%PDF-")
                     throw new InvalidOperationException("面单文件无效，未提交打印。");
-                Spool(pdf, c.Printer, "Ark-" + c.Carrier + "-" + job.id, valid);
+                Spool(pdf, row.Printer, "Ark-" + row.Code + "-" + job.id, valid);
                 r.Sent = true;
                 r.Message = "";
             }
             catch (InvalidOperationException ex) { r.Message = ex.Message; }
             catch (Exception) { r.Message = "提交异常，请先核对打印机和实际出纸情况。"; }
-            Store.Put("Receipt", r);
-            Confirm(p, r);
+            Store.Put("Receipt." + row.Code, r);
+            Confirm(p, r, "Receipt." + row.Code);
             if (!r.Sent) throw new InvalidOperationException(r.Message);
         }
 
@@ -90,22 +108,23 @@ namespace ArkPrint
             return DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         }
 
-        internal void Tick(Profile p)
+        internal void Tick(Profile p, string role)
         {
-            var c = p.Settings;
-            var outstanding = Store.Get<Receipt>("Receipt");
-            if (outstanding != null) Confirm(p, outstanding);
             bool beat = revision != p.Revision || DateTime.UtcNow >= nextBeat;
-            var errors = new List<string>();
-            if (c.Server && beat)
+            var api = Connect(p, role);
+            if (role == "SERVER")
             {
-                try { Connect(p, "SERVER").Post("heartbeat"); lastContact = Stamp(); }
-                catch (HubError ex) { errors.Add("管理端：" + ex.Message); }
+                if (beat) { api.Post("heartbeat"); lastContact = Stamp(); }
             }
-            if (c.Local)
+            else
             {
-                var api = Connect(p, c.Carrier);
-                var check = Inspect(c.Printer) ?? "";
+                var row = p.Settings.Bindings.Find(item => item.Code == role);
+                var legacy = Store.Get<Receipt>("Receipt");
+                if (legacy != null && legacy.Carrier == role) Confirm(p, legacy, "Receipt");
+                string slot = "Receipt." + role;
+                var outstanding = Store.Get<Receipt>(slot);
+                if (outstanding != null) Confirm(p, outstanding, slot);
+                var check = Inspect(row.Printer) ?? "";
                 api.Error = check;
                 if (beat || check != deviceError)
                 {
@@ -113,15 +132,14 @@ namespace ArkPrint
                     deviceError = check;
                     lastContact = Stamp();
                 }
-                if (check != "") errors.Add(check);
-                else if (!c.Paused && !Stopping())
+                if (check != "") throw new InvalidOperationException(check);
+                if (!row.Paused && !Stopping())
                 {
                     long started = Clock();
                     var ticket = api.Post("claim").job;
-                    if (ticket != null) Dispatch(p, ticket, started);
+                    if (ticket != null) Dispatch(p, row, ticket, started);
                 }
             }
-            if (errors.Count > 0) throw new InvalidOperationException(String.Join(" ", errors));
             if (beat)
             {
                 revision = p.Revision;
@@ -129,7 +147,32 @@ namespace ArkPrint
             }
         }
 
+        // One loop per role: slow drivers and failed acknowledgements cannot delay another queue.
         internal void Run(ManualResetEvent stop)
+        {
+            var running = new Dictionary<string,Thread>();
+            while (!stop.WaitOne(0))
+            {
+                try
+                {
+                    var p = Profile.Current();
+                    if (p != null) foreach (string role in p.Roles())
+                    {
+                        Thread thread;
+                        if (running.TryGetValue(role, out thread) && thread.IsAlive) continue;
+                        string name = role;
+                        thread = new Thread(() => new Worker().RunRole(stop, name)) { IsBackground = true };
+                        running[name] = thread;
+                        thread.Start();
+                    }
+                }
+                catch (InvalidOperationException ex) { System.Diagnostics.Trace.TraceError(ex.Message); }
+                stop.WaitOne(4000);
+            }
+            foreach (var thread in running.Values) thread.Join();
+        }
+
+        void RunRole(ManualResetEvent stop, string role)
         {
             Stopping = () => stop.WaitOne(0);
             DateTime nextReport = DateTime.MinValue;
@@ -140,7 +183,8 @@ namespace ArkPrint
                 try
                 {
                     p = Profile.Current();
-                    if (p != null) Tick(p);
+                    if (p == null || !(role == "SERVER" ? p.Settings.Server : p.Keys.ContainsKey(role))) return;
+                    Tick(p, role);
                 }
                 catch (InvalidOperationException ex) { error = ex.Message; }
                 catch (Exception) { error = "后台服务运行异常，请检查本机配置及网络。"; }
@@ -148,7 +192,7 @@ namespace ArkPrint
                 {
                     try
                     {
-                        Store.Put("Health", new Health { Error = error, LastContact = lastContact, Revision = p.Revision });
+                        Store.Put("Health." + role, new Health { Error = error, LastContact = lastContact, Revision = p.Revision });
                         nextReport = DateTime.UtcNow.AddSeconds(20);
                         lastError = error;
                     }

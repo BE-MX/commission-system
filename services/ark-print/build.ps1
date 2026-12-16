@@ -37,7 +37,7 @@ try {
         }
         $extensions += @('-ext',$id)
     }
-    Invoke-Checked $wix (@('build',(Join-Path $PSScriptRoot 'Package.wxs'),'-arch','x64','-culture','zh-CN','-o','ArkPrint-1.0.0-x64.msi') + $extensions)
+    Invoke-Checked $wix (@('build',(Join-Path $PSScriptRoot 'Package.wxs'),'-arch','x64','-culture','zh-CN','-o','ArkPrint-1.1.0-x64.msi') + $extensions)
     Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'verify_package.py'))
-    Get-FileHash -Algorithm SHA256 -LiteralPath 'ArkPrint-1.0.0-x64.msi'
+    Get-FileHash -Algorithm SHA256 -LiteralPath 'ArkPrint-1.1.0-x64.msi'
 } finally { Pop-Location }

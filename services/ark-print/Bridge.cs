@@ -10,15 +10,15 @@ namespace ArkPrint
         public static Config Load()
         {
             var p = Profile.Current();
-            return p == null ? new Config { Paused = true } : p.Settings;
+            return p == null ? new Config() : p.Settings;
         }
 
-        public static void Save(Config c, string serverKey, string printerKey)
+        public static void Save(Config c, string serverKey, Dictionary<string,string> printerKeys)
         {
-            var p = Profile.Compose(c, serverKey, printerKey);
-            var r = Store.Get<Receipt>("Receipt");
-            if (r != null && (!p.Settings.Local || p.Settings.Carrier != r.Carrier || p.Settings.Url != r.Url))
-                throw new InvalidOperationException("打印回执还在等待发送，请恢复原连接并等待同步完成再切换。");
+            var p = Profile.Compose(c, serverKey, printerKeys);
+            foreach (var r in Receipt.Pending())
+                if (!p.Keys.ContainsKey(r.Carrier) || p.Settings.Url != r.Url || p.Settings.DeviceId != r.DeviceId)
+                    throw new InvalidOperationException(r.Carrier + " 打印回执还在等待发送，请恢复原连接并等待同步完成再切换。");
             try
             {
                 Store.Prepare();
@@ -27,16 +27,16 @@ namespace ArkPrint
             catch (Exception) { throw new InvalidOperationException("配置保存失败，请使用本机管理员身份打开打印助手。"); }
         }
 
-        public static string Test(Config c, string serverKey, string printerKey)
+        public static string Test(Config c, string serverKey, Dictionary<string,string> printerKeys)
         {
-            var p = Profile.Compose(c, serverKey, printerKey);
+            var p = Profile.Compose(c, serverKey, printerKeys);
             Snapshot s = null;
             if (p.Settings.Server) s = new Hub(p, "SERVER").Status();
-            if (p.Settings.Local)
+            foreach (var row in p.Settings.Bindings)
             {
-                s = new Hub(p, p.Settings.Carrier).Status();
-                string error = Device.Check(p.Settings.Printer);
-                if (!String.IsNullOrEmpty(error)) throw new InvalidOperationException("服务器连接正常。" + error);
+                s = new Hub(p, row.Code).Status();
+                string error = Device.Check(row.Printer);
+                if (!String.IsNullOrEmpty(error)) throw new InvalidOperationException(row.Code + " 服务器连接正常。" + error);
             }
             return "连接成功，" + (s.Sandbox ? "测试环境，不下发正式面单。" : "正式环境。") +
                 (p.Settings.Local ? "本机打印机检查通过。" : "");
@@ -51,16 +51,43 @@ namespace ArkPrint
                 if (p == null) s.LocalError = "请先保存服务器连接设置。";
                 else
                 {
-                    var health = Store.Get<Health>("Health");
-                    try { s = new Hub(p, p.Settings.Server ? "SERVER" : p.Settings.Carrier).Status(); }
-                    catch (HubError e) { s.LocalError = e.Message; }
-                    if (health != null && health.Revision == p.Revision)
+                    var errors = new List<string>();
+                    foreach (var role in p.Roles())
                     {
-                        s.LastContact = health.LastContact;
-                        if (s.LocalError == "") s.LocalError = health.Error;
+                        if (!p.Settings.Server || role == "SERVER")
+                        {
+                            try
+                            {
+                                var status = new Hub(p, role).Status();
+                                s.Sandbox = status.Sandbox;
+                                s.Devices.AddRange(status.Devices);
+                                s.Jobs.AddRange(status.Jobs);
+                                s.Channels.AddRange(status.Channels);
+                                foreach (var item in status.Routes) s.Routes[item.Key] = item.Value;
+                                foreach (var item in status.Holds) s.Holds[item.Key] = item.Value;
+                            }
+                            catch (HubError e) { errors.Add(role + " " + e.Message); }
+                        }
+                        var health = Store.Get<Health>("Health." + role);
+                        if (health != null && health.Revision == p.Revision)
+                        {
+                            if (String.CompareOrdinal(health.LastContact, s.LastContact) > 0) s.LastContact = health.LastContact;
+                            if (health.Error != "") errors.Add(role + " " + health.Error);
+                        }
                     }
-                    if (Store.Get<Receipt>("Receipt") != null)
-                        s.LocalError = "有打印结果待回传，请勿重复打印。" + s.LocalError;
+                    foreach (var pending in Receipt.Pending())
+                        errors.Insert(0, pending.Carrier + (p.Keys.ContainsKey(pending.Carrier) && pending.Url == p.Settings.Url
+                            ? " 有打印结果待回传，请勿重复打印。" : " 有回执待发送，请恢复原服务器和渠道绑定。"));
+                    s.Jobs.Sort((x,y) => {
+                        bool active = x.Status == "pending" || x.Status == "printing";
+                        bool other = y.Status == "pending" || y.Status == "printing";
+                        if (active != other) return active ? -1 : 1;
+                        return active ? x.Id.CompareTo(y.Id) : y.Id.CompareTo(x.Id);
+                    });
+                    int history = s.Jobs.FindIndex(job => job.Status != "pending" && job.Status != "printing");
+                    if (history >= 0 && s.Jobs.Count > history + 50)
+                        s.Jobs.RemoveRange(history + 50, s.Jobs.Count - history - 50);
+                    s.LocalError = String.Join(" ", errors);
                 }
             }
             catch (InvalidOperationException e) { s.LocalError = e.Message; }
@@ -68,11 +95,35 @@ namespace ArkPrint
             return s;
         }
 
-        static void Manage(string action, Dictionary<string,object> args)
+        static Wire.Payload Manage(string action, Dictionary<string,object> args)
         {
             var p = Profile.Current();
             if (p == null || !p.Settings.Server) throw new InvalidOperationException("请先配置服务器管理模式。");
-            new Hub(p, "SERVER").Post(action, args);
+            return new Hub(p, "SERVER").Post(action, args);
+        }
+
+        public static List<ChannelRow> Channels(string url, string key)
+        {
+            var p = new Profile { Settings = new Config { Url = Profile.Origin(url) }, ServerKey = Profile.DiscoveryKey(key) };
+            var rows = new Hub(p, "SERVER").Post("channels").channels;
+            if (rows == null || rows.Exists(row => row == null || !Profile.ValidCode(row.Code)))
+                throw new InvalidOperationException("渠道列表无效，请核对服务器版本。");
+            return rows;
+        }
+
+        public static string Channel(string code, string name, bool create)
+        {
+            return Manage("channel", new Dictionary<string,object> { {"code",code}, {"name",name}, {"create",create} }).key ?? "";
+        }
+
+        public static string Rotate(string code)
+        {
+            return Manage("rotate", new Dictionary<string,object> { {"code",code} }).key;
+        }
+
+        public static void Route(string carrier, string channel)
+        {
+            Manage("route", new Dictionary<string,object> { {"carrier",carrier}, {"channel",channel} });
         }
 
         public static void Hold(string carrier, bool hold)
@@ -87,7 +138,7 @@ namespace ArkPrint
         public static void TestPage(string printer)
         {
             var saved = Profile.Current();
-            if (saved == null || !saved.Settings.Local || saved.Settings.Printer != printer)
+            if (saved == null || !saved.Settings.Local || !saved.Settings.Bindings.Exists(row => row.Printer == printer))
                 throw new InvalidOperationException("请先保存当前打印机设置。");
             Device.TestPage(printer);
         }
