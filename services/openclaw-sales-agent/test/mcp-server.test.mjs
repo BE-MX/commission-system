@@ -4,6 +4,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import { ArkClient } from "../src/ark-client.mjs";
 import { createServer } from "../src/server.mjs";
 
 test("MCP exposes only the Ark workflow and never returns the lease token", async (t) => {
@@ -223,4 +224,130 @@ test("MCP exposes only the Ark workflow and never returns the lease token", asyn
     },
   });
   assert.equal(fullSectionRefComplete.isError, undefined);
+});
+
+test("knowledge tools describe and pass through section_text_truncated, omitted_redlines, and en_text_truncated", async (t) => {
+  const searchPayload = {
+    count: 4,
+    items: [
+      {
+        document_id: 7,
+        revision_id: 9,
+        version_no: 2,
+        library_id: 1,
+        section_index: 1,
+        audience: "redline",
+        is_redline_companion: true,
+        evidence_ref: "knowledge:7:9:1",
+        section_text_truncated: true,
+      },
+      {
+        document_id: 7,
+        revision_id: 9,
+        version_no: 2,
+        library_id: 1,
+        section_index: 4,
+        audience: "redline",
+        is_redline_companion: false,
+        evidence_ref: "knowledge:7:9:4",
+        section_text_truncated: true,
+      },
+    ],
+    redlines: [
+      {
+        evidence_ref: "knowledge:7:9:1",
+        title: "Redline 1",
+        section_text: "Mandatory rule...",
+        section_text_truncated: true,
+      },
+      {
+        evidence_ref: "knowledge:7:9:4",
+        title: "Redline 4",
+        snippet: "Extra rule…",
+        section_text_truncated: true,
+      },
+    ],
+    omitted_redlines: 5,
+    truncated: true,
+    generation: 2,
+    evidence_refs: [
+      { evidence_ref: "knowledge:7:9:1", content_hash: "a".repeat(64) },
+      { evidence_ref: "knowledge:7:9:4", content_hash: "b".repeat(64) },
+    ],
+  };
+  const sectionPayload = {
+    document_id: 7,
+    revision_id: 9,
+    version_no: 2,
+    section_index: 1,
+    content_hash: "c".repeat(64),
+    section_text: "Trimmed body…",
+    section_text_truncated: true,
+    en_text: "Trimmed English…",
+    en_text_truncated: true,
+    redline_companions: [],
+  };
+
+  const arkClient = new ArkClient(
+    { baseUrl: "http://ark.local", token: "secret-token", agentId: "openclaw-test" },
+    async (url) => {
+      if (String(url).includes("/agent/knowledge/search")) {
+        return new Response(JSON.stringify({ code: 200, data: searchPayload }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (String(url).includes("/agent/knowledge/sections")) {
+        return new Response(JSON.stringify({ code: 200, data: sectionPayload }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  );
+
+  const server = createServer(arkClient);
+  const client = new Client({ name: "ark-sales-knowledge-flags-test", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+  const listed = await client.listTools();
+  const toolsByName = new Map(listed.tools.map((tool) => [tool.name, tool]));
+  const searchDesc = toolsByName.get("ark_search_knowledge")?.description || "";
+  const sectionDesc = toolsByName.get("ark_get_knowledge_section")?.description || "";
+  assert.match(searchDesc, /section_text_truncated/);
+  assert.match(searchDesc, /omitted_redlines/);
+  assert.match(sectionDesc, /section_text_truncated/);
+  assert.match(sectionDesc, /en_text_truncated/);
+
+  const searchRes = await client.callTool({
+    name: "ark_search_knowledge",
+    arguments: { query: "redline", limit: 10 },
+  });
+  assert.equal(searchRes.isError, undefined);
+  assert.equal(searchRes.structuredContent.omitted_redlines, 5);
+  assert.equal(searchRes.structuredContent.truncated, true);
+  assert.equal(searchRes.structuredContent.redlines[0].section_text_truncated, true);
+  assert.equal(searchRes.structuredContent.redlines[1].section_text_truncated, true);
+  assert.equal(searchRes.structuredContent.redlines[1].snippet, "Extra rule…");
+  const searchTextJson = JSON.parse(searchRes.content[0].text);
+  assert.equal(searchTextJson.omitted_redlines, 5);
+  assert.equal(searchTextJson.redlines[0].section_text_truncated, true);
+  assert.equal(searchTextJson.redlines[1].section_text_truncated, true);
+
+  const secRes = await client.callTool({
+    name: "ark_get_knowledge_section",
+    arguments: { document_id: 7, section_index: 1 },
+  });
+  assert.equal(secRes.isError, undefined);
+  assert.equal(secRes.structuredContent.section_text_truncated, true);
+  assert.equal(secRes.structuredContent.en_text_truncated, true);
+  const secTextJson = JSON.parse(secRes.content[0].text);
+  assert.equal(secTextJson.section_text_truncated, true);
+  assert.equal(secTextJson.en_text_truncated, true);
 });
