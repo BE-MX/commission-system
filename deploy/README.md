@@ -421,7 +421,19 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 
 使用固定 Caddy 2.11.4 官方 Windows 包及 SHA-512 校验，只绑定指定内网地址 443；防火墙仅允许指定局域网，反向代理本机 8001。保留现有 HTTP 入口。首次安装失败清理本次服务与规则并核验残留，已有服务配置漂移则拒绝覆盖。
 
-手动 DNS-01 证书不支持无人值守续期。续期需要重新完成 DNS 验证、受限传输新证书，保留旧证书后安排独立 HTTPS 服务重启；原方舟后端不需重启。普通重跑会核对线上叶证书，旧证书未重载时拒绝报告新证书已上线。切换到 DNS API 自动续期应另外提供最小权限凭据。
+### 证书续期与恢复
+
+办公室计划任务 `ArkOfficeHttpsExpiryReminder` 每天北京时间 09:00 检查实际提供给扫码页的证书，首次进入到期前七天时用方舟企业应用向负责人发送一条钉钉工作通知。按证书指纹去重，提前续签后随新证书重新计算。收件人来自受限目录的 `reminder-recipient.txt`，仅允许一个已核实的用户编号。任务从 CommissionSystem 服务登记读取当前 Python 路径，在 backend 工作目录执行 `office_lan_reminder.py`。加 `--check` 可只读验证应用鉴权和日期，不发消息。
+
+查看 `reminder-status.json` 和 `reminder-receipt.json`。accepted 表示钉钉已受理，明确拒绝的请求次日再试。pending 或 unknown 表示发送结果不确定，先查钉钉接收情况，避免重复发送。任务运行失败时查看 Windows 任务计划程序的运行结果。
+
+北京 Certbot 的 `lan.leshine.cloud` 使用 DNS-01 和 `reuse_key = True`。采用到期前钉钉提醒和人工 DNS 验证，不保留 DNS 写入凭据。续签时用现有 Certbot 账户、相同证书名和 `--reuse-key`。若要轮换私钥，另行安排两端密钥更新与发布脚本公钥摘要更新，禁止将私钥写入公开目录。
+
+北京 `ark-office-lan-publish.timer` 每小时运行 `/etc/letsencrypt/ark-office-lan/office_lan_publish.py`，仅将域名、公钥摘要、信任链均匹配的公开证书链原子写入已有的 `/var/www/letsencrypt/.well-known/acme-challenge/office-lan-fullchain.pem`。通过 `systemctl status ark-office-lan-publish.timer` 和 `journalctl -u ark-office-lan-publish.service` 排查。证书剩余不足 14 天时服务返回失败。
+
+办公室计划任务 `ArkOfficeHttpsRenewal` 由 SYSTEM 每天 01:35、07:35、13:35、19:35 执行。工作目录为上述受限的 `office-lan-https`，使用其中的独立 Python 运行环境。手工只读检查用 `renewal-python\python.exe -I -B office_lan_renew.py --check`。来自 HTTP 的证书链按不可信输入处理，限定大小和格式，拒绝重定向，验证本机系统信任链、唯一域名、私钥匹配和有效期。仅在新证书延长有效期时备份并替换，校验 Caddy 配置并重启 ArkOfficeHttps。通过系统信任校验、线上证书对比、`/health` 与 `/shipping/scan` 后更新 `installed.json`。失败自动恢复原文件，必要时重启同一服务。方舟后端不重启。
+
+查看 `renewal-status.json`、任务的 LastTaskResult 和 Windows 应用程序事件日志（来源 ArkOfficeHttpsRenewal，事件 401）。检查失败或余期不足 14 天会写本机告警。紧急暂停先禁用该计划任务，必要时从 `certs/fullchain.previous.pem` 恢复仍有效且匹配私钥的证书，重启独立 HTTPS 服务并核对线上证书。北京暂停同步可用 `systemctl disable --now ark-office-lan-publish.timer`，勿停其他站点共用的 certbot.timer。
 
 
 ## 2026-09-16：151 外键失败后的兼容服务恢复

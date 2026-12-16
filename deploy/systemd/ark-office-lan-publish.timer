@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Ark LAN public certificate after renewal
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

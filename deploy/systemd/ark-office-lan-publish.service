@@ -1,0 +1,14 @@
+[Unit]
+Description=Check and publish the Ark LAN public certificate chain
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /etc/letsencrypt/ark-office-lan/office_lan_publish.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/www/letsencrypt/.well-known/acme-challenge
+InaccessiblePaths=-/etc/letsencrypt/ark-office-lan/dnspod.json
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
