@@ -60,6 +60,7 @@
         v-if="!invoiceIsLocal(e.form) && e.form.sync_task"
         :invoice-id="e.form.id"
         :task="e.form.sync_task"
+        :active="e.drawerVisible"
         @updated="e.form.sync_task = $event"
         @finished="e.refreshSyncTask"
       />

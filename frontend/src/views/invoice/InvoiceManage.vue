@@ -513,6 +513,7 @@ import { receivedAmountTone } from './invoiceListPresentation'
 import { useRouter, useRoute } from 'vue-router'
 import { useInvoiceEditor } from './composables/useInvoiceEditor'
 import { useInvoiceManagePage } from './composables/useInvoiceManagePage'
+import { provideInvoiceSyncActivity } from './composables/invoiceSyncActivity'
 import InvoicePasteImport from './components/InvoicePasteImport.vue'
 import InvoiceWholeOrderPaste from './components/InvoiceWholeOrderPaste.vue'
 import InvoiceLegacyDrawer from './components/legacy/InvoiceLegacyDrawer.vue'
@@ -539,6 +540,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import ListPageStatus from '@/components/ListPageStatus.vue'
 
 const { shipmentInvoice, shipmentCapabilities } = useInvoiceShipments()
+provideInvoiceSyncActivity()
 const listPage = useInvoiceManagePage()
 const isMobile = useInvoiceMobile()
 const invoiceDetailRef = ref(null)
