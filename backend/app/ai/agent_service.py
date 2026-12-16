@@ -55,6 +55,11 @@ _SERVER_PARAMETER_KEYS = {
 }
 _RUNNABLE_STATUSES = {RunStatus.RUNNING.value, RunStatus.WAITING_INPUT.value}
 _RUN_TASK_ID_RE = re.compile(r"^agent-run-(\d+)(?:-|$)")
+_FINAL_STEP_INSTRUCTION = (
+    "已达本次运行的预算或步数收尾边界，本轮不再提供工具调用。"
+    "请仅依据目前已获取的工具证据直接收敛并输出符合 required_output_schema 的最终 JSON 对象；"
+    "每条客户判断与建议必须至少包含一条已获取的 fact:* 客户事实证据，不得编造未获取的信息。"
+)
 
 
 def _sha(value: str) -> str:
@@ -368,7 +373,7 @@ def _reserve_budget(
     return allowed_output, estimated_prompt + allowed_output, estimated_prompt
 
 
-def _remaining_runtime_seconds(db: Session, run: AgentRun, profile: AgentProfile) -> int:
+def _step_and_runtime_limits(db: Session, run: AgentRun, profile: AgentProfile) -> tuple[int, int, int]:
     settings = get_settings()
     limits = profile.limits_json or {}
     max_steps = min(
@@ -379,18 +384,29 @@ def _remaining_runtime_seconds(db: Session, run: AgentRun, profile: AgentProfile
         AgentEvent.run_id == run.id,
         AgentEvent.event_type == "model.requested",
     ).scalar() or 0
-    if int(requested_steps) > max_steps or run.steps_used > max_steps:
+    prior_calls = db.query(func.count(AiCallLog.id)).filter(
+        AiCallLog.caller_module == "agent_runtime",
+        AiCallLog.task_id.like(f"agent-run-{run.id}-%"),
+        AiCallLog.status != "pending",
+        AiCallLog.tokens_used.isnot(None),
+    ).scalar() or 0
+    current_step = max(int(requested_steps), int(run.steps_used or 0), int(prior_calls) + 1)
+    if current_step > max_steps:
         raise ConflictError("Agent 步骤数超过 Profile 限制")
     timeout_seconds = min(
         int(limits.get("timeout_seconds", settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS)),
         settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS,
     )
     if run.started_at is None:
-        return timeout_seconds
+        return timeout_seconds, current_step, max_steps
     remaining = timeout_seconds - int((beijing_now() - run.started_at).total_seconds())
     if remaining <= 0:
         raise ConflictError("Agent 执行时间超过 Profile 限制")
-    return remaining
+    return remaining, current_step, max_steps
+
+
+def _remaining_runtime_seconds(db: Session, run: AgentRun, profile: AgentProfile) -> int:
+    return _step_and_runtime_limits(db, run, profile)[0]
 
 
 def prepare_agent_chat(
@@ -415,7 +431,7 @@ def prepare_agent_chat(
     # Run row is locked by _load_run_and_profile for per-Run serialization.
     db.query(AgentProfile).order_by(AgentProfile.id).with_for_update().first()
     run, profile = _load_run_and_profile(db, claims)
-    remaining_runtime = _remaining_runtime_seconds(db, run, profile)
+    remaining_runtime, current_step, max_steps = _step_and_runtime_limits(db, run, profile)
     effective_tools = _filter_tools(profile, claims, tools, tool_choice)
     preset, provider = _load_openai_preset(db, profile)
     _verify_evaluation_contract(db, run)
@@ -429,17 +445,44 @@ def prepare_agent_chat(
         if key in _SERVER_PARAMETER_KEYS:
             body[key] = value
     max_output = int((profile.limits_json or {}).get("max_output_tokens") or 0)
-    if max_output:
-        configured = body.get("max_completion_tokens", body.get("max_tokens", max_output))
-        desired_output = min(int(configured), max_output)
+    if not max_output:
+        raise ConflictError("Agent Profile 必须配置 max_output_tokens")
+    configured = body.get("max_completion_tokens", body.get("max_tokens", max_output))
+    desired_output = min(int(configured), max_output)
+    final_step_reason: str | None = None
+    if effective_tools:
+        available = _available_token_budget(db, run, profile)
+        estimated_with_tools = _estimate_prompt_bytes(governed_messages, effective_tools)
+        if current_step >= max_steps:
+            final_step_reason = "max_steps"
+        elif available < estimated_with_tools + desired_output:
+            final_step_reason = "budget"
+        if final_step_reason is not None:
+            # Omit tools/tool_choice/parallel_tool_calls so OpenAI/DeepSeek APIs
+            # do not reject tool_choice without tools while freeing tool bytes.
+            governed_messages = [
+                *governed_messages,
+                {"role": "user", "content": _FINAL_STEP_INSTRUCTION},
+            ]
+            body["messages"] = governed_messages
+            effective_tools = []
+            estimated_final = _estimate_prompt_bytes(governed_messages, [])
+            if available < estimated_final + desired_output:
+                raise ConflictError("Agent Run Token 预算已用尽")
+            allowed_output = desired_output
+            reserved_prompt_tokens = estimated_final
+            reserved_tokens = estimated_final + allowed_output
+        else:
+            allowed_output = desired_output
+            reserved_prompt_tokens = estimated_with_tools
+            reserved_tokens = estimated_with_tools + allowed_output
+    else:
         allowed_output, reserved_tokens, reserved_prompt_tokens = _reserve_budget(
-            db, run, profile, messages=governed_messages, tools=effective_tools,
+            db, run, profile, messages=governed_messages, tools=[],
             desired_output_tokens=desired_output,
         )
-        body["max_tokens"] = allowed_output
-        body.pop("max_completion_tokens", None)
-    else:
-        raise ConflictError("Agent Profile 必须配置 max_output_tokens")
+    body["max_tokens"] = allowed_output
+    body.pop("max_completion_tokens", None)
     if effective_tools:
         body["tools"] = effective_tools
         if tool_choice is not None:
@@ -464,6 +507,8 @@ def prepare_agent_chat(
             "accounting_stage": "reserved",
             "run_id": run.id,
             "profile_key": profile.profile_key,
+            "graceful_final_step": final_step_reason is not None,
+            **({"final_step_reason": final_step_reason} if final_step_reason is not None else {}),
             "reserved_tokens": reserved_tokens,
             "reserved_prompt_tokens": reserved_prompt_tokens,
             "reserved_completion_tokens": allowed_output,
