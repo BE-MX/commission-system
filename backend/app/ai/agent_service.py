@@ -530,6 +530,30 @@ def _has_successful_evidence_tool_call(
     return False
 
 
+def _min_final_output_tokens(profile: AgentProfile, max_output: int) -> int:
+    """Resolve the minimum output token floor needed for a valid final JSON conclusion."""
+    limits = profile.limits_json if isinstance(profile.limits_json, dict) else {}
+    configured_floor = limits.get("min_final_output_tokens")
+    if configured_floor is not None:
+        try:
+            floor_val = int(configured_floor)
+        except (TypeError, ValueError):
+            floor_val = 0
+        if floor_val > 0:
+            return floor_val
+    schema = profile.output_schema if isinstance(profile.output_schema, dict) else {}
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    if "key_findings" in props:
+        derived = 2000
+    elif "candidates" in props:
+        derived = 1800
+    elif "evidence" in props:
+        derived = 1200
+    else:
+        derived = _MIN_FINAL_OUTPUT_TOKENS
+    return min(max_output, derived)
+
+
 def _final_step_instruction(profile: AgentProfile) -> str:
     limits = profile.limits_json if isinstance(profile.limits_json, dict) else {}
     policy = profile.policy_json if isinstance(profile.policy_json, dict) else {}
@@ -639,12 +663,21 @@ def prepare_agent_chat(
         raise ConflictError("Agent Profile 必须配置 max_output_tokens")
     configured = body.get("max_completion_tokens", body.get("max_tokens", max_output))
     desired_output = min(int(configured), max_output)
+    min_final_output = _min_final_output_tokens(profile, max_output)
     final_step_reason: str | None = None
     if effective_tools:
         available = _available_token_budget(db, run, profile)
         estimated_with_tools = _estimate_prompt_bytes(governed_messages, effective_tools)
+        final_instruction = _final_step_instruction(profile)
+        estimated_final_base = _estimate_prompt_bytes(
+            [*governed_messages, {"role": "user", "content": final_instruction}],
+            [],
+        )
+        conclusion_output_reserve = max(desired_output, min_final_output)
         next_conclusion_estimate = (
-            estimated_with_tools + _TOOL_ROUND_LOOKAHEAD_BYTES + desired_output
+            max(estimated_with_tools, estimated_final_base)
+            + _TOOL_ROUND_LOOKAHEAD_BYTES
+            + conclusion_output_reserve
         )
         if current_step >= max_steps:
             final_step_reason = "max_steps"
@@ -659,14 +692,13 @@ def prepare_agent_chat(
             # do not reject tool_choice without tools while freeing tool bytes.
             governed_messages = [
                 *governed_messages,
-                {"role": "user", "content": _final_step_instruction(profile)},
+                {"role": "user", "content": final_instruction},
             ]
             body["messages"] = governed_messages
             effective_tools = []
             estimated_final = _estimate_prompt_bytes(governed_messages, [])
-            min_output = min(desired_output, _MIN_FINAL_OUTPUT_TOKENS)
             allowed_output = min(desired_output, available - estimated_final)
-            if allowed_output < min_output or allowed_output <= 0:
+            if allowed_output < min_final_output or allowed_output <= 0:
                 raise ConflictError("Agent Run Token 预算已用尽")
             reserved_prompt_tokens = estimated_final
             reserved_tokens = estimated_final + allowed_output

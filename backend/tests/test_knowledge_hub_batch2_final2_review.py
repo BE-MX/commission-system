@@ -18,6 +18,7 @@ from app.agent_runtime import (
     token_service,
     worker_service as runtime_worker,
 )
+from app.agent_runtime.errors import ConflictError
 from app.agent_runtime.schemas import ArtifactInput, WorkerEventInput
 from app.agent_runtime.token_service import decode_run_token
 from app.ai import agent_service
@@ -686,3 +687,200 @@ def test_item1_all_seeded_profiles_start_step1_with_tools_and_reach_validated_co
         )
         assert completed.status == "completed"
         assert len(artifacts) == 1 and artifacts[0].validation_status == "valid"
+
+
+def test_item2_per_profile_min_final_output_tokens_floor_and_lookahead_consistency(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 16))
+    settings = _runtime_settings("item2-floor")
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    user = _create_user(db, "item2-user", "User")
+    _grant_role(db, user, "item2_role", ("agent_runtime:invoke", "customer:read", "sales_automation:read"))
+    cust_fx = _setup_customer_with_fact(db, user, suffix="i2")
+    cust = cust_fx["customer"]
+    fact = cust_fx["fact"]
+    _seed_presets(db)
+    db.commit()
+
+    expected_floors = {
+        "customer_order_copilot": 2000,
+        "repurchase_risk_analyst": 1200,
+        "sales_discovery_shadow": 1800,
+    }
+    tools_by_name = _real_dsh_tools()
+    fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
+    fact_ev = {
+        "claim_id": "c-i2",
+        "tool_call_id": "t-fact-i2",
+        "source": "get_customer_facts",
+        "evidence_ref": f"fact:{fact.id}",
+        "evidence_content_hash": fact_hash,
+        "customer_id": cust.id,
+        "profile_version": 1,
+        "freshness": "current",
+    }
+
+    upstream_bodies: list[dict] = []
+
+    class _OkResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            yield 'data: {"id":"f2","choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}'
+            yield 'data: {"id":"f2","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}}'
+            yield "data: [DONE]"
+
+    class _OkClient:
+        def __init__(self, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def stream(self, *_a, **kw):
+            upstream_bodies.append(kw.get("json"))
+            return _OkResp()
+
+    monkeypatch.setattr(agent_service.httpx, "Client", _OkClient)
+
+    for pkey, expected_floor in expected_floors.items():
+        prof = runtime_service.get_active_profile(db, pkey)
+        assert int((prof.limits_json or {}).get("min_final_output_tokens") or 0) == expected_floor
+        eff_tools = [tools_by_name[n] for n in (prof.tool_allowlist or [])]
+        is_customer = pkey in {"customer_order_copilot", "repurchase_risk_analyst"}
+        msgs = (
+            [
+                {"role": "user", "content": "分析客户"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "t-fact-i2", "type": "function", "function": {"name": "mcp__ark__get_customer_facts", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "t-fact-i2", "content": json.dumps({"ok": True, "data": {"evidence_refs": [fact_ev]}})},
+            ]
+            if is_customer
+            else [
+                {"role": "user", "content": "找客户"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "w-i2", "type": "function", "function": {"name": "mcp__ark__fetch_public_page", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "w-i2", "content": json.dumps({"ok": True, "data": {"url": "https://example.co.uk", "text": "hair"}})},
+            ]
+        )
+        final_inst = agent_service._final_step_instruction(prof)
+        est_final = agent_service._estimate_prompt_bytes(
+            [{"role": "system", "content": prof.system_prompt}, *msgs, {"role": "user", "content": final_inst}],
+            [],
+        )
+        run_cap = int(prof.limits_json["max_total_tokens"])
+
+        def _make_claimed_run(suffix: str):
+            s = runtime_service.create_session(
+                db,
+                {
+                    "profile_key": pkey,
+                    "title": f"I2-{pkey}-{suffix}",
+                    "context_type": "customer" if is_customer else "search_job",
+                    "context_id": str(cust.id if is_customer else 1),
+                },
+                user_id=user.id,
+                system_initiated=True,
+            )
+            r = runtime_service.create_run(
+                db,
+                s.id,
+                {
+                    "idempotency_key": f"i2-{pkey}-{suffix}",
+                    "input": {"customer_id": cust.id, "question": "q"} if is_customer else {"search_job_id": 1},
+                    "trigger_type": "schedule" if prof.mode == "scheduled" else ("shadow" if prof.mode == "shadow" else "user"),
+                    "business_ref_type": "customer" if is_customer else "search_job",
+                    "business_ref_id": str(cust.id if is_customer else 1),
+                },
+                user_id=user.id,
+                permissions=["agent_runtime:invoke", "customer:read", "sales_automation:read"],
+                roles=["item2_role"],
+                system_initiated=prof.mode != "interactive",
+            )
+            db.commit()
+            c = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+            runtime_worker.append_worker_events(
+                db,
+                r.id,
+                worker_id="dsh-worker-final2",
+                lease_token=c["lease_token"],
+                events=[WorkerEventInput(sequence_no=c["next_sequence_no"], event_id=f"i2-{pkey}-{suffix}-s", event_type="run.started", actor_type="runtime", payload={})],
+            )
+            return db.get(runtime_models.AgentRun, r.id), c
+
+        # Below floor (floor - 1): fails immediately without calling upstream or creating AiCallLog
+        run_low, claim_low = _make_claimed_run("below")
+        run_low.prompt_tokens = run_cap - (est_final + expected_floor - 1)
+        db.commit()
+        calls_before = len(upstream_bodies)
+        logs_before = db.query(AiCallLog).count()
+        with pytest.raises(ConflictError, match="Token 预算已用尽"):
+            agent_service.prepare_agent_chat(
+                db, claims=decode_run_token(claim_low["run_token"]), messages=msgs, tools=eff_tools, tool_choice="auto",
+            )
+        assert len(upstream_bodies) == calls_before
+        assert db.query(AiCallLog).count() == logs_before
+        runtime_worker.fail_run(db, run_low.id, worker_id="dsh-worker-final2", lease_token=claim_low["lease_token"], error_code="ABORTED", error_message="done", ambiguous=False)
+        db.commit()
+
+        # Exactly at floor: requests conclusion with max_tokens == floor
+        run_at, claim_at = _make_claimed_run("at")
+        run_at.prompt_tokens = run_cap - (est_final + expected_floor)
+        db.commit()
+        stream_at, _ = agent_service.prepare_agent_chat(
+            db, claims=decode_run_token(claim_at["run_token"]), messages=msgs, tools=eff_tools, tool_choice="auto",
+        )
+        b"".join(stream_at)
+        assert len(upstream_bodies) == calls_before + 1
+        assert "tools" not in upstream_bodies[-1]
+        assert upstream_bodies[-1]["max_tokens"] == expected_floor
+        runtime_worker.fail_run(db, run_at.id, worker_id="dsh-worker-final2", lease_token=claim_at["lease_token"], error_code="TEST_DONE", error_message="done", ambiguous=False)
+        db.commit()
+
+    # Lookahead reserve consistency: if preset max_tokens < min_final_output_tokens, lookahead still reserves >= floor
+    cop_preset = db.query(AiPreset).filter(AiPreset.preset_name == "agent_runtime_copilot").one()
+    cop_preset.parameters = {"max_tokens": 1000}
+    db.commit()
+    cop_prof = runtime_service.get_active_profile(db, "customer_order_copilot")
+    cop_tools = [tools_by_name[n] for n in (cop_prof.tool_allowlist or [])]
+    cop_msgs = [
+        {"role": "user", "content": "分析客户"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "t-fact-i2", "type": "function", "function": {"name": "mcp__ark__get_customer_facts", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "t-fact-i2", "content": json.dumps({"ok": True, "data": {"evidence_refs": [fact_ev]}})},
+    ]
+    est_cop_tools = agent_service._estimate_prompt_bytes([{"role": "system", "content": cop_prof.system_prompt}, *cop_msgs], cop_tools)
+    s_look = runtime_service.create_session(
+        db, {"profile_key": "customer_order_copilot", "title": "LookaheadFloor", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=user.id, system_initiated=True,
+    )
+    r_look = runtime_service.create_run(
+        db, s_look.id,
+        {"idempotency_key": "i2-look-floor", "input": {"customer_id": cust.id, "question": "q"}, "trigger_type": "user", "business_ref_type": "customer", "business_ref_id": str(cust.id)},
+        user_id=user.id, permissions=["agent_runtime:invoke", "customer:read"], roles=["item2_role"], system_initiated=False,
+    )
+    db.commit()
+    c_look = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+    runtime_worker.append_worker_events(
+        db, r_look.id, worker_id="dsh-worker-final2", lease_token=c_look["lease_token"],
+        events=[WorkerEventInput(sequence_no=c_look["next_sequence_no"], event_id="i2-lf-s", event_type="run.started", actor_type="runtime", payload={})],
+    )
+    r_look_db = db.get(runtime_models.AgentRun, r_look.id)
+    r_look_db.prompt_tokens = int(cop_prof.limits_json["max_total_tokens"]) - (
+        2 * est_cop_tools + agent_service._TOOL_ROUND_LOOKAHEAD_BYTES + 1000 + 1999
+    )
+    db.commit()
+    calls_before = len(upstream_bodies)
+    with pytest.raises(ConflictError, match="Token 预算已用尽"):
+        agent_service.prepare_agent_chat(
+            db, claims=decode_run_token(c_look["run_token"]), messages=cop_msgs, tools=cop_tools, tool_choice="auto",
+        )
+    assert len(upstream_bodies) == calls_before

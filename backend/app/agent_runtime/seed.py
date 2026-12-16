@@ -136,8 +136,9 @@ def _cited_statement_array() -> dict:
 #     and nested JSON inside the next `tool` message adds up to ~10% (+1,200 B) plus ~400 B message/tool_call
 #     framing -> dM = 12,000 * 1.1 + 400 = 13,600 B per round.
 #   - On steps 1..(K - 1), `prepare_agent_chat` admits a tool step only when
-#     `available >= (E_k + O) + (E_k + dM + O)` (lookahead for the following conclusion), otherwise it
-#     switches immediately to the tool-free conclusion (degrading O down to >= 800 tokens if needed).
+#     `available >= (E_k + O) + (max(E_k, E_k_final_base) + dM + max(O, F))` (lookahead for the following conclusion,
+#     where F = `limits_json["min_final_output_tokens"]`: copilot=2,000, repurchase=1,200, shadow=1,800), otherwise it
+#     switches immediately to the tool-free conclusion (degrading O down to >= F if needed).
 #   - On step K = max_steps, tools are omitted and `_FINAL_STEP_INSTRUCTION` (+359 B) is appended.
 # Measured step-1 UTF-8 bytes with real MCP tool definitions (`mcp__ark__` DSH prefixes, after Item 3 docstring):
 #   - customer_order_copilot v6 (10 tools, max_steps=6, O=4,000):
@@ -183,7 +184,10 @@ PROFILE_SEEDS = [
             "get_customer_source_chunks",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 215000},
+        "limits_json": {
+            "max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000,
+            "min_final_output_tokens": 2000, "max_total_tokens": 215000,
+        },
         "policy_json": {
             "read_only": True, "human_confirm_business_write": True, "evidence_required": True,
             "claim_evidence_required": True,
@@ -214,7 +218,10 @@ PROFILE_SEEDS = [
             "get_customer_actions", "get_customer_evidence",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {"max_steps": 4, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 115000, "max_daily_share": 0.5},
+        "limits_json": {
+            "max_steps": 4, "timeout_seconds": 240, "max_output_tokens": 2500,
+            "min_final_output_tokens": 1200, "max_total_tokens": 115000, "max_daily_share": 0.5,
+        },
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,
@@ -240,7 +247,10 @@ PROFILE_SEEDS = [
         "system_prompt": _SHADOW_PROMPT,
         "skill_manifest": [{"name": "ark-lead-discovery-shadow", "version": "2"}],
         "tool_allowlist": ["search_web", "fetch_public_page"],
-        "limits_json": {"max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000, "max_total_tokens": 1250000},
+        "limits_json": {
+            "max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000,
+            "min_final_output_tokens": 1800, "max_total_tokens": 1250000,
+        },
         "policy_json": {
             "read_only": True, "shadow_only": True, "evidence_required": True,
             "artifact_type": "sales_discovery_shadow_result", "max_artifacts": 1,
