@@ -57,7 +57,9 @@ def receipt_app(assembled, service_schema, monkeypatch):
     metadata=MetaData()
     for model in (Receipt,ReceiptAttachment,ReceiptLog):
         Table(model.__tablename__,metadata,*(Column(column.name,column.type,
-            primary_key=column.primary_key,nullable=False if column.primary_key else True)
+            primary_key=column.primary_key,
+            # Migration 156 permits an unknown intent actor, never an anonymous receipt.
+            nullable=not column.primary_key and not (model is Receipt and column.name=="created_by"))
             for column in model.__table__.columns))
     metadata.create_all(a.ctx.engine)
     # Mirror migration156's global remote mapping constraint before any receipt

@@ -11,34 +11,14 @@ from sqlalchemy.orm import Session
 from app.auth.models import ArkRole
 from app.invoice.models import Invoice,InvoiceItem
 from app.portal.models import Conversion,OrderRequest
-from app.receipt import attachments,generation_service,remote
+from app.receipt import attachments,balance,generation_service,invoice_link,remote
+from mysql_generation_presale import create_presale
 from app.receipt.models import Receipt,ReceiptIntent,ReceiptLog,ReceiptAttachment
 from app.semifinished.models import InvoiceAllocation
 from test_mysql_full_application import assembled,boot  # noqa: F401
 from test_mysql_receipt_authority import receipt_app,login,change_user  # noqa: F401
 from test_mysql_receipt_reads import read_app,read_snapshot  # noqa: F401
-from test_mysql_receipt_generation import generation_app,assert_converted  # noqa: F401
-
-
-def assert_conversion_delta(before,after,c,identity):
-    # All columns of the explicitly finite 15-model graph; not the entire database.
-    models=(Receipt,ReceiptLog,ReceiptAttachment,ReceiptIntent)
-    old_receipts={row[0]:row for row in before[0]}
-    new_receipts={row[0]:row for row in after[0]}
-    assert set(new_receipts)==set(old_receipts)|{identity}
-    assert all(new_receipts[key]==row for key,row in old_receipts.items())
-    old_logs={row[0]:row for row in before[1]};new_logs={row[0]:row for row in after[1]}
-    assert len(new_logs)==len(old_logs)+1
-    assert all(new_logs[key]==row for key,row in old_logs.items())
-    for index,allowed in [(2,{'receipt_id'}),(3,{'status','receipt_id','last_error','updated_at'})]:
-        names=list(models[index].__table__.columns.keys())
-        previous={row[0]:row for row in before[index]};current={row[0]:row for row in after[index]}
-        assert set(previous)==set(current)
-        for key,values in previous.items():
-            selected=key==c.proofs['intent'] if index==2 else values[names.index('invoice_id')]==c.invoice_id
-            for name,old,new in zip(names,values,current[key]):
-                if not selected or name not in allowed:assert old==new,(index,key,name,old,new)
-    assert before[4:]==after[4:]
+from test_mysql_receipt_generation import generation_app,assert_converted,assert_conversion_delta  # noqa: F401
 
 
 def generate(c,actor=None):
@@ -50,12 +30,14 @@ def generate(c,actor=None):
 
 
 @pytest.mark.parametrize('kind,amount,charge',[('stock','32','2'),('stock','108','8'),('presale','32','2'),('presale','86.40','5.40')])
-def test_core_original_partial_final_fee_and_presale_purpose(generation_app,kind,amount,charge):
+def test_core_original_partial_final_fee_and_presale_purpose(generation_app,kind,amount,charge,monkeypatch):
     c=generation_app
-    with Session(c.ctx.engine) as db:
-        db.get(Invoice,c.invoice_id).order_type=kind
-        db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id==c.invoice_id)).amount=Decimal(amount)
-        db.commit()
+    if kind=='presale':
+        create_presale(c,monkeypatch,product='120',surcharge='8',gross=amount,charge=None)
+    else:
+        with Session(c.ctx.engine) as db:
+            db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id==c.invoice_id)).amount=Decimal(amount)
+            db.commit()
     before=read_snapshot(c)
     identity=generate(c);assert identity==assert_converted(c,amount,charge)
     assert_conversion_delta(before,read_snapshot(c),c,identity)
@@ -269,24 +251,41 @@ def test_core_valid_converted_history_does_not_need_new_ready_or_io(generation_a
 
 
 
-@pytest.mark.parametrize('invalid',['over_product','zero_net'])
-def test_core_presale_net_guard_rechecked_with_actual_fee(generation_app,invalid):
+@pytest.mark.parametrize('case',['over_product','zero_net','equal_charge'])
+def test_core_presale_net_guard_rechecked_with_actual_fee(generation_app,case,monkeypatch):
     c=generation_app
-    with Session(c.ctx.engine) as db:
-        invoice=db.get(Invoice,c.invoice_id);invoice.order_type='presale'
-        intent=db.scalar(select(ReceiptIntent).where(ReceiptIntent.invoice_id==invoice.id))
-        if invalid=='over_product':intent.amount=Decimal('108')  # Actual charge8, net100 > product81.
-        else:
-            # Consistent original product1 + surcharge2 = total3. Cent rounding
-            # makes gross0.01 entirely fee; such a deposit must never be recorded.
-            invoice.total_amount=Decimal('3');invoice.product_amount=Decimal('1')
-            invoice.surcharge_amount=Decimal('2');invoice.shipping_fee=0;invoice.internal_accessory=0
-            for row in db.scalars(select(Receipt).where(Receipt.invoice_id==invoice.id)):row.status='void'
-            item=db.scalar(select(InvoiceItem).where(InvoiceItem.invoice_id==invoice.id))
-            item.quantity=1;item.price_per_piece=Decimal('1');item.total_price=Decimal('1')
-            assert all(name in item.__table__.columns for name in ('price_per_piece','total_price'))
-            intent.amount=Decimal('0.01')
-        db.commit()
+    if case!='over_product':
+        create_presale(c,monkeypatch,product='1',surcharge='2',gross='0.01',
+                       charge=None if case=='zero_net' else '0.01',submit=False)
+        before=read_snapshot(c)
+        with Session(c.ctx.engine) as db:
+            invoice=db.get(Invoice,c.invoice_id)
+            with pytest.raises(invoice_link.ReceiptSyncBlocked,match='^预售收款扣除银行手续费后的净额必须大于零$'):
+                invoice_link.arm(db,invoice,c.ctx.actor)
+        assert read_snapshot(c)==before and c.calls==[]
+        # An invalid legacy ready record cannot be made through arm. Exercise the
+        # independent final guard on a deliberately injected historical record.
+        with Session(c.ctx.engine) as db:
+            invoice=db.get(Invoice,c.invoice_id)
+            invoice.status=invoice.sync_status='synced'
+            invoice.xiaoman_order_id=str(invoice.id+1000000)
+            invoice_link.get_intent(db,invoice.id).status='ready'
+            db.commit()
+        before=read_snapshot(c)
+        with pytest.raises(ValueError,match='^预售收款扣除银行手续费后的净额必须大于零$'):generate(c)
+        assert read_snapshot(c)==before and c.calls==[]
+        return
+    create_presale(c,monkeypatch)
     before=read_snapshot(c)
-    with pytest.raises(ValueError,match='预付款净额'):generate(c)
-    assert read_snapshot(c)==before and c.calls==[]
+    identity=generate(c)
+    assert identity==assert_converted(c,'108','8')
+    after=read_snapshot(c)
+    assert_conversion_delta(before,after,c,identity)
+    with Session(c.ctx.engine) as db:
+        row=db.get(Receipt,identity)
+        invoice=db.get(Invoice,c.invoice_id)
+        assert row.purpose=='presale_deposit' and row.amount-row.bank_charge==100>invoice.total_amount==invoice.product_amount==81
+        summary=balance.calculate(db,invoice,{'rows':[]})
+        assert Decimal(summary['registered_amount'])==108 and Decimal(summary['remaining_amount'])==-27
+    c.io.clear()
+    assert generate(c)==identity and read_snapshot(c)==after and c.io==[] and c.calls==[]
