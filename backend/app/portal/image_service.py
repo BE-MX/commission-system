@@ -16,6 +16,7 @@ from app.core.storage.cos import StorageError, validate_key
 from app.portal import admin_service as admin, auth_service, catalog_admin_service
 from app.portal.domain import require_version
 from app.portal.errors import reject
+from app.portal.item_attributes import is_option_item, standard_color
 from app.portal.models import AuditEvent, CatalogGrant, CatalogItem
 
 logger = logging.getLogger('commission')
@@ -135,19 +136,33 @@ def approved_ticket(db, reference):
             'record': record}
 
 
-def swatch_ticket(db, token, swatch_id, version):
+def _can_view_swatch(db, principal, key):
     from app.portal.catalog_service import authorized_items
-    from app.portal.family_service import color_key
+    from app.portal.family_service import color_key, split_color_key
+    from app.portal.models import ProductFamily
+
+    # A disabled family still owns its prefix. Never treat its swatches as hair colors.
+    if ':' in key:
+        families = {row.code: row for row in db.scalars(select(ProductFamily).where(
+            ProductFamily.site_id == principal.site.id, ProductFamily.option_axes_json.is_not(None)))}
+        code, color = split_color_key(key, families)
+        if code is not None:
+            family = families[code]
+            return family.status == 'enabled' and any(
+                row.family_id == family.id and is_option_item(row) and row.image_asset_id
+                and color_key(standard_color(row)) == color for row in authorized_items(db, principal))
+    return any(not is_option_item(row) and color_key(standard_color(row)) == key
+               for row in authorized_items(db, principal))
+
+
+def swatch_ticket(db, token, swatch_id, version):
     from app.portal.models import ColorSwatch
     principal, _ = auth_service.authenticate(db, token)
     principal.require('catalog')
     swatch = db.scalar(select(ColorSwatch).where(ColorSwatch.public_id == str(swatch_id),
         ColorSwatch.site_id == principal.site.id, ColorSwatch.status == 'enabled',
         ColorSwatch.row_version == version).execution_options(populate_existing=True))
-    # A swatch is visible only while the customer holds a published item in that color.
-    if swatch is None or not swatch.image_asset_id or not any(
-            color_key((row.standard_json or {}).get('color')) == swatch.color_key
-            for row in authorized_items(db, principal)):
+    if swatch is None or not swatch.image_asset_id or not _can_view_swatch(db, principal, swatch.color_key):
         reject('IMAGE_UNAVAILABLE', 'This color image is not available.', 404)
     return approved_ticket(db, swatch.image_asset_id)
 
@@ -161,10 +176,12 @@ def family_ticket(db, token, code, version):
         ProductFamily.row_version == version).execution_options(populate_existing=True))
     if family is None or not family.cover_image_asset_id:
         reject('IMAGE_UNAVAILABLE', 'This product image is not available.', 404)
+    visible = (CatalogItem.option_values_json.is_not(None) if family.option_axes_json is not None
+               else CatalogItem.grade.in_(family.allowed_grades))
     member = db.scalar(select(CatalogItem.id).join(CatalogGrant,
         CatalogGrant.catalog_item_id == CatalogItem.id).where(
         CatalogItem.site_id == principal.site.id, CatalogItem.family_id == family.id,
-        CatalogItem.status == 'published', CatalogItem.grade.in_(family.allowed_grades),
+        CatalogItem.status == 'published', visible,
         CatalogGrant.access_id == principal.access.id, CatalogGrant.status == 'enabled').limit(1))
     if member is None:
         reject('IMAGE_UNAVAILABLE', 'This product image is not available.', 404)
