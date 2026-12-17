@@ -835,14 +835,14 @@ T1 = 当前公海且有历史订单；T2 = 无历史订单但有企业邮箱、�
 
 ## 企业知识库（迁移 101/105/112，2026-08-09 至 2026-08-13）
 
-- `ark_knowledge_libraries`：知识库主表，软删除；迁移 105 增加 `category VARCHAR(16) NOT NULL`，值为 company/department/personal，存量行回填 company 后再收紧为非空；迁移 `303_knowledge_hub_batch1` 新增 `visibility VARCHAR(16) NOT NULL DEFAULT 'members'`（`members`/`all_readers`），仅迁移 SQL 回填 `category='company' AND managed_by IS NULL` 为 `all_readers`。
+- `ark_knowledge_libraries`：知识库主表，软删除；迁移 105 增加 `category VARCHAR(16) NOT NULL`，值为 company/department/personal，存量行回填 company 后再收紧为非空；迁移 `306_knowledge_hub_batch1` 新增 `visibility VARCHAR(16) NOT NULL DEFAULT 'members'`（`members`/`all_readers`），仅迁移 SQL 回填 `category='company' AND managed_by IS NULL` 为 `all_readers`。
 - `ark_knowledge_library_members`：资源 ACL，`(library_id,user_id)` 唯一，角色为 viewer/editor/reviewer/admin。
 - `ark_knowledge_documents`：目录和文档树；`draft_revision_id`、`published_revision_id` 与 `pending_approval_id` 分开保存，避免草稿覆盖线上内容。
 - `ark_knowledge_revisions`：不可变 Tiptap JSON 和派生纯文本，`(document_id,version_no)` 唯一。
 - `ark_knowledge_approval_requests`：审批绑定不可变 revision；`(document_id,pending_slot)` 唯一，pending 时 slot=1，approved/rejected/cancelled 终态置 NULL，数据库层阻止并发双待审。知识库或节点软删除时关联待审批进入 cancelled。
 - `ark_knowledge_audit_logs`：成员、编辑、审批和 MCP 读取的追加式安全审计。
 
-## 企业知识中枢 Batch 1（迁移 `303_knowledge_hub_batch1`，前置 `299_invoice_delegate_receipt`）
+## 企业知识中枢 Batch 1（迁移 `306_knowledge_hub_batch1`，前置 `305_invoice_declarations`）
 
 - `ark_knowledge_sections`：已发布段落及超过 1200 字子块索引；与现行 `reply_sources.sections()` 切分边界一致，`(revision_id, section_index, chunk_no)` 唯一，`body_text`/`section_text` MySQL 使用 `MEDIUMTEXT`。
 - `ark_knowledge_index_states`：单行全局索引代次表（`id=1` 检查约束，`generation` 每次影响索引/权限/停用词字典的事务提交前 +1；`is_disclosures_imported` 记录是否已完成对客口径历史 JSON 配置导入切换；`has_skipped_mandatory` 标记最近一次导入是否因跳过必带红线而须保持失败关闭；`disclosures_version` 为对客授权口径版本号）。
