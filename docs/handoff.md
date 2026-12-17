@@ -1,3 +1,31 @@
+## 2026-12-17 知识中枢 KH-00、批 1、批 2 与 DSH 证据上报修复合并回 main（已合并，未推送，未部署，Claude）
+
+- 经亮哥授权，集成分支 `claude/knowledge-hub-integration` 快进合入本地 main，基点 `origin/main` `01fc2a65`。合入内容：
+  - KH-00：自动接管在知识不可用时一律转人工；
+  - 批 1：切段、统一检索、对客口径、下架与回滚；
+  - 批 2：目录、MCP 与 OpenClaw 知识接口、订单助手 v6 接入知识工具、元数据侧栏、覆盖诊断。2026-12-17 已瘦身：复购 v5、影子 v1 与原 main 一致；预算只保留日总额（默认 2,000,000）、单次上限、最后一步不带工具收尾；
+  - `antigravity/dsh-tool-succeeded-evidence`：DSH worker 的成功事件改为只上报 `{call_id, output.evidence_refs}`。此前自 2026-08-31 起这类事件全部被后端拒收，内置 Agent 拿不到工具证据。
+- 设计与取舍见 [知识中枢设计 v3](requirements/2026-12-15-knowledge-hub-design.md) 0.6 节。
+- **迁移改号**：开发时用的 `303_knowledge_hub_batch1` 与 main 的 `303_dynamic_print_channels` 撞号，已改为 `306_knowledge_hub_batch1`，接在 `305_invoice_declarations` 后，Alembic 只有一个 head。
+- **验证**：使用不含 `.env` 的检出和 SQLite，未连生产。
+  - 后端全量（排除需真实 MySQL 的 `tests/portal_mysql`）：75 失败、1 错误。同样命令在 `origin/main` 上为 74 失败、1 错误。唯一多出的 `test_platform_timezone` 时钟文本守卫已修复，修后相关 602 项中只剩 2 项既有失败。
+  - DSH worker 26 项通过；OpenClaw 94 项通过。
+  - 前端构建成功，权限矩阵通过；知识前端测试除 `knowledgeAiResources` 的 4 项既有失败外全过。
+  - 约定检查无违规。
+  - 独立审查：瘦身两轮（第二轮通过）；DSH 修复一轮，通过。
+- **部署前须知**（部署另行授权）：
+  1. 先部署后端，再部署 OpenClaw 侧车，因为搜索响应结构变了，侧车 Zod 为 `.strict()`。
+  2. MCP `search_knowledge` / `get_knowledge_section` 为段级返回，需通知外部 MCP 使用方。
+  3. 部署后：
+     - 在 `/system/ai` 手动更新 `mail_outreach_generate` preset；
+     - 给审批人手动授予 `knowledge_disclosure:review`；
+     - 调用 `POST /api/knowledge/disclosures/import`，把对客口径从 JSON 切到数据库。
+  4. 生产 `.env` 若写死 `AGENT_RUNTIME_DAILY_TOKEN_BUDGET=200000`，需删掉或改为 2000000。
+  5. 21 条回复绑定都没有 `has_price_authority`，在亮哥指定可报价段落之前，带价格的自动回复会全部转人工。
+  6. 公司库改为全员可读之前，必须先完成 KH-0a 生产只读导出核对。
+  7. DSH 修复需要连同 worker 一起发布，内置 Agent 才能拿到证据；如有条件，跑一次 `RUN_REAL_DSH_SMOKE=1`。
+- 主目录中别人未提交的 `docs/README.md`、`docs/document-catalog.md`、`docs/handoff.md` 改动，合并前暂存，合并后恢复，内容未动。
+
 ## 2026-12-17 建单后自动申报（隔离联调通过，未部署）
 
 - `codex/waybill-auto-declaration` 支持建单确认后自动预填和提交，缺项打开本票草稿。使用隔离方舟测试订单，DHL C、D、9610 及 FedEx C 均获测试接口受理。另验 D 类漏填合同号先留草稿，补齐后受理。未验证最终放行，沙箱不打印。
