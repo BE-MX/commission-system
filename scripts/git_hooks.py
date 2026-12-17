@@ -61,10 +61,11 @@ HOOK_NAMES = ("pre-commit", "pre-merge-commit", "pre-push")
 SOURCE_REF = "main"
 PIN_MARKER = "ark.hooksPinned"    # 共享 git 配置里的「已固定」标记，垫片据此决定只跑固定那份
 ZERO_SHA = "0" * 40
-AGENT_PREFIXES = ("claude", "codex", "kimi", "accio", "antigravity")
+AGENT_PREFIXES = ("claude", "codex", "kimi", "accio", "antigravity", "opencode")
 # 代理运行时给子进程设置的环境变量 → 运行时名（None = 通用特征，只说明「是代理」，不说明是哪个）。
 # 2026-12-03 本机实测：在 Claude Code 会话、`codex exec`、`agy -p` 里执行命令读取环境。
 # Kimi Code（订阅 403 跑不起来）与 Accio Work（桌面应用，无命令行）未实测，没有特征，只能靠自行声明。
+# OpenCode（2026-12-17 加入，经 T3 派活运行 Step 5 等模型）子 shell 的环境特征尚未实测，同样靠自行声明。
 # 不收只要在 Orca 终端就有的变量（如 ORCA_APP_VERSION / ORCA_TERMINAL_HANDLE），以免拦住人工推送。
 # 值为空或 0/false/no/off 的变量不算特征。
 AGENT_MARKERS = (

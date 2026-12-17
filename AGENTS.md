@@ -1,6 +1,6 @@
-# AGENTS.md — 多智能体 Git 协作约定（codex / kimi / claude / accio / antigravity 通用）
+# AGENTS.md — 多智能体 Git 协作约定（codex / kimi / claude / accio / antigravity / opencode 通用）
 
-本仓库由多个 AI 编码代理并行开发（Claude Code / Codex / Kimi Code / Accio Work / Antigravity），各自工作在独立 git worktree。完整项目规范见同目录 `CLAUDE.md`（宪法）与 `.agents/skills/completion-checklist/SKILL.md`（完工 DoD 与新模块 checklist 的维护来源）；本文件是跨代理 Git 约定的唯一来源；CLAUDE.md 只引用它。协作中的自主性、澄清、批准与完成默认值遵守用户级 AGENTS.md，项目技术和数据安全约束仍然适用。
+本仓库由多个 AI 编码代理并行开发（Claude Code / Codex / Kimi Code / Accio Work / Antigravity / OpenCode），各自工作在独立 git worktree。完整项目规范见同目录 `CLAUDE.md`（宪法）与 `.agents/skills/completion-checklist/SKILL.md`（完工 DoD 与新模块 checklist 的维护来源）；本文件是跨代理 Git 约定的唯一来源；CLAUDE.md 只引用它。协作中的自主性、澄清、批准与完成默认值遵守用户级 AGENTS.md，项目技术和数据安全约束仍然适用。
 
 ## Worktree 与分支
 
@@ -9,6 +9,7 @@
   - `commission-system-kimi` = Kimi Code
   - `commission-system-accio-<topic>` = Accio Work，按任务创建，用完 `git worktree remove` 清理
   - `commission-system-antigravity-<topic>` = Antigravity（小型前端实现），按任务创建，用完 `git worktree remove` 清理
+  - `opencode/<topic>` 分支 = OpenCode（2026-12-17 起承接新开发，模型 Step 5），由 T3 按任务创建 worktree，用完清理；`ARK_AGENT=opencode` 自行声明
   - 其余 `commission-system-*` = 按任务临时创建，用完 `git worktree remove` 清理
 - 分支命名用 `<tool>/<topic>`，代理前缀及归属见 `scripts/git_hooks.py` 的 `check_branch`。
 - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current` 和 `git diff --cached` 核对目录、分支及提交内容。各 worktree 的 HEAD 和 index 独立，objects 和分支 refs 共享；不要在错误目录执行命令。

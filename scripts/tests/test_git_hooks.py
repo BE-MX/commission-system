@@ -227,7 +227,7 @@ class PreCommitTests(RepoCase):
         with patch_env({"CODEX_THREAD_ID": "t"}), mock.patch("sys.stderr") as err:
             self.assertEqual(HOOKS.pre_commit(self.repo), 1)
         text = "".join(call.args[0] for call in err.write.call_args_list)
-        self.assertIn("ARK_AGENT=<claude|codex|kimi|accio|antigravity>", text)
+        self.assertIn("ARK_AGENT=<claude|codex|kimi|accio|antigravity|opencode>", text)
 
     def test_orca_terminal_without_agent_session_counts_as_human(self):
         self.stage("a.txt", "ok\n")
@@ -243,6 +243,16 @@ class PreCommitTests(RepoCase):
         self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 1)
         run(self.repo, "checkout", "-q", "main")
         self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 1)
+
+    def test_opencode_prefix(self):
+        run(self.repo, "checkout", "-q", "-b", "opencode/x")
+        self.stage("a.txt", "ok\n")
+        self.assertEqual(self.pre_commit(ARK_AGENT="opencode"), 0)
+        self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 1)
+        run(self.repo, "checkout", "-q", "-b", "codex/z")
+        self.assertEqual(self.pre_commit(ARK_AGENT="opencode"), 1)
+        run(self.repo, "checkout", "-q", "main")
+        self.assertEqual(self.pre_commit(ARK_AGENT="opencode"), 1)
 
     def test_main_blocked_in_linked_worktree(self):
         run(self.repo, "checkout", "-q", "-b", "accio/side")
