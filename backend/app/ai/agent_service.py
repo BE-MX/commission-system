@@ -341,10 +341,6 @@ def _step_and_runtime_limits(db: Session, run: AgentRun, profile: AgentProfile) 
     return remaining, current_step, max_steps
 
 
-def _remaining_runtime_seconds(db: Session, run: AgentRun, profile: AgentProfile) -> int:
-    return _step_and_runtime_limits(db, run, profile)[0]
-
-
 def prepare_agent_chat(
     db: Session,
     *,

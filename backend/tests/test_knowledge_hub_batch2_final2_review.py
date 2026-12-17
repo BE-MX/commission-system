@@ -6,7 +6,7 @@ import asyncio
 from datetime import date, datetime
 from decimal import Decimal
 import json
-import subprocess
+import hashlib
 
 import pytest
 
@@ -355,21 +355,26 @@ def test_item4_redline_shrink_degrades_and_omits_surplus_before_cutting_top3_for
         assert len(rl["section_text"].encode("utf-8")) >= 1_800
 
 
+# sha256 of json.dumps(seed, ensure_ascii=False, sort_keys=True) for the pre-knowledge-hub
+# main seeds (fbf29d4a / 01fc2a65). Repurchase v5 and shadow v1 must stay byte-identical.
+_FROZEN_MAIN_SEED_SHA256 = {
+    "repurchase_risk_analyst": (5, "2415f943896b21385058f0115817df50a0b6fe708b89e7963d31c085bdf605fc"),
+    "sales_discovery_shadow": (1, "eadb7748c4b8738f372c6d090d5ce5128af0622f211f525410382bdea14833cb"),
+}
+
+
 def test_slim_repurchase_v5_and_shadow_v1_seeds_match_main_and_copilot_v6_contract(db):
-    main_src = subprocess.check_output(["git", "show", "main:backend/app/agent_runtime/seed.py"], text=True)
-    main_ns: dict = {}
-    exec(compile(main_src, "main_seed.py", "exec"), main_ns)
-    main_seeds = {item["profile_key"]: item for item in main_ns["PROFILE_SEEDS"]}
     cur_seeds = {item["profile_key"]: item for item in runtime_seed.PROFILE_SEEDS}
 
     runtime_seed.seed_default_profiles(db)
 
-    for key in ("repurchase_risk_analyst", "sales_discovery_shadow"):
-        assert json.dumps(cur_seeds[key], ensure_ascii=False, sort_keys=True) == json.dumps(
-            main_seeds[key], ensure_ascii=False, sort_keys=True,
-        )
+    for key, (version, digest) in _FROZEN_MAIN_SEED_SHA256.items():
+        expected = cur_seeds[key]
+        assert expected["version"] == version
+        assert hashlib.sha256(
+            json.dumps(expected, ensure_ascii=False, sort_keys=True).encode("utf-8"),
+        ).hexdigest() == digest
         row = runtime_service.get_active_profile(db, key)
-        expected = main_seeds[key]
         assert row.version == expected["version"]
         assert row.tool_allowlist == expected["tool_allowlist"]
         assert row.limits_json == expected["limits_json"]
