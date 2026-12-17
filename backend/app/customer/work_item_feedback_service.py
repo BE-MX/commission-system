@@ -31,7 +31,10 @@ def item_artifacts(db, user, item, access):
         # Artifacts retain citations; full content is returned only after live customer and source checks.
         from app.agent_runtime import artifact_service
         from app.agent_runtime.evidence_validation import validate_ark_claim_evidence
+        from app.agent_runtime.models import AgentProfile
 
+        profile = db.get(AgentProfile, run.profile_id)
+        allow_knowledge = artifact_service.profile_allows_knowledge_evidence(profile)
         ev_list = artifact.evidence_json or []
         fact_profile_version = next(
             (
@@ -48,7 +51,8 @@ def item_artifacts(db, user, item, access):
             profile_version=fact_profile_version,
             max_classification=access.max_data_classification,
             max_visibility=access.max_visibility_scope,
-            delegated_identity=artifact_service.delegated_run_identity(db, run),
+            delegated_identity=artifact_service.delegated_run_identity(db, run) if allow_knowledge else None,
+            allow_knowledge=allow_knowledge,
         )
         visible = not errors
         results.append({"target_id": f"artifact:{artifact.id}", "target_revision": artifact_revision(artifact),

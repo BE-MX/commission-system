@@ -385,6 +385,7 @@ def validate_ark_claim_evidence(
     db: Session, *, citations: list[dict], customer_id: int | None,
     profile_version: int | None, max_classification: str, max_visibility: str,
     delegated_identity: dict | None = None,
+    allow_knowledge: bool = True,
 ) -> list[str]:
     if customer_id is None:
         return ["Ark customer scope is missing"]
@@ -394,6 +395,9 @@ def validate_ark_claim_evidence(
     for index, citation in enumerate(citations):
         ref = str(citation.get("evidence_ref") or "") if isinstance(citation, dict) else ""
         if ref.startswith("knowledge:"):
+            if not allow_knowledge:
+                errors.append(f"Ark evidence {index + 1} uses unsupported evidence_ref")
+                continue
             m = _KNOWLEDGE_REF_RE.fullmatch(ref)
             if m is None:
                 errors.append(f"Ark evidence {index + 1} uses unsupported evidence_ref")

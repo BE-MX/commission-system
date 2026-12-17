@@ -42,6 +42,7 @@ _KNOWLEDGE_EVIDENCE_RE = re.compile(r"^knowledge:([1-9][0-9]*):([1-9][0-9]*):(0|
 def validate_claim_evidence(
     citations: list[dict], *, returned_evidence: list[dict],
     customer_id: int, profile_version: int | None,
+    allow_knowledge: bool = True,
 ) -> list[str]:
     """Reject claims not backed by the exact current tool evidence envelope."""
     errors: list[str] = []
@@ -72,6 +73,9 @@ def validate_claim_evidence(
             continue
         ref = str(item.get("evidence_ref") or "")
         if ref.startswith("knowledge:"):
+            if not allow_knowledge:
+                errors.append(f"claim citation {index + 1} uses unsupported knowledge:* evidence for this profile")
+                continue
             has_knowledge = True
             for key in ("tool_call_id", "evidence_ref", "evidence_content_hash"):
                 if not item.get(key) and item.get(key) != 0:

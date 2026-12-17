@@ -16,6 +16,13 @@ from app.customer.models import CustomerAccount, CustomerAgentRunScope, Customer
 
 
 _ARABIC_QUANTITY_RE = re.compile(r"[0-9０-９]|[%％$￥¥€]")
+_KNOWLEDGE_TOOLS = frozenset({"list_knowledge_catalog", "search_knowledge", "get_knowledge_section"})
+
+
+def profile_allows_knowledge_evidence(profile: AgentProfile | None) -> bool:
+    if profile is None:
+        return False
+    return bool(_KNOWLEDGE_TOOLS & set(profile.tool_allowlist or []))
 
 
 def _raw_tool_name(value: str) -> str:
@@ -115,6 +122,7 @@ def validate_output(
     evidence_sets = [("证据", evidence)]
     if embedded != evidence:
         evidence_sets.append(("成果内证据", embedded))
+    allow_knowledge = profile_allows_knowledge_evidence(profile)
     for label, items in evidence_sets:
         for index, item in enumerate(items):
             if not isinstance(item, dict):
@@ -131,6 +139,8 @@ def validate_output(
             expected_source = (successful_tool_calls or {}).get(call_id)
             if source and expected_source and _raw_tool_name(source) != expected_source:
                 errors.append(f"{label}第 {index + 1} 条来源与工具调用不匹配")
+            if not allow_knowledge and str(item.get("evidence_ref") or "").startswith("knowledge:"):
+                errors.append(f"{label}第 {index + 1} 条不支持 knowledge:* 证据")
     if policy.get("claim_evidence_required"):
         if returned_evidence is not None and customer_id is not None:
             from app.agent_runtime.evaluation_service import validate_claim_evidence
@@ -139,6 +149,7 @@ def validate_output(
                     f"{label}: {message}" for message in validate_claim_evidence(
                         items, returned_evidence=returned_evidence,
                         customer_id=customer_id, profile_version=profile_version,
+                        allow_knowledge=allow_knowledge,
                     )
                 )
         evidence_ids = {
@@ -198,12 +209,14 @@ def create_artifact(
         policy = profile.policy_json or {}
         if content.get("evidence") != evidence:
             errors.append("content evidence must exactly match artifact evidence")
+        allow_knowledge = profile_allows_knowledge_evidence(profile)
         errors.extend(validate_ark_claim_evidence(
             db, citations=evidence, customer_id=customer_id,
             profile_version=profile_version,
             max_classification=policy.get("max_data_classification", "internal_business"),
             max_visibility=policy.get("max_visibility_scope", "customer_team"),
-            delegated_identity=delegated_run_identity(db, run),
+            delegated_identity=delegated_run_identity(db, run) if allow_knowledge else None,
+            allow_knowledge=allow_knowledge,
         ))
     if errors:
         raise ConflictError("成果校验失败: " + "; ".join(errors))
@@ -299,11 +312,13 @@ def decide_artifact(
         if (profile.policy_json or {}).get("claim_evidence_required"):
             customer_id, profile_version = customer_evidence_scope(db, run)
             policy = profile.policy_json or {}
+            allow_knowledge = profile_allows_knowledge_evidence(profile)
             errors = validate_ark_claim_evidence(db, citations=artifact.evidence_json or [],
                 customer_id=customer_id, profile_version=profile_version,
                 max_classification=policy.get("max_data_classification", "internal_business"),
                 max_visibility=policy.get("max_visibility_scope", "customer_team"),
-                delegated_identity=delegated_run_identity(db, run))
+                delegated_identity=delegated_run_identity(db, run) if allow_knowledge else None,
+                allow_knowledge=allow_knowledge)
             if errors:
                 raise ConflictError("成果证据已变化: " + "; ".join(errors))
     artifact.decision_status = decision

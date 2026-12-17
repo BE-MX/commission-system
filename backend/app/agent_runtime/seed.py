@@ -30,6 +30,13 @@ _SHADOW_PROMPT = """你是莱莎方舟新客户开发影子 Agent。你只能针
 _CUSTOMER_EVIDENCE_PROMPT = (
     "\n成功工具事件只接受 payload.output 为已解析 JSON object 的规范形态，证据位于其中的 "
     "evidence_refs；不得提交 JSON 字符串或顶层 evidence_refs。每条 evidence 必须设置唯一 "
+    "claim_id，原样复制工具 evidence_refs 中的 evidence_ref、"
+    "evidence_content_hash、customer_id、profile_version、freshness，并回传成功调用的 "
+    "tool_call_id，以 source 填写对应工具名；不得自行改写这些字段。"
+)
+_COPILOT_EVIDENCE_PROMPT = (
+    "\n成功工具事件只接受 payload.output 为已解析 JSON object 的规范形态，证据位于其中的 "
+    "evidence_refs；不得提交 JSON 字符串或顶层 evidence_refs。每条 evidence 必须设置唯一 "
     "claim_id 并回传成功调用的 tool_call_id 与 source 工具名，不得自行改写。"
     "客户事实（evidence_ref 以 fact: 开头）必须原样复制 evidence_ref、evidence_content_hash、"
     "customer_id、profile_version、freshness。"
@@ -38,7 +45,7 @@ _CUSTOMER_EVIDENCE_PROMPT = (
     "若 search_knowledge 返回的红线带 section_text_truncated=true，须先调用 get_knowledge_section 读取该段完整正文。"
     "每条客户判断与建议必须至少包含一条 fact:* 客户事实证据；知识证据不得单独支撑客户判断。"
 )
-_COPILOT_PROMPT += _CUSTOMER_EVIDENCE_PROMPT
+_COPILOT_PROMPT += _COPILOT_EVIDENCE_PROMPT
 _REPURCHASE_PROMPT += _CUSTOMER_EVIDENCE_PROMPT
 _SHADOW_PROMPT += "\n每个 candidate 必须包含 source_url、source 工具名和取得该证据的成功 tool_call_id。"
 
@@ -52,59 +59,74 @@ def _schema(required: list[str], properties: dict) -> dict:
     }
 
 
-def _evidence_array(*, customer_envelope: bool = False) -> dict:
-    if not customer_envelope:
+def _evidence_array(*, customer_envelope: bool = False, allow_knowledge: bool = False) -> dict:
+    if customer_envelope and allow_knowledge:
+        fact_item_schema = {
+            "type": "object",
+            "required": [
+                "claim_id", "tool_call_id", "source", "evidence_ref",
+                "evidence_content_hash", "customer_id", "profile_version", "freshness",
+            ],
+            "properties": {
+                "claim_id": {"type": "string", "minLength": 1},
+                "tool_call_id": {"type": "string", "minLength": 1},
+                "source": {"type": "string", "minLength": 1},
+                "evidence_ref": {"type": "string", "pattern": "^fact:"},
+                "evidence_content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "customer_id": {"type": "integer", "minimum": 1},
+                "profile_version": {"type": "integer", "minimum": 1},
+                "freshness": {"const": "current"},
+            },
+            "additionalProperties": False,
+        }
+        knowledge_item_schema = {
+            "type": "object",
+            "required": [
+                "evidence_ref", "tool_call_id", "source", "evidence_content_hash",
+            ],
+            "properties": {
+                "claim_id": {"type": "string", "minLength": 1},
+                "tool_call_id": {"type": "string", "minLength": 1},
+                "source": {"type": "string", "minLength": 1},
+                "evidence_ref": {"type": "string", "pattern": "^knowledge:"},
+                "evidence_content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "audience": {"type": "string"},
+                "authority_level": {"type": "string"},
+                "freshness": {"const": "current"},
+            },
+            "additionalProperties": False,
+        }
         return {
             "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["source", "tool_call_id"],
-                "properties": {
-                    "source": {"type": "string"},
-                    "tool_call_id": {"type": "string"},
-                    "source_url": {"type": "string"},
-                },
-                "additionalProperties": False,
-            },
+            "items": {"oneOf": [fact_item_schema, knowledge_item_schema]},
         }
-    fact_item_schema = {
-        "type": "object",
-        "required": [
+    required = ["source", "tool_call_id"]
+    properties = {
+        "source": {"type": "string"},
+        "tool_call_id": {"type": "string"},
+        "source_url": {"type": "string"},
+    }
+    if customer_envelope:
+        required = [
             "claim_id", "tool_call_id", "source", "evidence_ref",
             "evidence_content_hash", "customer_id", "profile_version", "freshness",
-        ],
-        "properties": {
+        ]
+        properties.update({
             "claim_id": {"type": "string", "minLength": 1},
-            "tool_call_id": {"type": "string", "minLength": 1},
-            "source": {"type": "string", "minLength": 1},
-            "evidence_ref": {"type": "string", "pattern": "^fact:"},
+            "evidence_ref": {"type": "string", "minLength": 1},
             "evidence_content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
             "customer_id": {"type": "integer", "minimum": 1},
             "profile_version": {"type": "integer", "minimum": 1},
             "freshness": {"const": "current"},
-        },
-        "additionalProperties": False,
-    }
-    knowledge_item_schema = {
-        "type": "object",
-        "required": [
-            "evidence_ref", "tool_call_id", "source", "evidence_content_hash",
-        ],
-        "properties": {
-            "claim_id": {"type": "string", "minLength": 1},
-            "tool_call_id": {"type": "string", "minLength": 1},
-            "source": {"type": "string", "minLength": 1},
-            "evidence_ref": {"type": "string", "pattern": "^knowledge:"},
-            "evidence_content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-            "audience": {"type": "string"},
-            "authority_level": {"type": "string"},
-            "freshness": {"const": "current"},
-        },
-        "additionalProperties": False,
-    }
+        })
     return {
         "type": "array",
-        "items": {"oneOf": [fact_item_schema, knowledge_item_schema]},
+        "items": {
+            "type": "object",
+            "required": required,
+            "properties": properties,
+            "additionalProperties": False,
+        },
     }
 
 
@@ -128,45 +150,9 @@ def _cited_statement_array() -> dict:
     }
 
 
-# Multi-step budget arithmetic for v6 profiles under Option A (with lookahead admission):
-#   - Global daily pool: AGENT_RUNTIME_DAILY_TOKEN_BUDGET = 2,000,000 (config.py default).
-#   - Per-profile daily share: repurchase_risk_analyst max_daily_share = 0.5 (1,000,000 tok/day);
-#     customer_order_copilot has no max_daily_share (bounded only by global pool & run cap).
-#   - Tool outputs for Run identities are capped at 12,000 B serialized. Re-escaping quotes, newlines
-#     and nested JSON inside the next `tool` message adds up to ~10% (+1,200 B) plus ~400 B message/tool_call
-#     framing -> dM = 12,000 * 1.1 + 400 = 13,600 B per round.
-#   - On steps 1..(K - 1), `prepare_agent_chat` admits a tool step only when
-#     `available >= (E_k + O) + (max(E_k, E_k_final_base) + dM + max(O, F))` (lookahead for the following conclusion,
-#     where F = `limits_json["min_final_output_tokens"]`: copilot=2,000, repurchase=1,200, shadow=1,800), otherwise it
-#     switches immediately to the tool-free conclusion (degrading O down to >= F if needed).
-#   - On step K = max_steps, tools are omitted and `_FINAL_STEP_INSTRUCTION` (+359 B) is appended.
-# Measured step-1 UTF-8 bytes with real MCP tool definitions (`mcp__ark__` DSH prefixes, after Item 3 docstring):
-#   - customer_order_copilot v6 (10 tools, max_steps=6, O=4,000):
-#       short prompt: B_tools = 12,379 B (raw) / 12,479 B (mcp__ark__), B_notools = 1,788 B, B_final = 2,147 B;
-#         steps 1..5 settle acc_1..5 = 67,883 tok, step-5 lookahead peak = 200,598 <= 215,000;
-#         step-6 final reserve = 142,030 <= 215,000, settled total = 91,616.
-#       real DSH envelope (with required_output_schema): B_tools = 15,537 B (raw) / 15,637 B (mcp__ark__),
-#         B_notools = 4,946 B, B_final = 5,305 B;
-#         steps 1..5 settle acc_1..5 = 73,147 tok, step-5 lookahead peak = 211,125 <= 215,000 (~3.9k task_input headroom);
-#         step-6 final reserve = 150,452 <= 215,000, settled total = 97,932.
-#   - repurchase_risk_analyst v6 (8 tools, max_steps=4, O=2,500, max_daily_share=0.5):
-#       short prompt: B_tools = 10,037 B (raw) / 10,117 B (mcp__ark__), B_notools = 1,465 B, B_final = 1,824 B;
-#         steps 1..3 settle acc_1..3 = 24,768 tok, step-3 lookahead peak = 105,213 <= 115,000;
-#         step-4 final reserve = 69,892 <= 115,000, settled total = 39,326.
-#       real DSH envelope (with required_output_schema): B_tools = 12,137 B (raw) / 12,217 B (mcp__ark__),
-#         B_notools = 3,565 B, B_final = 3,924 B;
-#         steps 1..3 settle acc_1..3 = 26,868 tok, step-3 lookahead peak = 110,813 <= 115,000 (~4.2k task_input headroom);
-#         step-4 final reserve = 74,092 <= 115,000, settled total = 42,126.
-#   - sales_discovery_shadow v2 (2 tools: search_web, fetch_public_page; max_steps=20, O=6,000):
-#       short prompt: B_tools = 1,699 B (raw) / 1,719 B (mcp__ark__), B_notools = 576 B, B_final = 967 B;
-#         steps 1..19 settle acc_1..19 = 792,743 tok, step-19 lookahead peak = 1,228,858 <= 1,250,000;
-#         step-20 final reserve = 1,058,110 <= 1,250,000, settled total = 879,549 (350 comp) / 885,199 (O=6,000).
-#       real DSH envelope (with required_output_schema): B_tools = 2,608 B (raw) / 2,628 B (mcp__ark__),
-#         B_notools = 1,485 B, B_final = 1,876 B;
-#         steps 1..19 settle acc_1..19 = 798,500 tok, step-19 lookahead peak = 1,236,130 <= 1,250,000 (~13.9k task_input headroom);
-#         step-20 final reserve = 1,064,776 <= 1,250,000, settled total = 885,609 (350 comp) / 891,259 (O=6,000).
-# Note: `seed_default_profiles` below only logs drift when a version already exists in DB;
-# an existing dev DB seeded with old v6 limits keeps its stored `limits_json` until re-seeded.
+# Built-in Agent Profile seeds: only customer_order_copilot v6 mounts knowledge tools
+# (6 steps, 215,000-token run cap under the 2,000,000 global daily budget);
+# repurchase_risk_analyst v5 and sales_discovery_shadow v1 keep their non-knowledge contracts.
 PROFILE_SEEDS = [
     {
         "profile_key": "customer_order_copilot",
@@ -184,10 +170,7 @@ PROFILE_SEEDS = [
             "get_customer_source_chunks",
             "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {
-            "max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000,
-            "min_final_output_tokens": 2000, "max_total_tokens": 215000,
-        },
+        "limits_json": {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 215000},
         "policy_json": {
             "read_only": True, "human_confirm_business_write": True, "evidence_required": True,
             "claim_evidence_required": True,
@@ -199,29 +182,26 @@ PROFILE_SEEDS = [
             {
                 "summary": {"type": "string"}, "key_findings": _cited_statement_array(),
                 "risks": _cited_statement_array(), "recommended_actions": _cited_statement_array(),
-                "evidence": _evidence_array(customer_envelope=True), "open_questions": {"type": "array"},
+                "evidence": _evidence_array(customer_envelope=True, allow_knowledge=True),
+                "open_questions": {"type": "array"},
             },
         ),
     },
     {
         "profile_key": "repurchase_risk_analyst",
-        "version": 6,
+        "version": 5,
         "name": "复购与流失干预分析",
         "description": "为规则召回客户生成有证据的行动卡草案",
         "runtime": "dsh",
         "mode": "scheduled",
         "model_preset": "agent_runtime_repurchase",
         "system_prompt": _REPURCHASE_PROMPT,
-        "skill_manifest": [{"name": "ark-repurchase-risk-analyst", "version": "6"}],
+        "skill_manifest": [{"name": "ark-repurchase-risk-analyst", "version": "5"}],
         "tool_allowlist": [
             "get_customer_profile", "get_customer_facts", "get_customer_orders",
             "get_customer_actions", "get_customer_evidence",
-            "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
         ],
-        "limits_json": {
-            "max_steps": 4, "timeout_seconds": 240, "max_output_tokens": 2500,
-            "min_final_output_tokens": 1200, "max_total_tokens": 115000, "max_daily_share": 0.5,
-        },
+        "limits_json": {"max_steps": 8, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 8000},
         "policy_json": {
             "read_only": True, "projection": "customer_action", "evidence_required": True,
             "artifact_type": "repurchase_action_card", "max_artifacts": 1,
@@ -238,19 +218,16 @@ PROFILE_SEEDS = [
     },
     {
         "profile_key": "sales_discovery_shadow",
-        "version": 2,
+        "version": 1,
         "name": "新客户开发 DSH 影子任务",
         "description": "同输入评测 DSH 与 OpenClaw，不写入正式线索",
         "runtime": "dsh",
         "mode": "shadow",
         "model_preset": "agent_runtime_sales_shadow",
         "system_prompt": _SHADOW_PROMPT,
-        "skill_manifest": [{"name": "ark-lead-discovery-shadow", "version": "2"}],
+        "skill_manifest": [{"name": "ark-lead-discovery-shadow", "version": "1"}],
         "tool_allowlist": ["search_web", "fetch_public_page"],
-        "limits_json": {
-            "max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000,
-            "min_final_output_tokens": 1800, "max_total_tokens": 1250000,
-        },
+        "limits_json": {"max_steps": 20, "timeout_seconds": 600, "max_output_tokens": 6000, "max_total_tokens": 30000},
         "policy_json": {
             "read_only": True, "shadow_only": True, "evidence_required": True,
             "artifact_type": "sales_discovery_shadow_result", "max_artifacts": 1,
