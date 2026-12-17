@@ -337,6 +337,15 @@
       "deploy": "deploy.bat --color-guide-site PLAN_JSON",
       "source": "User-supplied v11 ZIP dist; SHA256 recorded in deployment receipt",
       "database_writer": false
+    },
+    {
+      "component": "color-guide",
+      "host": "root@119.28.107.92",
+      "root": "/var/www/ark-static/color-guide",
+      "domain": "color-guide.leshine.work",
+      "deploy": "deploy.bat --color-guide-site PLAN_JSON --include-singapore",
+      "source": "Reviewed public color guide dist with the Beijing file manifest",
+      "database_writer": false
     }
   ]
 }

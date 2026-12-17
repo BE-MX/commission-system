@@ -6,7 +6,8 @@ const fields = ['outbound_record_id', 'outbound_invoice_id', 'sku_id', 'product_
 export async function mirrorRoundTrip(fixture) {
   const state = structuredClone(fixture);
   state.audits = [];
-  let snapshot, nextId = 1000;
+  let snapshot;
+  let nextId = Math.max(999, ...state.existing.map(row => Number(row.id) || 0)) + 1;
   const conn = {
     async beginTransaction() { snapshot = structuredClone(state); },
     async commit() {},
@@ -25,7 +26,7 @@ export async function mirrorRoundTrip(fixture) {
       }
       if (q.startsWith('INSERT INTO okki_outbound_records')) {
         state.previous = { id: state.previous.id, outbound_invoice_id: args[0], serial_id: args[1],
-          warehouse_id: args[4], remark: args[8], update_time: args[22] };
+          warehouse_id: args[4], company_id: args[6], remark: args[8], update_time: args[22] };
         return [{ affectedRows: 1 }];
       }
       if (q.startsWith('UPDATE okki_outbound_record_items')) {
@@ -57,7 +58,7 @@ export async function mirrorRoundTrip(fixture) {
         return [{ affectedRows: 1 }];
       }
       if (q.startsWith('INSERT') && q.includes('.ark_shipping_operation_events')) {
-        state.audits.push({ payload: JSON.parse(args[3]), result: JSON.parse(args[4]), edit_version: args[2] });
+        state.audits.push({ action: q.includes("'mirror_recheck'") ? 'mirror_recheck' : 'mirror_link', payload: JSON.parse(args[3]), result: JSON.parse(args[4]), edit_version: args[2] });
         return [{ affectedRows: 1 }];
       }
       throw new Error('Unexpected SQL: ' + q);

@@ -155,6 +155,33 @@ class Settings(BaseSettings):
     FEDEX_CLIENT_SECRET: str = ""
     FEDEX_SANDBOX: str = "false"
 
+    # Carrier creation uses a separate FedEx project from tracking.
+    SHIPPING_SANDBOX: bool = True
+    SHIPPING_DECLARATION_PROFILES: list[dict] = Field(default_factory=list, repr=False)
+    DHL_DPS_C_ENABLED: bool = False
+    DHL_DPS_D_ENABLED: bool = False
+    DHL_DPS_9610_ENABLED: bool = False
+    FEDEX_DECLARATION_ENABLED: bool = False
+    DHL_DPS_CONSUMER_CODE: str = Field(default="", repr=False)
+    DHL_DPS_KEY: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_SANDBOX_ACCOUNT: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_APP_ID: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_APP_KEY: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_APP_SECRET: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_SENDER: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_SHIPPER_SCC: str = Field(default="", repr=False)
+    FEDEX_DECLARATION_SHIPPER_CUSTOMS_CODE: str = Field(default="", repr=False)
+    SHIPPING_FEDEX_CLIENT_ID: str = Field(default="", repr=False)
+    SHIPPING_FEDEX_CLIENT_SECRET: str = Field(default="", repr=False)
+    SHIPPING_FEDEX_ACCOUNT: str = Field(default="", repr=False)
+    SHIPPING_DHL_ACCOUNT: str = Field(default="", repr=False)
+    SHIPPING_DHL_9610_ACCOUNT: str = Field(default="", repr=False)
+    SHIPPING_DHL_9610_ENABLED: bool = False
+    SHIPPING_SHIPPER: dict[str, str] = Field(default_factory=dict, repr=False)
+    PRINT_SERVER_KEY: str = Field(default="", repr=False)
+    PRINT_DHL_KEY: str = Field(default="", repr=False)
+    PRINT_FEDEX_KEY: str = Field(default="", repr=False)
+
     # ── 顺丰丰桥 API（路由查询，OAuth2）─────────────────
     SF_PARTNER_ID: str = ""   # 顾客编码
     SF_CHECKWORD: str = ""    # 校验码（沙箱与生产不同）

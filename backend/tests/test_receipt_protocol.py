@@ -1,5 +1,5 @@
 """HTTP boundary tests: no real OKKI credentials or network requests."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -117,7 +117,7 @@ def window_rows():
 def window_reader(rows, mutation=None):
     def read(db, path, params):
         filtered = [r for r in rows if "start_time" not in params or params["start_time"] <= r["update_time"] <= params["end_time"]]
-        result = {"list": filtered[:100], "totalItem": len(filtered)}
+        result = {"list": filtered[:int(params["count"])], "totalItem": len(filtered)}
         return mutation(params, result) if mutation else result
     return read
 
@@ -128,6 +128,45 @@ def test_time_window_recovers_entire_tied_boundary_without_using_bad_pages(monke
     result = remote._window_order_receipts(None, "2001")
     assert {r["cash_collection_id"] for r in result} == {r["cash_collection_id"] for r in rows if r["order_id"] == "2001"}
     assert len(result) == 101
+
+
+def test_large_window_reuses_client_for_tied_boundary_and_both_delta_reads(monkeypatch):
+    monkeypatch.setattr(remote, "beijing_now", lambda: datetime(2026, 6, 7, 10))
+    page_size = 2000
+    latest, boundary = "2026-06-07 10:00:00", "2026-06-07 09:59:00"
+    rows = [{"cash_collection_id": str(i), "order_id": "2001",
+             "update_time": latest if i < page_size - 1 else boundary} for i in range(2 * page_size - 1)]
+    rows.append({"cash_collection_id": "old", "order_id": "other", "update_time": "2026-06-06 00:00:00"})
+    read = window_reader(rows)
+    windows = []
+
+    def respond(request):
+        params = request.url.params
+        assert request.url.path == "/v1/invoices/receipt/list"
+        assert (params["count"], params["start_index"], params["removed"]) == (str(page_size), "1", "0")
+        windows.append((params.get("start_time"), params.get("end_time")))
+        data = read(None, request.url.path, params)
+        return httpx.Response(200, json={"code": 200, "data": data})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        result = remote._window_order_receipts(None, "2001", page_size=page_size, client=client)
+        assert not client.is_closed
+    assert {r["cash_collection_id"] for r in result} == {str(i) for i in range(2 * page_size - 1)}
+    assert windows.count((boundary, boundary)) == 1
+    assert windows.count((boundary, latest)) == 2
+    assert windows.count((boundary, "2026-06-07 09:59:30")) == 2
+    assert windows.count(("2026-06-07 09:59:31", latest)) == 2
+    assert windows[-1] == (None, None)
+
+
+def test_large_window_rejects_silently_truncated_page(monkeypatch):
+    def read(db, path, params):
+        assert params["count"] == 500
+        return {"list": window_rows()[:100], "totalItem": 102}
+
+    monkeypatch.setattr(remote, "read", read)
+    with pytest.raises(ValueError, match="条数不完整"):
+        remote._window_order_receipts(None, "2001", page_size=500)
 
 
 @pytest.mark.parametrize("problem", ["missing_boundary", "duplicate_boundary", "moved_row", "changed_total"])
@@ -143,11 +182,12 @@ def test_time_window_rejects_incomplete_or_changed_boundaries(monkeypatch, probl
     with pytest.raises(ValueError): remote._window_order_receipts(None, "2001")
 
 
-def test_time_window_rejects_more_than_one_page_in_one_second(monkeypatch):
-    rows = [{"cash_collection_id": str(i), "order_id": "2001", "update_time": "2026-06-05 21:42:14"} for i in range(101)]
+@pytest.mark.parametrize("options, limit", [({}, 100), ({"page_size": 500}, 500)])
+def test_time_window_rejects_more_than_one_page_in_one_second(monkeypatch, options, limit):
+    rows = [{"cash_collection_id": str(i), "order_id": "2001", "update_time": "2026-06-05 21:42:14"} for i in range(limit + 1)]
     monkeypatch.setattr(remote, "read", window_reader(rows))
     with pytest.raises(ValueError, match="同秒"):
-        remote._window_order_receipts(None, "2001")
+        remote._window_order_receipts(None, "2001", **options)
 
 
 @pytest.mark.parametrize("root", ["unfiltered", "frozen"])
@@ -279,6 +319,20 @@ def test_window_rejects_same_count_update_after_delta_upper(monkeypatch, kind):
     monkeypatch.setattr(remote,"read",read)
     with pytest.raises(ValueError,match="超出"):
         remote._window_order_receipts(None,"2001")
+
+
+def test_window_rejects_same_second_order_change_on_final_page(monkeypatch):
+    monkeypatch.setattr(remote, "beijing_now", lambda: datetime(2026, 6, 7, 10))
+    row = {"cash_collection_id": "1", "order_id": "other", "update_time": "2026-06-07 10:00:00"}
+
+    def move(params, result):
+        if "start_time" not in params:
+            result["list"] = [dict(row, order_id="2001")]
+        return result
+
+    monkeypatch.setattr(remote, "read", window_reader([row], move))
+    with pytest.raises(ValueError, match="变化"):
+        remote._window_order_receipts(None, "2001", page_size=2000)
 
 
 def test_full_snapshot_contains_all_orders_and_final_watermark(monkeypatch):

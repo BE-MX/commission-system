@@ -1,0 +1,49 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="方舟打印助手" Manufacturer="LeShine" Version="1.2.0" Language="2052"
+           UpgradeCode="D2A19F46-0176-4D06-9999-A05BF471CF31" Scope="perMachine" Codepage="936">
+    <SummaryInformation Description="方舟打印助手" Manufacturer="LeShine" Codepage="936"/>
+    <MajorUpgrade DowngradeErrorMessage="本机已安装更高版本的方舟打印助手。" Schedule="afterInstallExecute"/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <Property Id="NET48">
+      <RegistrySearch Id="NetRelease" Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"
+                      Name="Release" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND NET48 &gt;= &quot;#528040&quot;)" Message="需要 64 位 Windows 和 .NET Framework 4.8 或更高版本。"/>
+    <Icon Id="Ark.ico" SourceFile="Ark.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Ark.ico"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="LeShine Ark Print">
+        <Component Id="Console" Guid="19055A93-0616-43F3-AF5C-6789AC0DDBA8">
+          <File Id="App" Source="ArkPrint.exe" KeyPath="yes">
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="方舟打印助手" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="Ark.ico"/>
+            <Shortcut Id="Desktop" Directory="DesktopFolder" Name="方舟打印助手" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="Ark.ico"/>
+          </File>
+          <RemoveRegistryKey Root="HKLM" Key="SOFTWARE\LeShine\ArkPrint" Action="removeOnUninstall"/>
+        </Component>
+        <Component Id="Worker" Guid="C5F7CF43-9F2C-45B7-9711-650AC0C30A82">
+          <File Id="ServiceExe" Source="ArkPrint.Service.exe" KeyPath="yes" />
+          <ServiceInstall Id="InstallPrint" Type="ownProcess" Name="ArkPrint" DisplayName="方舟打印助手"
+               Description="同步方舟打印队列和设备状态，按本机渠道打印并回传结果。" Start="auto"
+               Account="NT AUTHORITY\LocalService" ErrorControl="normal" Vital="yes">
+            <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+              ThirdFailureActionType="restart" RestartServiceDelayInSeconds="30" ResetPeriodInDays="1"/>
+          </ServiceInstall>
+          <ServiceControl Id="RunPrint" Name="ArkPrint" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+        </Component>
+        <Component Id="Renderer" Guid="70B6B9FC-5E2B-46E8-AD3F-F5B459D57863"><File Source="pdfium.dll" KeyPath="yes"/></Component>
+        <Component Id="Notices" Guid="1984BDE3-2C29-41C4-BFDC-061CBD752ED5"><File Source="ThirdPartyNotices.txt" KeyPath="yes"/></Component>
+        <Component Id="Guide" Guid="5070F56C-AC46-434A-B362-61393F568D23"><File Source="Guide.txt" KeyPath="yes"/></Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+    <Feature Id="Complete" Title="方舟打印助手">
+      <ComponentRef Id="Console"/><ComponentRef Id="Worker"/><ComponentRef Id="Renderer"/>
+      <ComponentRef Id="Notices"/><ComponentRef Id="Guide"/>
+    </Feature>
+    <ui:WixUI Id="WixUI_Minimal"/>
+    <WixVariable Id="WixUILicenseRtf" Value="Welcome.rtf"/>
+  </Package>
+</Wix>

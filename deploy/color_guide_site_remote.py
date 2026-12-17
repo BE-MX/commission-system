@@ -11,9 +11,19 @@ import sys
 import time
 import uuid
 
-DOMAIN = 'color-guide.leshine.cloud'
-CONFIG = Path('/etc/nginx/conf.d/color-guide.leshine.cloud.conf')
-STATE = Path('/home/ubuntu/commission-system/.deploy_state/color-guide-site')
+SITES = {
+    'color-guide.leshine.cloud': ('154.8.205.162', Path('/home/ubuntu/commission-system/.deploy_state/color-guide-site')),
+    'color-guide.leshine.work': ('119.28.107.92', Path('/var/lib/ark-color-guide')),
+}
+
+# One request per SSH process. Resolve only registered paths before taking the lock.
+if __name__ == '__main__':
+    request = json.load(sys.stdin)
+    DOMAIN = request['domain']
+else:
+    DOMAIN = 'color-guide.leshine.cloud'
+ADDRESS, STATE = SITES[DOMAIN]
+CONFIG = Path('/etc/nginx/conf.d') / (DOMAIN + '.conf')
 CERT = Path('/etc/letsencrypt/live') / DOMAIN / 'fullchain.pem'
 HOOK = Path('/etc/letsencrypt/renewal-hooks/deploy/ark-reload-nginx')
 CHALLENGE_ROOT = Path('/var/www/letsencrypt')
@@ -72,8 +82,8 @@ def validate(request):
     if any(part not in template for part in required) or 'proxy_pass' in template:
         raise ValueError('Static-only boundary is incomplete')
     addresses = {item[4][0] for item in socket.getaddrinfo(DOMAIN, 80)}
-    if addresses != {'154.8.205.162'}:
-        raise RuntimeError('DNS does not exclusively select Beijing')
+    if addresses != {ADDRESS}:
+        raise RuntimeError('DNS does not exclusively select the registered color-guide host')
     run(['nginx', '-t'])
     current_file = None
     for line in run(['nginx', '-T']).decode().splitlines():
@@ -213,6 +223,5 @@ def execute(request):
 
 
 if __name__ == '__main__':
-    request = json.load(sys.stdin)
     with locked():
         print(json.dumps(execute(request)), flush=True)

@@ -469,7 +469,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--whatsapp-connector-only', metavar='BASELINE_SHA', help='Publish only the reviewed office connector from a fixed baseline; no schema/backend/static activation')
     parser.add_argument('--office-beijing-ingress', choices=['prepare', 'key', 'server', 'client', 'verify', 'reconnect', 'routes-prepare', 'routes-activate', 'rollback', 'receipt-config'], help='Install and verify the dedicated Beijing office tunnel; preserve Singapore fallback')
-    parser.add_argument('--color-guide-site', metavar='PLAN_JSON', help='Publish only the Beijing static color guide')
+    parser.add_argument('--color-guide-site', metavar='PLAN_JSON', help='Publish one static color guide matching the plan domain and region')
     parser.add_argument('--color-guide-navigation', metavar='PLAN_JSON', help='Publish only the Beijing color-guide navigation overlay')
     parser.add_argument('--customer-portal-site', choices=['https', 'verify'], help='Configure or verify the approved Beijing customer-site HTTPS boundary; no business gates')
     parser.add_argument('--customer-portal-application-revision', help='Pin the existing live application for config-only changes; --revision still pins this clean controller')
@@ -484,6 +484,7 @@ if __name__ == "__main__":
     parser.add_argument('--recover-colorwork-start-order', metavar='PLAN_JSON', help='Recover the inspected schema-160 dependency-order interruption')
     parser.add_argument('--finalize-release', metavar='PLAN_JSON', help='Complete the inspected post-DDL activated release without repeating migrations')
     parser.add_argument('--recover-office-readiness', metavar='PLAN_JSON', help='Restore an inspected no-DDL rollback and resume its original release')
+    parser.add_argument('--recover-legacy-audit', action='store_true', help='Resume the inspected schema-302 application startup interruption')
     parser.add_argument('--recover-office-activation', metavar='PLAN_JSON', help='Resume the inspected schema-186 office readiness interruption')
     parser.add_argument('--recover-routing-activation', metavar='PLAN_JSON', help='Resume the inspected schema-262 routing interruption without DDL or application restart')
     parser.add_argument('--recover-outbound-activation', metavar='PLAN_JSON', help='Resume the inspected post-static outbound activation interruption')
@@ -523,6 +524,13 @@ if __name__ == "__main__":
     parser.add_argument("--migration-credentials", help="Override protected DBA user/password file; defaults to .deploy_state/credentials/migration.env when DDL is pending")
     try:
         args = parser.parse_args()
+        if args.recover_legacy_audit:
+            if (not args.live_root or not args.no_pull or not args.revision or any(value for key, value in vars(args).items()
+                    if key not in {'recover_legacy_audit', 'prepare_only', 'live_root', 'revision', 'no_pull'})):
+                raise RuntimeError('Recovery requires the pinned managed controller and original two-host scope')
+            from recover_legacy_audit import execute
+            print(json.dumps(execute(args.revision, args.prepare_only)), flush=True)
+            sys.exit(0)
         if getattr(args, 'teamrouter_chat_route', None):
             from teamrouter_chat_routing import validate_args, execute
             validate_args(args)
@@ -553,11 +561,12 @@ if __name__ == "__main__":
             sys.exit(0)
         for option, module in [('color_guide_site', 'color_guide_site'), ('color_guide_navigation', 'color_guide_navigation')]:
             if getattr(args, option):
-                if any(value for key, value in vars(args).items() if key not in {option, 'prepare_only'}):
-                    raise RuntimeError('Color guide release only accepts its plan and --prepare-only')
+                options = {'include_singapore': args.include_singapore} if option == 'color_guide_site' else {}
+                if any(value for key, value in vars(args).items() if key not in {option, 'prepare_only', *options}):
+                    raise RuntimeError('Incompatible color guide release options')
                 import importlib
                 with deployment_lock():
-                    importlib.import_module(module).execute(getattr(args, option), args.prepare_only)
+                    importlib.import_module(module).execute(getattr(args, option), args.prepare_only, **options)
                 sys.exit(0)
         if getattr(args, 'restore_service_only', False) and not getattr(args, 'recover_office_readiness', None):
             raise RuntimeError('--restore-service-only requires --recover-office-readiness PLAN')
@@ -759,6 +768,9 @@ if __name__ == "__main__":
             publish(args)
     except Exception as error:
         from source_release import ProductionSourceUnresolved
+        if getattr(locals().get('args'), 'recover_legacy_audit', False):
+            print('RECOVERY FAILED: ' + str(error), file=sys.stderr, flush=True)
+            sys.exit(1)
         if isinstance(error, (ScopeSelectionError, ProductionSourceUnresolved)):
             print(str(error), file=sys.stderr, flush=True)
             sys.exit(1)

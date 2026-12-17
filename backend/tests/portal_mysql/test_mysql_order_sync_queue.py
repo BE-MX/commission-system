@@ -19,6 +19,44 @@ def test_simultaneous_accepts_share_one_task(editor, monkeypatch, tmp_path):
         assert db.query(Task).filter_by(invoice_id=editor.invoice_id).count() == 1
 
 
+def test_concurrent_owner_handoff_after_delegate_create(editor, monkeypatch, tmp_path):
+    from app.core.config import get_settings
+    from app.invoice import linked_outbound_service, outbound_followup_service
+    from app.invoice.models import Invoice, InvoiceDelegateGrant, OkkiOutboundTask
+    from test_mysql_invoice_cancellation_refresh import demote_admin
+
+    followup = outbound_followup_service.safely_run
+    case = setup_push(editor, monkeypatch, tmp_path)
+    monkeypatch.setattr(outbound_followup_service, "safely_run", followup)
+    monkeypatch.setattr(get_settings(), "OKKI_OUTBOUND_AUTO_ENABLED", True)
+    monkeypatch.setattr(linked_outbound_service, "find_related", lambda *args: [])
+    demote_admin(editor, ["invoice:read", "invoice:sync"])
+    owner, delegate = editor.ctx.actor, editor.ctx.admin
+    with Session(editor.ctx.engine) as db:
+        db.add(InvoiceDelegateGrant(delegate_user_id=delegate, sales_user_id=owner, created_by=owner))
+        db.commit()
+        original = queue.accept(db, editor.invoice_id, {"id": delegate})
+        first = queue.execute(db, original["id"], propagate_errors=True)
+        assert first["status"] == "done", first
+        assert not db.get(Invoice, editor.invoice_id).outbound_auto_requested
+        assert not db.query(OkkiOutboundTask).filter_by(invoice_id=editor.invoice_id).count()
+
+    def accept():
+        with Session(editor.ctx.engine) as db:
+            return queue.accept(db, editor.invoice_id, {"id": owner})["id"]
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        identities = list(workers.map(lambda _: accept(), range(2)))
+    assert identities[0] == identities[1] != original["id"]
+    with Session(editor.ctx.engine) as db:
+        result = queue.execute(db, identities[0], propagate_errors=True)
+        assert result["result"]["outbound_sync"]["status"] == "pending", result
+        task = db.query(OkkiOutboundTask).filter_by(invoice_id=editor.invoice_id).one()
+        assert task.order_id == case.target and task.status == "pending"
+    assert accept() == identities[0]
+    assert len(case.posts) == 1
+
+
 def test_busy_lock_resumes_original_task_and_finishes_once(editor, monkeypatch, tmp_path):
     c = setup_push(editor, monkeypatch, tmp_path)
     from app.receipt.models import ReceiptAttachment, ReceiptIntent

@@ -25,6 +25,7 @@ import app.factory_inbound.models  # noqa: F401
 import app.shipping_inspection.waybill_photo_models  # noqa: F401
 import app.factory_inbound.batch_models  # noqa: F401
 import app.qr_inventory.models  # noqa: F401
+import app.invoice_shipping.models  # noqa: F401
 
 config = context.config
 

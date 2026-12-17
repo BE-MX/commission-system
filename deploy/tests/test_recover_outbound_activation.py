@@ -246,3 +246,135 @@ def test_next_inspected_attempt_retains_prior_recovery_metadata(monkeypatch):
     monkeypatch.setattr(recovery, 'REVIEWED_RETRIES', {pair})
     assert recovery.inspect_previous_attempt(raw, receipt, journal, migration) == pair[1]
     assert prior['original']['recovery']['controller'] == 'prior'
+
+
+SCOPE_REVISION = '3cec7750759cd6379aa17d058d4f54c6d4ee3990'
+SCOPE_RELEASE_ID = 'a7cb0f4ba7064f128b36c7e04cdde7d6'
+
+
+def office_beijing_checkpoint():
+    """The 2026-12-12 release journal shape: Singapore skipped, migration 300 upgraded."""
+    journal, migration = checkpoint()
+    for record in (journal, journal['outbound']):
+        record.update(revision=SCOPE_REVISION, release_id=SCOPE_RELEASE_ID)
+    journal['include_singapore'] = False
+    journal['completed'] = list(recovery.COMPLETED_WITHOUT_SINGAPORE)
+    migration.update(schema='300_dom_fu_scope_source', database='299_invoice_delegate_receipt',
+                     pending=['300_dom_fu_scope_source'])
+    return journal, migration
+
+
+def validate_scope(journal, migration, patch=None):
+    raw = json.dumps(journal).encode()
+    plan = {'revision': SCOPE_REVISION, 'release_id': SCOPE_RELEASE_ID,
+            'journal_sha256': hashlib.sha256(raw).hexdigest(), **(patch or {})}
+    return recovery.validate(plan, raw, migration)
+
+
+@pytest.mark.parametrize('drift', [None, 'hash', 'outbound', 'mail', 'pending', 'phase', 'scope'])
+def test_startup_fix_keeps_original_artifacts_only_at_inspected_checkpoint(monkeypatch, drift):
+    journal, migration = office_beijing_checkpoint()
+    journal.update(revision=recovery.STARTUP_FIX, release_id=recovery.STARTUP_RELEASE,
+                   pending_sources=['singapore-outbound'], recovery={'phase': 'singapore-outbound'},
+                   outbound_artifact_revision=recovery.ORIGINAL_ARTIFACT,
+                   mail_worker={'revision': recovery.ORIGINAL_ARTIFACT})
+    journal['outbound'].update(revision=recovery.ORIGINAL_ARTIFACT, release_id=recovery.STARTUP_RELEASE)
+    migration.update(schema='302_invoice_shipping', database='300_dom_fu_scope_source', pending=['302_invoice_shipping'])
+    if drift == 'outbound':
+        journal['outbound']['revision'] = recovery.STARTUP_FIX
+    if drift == 'mail':
+        journal['mail_worker']['revision'] = recovery.STARTUP_FIX
+    if drift == 'pending':
+        journal['pending_sources'] = []
+    if drift == 'phase':
+        journal['recovery']['phase'] = 'writers-resume'
+    if drift == 'scope':
+        journal['include_singapore'] = True
+    raw = json.dumps(journal).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    plan = dict(revision=recovery.STARTUP_FIX, release_id=recovery.STARTUP_RELEASE, journal_sha256=digest)
+    if drift != 'hash':
+        monkeypatch.setattr(recovery, 'STARTUP_JOURNAL', digest)
+    if drift:
+        with pytest.raises(RuntimeError):
+            recovery.validate(plan, raw, migration)
+    else:
+        assert recovery.validate(plan, raw, migration) == journal
+        assert recovery.inspect_previous_attempt(raw, None, journal, migration) is None
+
+
+def test_office_beijing_checkpoint_is_accepted_exactly():
+    journal, migration = office_beijing_checkpoint()
+    before = copy.deepcopy((journal, migration))
+    assert validate_scope(journal, migration) == journal
+    assert (journal, migration) == before
+    assert recovery.REVIEWED_CHECKPOINTS[(SCOPE_REVISION, SCOPE_RELEASE_ID)]['include_singapore'] is False
+
+
+@pytest.mark.parametrize('field,value', [
+    ('include_singapore', True), ('include_singapore', None), ('include_singapore', 0),
+    ('completed', recovery.COMPLETED),
+    ('completed', recovery.COMPLETED_WITHOUT_SINGAPORE[:-1]),
+    ('completed', recovery.COMPLETED_WITHOUT_SINGAPORE + ['singapore-outbound']),
+    ('completed', recovery.COMPLETED_WITHOUT_SINGAPORE + ['beijing-mail-worker']),
+])
+def test_office_beijing_checkpoint_rejects_other_scope_or_progress(field, value):
+    journal, migration = office_beijing_checkpoint(); journal[field] = value
+    with pytest.raises(RuntimeError):
+        validate_scope(journal, migration)
+
+
+def test_office_beijing_checkpoint_requires_the_flag_explicitly():
+    journal, migration = office_beijing_checkpoint(); del journal['include_singapore']
+    with pytest.raises(RuntimeError):
+        validate_scope(journal, migration)
+
+
+def test_historical_checkpoints_without_scope_flag_keep_full_scope():
+    journal, migration = checkpoint()
+    assert 'include_singapore' not in journal
+    assert validate(journal, migration) == journal
+    journal['include_singapore'] = False
+    with pytest.raises(RuntimeError):
+        validate(journal, migration)
+
+
+@pytest.mark.parametrize('section,field,value', [
+    ('migration', 'database', '298_portal_family_cover'), ('migration', 'pending', []),
+    ('migration', 'status', 'completed'), ('outbound', 'status', 'enabled'),
+    ('outbound', 'release_confirmed', True), ('journal', 'status', 'succeeded')])
+def test_office_beijing_checkpoint_rejects_changed_evidence(section, field, value):
+    journal, migration = office_beijing_checkpoint()
+    {'journal': journal, 'outbound': journal['outbound'], 'migration': migration}[section][field] = value
+    with pytest.raises(RuntimeError):
+        validate_scope(journal, migration)
+
+
+def test_office_beijing_static_verification_skips_singapore_targets(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    inventory = {'opt_in_hosts': {'singapore': ['root@119.28.107.92']}, 'static_targets': [
+        {'host': 'ubuntu@154.8.205.162', 'root': '/var/www/ark-dist', 'domain': 'leshine.cloud', 'component': 'frontend'},
+        {'host': 'root@119.28.107.92', 'root': '/var/www/ark/dist', 'domain': 'leshine.work', 'component': 'frontend'}]}
+    planned = []
+    static = SimpleNamespace(manifest=lambda path: {'index.html': 'a'},
+        remote=lambda host, request: planned.append(host) or {
+            'missing': [], 'initialized': True, 'active_artifact': 'x', 'artifact': 'x'})
+    markers = {'build-frontend': {'digest': 'd', 'files': {'index.html': 'a'}},
+               'build-frontend-pm': {'digest': 'd', 'files': {'index.html': 'a'}},
+               'build-frontend-portal': {'digest': 'd', 'files': {'index.html': 'a'}},
+               'office-frontend': {'files': {}}, 'office-frontend-pm': {'files': {}}, 'office-pm-lan': {'files': {}}}
+    p = SimpleNamespace(marker=markers.__getitem__, STATE=tmp_path)
+    recovery.verify_static(p, inventory, static, tmp_path, include_singapore=False)
+    assert planned == ['ubuntu@154.8.205.162']
+    planned.clear()
+    recovery.verify_static(p, inventory, static, tmp_path, include_singapore=True)
+    assert planned == ['ubuntu@154.8.205.162', 'root@119.28.107.92']
+
+
+def test_only_the_office_beijing_checkpoint_accepts_the_resumed_tracking_worker():
+    flags = {key: value.get('tracking_resumed', False) for key, value in recovery.REVIEWED_CHECKPOINTS.items()}
+    assert flags == {key: key == (SCOPE_REVISION, SCOPE_RELEASE_ID) for key in recovery.REVIEWED_CHECKPOINTS}
+    row = {'writer': {'kind': 'pm2', 'service': 'shipment-tracking-mcp'}, 'before': 'running'}
+    assert recovery.expected_writer_state(row, reviewed_retry=True) == 'running'
+    timer = {'writer': {'kind': 'systemd_timer', 'service': 'ark-okki-outbound-poller'}, 'before': 'stopped'}
+    assert recovery.expected_writer_state(timer, reviewed_retry=True) == 'stopped'

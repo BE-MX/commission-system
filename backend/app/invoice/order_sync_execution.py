@@ -17,7 +17,7 @@ from app.invoice import edit_authority, linked_sync_service as linked, okki_clie
 from app.invoice import order_push_facts as facts, product_service, service, uncertain_recovery, xiaoman_service, outbound_task_service
 from app.invoice.lifecycle_guard import ensure_mutable
 from app.invoice.models import OkkiOutboundTask, InvoiceLinkedSync
-from app.portal.authority import lock_authority
+from app.portal.authority import lock_authority, sync_lock_step
 from app.portal.errors import PortalError
 from app.receipt import invoice_link, remote
 from app.receipt.models import Receipt, ReceiptIntent, ReceiptAttachment
@@ -63,7 +63,8 @@ def require_valid(issues):
 
 
 def prepare(db,invoice_id,user,linked_id=None,linked_token=None,queue_id=None,queue_token=None):
-    invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+    with sync_lock_step(db, invoice_id, "order_prepare"):
+        invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     from app.invoice import order_sync_queue
     order_sync_queue.validate_execution(db,invoice,queue_id,queue_token)
     linked.ensure_idle(invoice,linked_id);ensure_mutable(db,invoice)
@@ -108,7 +109,8 @@ def token(db,force=False):
 
 
 def claim(db,invoice_id,user,expected,payload,linked_id=None,linked_token=None,queue_id=None,queue_token=None):
-    invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+    with sync_lock_step(db, invoice_id, "order_claim"):
+        invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     from app.invoice import order_sync_queue
     order_sync_queue.validate_execution(db,invoice,queue_id,queue_token)
     linked.ensure_idle(invoice,linked_id);ensure_mutable(db,invoice)
@@ -159,7 +161,8 @@ def owns(db,invoice,attempt):
 
 
 def authorize_retry(db,attempt,user):
-    invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+    with sync_lock_step(db, attempt.invoice_id, "order_authorize_retry"):
+        invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     facts.validate(db,attempt)
     if not owns(db,invoice,attempt):raise HTTPException(409,"原执行权或完整绑定已变化，停止重发")
     ticket = legacy_sending.start(db, invoice, f'legacy:order:{attempt.invoice_id}:{attempt.key}:2', 'order_push', attempt.payload,
@@ -410,7 +413,8 @@ def record_original(db,attempt,observations):
     for retry in range(3):
         db.rollback();db.expire_all()
         try:
-            lock_authority(db,force=True)
+            with sync_lock_step(db, attempt.invoice_id, "order_record_original"):
+                lock_authority(db,force=True)
             from app.invoice.models import Invoice
             from app.commerce_transition import service as transition
             transition.lock_policy(db)
@@ -432,7 +436,8 @@ def persist(db,attempt,observations,data,*,finish=True,readback_failure=None,pre
     for retry in range(3):
         db.rollback();db.expire_all()
         try:
-            invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,{"id":attempt.actor_id},"invoice:sync",allow_portal_delegate=True)
+            with sync_lock_step(db, attempt.invoice_id, "order_persist"):
+                invoice,actor=edit_authority.prepare_recovery(db,attempt.invoice_id,{"id":attempt.actor_id},"invoice:sync",allow_portal_delegate=True)
             facts.validate(db,attempt)
             completed=facts.get(db,invoice.id,attempt.key,facts.FINISH)
             if completed and completed.safe_diff_json.get("final_fingerprint")==facts.digest(capture(db,invoice,xiaoman_service.build_push_payload(db,invoice)[0])):
@@ -465,7 +470,8 @@ def persist(db,attempt,observations,data,*,finish=True,readback_failure=None,pre
 
 
 def response(db,invoice_id,user,result):
-    _,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+    with sync_lock_step(db, invoice_id, "order_response"):
+        _,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
     db.commit()
     return result
 
@@ -550,10 +556,12 @@ def run(db,invoice_id,user,*,linked_id=None,linked_token=None,follow_outbound=Tr
         linked_id=linked_id, linked_token=linked_token)
     result, order_only_delegate = _run_order(db,invoice_id,user,linked_id=linked_id,linked_token=linked_token,queue_id=queue_id,queue_token=queue_token)
     if result.get("ok") and follow_outbound and not order_only_delegate:
-        invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
+        with sync_lock_step(db, invoice_id, "order_run"):
+            invoice,actor=edit_authority.prepare_recovery(db,invoice_id,user,"invoice:sync",allow_portal_delegate=True)
         reference=SimpleNamespace(id=invoice.id)
         db.commit()
         from app.invoice import outbound_followup_service
-        result["outbound_sync"]=outbound_followup_service.safely_run(db,reference,actor,force_authority=True)
+        result["outbound_sync"]=outbound_followup_service.safely_run(
+            db,reference,actor,force_authority=True,continuation=(queue_id,queue_token) if queue_id else None)
         db.rollback();db.expire_all()
     return response(db,invoice_id,user,result)

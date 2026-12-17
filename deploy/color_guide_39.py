@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -14,6 +15,9 @@ from static_sync import manifest
 INPUTS = Path(__file__).with_name('color-guide-39')
 BASE_CATALOG = 'catalog-d99aae9a6110.js'
 BASE_APP = 'app-7a0bd0c8b102.js'
+BASE_STYLE = 'styles-99ee71f0ab36.css'
+LOGO = 'assets/brand/leshine-logo-black.png'
+BACKGROUNDS = ['assets/background/color-ring-048a8464-' + size + '.jpg' for size in ('desktop', 'mobile')]
 BASE_ZIP = 'LeShine-38-Color-Images.zip'
 UPDATED_ZIP = 'LeShine-39-Color-Images.zip'
 CATALOG_PREFIX = 'window.LESHINE_CATALOG = '
@@ -37,10 +41,10 @@ def replace_once(content, old, new):
     return content.replace(old, new)
 
 
-def replace_script(dist, old, content):
+def replace_asset(dist, old, content):
     data = content.encode('utf-8')
     label = old.split('-')[0]
-    filename = f'{label}-{hashlib.sha256(data).hexdigest()[:12]}.js'
+    filename = f'{label}-{hashlib.sha256(data).hexdigest()[:12]}{Path(old).suffix}'
     (dist / filename).write_bytes(data)
     (dist / old).unlink()
     return filename
@@ -51,11 +55,48 @@ def add_shade(dist):
     catalog = json.loads(raw.removeprefix(CATALOG_PREFIX).strip().removesuffix(';'))
     shades = catalog['shades']
     position = next(i for i, shade in enumerate(shades) if shade['code'] == '#P2/8')
-    shades.insert(position, SHADE)
+    shades.insert(position, SHADE.copy())
     for category in catalog['categories']:
         category['count'] = sum(shade['category'] == category['id'] for shade in shades)
-    content = CATALOG_PREFIX + json.dumps(catalog, indent=2, ensure_ascii=False) + ';\n'
-    return replace_script(dist, BASE_CATALOG, content), len(shades)
+    return catalog
+
+
+def browser_assets(dist, catalog):
+    paths = [shade[kind] for shade in catalog['shades'] for kind in ('swatch', 'model')]
+    result = subprocess.run(
+        ['node', str(INPUTS.parent / 'color_guide_images.cjs')],
+        input=json.dumps({'dist': str(dist), 'files': [LOGO, *BACKGROUNDS, *paths]}),
+        capture_output=True, text=True, encoding='utf-8', timeout=600,
+    )
+    if result.returncode:
+        raise RuntimeError('Color guide preview encoding failed: ' + result.stderr[-2000:])
+    images = json.loads(result.stdout)
+    for shade in catalog['shades']:
+        for kind in ('swatch', 'model'):
+            shade[kind] = images[shade[kind]]
+    content = CATALOG_PREFIX + json.dumps(catalog, ensure_ascii=False, separators=(',', ':')) + ';\n'
+    style = (dist / BASE_STYLE).read_text(encoding='utf-8')
+    for path in BACKGROUNDS:
+        style = replace_once(style, path, images[path])
+    return (replace_asset(dist, BASE_CATALOG, content), replace_asset(dist, BASE_STYLE, style), images[LOGO])
+
+
+def preview_app(app):
+    helpers = (INPUTS / 'preview.js').read_text(encoding='utf-8')
+    for old, new in (
+        ('  function cardImage(s,picked) {', helpers + '\n  function cardImage(s,picked,index) {'),
+        ('shades.map(s => {', 'shades.map((s,index) => {'),
+        ('cardImage(s,picked)', 'cardImage(s,picked,index)'),
+        ('src="${s[kind]}"', 'sizes="${cardSizes}" srcset="${candidates(s[kind])}" src="${s[kind].small}"'),
+        ('loading="lazy"', '''${index < 2 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}'''),
+        ('src="${s.swatch}"', 'src="${s.swatch.small}"'),
+        ('img.src=s[kind];', 'setPreview(img,s[kind],detailSizes);'),
+        ('img.src=shade[kind];', 'setPreview(img,shade[kind],cardSizes);'),
+        ("$('enlarged-image').src=source?.src||shade[kind];", 'setZoom(shade[kind],source);'),
+        ("'close',()=>{if(imageInvoker", "'close',()=>{$('enlarged-image').removeAttribute('src');if(imageInvoker"),
+    ):
+        app = replace_once(app, old, new)
+    return app
 
 
 def update_images(dist):
@@ -89,12 +130,14 @@ def build(source, target):
         staging = Path(temporary) / 'candidate'
         dist = staging / 'dist'
         shutil.copytree(source, dist)
-        catalog, count = add_shade(dist)
+        data = add_shade(dist)
+        count = len(data['shades'])
+        update_images(dist)
+        catalog, style, logo = browser_assets(dist, data)
         app = (dist / BASE_APP).read_text(encoding='utf-8')
         app = replace_once(app, "name:'All colors',count:38", "name:'All colors',count:catalog.shades.length")
         app = replace_once(app, 'of 38 shades', 'of ${catalog.shades.length} shades')
-        app_file = replace_script(dist, BASE_APP, app)
-        update_images(dist)
+        app_file = replace_asset(dist, BASE_APP, preview_app(app))
 
         index = dist / 'index.html'
         html = index.read_text(encoding='utf-8')
@@ -105,6 +148,8 @@ def build(source, target):
             (BASE_ZIP, UPDATED_ZIP),
             (BASE_CATALOG, catalog),
             (BASE_APP, app_file),
+            (BASE_STYLE, style),
+            (LOGO, logo),
         ):
             html = replace_once(html, old, new)
         html = html.replace('38 Popular Colors in Stock', f'{count} Popular Colors in Stock')

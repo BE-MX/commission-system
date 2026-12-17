@@ -2,6 +2,9 @@
 from copy import deepcopy
 from types import SimpleNamespace
 
+import httpx
+
+from app.invoice.screenshot_source import normalize_order_name
 from app.invoice import okki_client, shipment_outbound_evidence
 from app.receipt import remote, sync_service
 from app.shipping_inspection.outbound_sync_plan import canonical_identity, index, number
@@ -62,6 +65,8 @@ def verify_documents(local, order, receipts, outbound, company):
     remote.verify_order_reference(order, local['order_id'])
     if str(order.get('order_no')) != local['order_no']:
         raise ValueError('小满原订单编号不一致')
+    if local.get('expected_name') and normalize_order_name(order.get('name')) != normalize_order_name(local['expected_name']):
+        raise ValueError('小满原订单名称与方舟不一致，请先核对原单')
     canonical_identity(order.get('status'))
     text(order.get('update_time'), '订单版本', 32)
     if order.get('currency') != local['currency']:
@@ -88,7 +93,10 @@ def verify_documents(local, order, receipts, outbound, company):
         from datetime import date
         dto.collection_date = date.fromisoformat(row['collection_date'])
         dto.amount, dto.bank_charge = remote.money(row['amount']), remote.money(row['bank_charge'])
-        if not sync_service.matches(dto, detail) or detail.get('payment_type') != row['payment_type']:
+        if (not detail.get('type') or detail['type'] != row['payment_type']
+                or detail.get('payment_type', detail['type']) != detail['type']):
+            raise ValueError('小满原回款方式与方舟不一致，请先核对回款')
+        if not sync_service.matches(dto, detail):
             raise ValueError('原回款订单、金额、币种或资金口径不一致')
     if not isinstance(outbound, dict) or str(outbound.get('outbound_invoice_id')) != local['outbound_id']:
         raise ValueError('原出库单身份不一致')
@@ -126,7 +134,8 @@ def verify_documents(local, order, receipts, outbound, company):
 
 def _receipts(db, local):
     # The normal receipt index is cached. This operation deliberately scans live.
-    listed = remote._window_order_receipts(db, local['order_id'])
+    with httpx.Client() as client:
+        listed = remote._window_order_receipts(db, local['order_id'], page_size=2000, client=client)
     ids = index(listed, 'cash_collection_id')
     if set(ids) != {row['xiaoman_receipt_id'] for row in local['receipts']}:
         raise ValueError('原回款缺失、增加或重复，请先核对')

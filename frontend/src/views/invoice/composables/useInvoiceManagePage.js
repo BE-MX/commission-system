@@ -73,6 +73,8 @@ export function useInvoiceManagePage() {
   const { density, densityClass, visibleKeys, visibleColumns, panelRef, isFullscreen, toggleFullscreen } =
     useTableView('invoice-manage', columnDefs)
   const syncLogsVisible = ref(false)
+  const waybillInvoice = ref(null)
+  const declaration = ref(null)
   const syncLogsLoading = ref(false)
   const syncLogs = ref([])
   const syncLogsTitle = ref('')
@@ -107,6 +109,8 @@ export function useInvoiceManagePage() {
     syncLogs.value = []
     syncLogsTitle.value = ''
     syncLogsVisible.value = false
+    waybillInvoice.value = null
+    declaration.value = null
     summaryLoading.value = false
     syncLogsLoading.value = false
   }
@@ -364,7 +368,7 @@ export function useInvoiceManagePage() {
     listErrorMessage, hasLoaded, hasData, dataPage, hasPendingSearch,
     handleSearch, handlePageChange, handleSaved, refreshUpdate,
     summary, summaryDateRange, summaryError, summaryLoading, summaryMetric, toggleSummaryMetric, loadSummary, handleDateRangeChange,
-    syncLogs, syncLogsLoading, syncLogsTitle, syncLogsVisible, syncText, syncType,
+    syncLogs, syncLogsLoading, syncLogsTitle, syncLogsVisible, syncText, syncType, waybillInvoice, declaration,
     isInvoiceSyncing, resolveUncertain, validateAndSync,
     isInvoiceDeleting, usesRelatedInvoiceDeletion,
     hasActiveFilters, handleSizeChange, orderTypeTone, resetFilters, statusOptions,

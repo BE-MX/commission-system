@@ -95,6 +95,14 @@
       <template #dropdown>
         <el-dropdown-menu>
           <!-- el-dropdown-item 渲染为 Fragment，权限指令挂不上；与同菜单其他项一样用 div 包裹 -->
+          <div v-if="hasWaybillEntry(row)" v-permission="'invoice:write'" role="none">
+            <div v-permission="'invoice_shipping:write'" role="none">
+              <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="$emit('waybill', row)">物流面单</el-dropdown-item>
+            </div>
+            <div v-permission="'invoice_declaration:write'" role="none">
+              <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="$emit('declaration', row)">申报单</el-dropdown-item>
+            </div>
+          </div>
           <div
             v-if="
               !row.delegate_read_only &&
@@ -236,6 +244,7 @@
 </template>
 <script setup>
 import { useRouter } from 'vue-router'
+import { hasWaybillEntry } from '../composables/invoiceWaybill'
 import {
   ArrowDown,
   Box,
@@ -257,7 +266,7 @@ const props = defineProps({
   editor: Object,
   shipmentCapabilities: Object,
 })
-const emit = defineEmits(['shipment', 'reconcile', 'lifecycle'])
+const emit = defineEmits(['shipment', 'waybill', 'declaration', 'reconcile', 'lifecycle'])
 const router = useRouter()
 const {
   isInvoiceDeleting,

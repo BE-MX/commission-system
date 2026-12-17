@@ -82,11 +82,14 @@ def list_invoices(
 
     paid = list_receipts.amounts(db, [invoice for invoice, _, _ in rows], user)
     tasks = order_sync_status.for_invoices(db, [invoice for invoice, _, _ in rows], user)
+    from app.invoice_shipping.history import latest_carriers
+    shipping = latest_carriers(db, [invoice.id for invoice, _, _ in rows], user)
     items = []
     for invoice, count, quantity in rows:
         received, payable = paid.get(invoice.id, (None, None))
         items.append(dict(_invoice_list_row(invoice, count, creator_names.get(invoice.created_by)),
                           **delegate_flags(invoice, viewer_user_id, user),
+                          shipping_carrier=shipping.get(invoice.id),
                           sync_task=tasks.get(invoice.id), total_quantity=int(quantity),
                           received_amount=received, receipt_payable_amount=payable))
     return items, total
@@ -426,6 +429,10 @@ def delete_invoice(db: Session, invoice: Invoice, *, actor_id=None) -> None:
     guard_delete(db, invoice)
     if invoice.xiaoman_order_id or invoice.sync_status in {"synced", "sync_uncertain"}:
         raise ValueError("该发票已同步或同步结果待核对，不允许删除，请先在小满侧确认")
+    from app.invoice_shipping.models import Shipment
+    if db.scalar(select(Shipment.id).where(Shipment.invoice_id == invoice.id,
+                 Shipment.sandbox.is_(False), Shipment.status != "failed").limit(1).with_for_update()):
+        raise ValueError("该发票已申请正式运单，不能删除，请先核实发货情况")
     # Zero allocation audit rows remain with the archived contract. Pending or
     # nonzero responsibility must first be reversed, never silently discarded.
     from app.semifinished.models import InvoiceAllocation
@@ -738,7 +745,7 @@ def update_invoice(db: Session, invoice: Invoice, body: InvoiceUpdate, user_id: 
         raise ValueError("订单金额不能低于已登记回款及待处理金额")
     if order_only_delegate:
         intent = invoice_link.get_intent(db, invoice.id)
-        if (invoice.order_type == "stock" and intent is not None and intent.status == "draft"
+        if (invoice.order_type in invoice_link.ORDINARY_ORDER_TYPES and intent is not None and intent.status == "draft"
                 and intent.amount is not None and intent.amount > invoice.total_amount):
             raise ValueError("订单总额不能低于已有回款草稿，请由原权限人员核对后编辑")
     else:
@@ -860,7 +867,6 @@ def serialize_detail(invoice: Invoice, db: Session | None = None, user=None, *, 
         "sales_user_name": invoice.sales_user_name,
         "sales_phone": invoice.sales_phone,
         "sales_email": invoice.sales_email,
-        "express_channel": invoice.express_channel,
         "shipping_fee": invoice.shipping_fee,
         "surcharge_name": invoice.surcharge_name,
         "surcharge_amount": invoice.surcharge_amount,
@@ -1319,6 +1325,7 @@ def _invoice_list_row(invoice: Invoice, item_count: int, creator_name: str | Non
         "id": invoice.id,
         "invoice_no": invoice.invoice_no,
         "order_type": invoice.order_type,
+        "express_channel": invoice.express_channel,
         "transaction_mode": invoice.transaction_mode,
         "commerce_status": invoice.commerce_status,
         "local_deposit_amount": float(invoice.local_deposit_amount or 0),

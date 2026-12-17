@@ -1,5 +1,21 @@
 # 莱莎方舟 数据库表参考
 
+## 订单申报（305_invoice_declarations）
+
+- `ark_invoice_declarations` 以 `shipment_id` 为主键并关联已创建的物流单。一票一单，订单、客户与环境沿运单关联。记录制单渠道、表单、状态、操作版本、回执和后续查询时间。`query_until` 避免后台与人工同时查询同票。按下次查询时间与运单记录编号建索引。
+- `ark_invoice_declaration_events` 以运单和版本唯一，记录操作人、时间、结果、凭证及提交或人工登记当时的申报快照。后台操作人为空。两个外键均禁止级联删除。申报应用凭据不入库，历史数据与表单按订单申报权限保护。
+- 本次起制单快照保留 `express_channel`，FedEx 另记录 `fedex_account_fingerprint`。不按订单当前值倒推旧运单的制单渠道或账号。既有跨境核对导入记录独立保留。
+
+## 订单发票物流面单（302_invoice_shipping）
+
+- `ark_invoice_shipments` 关联 `ark_invoices.id`，保存申请人、客户标识、订单版本、渠道、参考号、寄递信息、运单号、PDF、页数和结果。状态依次为 creating 及 created、failed 或 uncertain 之一。唯一键 `(invoice_id, sandbox, previous_id)` 约束同一次确认只能提交一次，首票的 previous_id 为 0。按运单号、环境索引，验货关联会检查客户。PDF 按需加载，面单及收寄资料按订单权限保护。新增 DHL 建单在 `request_data` 保存 `dhl_channel`、`dhl_account_label` 和 `dhl_account_fingerprint`，记录当次渠道、账号用途及尾号和用于区分同尾号账号的带密钥摘要，不存完整月结账号或 MyDHL 登录凭据。旧记录不回填，接口只展示用途及尾号。
+- `ark_invoice_shipment_print_jobs` 记录正式票首次打印及每次人工重印，外键指向物流单。按状态与编号取任务，按物流单和编号取最近状态。状态为 pending、printing、sent、failed 或 cancelled。保存订单版本、执行设备和回执摘要，数据库不保存原始回执。sent 表示队列接受，不能据此断言实物已出纸。
+- 迁移 `303_dynamic_print_channels` 增加 `ark_invoice_shipment_print_jobs.channel_code` 和渠道、状态、编号联合索引。入队后目标固定，旧任务空值按原运单承运商处理。
+- `ark_invoice_print_channels` 以 `carrier` 为渠道代码，预置 DHL、FEDEX，记录显示名、暂停标志、接单设备和最后操作时间及设备。自定义渠道仅存随机密钥的 SHA-256 摘要 `key_hash`，唯一索引允许预置渠道留空。预置行的 `route_to` 表示该承运商新任务的目标代码，默认本渠道，仅解析一次。`ark_invoice_print_devices` 按角色和设备标识登记最近心跳、版本、本机打印机、暂停和错误。各表业务时间均为北京时间。
+- 迁移 `304_print_center` 在 `ark_invoice_print_channels` 新增唯一的 `submit_key_hash`。非空表示专用测试渠道，只保存提交密钥的 SHA-256 摘要，与打印端密钥独立。正式渠道不设置此字段。创建后不能切换用途。
+- `ark_invoice_shipment_print_jobs` 共用任务编号及回执机制。正式面单保留物流单外键与发起人。专用测试任务不关联物流或员工，`shipment_id`、`created_by` 为空，按 `(channel_code, external_ref)` 唯一识别。测试任务的 `source_version` 为原 PDF 的 SHA-256，同号不同内容拒绝。仅等待领取时在 `test_pdf` 保存标记后的 PDF，领取、撤销或超时后清空，保留核对记录。历史正式任务的 `external_ref` 和 `test_pdf` 均为空。
+- 面单和首次打印任务一起提交，随后单独登记 `ark_waybills` 和 `shipment_tracking`。测试票不登记、不打印。此功能不创建出库或验货记录。
+
 ## 二维码库存配码与待处理事项（294_qr_label_allocations_issues）
 
 | 表 / 改造 | 数据与约束 |
@@ -1098,7 +1114,7 @@ JSON状态：pending/sending/sent/failed/uncertain；先提交sending再外发�
 | 表 | 约束与用途 |
 | --- | --- |
 | `ark_dom_followup_responsibilities` | 客户 ID 主键。保存唯一主要跟进人、协作状态、阶段、责任版本、有效推进和计划日期。 |
-| `ark_dom_followup_scopes` | 用户和范围键唯一。授权指定客户，或指定省及可选城市。 |
+| `ark_dom_followup_scopes` | 用户和范围键唯一。授权指定客户，或指定省及可选城市。`grant_source=collaborator` 表示添加协作人时自动补的客户级授权，移除协作人或释放客户时撤回；空为管理员配置或负责人接手（300 迁移）。 |
 | `ark_dom_followup_collaborators` | 客户 ID 和用户 ID 组合主键。记录明确授予的协作关系。 |
 | `ark_dom_followup_handoffs` | `(customer_id,pending_marker)` 唯一，只有待接收单使用非空标记。保留双方、版本、原因、交接内容和待办核对快照。 |
 | `ark_dom_followup_collab_events` | `(customer_id,actor_user_id,idempotency_key)` 唯一。保存责任变更、原人及新人、原因、版本、任务结果和核实事件。 |

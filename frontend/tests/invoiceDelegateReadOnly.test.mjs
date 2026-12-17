@@ -91,7 +91,7 @@ test('portal follow-up details cannot create returns', () => {
 })
 
 test('portal follow-up hides receipt and settlement write fields', () => {
-  assert.match(list.text, /<InvoiceReceiptFields v-if="!invoiceIsLocal\(form\) && !form.delegate_portal_followup"/)
+  assert.match(list.text, /<InvoiceReceiptFields v-if="drawerVisible && !invoiceIsLocal\(form\) && !form.delegate_portal_followup"/)
   for (const file of ['components/InvoiceSettlementFields.vue', 'components/legacy/InvoiceLegacySettlementFields.vue']) {
     const root = parse(parseSfc(controls(file).text).descriptor.template.content)
     const fields = []

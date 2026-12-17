@@ -54,3 +54,32 @@ def test_customer_only_legacy_schema_and_archives_do_not_seal_native_authority()
     assert not any(verify_transaction_authority(engine, 'legacy')['native_facts'].values())
     with pytest.raises(RuntimeError, match='模式无效'):
         verify_transaction_authority(engine, '')
+
+
+@pytest.mark.parametrize('action,invoice_id,mode', [
+    ('create', 1, 'legacy'), ('opening_shipment', 1, 'legacy'), ('unknown', 1, 'legacy'),
+    (None, 1, 'legacy'), ('CUSTOMER_PREVIEW', 1, 'legacy'), ('customer_preview', 2, 'legacy'),
+    ('customer_reconcile', None, 'legacy'), ('customer_preview', 1, 'local'),
+    ('customer_reconcile', 1, None), ('customer_preview', 1, 'LEGACY'),
+])
+def test_legacy_customer_audits_do_not_hide_other_transaction_evidence(action, invoice_id, mode):
+    engine = create_engine('sqlite://')
+    with engine.begin() as connection:
+        connection.execute(text('CREATE TABLE ark_commerce_transition_policy '
+            '(id INTEGER PRIMARY KEY, phase TEXT, version INTEGER, min_writer_version INTEGER, '
+            'writer_inventory_verified INTEGER, inventory_evidence TEXT)'))
+        connection.execute(text("INSERT INTO ark_commerce_transition_policy VALUES (1,'legacy_only',1,1,0,NULL)"))
+        connection.execute(text('CREATE TABLE ark_invoices (id INTEGER PRIMARY KEY, transaction_mode TEXT)'))
+        connection.execute(text("INSERT INTO ark_invoices VALUES (1,'legacy')"))
+        connection.execute(text('CREATE TABLE ark_invoice_commerce_events (invoice_id INTEGER, action TEXT)'))
+        connection.execute(text("INSERT INTO ark_invoice_commerce_events VALUES "
+                                "(1,'customer_preview'),(1,'customer_reconcile')"))
+    assert not any(verify_transaction_authority(engine, 'legacy')['native_facts'].values())
+    with engine.begin() as connection:
+        connection.execute(text('UPDATE ark_invoices SET transaction_mode=:mode'), {'mode': mode})
+        connection.execute(text('INSERT INTO ark_invoice_commerce_events VALUES (:id,:action)'),
+                           {'id': invoice_id, 'action': action})
+    with pytest.raises(RuntimeError, match='向前恢复'):
+        verify_transaction_authority(engine, 'legacy')
+    with engine.connect() as connection:
+        assert connection.scalar(text('SELECT COUNT(*) FROM ark_invoice_commerce_events')) == 3

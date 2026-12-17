@@ -43,6 +43,7 @@ class FollowupScope(Base):
     city = Column(String(64), comment="授权城市，空表示省内全市")
     scope_key = Column(String(132), nullable=False, comment="每个成员的授权去重键（客户或地区）")
     added_by_user_id = Column(_UINT, ForeignKey(_USER), nullable=False, comment="创建授权或协作关系的用户")
+    grant_source = Column(String(16), comment="授权来源：collaborator=添加协作人时自动补，移除协作人或释放时撤回；空=管理员配置或负责人接手")
     created_at = Column(DateTime, nullable=False, default=beijing_now, comment="创建时间（北京时间）")
 
 

@@ -63,18 +63,38 @@ def test_template_columns_sales_sheets_and_ascending_dates(db, orders):
     assert wb.sheetnames == ['总表', '李四', '张三']
     total = wb['总表']
     assert [c.value for c in total[1]] == [
-        '序号', '订单状态', '下单日期', '归属销售', '客户订单号', '客户店名',
+        '序号', '订单状态', '下单日期', '归属销售', '客户订单号', '客户店名', '订单金额（元）',
         '头套/发片', '发长', '发量', '头套工艺/发片工艺尺寸', '发型系列', '头套尺码', '网帽颜色', '下单数量',
     ]
     assert [total.cell(r, 3).value.date() for r in (2, 3)] == [date(2026, 9, 1), date(2026, 9, 2)]
     assert [total.cell(r, 4).value for r in (2, 3)] == ['李四', '张三']
     assert [total.cell(r, 5).value for r in (2, 3)] == ['0001', '0000']
-    assert [total.cell(2, c).value for c in range(7, 15)] == ['头套', '20厘米', '中', '递顶', '直发', 'L', '浅棕', 2]
+    assert [total.cell(2, c).value for c in range(8, 16)] == ['头套', '20厘米', '中', '递顶', '直发', 'L', '浅棕', 2]
     for ws in wb:
         assert ws['A2'].value == 1
         assert ws.max_row == (3 if ws.title == '总表' else 2)
         assert ws['A1'].font.name == '微软雅黑'
         assert ws['A1'].font.bold
+
+
+def test_order_amount_matches_list_on_every_detail_row(db, orders):
+    _, _, order, item = orders[0]
+    order.total_amount = 1234.5
+    orders[1][2].total_amount = 88
+    values = {c.name: getattr(item, c.name) for c in item.__table__.columns if c.name not in ('id', 'line_no')}
+    db.add(DomesticOrderItem(**values, line_no=2))
+    db.commit()
+    listed, _ = order_service.list_orders(db, include_all=True)
+    listed_amounts = {row['order_no']: row['total_amount'] for row in listed}
+    total = workbook(db)['总表']
+    assert total.max_row == 4
+    for row in range(2, 5):
+        cell = total.cell(row, 7)
+        assert cell.value == listed_amounts[total.cell(row, 5).value]
+        assert cell.data_type == 'n'
+        assert cell.number_format == '#,##0.00;[Red]-#,##0.00;0.00'
+    assert [total.cell(r, 7).value for r in (2, 3, 4)] == [88, 1234.5, 1234.5]
+    assert total.auto_filter.ref == 'A1:O4'
 
 
 def test_combined_filters_match_list_and_single_sales_omits_total(db, orders):
@@ -123,7 +143,7 @@ def test_sheet_names_distinct_and_user_text_stays_literal(db, orders):
     assert wb.active['F2'].value.startswith('=HYPERLINK')
     assert wb.active['F2'].data_type == 's'
     assert wb.active['E2'].data_type == 's'
-    assert [wb.active.cell(2, c).value for c in (7, 9, 10, 11, 12, 13)] == ['发片', None, '8×10', None, None, None]
+    assert [wb.active.cell(2, c).value for c in (8, 10, 11, 12, 13, 14)] == ['发片', None, '8×10', None, None, None]
     assert service.sheet_title('[]:/\\?*' + '名' * 40, set()).startswith('_______')
     assert len(service.sheet_title('名' * 40, set())) == 31
 
@@ -138,6 +158,8 @@ def test_production_without_owner_and_empty_export(db, orders):
     wb = workbook(db, order_kind='production')
     assert wb.sheetnames == ['未归属销售']
     assert wb.active['D2'].value == '未归属销售'
+    # 生产单详情不显示订单金额，导出同样留空。
+    assert wb.active['G2'].value is None
     empty = workbook(db, keyword='no-match')
     assert empty.sheetnames == ['总表'] and empty.active.max_row == 1
 
@@ -153,7 +175,7 @@ def test_illegal_control_characters_do_not_break_batch_export(db, orders):
     assert wb.active['D2'].value == '李四'
     assert wb.active['E2'].value == '00001'
     assert wb.active['F2'].value == '门店\n名称'
-    assert wb.active['J2'].value == '工艺\t名称'
+    assert wb.active['K2'].value == '工艺\t名称'
 
 
 def test_sales_names_matching_copy_names_keep_their_exact_names(db, orders):

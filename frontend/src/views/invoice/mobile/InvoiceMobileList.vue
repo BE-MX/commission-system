@@ -247,6 +247,8 @@
         :editor="editor"
         :shipment-capabilities="shipmentCapabilities"
         @shipment="$emit('shipment', $event)"
+        @waybill="$emit('waybill', $event)"
+        @declaration="$emit('declaration', $event)"
         @reconcile="$emit('reconcile', $event)"
         @lifecycle="$emit('lifecycle', $event)"
       />
@@ -340,6 +342,8 @@ defineEmits([
   'copy',
   'stock-monthly',
   'shipment',
+  'waybill',
+  'declaration',
   'reconcile',
   'lifecycle',
 ])

@@ -1,5 +1,65 @@
 # 莱莎方舟 API 参考
 
+## 方舟打印助手
+
+前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。除 `/channels`、`/source`、`/submit`、`/result` 外，请求携带 role（管理端 SERVER 或打印渠道代码）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务或渠道状态冲突，422 不回显原始输入，503 表示配置或渠道未初始化。
+
+| 路径 | 角色 | 行为 |
+| --- | --- | --- |
+| /channels | 管理端、打印端 | 空对象请求。返回 channels 数组，含 code、name、paused、builtin。测试站专用渠道另有 test_source=true。管理端查看全部，打印密钥仅识别本渠道。 |
+| /channel | 管理端 | 传 code、name 和布尔 create。代码以大写字母开头，最多 8 位，可含大写字母、数字、下划线和短横线，保留 SERVER。名称 1～48 字。新增时默认暂停，返回一次 key。仅新增时可传 test_source=true，额外返回独立的 submit_key，测试专用用途不可更改。改名时不变更代码和密钥。 |
+| /rotate | 管理端 | 传 code。仅限已暂停且无打印中任务的自定义渠道，清除接单设备和旧心跳，旧密钥失效，返回一次新 key。 |
+| /route | 管理端 | 传承运商 carrier（DHL 或 FEDEX）和未暂停的快递渠道 channel。不能指向测试专用渠道。仅影响后续入队，包括重印。 |
+| /status | 管理端、打印端 | 返回 sandbox、devices（含 assigned 和 online）、paused、channels、routes（承运商到渠道的映射）、jobs（carrier 为承运商，channel 为入队渠道）。管理端查看全部，打印端仅本渠道。包含未完成任务及最近 50 条历史。 |
+| /heartbeat | 管理端、打印端 | 登记设备与状态，维护可接单设备和超时结果。 |
+| /claim | 打印端 | 只有当前接单设备可领任务。job 为空或包含 id、pdf（Base64）和本次领取的 receipt。测试环境不发正式票。 |
+| /finish | 打印端 | 携带 id、receipt、sent、message。要求原设备和打印机一致。同结果回传幂等，超时或冲突须人工核对。 |
+| /pause | 管理端 | 传渠道代码 carrier 和布尔 hold，暂停或恢复指定渠道后续领取。 |
+| /cancel | 管理端 | 传 id，仅取消 pending 的排队任务，保留运单。 |
+| /rotate-source | 管理端 | 传 code。仅限已暂停、无待领和在途任务的测试专用渠道，返回一次新 submit_key，不影响打印端密钥。 |
+| /source | 测试站提交密钥 | 空对象，只读返回 channel、paused、ready。就绪要求打印端版本至少 1.2.0、已接管、未暂停、在线无错误、无未完成任务。 |
+| /submit | 测试站提交密钥 | 传 reference（32 位小写十六进制）和 pdf（Base64）。渠道由密钥决定，禁止指定渠道或设备。相同编号及内容返回原记录，内容冲突返回 409。 |
+| /result | 测试站提交密钥 | 传 reference，建议同时传原文件 sha256（64 位小写十六进制）。摘要不一致返回 409，任务不存在或不属于当前渠道返回 404。 |
+
+`/submit` 和 `/result` 的 data 仅含 id、reference、channel、status。提交密钥不得用于管理、打印端、员工登录，打印端密钥也不能提交。每个渠道一次只处理一单。PDF 限 8 MiB、1 至 12 页、短边 20 至 112 毫米、长边不超过 160 毫米、300 dpi 共不超过 2700 万像素。中心保留纸张尺寸，将内容等比缩小后在预留区域加 TEST 标记，重建纯图像 PDF。内容异常返回 422，处理繁忙返回 429。
+
+测试渠道领取结果另含 `job.test_source=true`，状态列表采用 `carrier=TEST` 和 `TEST-` 开头的标识。沙箱只禁止正式承运商面单，测试标签能实际打印。中心等待领取 2 分钟、领取后等待回执 7 分钟。超时未确认须人工核对。详见[接入说明](invoice-shipping.md#统一打印中心接入仓库测试站)。
+
+## 订单发票申报单
+
+前缀 `/api/invoice-shipping/{invoice_id}/declarations`。要求 `invoice:write`、`invoice_declaration:write` 和当前可操作的发票范围。服务端按发票、客户、环境与已出单记录复查，复用私有且禁止缓存的响应。所有写操作均传 `shipment_id` 和最近读取的 `revision`。未返回确认结果时先查询，禁止无条件重发。
+
+| 方法 | 相对路径 | 说明 |
+| --- | --- | --- |
+| GET | 根路径 | 可选查询参数 `shipment_id`，默认最新已出单票。返回环境、订单号、票列表和 `selected`，无运单时为空。所选票含表单、额外字段、状态、版本、可用操作与历史。 |
+| POST | /hs-code | 只读。仅当 `selected.hs_lookup` 为真时可用。传 `shipment_id`，按 `name`（2 至 100 字）或 `code`（4 至 10 位）查询。单独传十位编码精查，同票多行可改传 `codes`（最多 20 个十位编码）。返回 `items`，含编码、中文名、限制、法定单位和精查后的有序要素及选项。 |
+| POST | /save | 传 `form` 保存未完成资料。币种沿用制单记录，通用商品行以外的字段按接口给出的 `fields` 分别写到表头或商品行的 `extra`。 |
+| POST | /submit | 传核对后的 `form`。按已存制单渠道和月结账号指纹选择 DHL 普货 C 类、DHL 报关 D 类、DHL9610 或 FedEx C 类，不能传入账号、渠道或环境。DHL C/D 类最多 50 行，D 类表头传 `tradeAreaCode`，一般贸易必填 `contrNo`，商品行传 `districtCode`、`dutyMode`，均按 `fields` 写入对应 `extra`。 |
+| POST | /refresh | 只查询支持在线回执的待处理运单。禁止通过此操作重新提交。 |
+| POST | /manual | 传 `form`、`receipt`、`outcome`（recorded 或 rejected）及 `note`，退回原因必填。仅允许人工渠道或无在线查询能力的待核实运单。已提交的商品内容不得随登记变更。 |
+
+写操作成功返回最新详情。按 `selected.status` 判断草稿 draft、提交中 submitting、待回执 pending、待核实 uncertain、退回 rejected、放行 completed 或人工登记完成 recorded。提交版本过期、业务状态不符返回 409，资料错误返回 422。哪些渠道可用见[申报说明](invoice-shipping.md#办理申报)。
+
+## 订单发票物流面单
+
+统一前缀 `/api/invoice-shipping/{invoice_id}`。同时要求 `invoice:write`、`invoice_shipping:write` 和当前可操作的订单范围，服务端复查实时权限。成功返回私有、不可缓存的响应。详见[面单操作与配置](invoice-shipping.md)。
+
+详情的 `auto_declare` 标识该操作人和渠道能否联办，`auto_declare_hint` 用于建单确认，包含开通状态。确认后 POST 根路径传布尔值 `auto_declare=true`，额外要求申报权限。省略或传 false 仅制单。承运商出单且运单已保存后，服务端再次核对权限和版本，执行预填、校验和提交。配置改变后需重新确认。
+
+本次联办结果见 `auto_declaration`，字段为 `shipment_id`、`status`、`message` 和 `issues`。只在匹配本次运单时展示。缺资料 `needs_input`、受限 `blocked` 和明确退回 `rejected` 时打开该票申报单。已受理 `pending`、不确定 `uncertain` 和无法确认 `unavailable` 时先查询，不重发。缺项含 `field`、`msg`、`item`（0 为表头，商品从 1 起）。自动草稿重开可从 `selected.issues` 读取，人工保存或提交后清空。GET 和补打返回 `auto_declaration=null`，不发起申报。
+
+详情顶层 `dhl_account_label` 对应当前发票拟使用的月结账号用途及尾号，`shipment` 和 `shipments` 中的同名字段对应各自的建单记录。非 DHL 和未留存账号的旧运单返回空字符串。建单请求不得传入账号或渠道。DHL9610 未启用、账号配置无效或确认后账号发生变化时拒绝建单（409），已生成运单仍可按原权限查看、补打。
+
+| 方法 | 相对路径 | 说明 |
+| --- | --- | --- |
+| GET | 根路径 | 返回当前环境、承运商、订单号、原始地址、寄递草稿、阻止原因、打印机、版本 revision、最新运单 shipment 和历史 shipments。顶层 printer 用于新建单，各运单的 print_channel 标识最近一次任务的渠道，printer 在排队时表示该渠道当前就绪的打印机，领取后表示实际领取的打印机。 |
+| POST | 根路径 | 提交核对后的草稿、revision、previous_id（首票为 null）。包含收寄人、日期、服务、厘米尺寸、公斤毛重、币种、商品行。渠道按发票决定。返回最新详情，须核对 shipment.status。 |
+| GET | /preview/{page}?shipment_id=… | 从第 1 页起读取 PNG 面单。 |
+| GET | /label?shipment_id=… | 下载这票的完整 PDF。 |
+| POST | /reprint?shipment_id=…&print_job_id=… | 按最近一次打印记录追加补打任务，返回最新详情。不再调用承运商。 |
+
+订单变更、重复确认、上一票仍在创建或结果待核实时返回 409。承运商明确拒绝为 failed，结果未知为 uncertain，不能自动重试。测试与正式运单按服务器环境隔离。
+
 ## 方舟开发动态
 
 主站入口为 `/system/devlog`，下表路径均以 `/api/devlog` 为前缀。成功响应沿用方舟的 `data` 信封。
@@ -264,9 +324,9 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - 当前具体分组是新增、复制和 Excel/整单粘贴的目标；“全部明细”用于整单核对与跨组移动，不作为隐式新增目标。分组切换只过滤可见行，批量校验、整单合计和出库选择仍基于完整订单。
 - `GET /api/invoice/invoices/{invoice_id}/editor-inventory` 的每行另含 `outbound_quantity`（当前有效已生成及已发货出库单关联数量合计）和 `outbounds`（单号、generated/shipped、数量、日期）。`shipped_quantity` 仍仅表示实际已发数量；权限不足、映射缺失或进度未核验时这些数量均为 null，不能据此显示未出库。
 
-## 库存单回款草稿保存校验（2026-10-20）
+## 库存单和生产单的回款草稿校验
 
-订单发票新增、普通编辑及关联保存沿用原端点与权限；保存时以服务端重新计价的订单总额校验未提交的 `receipt_draft.amount`，超额返回具体金额与币种的校验错误，整次保存回滚。编辑请求省略 `receipt_draft` 时仍校验已有草稿。零金额、预售首款和已生成回款沿用原语义，不新增端点或权限。详见 [订单关联同步](invoice-linked-sync.md#库存单回款草稿保存前校验2026-10-20)。
+订单发票新增、普通编辑及关联保存沿用原端点与权限；保存时以服务端重新计价的订单总额校验未提交的 `receipt_draft.amount`，超额返回具体金额与币种的校验错误，整次保存回滚。编辑请求省略 `receipt_draft` 时仍校验已有草稿。零金额、预售首款和已生成回款沿用原语义，不新增端点或权限。详见 [订单关联同步](invoice-linked-sync.md#库存单和生产单的开单回款)。
 
 ## 订单发票与回款备注编辑（2026-10-10）
 
@@ -586,11 +646,11 @@ poster-config增加 `send_weekdays/push_start_date/poster_kinds`，奖项周一�
 | POST `/{id}/reconcile` | 读取小满结果，不创建；返回候选或已核验单 | receipt:write/admin |
 | POST `/{id}/resolve` | resolution=bind_receipt/confirm_not_created、reason、可选 xiaoman_receipt_id；已知远端 ID 不允许换绑或确认未创建 | receipt:admin |
 
-回款字段：amount（>0，最多2位小数）、collection_date、payment_type、attachment_ids（1–5个不重复ID）、bank_charge（默认0，留空/null/空串均按0处理，且≤amount）、remark（≤500字）。币种、客户和远端订单 ID 由关联发票冻结，不接收客户端指定。request_key 为16–64位字母数字下划线/连字符；balance_version 为余额响应中的64位摘要。相同幂等键不同内容拒绝，余额变更返回409并要求刷新；参数错误422、资源/权限404或403、存储入口不可用503。代理上传超过限制413。
+回款字段：amount（>0，最多2位小数）、collection_date、payment_type、attachment_ids（0–5个不重复ID）、bank_charge（默认0，留空/null/空串均按0处理，且≤amount）、remark（≤500字）。币种、客户和远端订单 ID 由关联发票冻结，不接收客户端指定。request_key 为16–64位字母数字下划线/连字符；balance_version 为余额响应中的64位摘要。相同幂等键不同内容拒绝，余额变更返回409并要求刷新；参数错误422、资源/权限404或403、存储入口不可用503。代理上传超过限制413。
 
-库存发票 create/update 新增 `receipt_draft`（amount、collection_date、payment_type、remark、attachment_ids），detail 返回生成状态；converted 时展示、冻结校验均使用实际 Receipt 当前值，并增加 receipt_status/receipt_sync_status/receipt_version。生成意图保持 converted，不退回草稿；同步成功增加 receipt_generation_status/receipt_id。保存草稿可缺项，同步库存单前必须有截图；符合自动资格的新单还须完整回款字段。`pending/syncing/synced/failed/uncertain` 是传输状态，`collect_status=0/1/null` 是小满财务状态，二者不得混用。
+同步小满的库存单和生产单在 create/update 可提交 `receipt_draft`（amount、collection_date、payment_type、remark、attachment_ids），detail 返回生成状态；converted 时展示、冻结校验均使用实际 Receipt 当前值，并增加 receipt_status/receipt_sync_status/receipt_version。生成意图保持 converted，不退回草稿；同步成功增加 receipt_generation_status/receipt_id。保存时允许缺项。新单填写正数金额后，同步前须有日期和方式，截图选填。完整同步后只生成一次普通回款。金额为零或留空时不生成回款。历史生产单不自动补建，后续到账走补登记。`pending/syncing/synced/failed/uncertain` 是传输状态，`collect_status=0/1/null` 是小满财务状态，二者不得混用。
 订单编辑页提供独立修正、重试、补登记及管理员小满变更核对入口；订单有未保存修改、未同步、关联任务活动或余额未核验时阻止普通资金写入。已同步或结果待核对的回款金额不能直接修正；预售定金与批次回款继续走原结算流程。发票保存不夹带回款改单，预付款只表示订单约定金额。详见[改单回款规则](invoice-linked-sync.md#改单后的回款处理2026-10-08)。
-有 `receipt:write` 的归属用户仍可在有效自动回款截图区移除、重传并单独保存凭证变更；资金操作期间暂停截图编辑，回款版本变化后重新加载。至少保留一张当前凭证；移除的旧文件和绑定关系保留供审计，但旧 ID 不再可经凭证读取接口访问，也不可直接重新绑定；不会重新发送小满回款。
+有 `receipt:write` 的归属用户仍可在有效自动回款截图区移除、重传并单独保存凭证变更；资金操作期间暂停截图编辑，回款版本变化后重新加载。可清空当前凭证。移除的旧文件和绑定关系保留供审计，但旧 ID 不再可经凭证读取接口访问，也不可直接重新绑定；不会重新发送小满回款。
 
 ## 站点 AI 网关（2026-09-12，迁移 146 后可用）
 
@@ -868,6 +928,7 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `DELETE /invoices/{id}` — 删除发票（需 `invoice:delete` 且符合原有操作范围，扩大读取范围不授予删除权；已有 `xiaoman_order_id`、`sync_status` 为 `synced`/`sync_uncertain` 或存在未恢复半成品库存时拒绝。`external_api` 站点接入发票通过 guard 后允许删除时，同一事务删除关联 `ark_invoice_ingest_requests`，释放 App + `external_order_id`，独立站可重新 POST，首次创建返回 HTTP 201 并建立新的幂等记录）
   - `POST /invoices/{id}/validate` — 同步前校验
   - 普通同步的网页客户端在 `POST /invoices/{id}/sync` 携带 `Prefer: respond-async`。成功受理返回 `ok({accepted:true,task,message})`。重复请求复用当前任务。状态为 `pending/running/done/failed/uncertain`，只有订单已获得成功回执并完成本地核验才可报告订单已同步。未带该请求头的客户端沿用同步响应，遇到库存占用时也可收到同一排队任务。
+  - 门户现货订单由仅有订单代办权限的员工首次同步时，不自动出库。原业务员或其他有原操作权限的人员接手同步后，系统核实首次代办记录、小满原单和关联出库单。启用自动出库且确认缺少任务、没有关联出库单时，补建一次出库任务。普通同步已有同版本成功回执且办理资料未变时，只继续核对出库，不重发订单。修改后关联同步在原订单更新成功后执行同一核对。代办人不会因此获得回款或出库权限。
   - `GET /invoices/{id}/sync-task` 返回当前任务、与当前订单资料匹配的最近终态任务或 `null`。沿用 `invoice:sync` 和订单范围，包含任务 ID、状态、提示及时间。订单列表与详情的 `sync_task` 用于刷新后恢复显示。其他操作人和仅代办订单的员工只读状态，原申请人按当前办理范围读取结果。订单已成功但出库仍在等待时可从 `result.ok` 与 `result.outbound_sync` 分别判断。
   - `POST /invoices/{id}/sync` — 推单到小满（invoice:sync；真实调 OKKI `POST /v1/invoices/order/push`，无沙箱=真实订单）。`source_type=okki_screenshot` 表示来源 OKKI 订单已经存在，本端点直接拒绝，避免重复建单。其他发票已存 xiaoman_order_id 走编辑语义（明细带 unique_id、本地删行发 remove:1，沿用原单兑人民币及兑美元汇率并在受理后核对）；前置校验（客户数字ID/默认订单状态/业务员OKKI绑定/**业务员归属部门**/通用产品）不过返回 issues 不置失败态；payload 含企业必填字段：departments（业务员用户设置的部门）+ 4 个自定义字段（订单类型 691123983470 按 order_type 自动映射规格品/定制品，新成交 22595163468 / 包邮 20528077262544 / 首返 20528142733548 取发票三标记）；明细折扣已计入 product_list 的 `cost_amount`，不再进入 cost_list，Packaging/Shipping Fee 用 percent_type=0 加绝对值；Handling Fee 仅在方舟记录和计入方舟应付合计，不推送 OKKI；明确拒绝标 sync_failed 并落日志，原单汇率异常或受理后核对不通过按[关联单据同步规则](invoice-linked-sync.md)等待人工核对
   - `GET /invoices/{id}/sync-logs` — OKKI 推单审计日志（invoice:read；倒序 50 条，含请求摘要/响应/错误）
@@ -1294,7 +1355,7 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
 - 值域与路线：`GET /options` 返回 `product_types`、`order_categories`、`order_types`、`order_channels`、`attr_dicts`、`special_attr_dicts`、`standard_values`、`special_values` 、`default_routes` 和 `order_routes`。其中订单类别是结构枚举 `normal=普货 / special=特单`；订单类型是 `first_order=首单 / repurchase=复购 / return_order=返单 / supplementary=补单 / after_sales_remake=售后重做`；订单渠道是 `wechat=微信 / phone=电话 / exhibition=展会 / offline_visit=线下拜访 / other=其他`。`attr_dicts` 把产品类型和可见属性映射到标准字典，`special_attr_dicts` 是对应的 `_special` 字典；标准值和特单专属值分别放在 `standard_values`、`special_values`。`default_routes` 只返回存在、启用且至少有一道工序的“头套网帽（递针）”和“发片网底（递针）”。`order_routes` 按 `production/normal/special` 分组，每组按 `cap/piece` 返回可用路线，供下单页预览与后端固定匹配一致。`GET /craft-routes` 仍用于产品档案的工艺映射维护。另有 `GET /process-routes`（可选工艺路线含工序链）、`GET /process-workers?process_id=`（该工序绑定的工人，代报工选人用）。`GET /process-routes/{route_id}/rules` 查询内贸条件规则；步骤和规则需要一起调整时，必须使用 `PUT /process-routes/{route_id}/configuration` 一次提交 `steps + rules`，服务端在同一事务校验并保存。三种规则为默认 `required`、`decision` 和 `optional`；有条件规则的路线会拒绝生产域单独改步骤，避免暂时形成无效配置。
 - 客户：`GET /customers`（分页 keyword/status/owner_scope/province/city/customer_level/owner_user_id；等级与归属销售可组合精确筛选）返回派生会员标签、最近充值金额/时间与余额、`settle_mode`/`settle_mode_label`（2026-09-02 起：`prepay`=先充值后下单，默认；`credit`=先下单后付款），以及 `initialized`（是否已有资金流水）。`POST /customers`、`PUT /customers/{id}` 可传 `settle_mode`；`POST /customers`、`PUT /customers/{id}`、`DELETE /customers/{id}` 均不接受手工会员等级。会员默认只由**最近一次成功充值金额**决定：`[10000,30000)` 银卡、`[30000,100000)` 黑卡、`>=100000` 至尊，低于 10000 为普通客户。`POST /customers/{id}/recharges` 改为 **multipart/form-data**：必填 `amount/request_id/file`（银行流水或转账截图，图片或 PDF，≤20MB），可选 `remark`；提交后只落**待审核申请**（`ark_domestic_customer_requests`），余额与会员等级不变，同一 `request_id` 同内容重放原申请、改内容拒绝。`GET /customers/{id}/balance-ledger` 查余额流水；两者需 `domestic:recharge` 或 `domestic:admin`。两个资金例外入口需 `domestic:recharge` 或 `domestic:admin`（与充值同一权限域，内贸业务员默认可用）：`POST /customers/{id}/initialize` 在客户**还没有任何资金流水**时期初写入 `balance/membership_level/remark`（幂等键固定 `init:{id}`，重复初始化不同金额拒绝，已有流水后只能用调整）；`POST /customers/{id}/adjust` 同样先落待审核申请，body 为 `amount`（有符号，0 表示不动余额）、可选 `membership_level`（传入才修改，null=取消会员）、必填 `remark` 和 `request_id` 幂等键——审核通过后余额变动记 `adjust` 流水，等级变化记零金额 `level_adjust` 审计行；等级覆盖是临时的，下一次成功充值仍按当次金额重新核定。充值/调整申请的审核入口（2026-09-14 起）：`GET /customer-requests`（分页 status/request_type/keyword；持 `domestic:review`/`domestic:admin` 看全部，`domestic:recharge` 仅看本人申请）、`POST /customer-requests/{id}/approve`（通过即入账，执行沿用账本 `recharge:/adjust:` 幂等键，重复审批不重复入账；prepay 客户负向调整余额不足时 400 且申请保持待审核）、`POST /customer-requests/{id}/reject`（body `remark` 必填 ≥2 字）、`GET /customer-requests/{id}/voucher`（凭证鉴权读取，审核员或申请人本人）。审核需 `domestic:review` 或 `domestic:admin`，且不能审自己提交的申请（`domestic:admin`/super_admin 兜底除外）。
 - 客户公海与地区筛选（2026-09-03）：`GET /customers` 追加 `owner_scope=private|public`、`province`、`city`；`GET /customers/options` 返回现有 `provinces/cities`。客户列表和下单页搜索均只读。每天北京时间 00:10，定时任务检查已归属客户。可用余额大于 0 的客户保留归属；余额为 0 或负数且达到下述释放条件时，系统将 `owner_user_id` 清空。客户编辑、删除、充值、期初、调整和余额流水默认要求当前登录人是该客户归属销售；`domestic_customer:admin`（按钮权限「管理员可以显示所有客户的操作按钮」）或 super_admin 可跨归属操作私海/公海客户，但仍需对应动作的原有权限。该权限在角色管理「内贸客户管理」行单独分配，启动不会自动授予普通 admin。列表顶部用私海/公海标签页切换，默认私海，切换保留搜索/地区条件并回到第一页。
-- 公海双钟（2026-11-13，263 迁移）：释放口径唯一来源 `app/domestic/public_sea.py`——订单钟 3 个自然月（取有效业务订单日期、档案最近下单日期、首次联系日期和建档日期的最新值，不含认领日），跟进钟 1 个自然月（最近已确认跟进 / 已生效正式订单 / 认领日 / 建档日取最新，并不早于跟进设置 `public_sea_follow_launch_date`）；生效日未配置或未到时跟进钟只预演不释放。暂缓且约定日在今天或之后的客户，跟进钟最早在约定日次日到期；生效日不能设为过去。因跟进钟释放的客户同事务结束跟进责任（置 unassigned、清协作人、作废待处理交接）并以「客户释放」取消约定跟进与收货回访（`domestic_followup/public_sea_hooks.py`）；因订单钟释放保留跟进责任（11-09 D07）。`POST /customers/{id}/claim`（`domestic:write`）：仅无归属且启用的客户可认领，行锁防并发，已有归属 409；写入 `owner_claimed_at`，只重置跟进钟，订单钟不变（防放掉再认领续期）；返回订单期限 `order_due`、余额保护标记 `balance_protected` 及 `order_expired`。仅余额未受保护且订单期限已到时，`order_expired` 为真，提示下次 00:10 回收前可通过有效业务单或正余额保留归属；跟进责任无负责人时同事务交给认领人（following + 客户级协作范围 + 协作事件 claim），仍有人在跟的保持不动。
+- 公海双钟（2026-11-13，263 迁移）：释放口径唯一来源 `app/domestic/public_sea.py`——订单钟 3 个自然月（取有效业务订单日期、档案最近下单日期、首次联系日期和建档日期的最新值，不含认领日），跟进钟 1 个自然月（最近已确认跟进 / 已生效正式订单 / 认领日 / 建档日取最新，并不早于跟进设置 `public_sea_follow_launch_date`）；生效日未配置或未到时跟进钟只预演不释放。暂缓且约定日在今天或之后的客户，跟进钟最早在约定日次日到期；生效日不能设为过去。因跟进钟释放的客户同事务结束跟进责任（置 unassigned、清协作人并撤回其自动补的客户级授权、作废待处理交接）并以「客户释放」取消约定跟进与收货回访（`domestic_followup/public_sea_hooks.py`）；因订单钟释放保留跟进责任（11-09 D07）。`POST /customers/{id}/claim`（`domestic:write`）：仅无归属且启用的客户可认领，行锁防并发，已有归属 409；写入 `owner_claimed_at`，只重置跟进钟，订单钟不变（防放掉再认领续期）；返回订单期限 `order_due`、余额保护标记 `balance_protected` 及 `order_expired`。仅余额未受保护且订单期限已到时，`order_expired` 为真，提示下次 00:10 回收前可通过有效业务单或正余额保留归属；跟进责任无负责人时同事务交给认领人（following + 客户级协作范围 + 协作事件 claim），仍有人在跟的保持不动。
 - 客户档案（133 迁移，《莱莎客户信息录入表》口径）：客户管理手工新增 `POST /customers` 要求客户编码、店名、联系人、手机号、省份、城市、归属销售、客户来源、客户等级、客户状态、门店类型、首次联系、首次下单、最近下单全部非空；编辑 `PUT /customers/{id}` 保持局部更新，下单时就地建档与 Excel 导入沿用各自规则。档案字段还包括 `total_order_count/total_sales_amount`（累计订单/销售额为**历史档案口径**，不随系统订单自动累计）；客户状态 `lifecycle_status`（活跃/潜在/沉默/流失）与停用开关 `status` 分离。四个枚举值域走 sys_dict（`domestic_customer_source / domestic_store_type / domestic_customer_level / domestic_customer_lifecycle`），与省市级联一起由前端表单下拉约束；`GET /customers/options` 一次返回四组字典 + 在职用户（归属销售候选）。`POST /customers/import`（仅 `domestic:admin`）上传录入表 xlsx：按客户编码命中→覆盖档案，按店名命中→只补空档且保留既有归属并记 collision，否则新建；归属销售按 `归属销售` 列（留空取 sheet 名）匹配 `ark_users.real_name`；每行独立 savepoint，坏行不拖垮整批；字段级脏数据（坏日期/坏数字）置空并记 warning。运维侧同逻辑脚本：`scripts/import_domestic_customers.py <xlsx> --operator-id N [--dry-run]`。
 - 产品、原价与工艺映射：`GET /products` 支持 `keyword/product_type/route_bound/price_status=configured|missing`，逐 SKU 返回共享价格键、原始价格和版本。`PUT /products/{id}/base-price`（body `original_price`）维护该 SKU 对应的共享原价，`DELETE /products/{id}/base-price` 删除；响应的 `affected_sku_count` 表示同一 `(product_type, craft, length)` 价格键影响的 SKU 数，二者仅 `domestic:admin` 可用。`PUT /products/{id}/route` 人工改绑路线；另有 `GET /craft-routes`、`POST /craft-routes` 和 `DELETE /craft-routes/{id}`。头套原价只由工艺和发长决定；发片把尺寸合并进 `craft`，原价只由合并后的工艺/尺寸与发长决定。未配置原价的标准或特单 SKU 可以沉淀到产品清单，但不能报价或创建业务订单；生产订单无需原价，必须先由管理员补价。
 - 头套标准值：工艺为递旋/中分界/左分界/大U型/递顶；发长为 15～60厘米、每 5厘米一档；发量为 65%/80%/90%；网帽颜色为紫网全头套/绿网全头套/红网全头套/绿网九分头/黑网九分头/特单网帽；尺码为 SS/S/M/L/XL/51/53/57/59/取模定制；发型系列为直发/纹理/卷发/毛坯/来图直发/来图纹理/来图卷发。
@@ -1304,7 +1365,7 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
 - 草稿删除与完工判定（2026-09-08）：`DELETE /domestic/orders/{order_id}` 接受 `domestic:write` 或 `domestic:admin`，仍只允许创建人操作；普通写权限仅可删除草稿，非草稿保留管理权限和无有效报工记录限制。删除为软删。订单全部明细的末道工序有效实际报工数量达到各自下单量后自动完成；不依赖上游工序记录，末道跳过不算实际报工，撤销及停用单件不计入。末道报工撤销后重新回算；已终止订单和已发货明细保留原保护。
 - 业务订单顾客（2026-09-15）：`POST /orders` 的 `items[]`、追加明细与 `PUT /items/{id}` 支持 `guest_name`，选填、最多 120 字，去除首尾空白，空串存 NULL。订单头不再接受或返回该字段；详情 `items[]` 返回顾客名，两版 Excel 显示在对应产品规格上方。生产明细不使用。明细另支持选填 `guest_order_date`（顾客下单日期），创建/追加/编辑均可填写或清空；只接收年月日，详情与扫码结果返回 `YYYY-MM-DD`，不包含时分秒。
 - 免登录进度码 `GET /api/mini/domestic/track?scene=` 只返回签名对应的产品明细。订单仅返回 `order_kind/order_no/customer_name`；明细返回顾客、顾客下单日期、属性、发型、颜色、要求、备注与参考图，以及配置为公开的工序 `{process_name, completed}`。不下发数量、价格、路线与内部状态。`track-image` 同样只允许读取该明细引用的图片。
-- 筛选范围订单明细导出（2026-10-09）：`GET /orders/export-details` 返回模板 Excel 文件，权限与 `GET /orders` 相同（`domestic:read/write/admin`，默认只看创建人的订单；`domestic:read_all`/super_admin 可看全部）。支持 `keyword/status/customer_id/customer_name/order_kind/order_category/order_type/order_channel/customer_source/owner_user_id/date_start/date_end`，无分页；导出固定按下单日期、创建时间、订单 ID、明细序号升序，不受列表排序影响。使用 `backend/assets/domestic/order_details_template.xlsx` 的 14 列和样式，每条明细一行，数量保持数值、客户订单号保持文本。按客户当前归属销售 ID 分组，多销售时首个 sheet 为“总表”再附各销售姓名页；单销售只有销售页；未归属订单归入“未归属销售”，无匹配明细时生成只有表头的“总表”。同名/非法/超长 sheet 名自动消歧。列表上方“导出订单明细”按钮使用已应用筛选（尚未点击查询的编辑不改变导出范围），请求中防止重复点击。
+- 筛选范围订单明细导出（2026-10-09）：`GET /orders/export-details` 返回模板 Excel 文件，权限与 `GET /orders` 相同（`domestic:read/write/admin`，默认只看创建人的订单；`domestic:read_all`/super_admin 可看全部）。支持 `keyword/status/customer_id/customer_name/order_kind/order_category/order_type/order_channel/customer_source/owner_user_id/date_start/date_end`，无分页；导出固定按下单日期、创建时间、订单 ID、明细序号升序，不受列表排序影响。使用 `backend/assets/domestic/order_details_template.xlsx` 的 15 列和样式，每条明细一行，数量保持数值、客户订单号保持文本。第 7 列「订单金额（元）」（2026-12-12 加，紧跟客户店名）取订单 `total_amount`，与列表 `total_amount`、详情「订单总金额」同一字段；同一订单的每条明细都显示整单金额（含已终止明细行），数值格式与领货单金额列一致（`#,##0.00`）；生产订单与详情一样不显示金额，留空。按客户当前归属销售 ID 分组，多销售时首个 sheet 为“总表”再附各销售姓名页；单销售只有销售页；未归属订单归入“未归属销售”，无匹配明细时生成只有表头的“总表”。同名/非法/超长 sheet 名自动消歧。列表上方“导出订单明细”按钮使用已应用筛选（尚未点击查询的编辑不改变导出范围），请求中防止重复点击。
 - 订单数据范围与导出（2026-09-07）：`GET /orders`、`GET /orders/{id}`、`GET /orders/{id}/export` 默认只允许创建人访问；`domestic:read_all` 或 super_admin 可查看全部，但该数据范围码不扩大操作权。草稿提交会把正式订单日期同步为客户最近下单日期。Excel 固定导出两个 A4 工作表：正常表保留原价、优惠金额、优惠后商品单价、手工费、小计及订单余额汇总；“（无价格）”表不写入这些列、金额汇总或财务说明。两表都显示客户名称，业务客户编码继续单独显示（缺失为“未填写”）；两类订单数量后均有空白“出库数量”。两表按内容分配文字列宽，保持各自的打印总宽。明细备注和要求在对应列自动换行，超过单行可显示高度的内容紧接该明细续行。参考图嵌入对应明细和字段，缺图显式提示。生产单两表都保持无金额，无关联客户显示公司备货。
 - 订单余额快照与编辑：带财务的订单详情额外返回 `created_by` 和 `balance_snapshot`，快照含 `source/transaction_type/balance_before/order_amount/settlement_amount/balance_after`。正式单取该订单最近一次扣款、调整或退款流水；本单当前总额与本次实际结算差额分开，后续其他流水不改变历史快照。草稿 `source=draft_preview` 只预览当前余额减总额，缺流水为 `unavailable`，生产单为 `null`；无财务公共详情不返回该字段。列表和详情提供创建人的编辑入口：订单头和每条明细独立保存，业务客户/类别/规格/路线锁定，生产客户可选择或清空，数量、含手工费成交单价及图文允许按已有状态限制编辑；正式单金额变化确认后按差额结算。新建页只在成功保存后重置表单及请求身份；新增和复制其他行不清除已报价行的手工价，修改该行报价属性或客户才失效。
 - 手工改价（132 迁移，2026-09-02）：优惠价允许人工改，但只能走显式契约。建单时每行可附 `manual_discount_price`（>0 且不高于当前原价，随幂等 hash 一起校验）；`expected_quote` 仍只承载系统报价，报价漂移的 409 确认流程对手工行照常生效，确认重试时手工价不丢。已保存的明细用 `PUT /items/{id}` 传 `unit_price` 改价（含固定手工费，减去手工费后的商品单价须 >0 且不高于原价快照，已发货明细、已发货/已终止订单拒绝），改后该行 `pricing_rule` 记为 `manual_override`、规则说明为「手工改价」；非草稿订单改价差额立即与客户余额多退少补（`order_adjustment` 流水），草稿改价不动余额。手工价是用户确认过的绝对金额：草稿提交或换客户重算时该行不再参与报价漂移比较，`expected_quotes` 按 `manual_override` 快照回传即可；仅当管理员把原价调到手工价之下时才拒绝提交，须先改价。
@@ -2236,10 +2297,14 @@ Agent research context now includes `fact_contract.version=registered_research_f
 ## 单据生命周期与异常恢复（2026-09-21）
 
 - `POST /api/invoice/invoices/{id}/customer-reconcile/preview`：从小满实时只读核对原订单、全部原回款和唯一原出库，预览客户快照差异、明确清空项及照片处理。只支持人工或导入来源（`manual/okki_screenshot/external_api`）、旧路线已绑定小满的普通库存单；门户订单在列表隐藏入口，直接请求返回中文拒绝说明；不支持批次回款、预售、本地客户绑定及活动/待核对任务。需同时具备 `invoice:write`、`receipt:admin`、`shipping_inspection:admin`，再分别复核订单、回款、出库和验货照片范围；不新增或自动授予权限。目标客户只取经授权原小满单据，客户资料沿用组织级可见性；等级取该目标客户的本地可信档案，缺等级才清空。
+  - 方舟只保存了小满订单 ID 时，按 ID 从订单镜像查编号，再按编号反查唯一 ID，并核对方舟单号、镜像名称和小满原单名称。镜像客户可能延迟，客户以小满三单实时核对结果为准。预览显示查得的编号，确认不回填原编号，审计记录编号和来源。
+  - 已核实并生效的普通回款允许保留已过期的任务时间。仍在处理、待恢复、返回单据冲突或未处理的回款不能同步。付款方式按小满回款详情的 `type` 与方舟核对；同时返回 `payment_type` 时两者必须一致。
 - `POST /api/invoice/invoices/{id}/customer-reconcile/confirm`：请求体 `{"confirmation":"预览返回的32位凭据"}`，凭据绑定操作人、订单及本地/上游快照，有效期5分钟。执行前重读上游并重新加锁核对权限和版本；同一成功凭据重复确认返回 `replayed=true`，不再次修改。409 为证据、状态或版本不允许，503 为上游/数据库暂不可用；先重新预览。响应禁止缓存。两步均不写小满、不写业务镜像、不入同步队列；只改订单客户快照、原回款和已转换意图的客户引用、验货显示名称及有证据支持的照片绑定，原金额、币种、凭证、单据编号、支付结清事实和业务员保留。
 - 两步在远端读取后的最终 MySQL 本地事务使用一次性 `REPEATABLE READ`，目标等级按客户主键锁定；缺行时也阻止并发首次插入，保证等级与改户按提交顺序生效。远端等待期间不持锁，不创建空等级档案，不改变全局或连接默认隔离级别；提交或回滚后恢复调用方原隔离口径，锁等待沿用现有授权事务的有限等待预算。
 - 确认会复核目标等级快照，客户端不得传入目标客户或其他额外字段。远程完整扫描后再次读取回款集合/详情、出库关联/详情、客户及订单的业务字段与状态，变化即要求重新预览；所有远程读取均不持本地单据锁。小满读取与方舟提交不是原子操作：某单据最后一次 GET 之后、其他末尾读取期间或本地提交前仍可能变化，不能宣称分布式原子一致。
-- 照片策略：原订单行 ID、商品/SKU、规格、数量、包装验货要求、仓库和备注完整一致时保留原提交；镜像仓库变化先保留旧依据并撤回验货，已有 verified 快照也核对仓库。镜像撤回前保存了完整受控基线且没有旧未处理复验、新上传或人工操作时可恢复原提交及明细照对应关系，原提交人/时间与文件不变。Python/Node 新基线为版本 2，保留缺字段与真实空值的区别；版本 1 曾补空值，不能证明完整性，继续复验。镜像版本与提交同秒或更晚、却没有旧基线时也不能证明原验货条件。客户校准可独立完成，照片证据不足或实物条件变化则继续复验。新镜像代码只为后续撤回记录基线；旧版本已撤回且无完整基线的记录不能自动恢复。部署验收须同时覆盖后端、前端和 `services/okki-sync`，无数据库迁移。
+- 「从小满同步客户」预览会说明验货处理。仅客户变更，且原订单行、商品、SKU、规格、单位和数量逐行一致，仓库、备注、包装和验货要求不变时，无需补验。小满重建出库明细编号或调整顺序时，按原订单行重新关联照片。确认后保留或恢复原提交人、时间和照片文件，保留撤回与改户记录。扫码查看不影响判断。
+- 镜像更新前，已核验的出库快照须与原镜像一致。镜像先到时，`mirror_link` 或 `mirror_recheck` 保存改户前的版本 2 依据，确认时再核对新旧客户、本次出库版本、明细和照片。重复改户会复核上次确认的验货、照片、条件和出库快照。人工撤回、其他未完成的补验、实物变化或证据不足时仍需复验，客户资料可独立校准。版本 1 将缺失字段补为空值，无法证明原验货条件。历史记录缺少改户依据时不自动恢复。
+- 部署验收须同时覆盖后端、前端和 `services/okki-sync`，无数据库迁移。
 
 - `GET /api/invoice/invoices/{id}/lifecycle`：invoice:admin + 发票范围；返回版本、取消状态与出库任务摘要。
 - `POST /api/invoice/invoices/{id}/lifecycle`：同权限；action 为 begin/refresh/remove/retain/abort/outbound_retry/ack_outbound；reason 至少10字，涉及版本检查时提供 expected_version；所有操作须 confirmed=true。409 表示当前版本、执行权或关联证据不允许操作。不能用重试 POST 推断未知结果。
@@ -3073,9 +3138,9 @@ GET `/api/portal/v1/orders/{request_id}/action-receipt`在当前客户cookie、�
 | GET | `/followups/{id}` | 单条已确认记录，沿用原查看范围，返回 `can_edit`；凭流失客户例外录入的记录返回 `recorded_outside_scope: true`，只可更正沟通内容。 |
 | PUT | `/followups/{id}` | 需 write；仅原作者或 super_admin 可修改，read_all 不授予编辑他人记录权。提交 `version`、`request_id`、必填 `reason` 与完整可编辑字段、保留的条目 ID/截图 ID；`result_code` 合并原记录后必须非空，存量空结果需补选，不能清空已有结果；客户、作者和原待办来源不可改。旧版本/同请求不同内容返回 409；同请求同内容安全重放。事务内留存前后快照并同步待办，新增截图后台 OCR。 |
 | GET | `/followups/{id}/history` | 原查看范围内读取修改历史；包含修改人、时间、原因、版本、记录及关联待办前后快照。归档截图保留鉴权读取。 |
-| POST | `/drafts` | 建 AI 草稿；创建成功后在后台线程跑 `ai_parse_service.run_parse`，前端轮询状态。 |
-| GET | `/drafts` | 当前用户未处理的草稿列表。 |
-| GET | `/drafts/{followup_id}` | 草稿详情（含 AI 原始结果，供表单回填）。 |
+| POST | `/drafts` | 建 AI 草稿。带 `source_task_id` 时校验待办状态、操作权限和客户一致性，未传客户则使用待办客户。创建成功后后台运行 `ai_parse_service.run_parse`，前端轮询状态。 |
+| GET | `/drafts` | 当前用户未处理的草稿列表。缺少客户的旧草稿按仍可操作的待办显示客户，`potential_only` 同样按该客户筛选。 |
+| GET | `/drafts/{followup_id}` | 草稿详情。缺少客户的旧待办草稿在核验当前权限后按待办客户回填，覆盖响应中的 AI 客户建议，保留原始识别结果。待办已结束返回 400，无权操作返回 403。 |
 | POST | `/drafts/{followup_id}/confirm` | 确认草稿，`result_code` 本次结果必填（创建草稿仍允许空），缺失或空白返回 400 且保留草稿；实际跟进日期允许过去日期，计划和当前进度仍按当前权限与责任版本校验；按确认内容生成跟进任务。 |
 | DELETE | `/drafts/{followup_id}` | 作废草稿。 |
 | GET | `/tasks` | 跟进任务列表：`scope=mine/visible`、`status`、`task_type`、`customer_id`、`due=today/upcoming/all`，分页。 |
@@ -3131,7 +3196,7 @@ AI 新增 `domestic_followup_strategy` preset；整理输出增加多条下一�
 | POST | `/customers/prospect` | 扩展原快速建档。店名必填，联系方式、省市和明确未成交确认可选。同事务建立客户和跟进责任。 |
 | GET | `/customers/{id}/timeline` | 以 `offset`、`event_type=all/followup/shipment` 分页读取授权历史，返回 `has_more`、`next_offset`。新增协作权限与发货读取分别判断。 |
 | GET | `/collaboration/{id}`、`/collaboration/{id}/events` | 当前责任、版本、动作和交接包，以及分页审计事件。 |
-| GET | `/collaboration/{id}/candidates`、`/collaboration/{id}/tasks` | 仅返回该客户的合格接收人及按任务类型裁剪的交接预览。 |
+| GET | `/collaboration/{id}/candidates`、`/collaboration/{id}/tasks` | 候选人按 `purpose` 区分：默认 `handoff` 只返回该客户协作范围内、有读写权限的交接接收人或重派对象；`collaborator` 仅负责人可调，返回全部在职且有读写权限的同事（不含本人、当前负责人和已有协作人），添加时同事务补客户级授权。另返回按任务类型裁剪的交接预览。 |
 | POST | `/collaboration/{id}/actions` | `action`、责任 `version`、`idempotency_key` 必填。待接收单另带交接 ID/版本。接手与已选任务同事务处理，版本或任务漂移返回 409。 |
 | GET/POST | `/collaboration/initialize` | 协调员在授权范围内生成初始化预览，提交选中客户及预览 token 逐条复核。 |
 | GET | `/collaboration/coordination` | 按协调员范围列出待处理、逾期及人员资格异常。 |

@@ -1,0 +1,12 @@
+[Unit]
+Description=Preview retired Beijing deployment worktrees
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/ark/checkout_retention.py
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=45min
+StandardOutput=journal
+StandardError=journal

@@ -10,6 +10,7 @@ okki_outbound_creator.mjs。任务表是跨系统唯一事实来源：
 - 入队/对账均为尽力而为：异常只记日志，绝不阻断同步主流程。
 """
 
+import json
 import logging
 import re
 
@@ -28,6 +29,50 @@ REGENERATION_REASON = re.compile(r"^regenerate:[1-9]\d*(?:\s|$)")
 RECONCILE_LIMIT = 200
 
 SKIP_REASON_GENERIC_MERGE = "含未建品非标行（合并通用产品推送），不自动生成出库单"
+
+
+def needs_delegate_handoff(db: Session, invoice: Invoice, actor: dict) -> bool:
+    """Only an authorized continuation of a proven order-only create may enroll."""
+    from app.core.config import get_settings
+    from app.invoice import delegation_service, edit_authority, order_push_facts as facts
+
+    if (not delegation_service.is_portal_followup_invoice(invoice)
+            or invoice.order_type != "stock" or invoice.sync_status != "synced"
+            or not invoice.xiaoman_order_id or invoice.outbound_auto_requested
+            or not get_settings().OKKI_OUTBOUND_AUTO_ENABLED
+            or edit_authority.portal_delegate_only(invoice, actor)):
+        return False
+    if db.query(OkkiOutboundTask.id).filter(
+            (OkkiOutboundTask.invoice_id == invoice.id)
+            | (OkkiOutboundTask.order_id == invoice.xiaoman_order_id)).first():
+        return False
+    # A known outbound disappearing is a deletion review, never a first create.
+    if db.query(InvoiceSyncLog.id).filter_by(invoice_id=invoice.id, action="outbound_seen").first():
+        return False
+    created = (db.query(InvoiceSyncLog).filter_by(invoice_id=invoice.id, action="create", success=1)
+               .order_by(InvoiceSyncLog.id.desc()).first())
+    if not created:
+        return False
+    try:
+        response = json.loads(created.response_body or "null")
+    except json.JSONDecodeError:
+        logger.warning("Invalid original order response for invoice %s", invoice.id)
+        print(f"[outbound] invalid original order response invoice={invoice.id}", flush=True)
+        return False
+    if not isinstance(response, dict) or str(response.get("order_id")) != invoice.xiaoman_order_id:
+        return False
+    key = response.get("attempt_reference")
+    if not isinstance(key, str) or not key:
+        return False
+    start = facts.get(db, invoice.id, key, facts.START)
+    data = start.safe_diff_json if start else None
+    return (isinstance(data, dict) and data.get("invoice_id") == invoice.id
+            and data.get("attempt_key") == key and data.get("action") == "create"
+            and data.get("order_only_delegate") is True
+            and data.get("original_actor_id") == created.operator_id
+            and any(row.safe_diff_json.get("result_class") == "accepted"
+                    and row.safe_diff_json.get("provider_reference") == invoice.xiaoman_order_id
+                    for row in facts.observations(db, invoice.id, key)))
 
 
 def has_unbackfilled_custom_lines(db: Session, invoice: Invoice) -> bool:

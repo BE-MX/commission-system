@@ -1,5 +1,11 @@
 # 统一部署入口
 
+## 2026-12-14 客户核对审计导致启动中断
+
+仅适用于发布 `95128f8741ee435ebdd0db50366321d5` 已完成 302 迁移、两地应用停用的原始检查点。在固定修复候选的受管源码目录运行 `deploy\deploy.bat --live-root D:/commission-system --revision <修复提交完整SHA> --no-pull --recover-legacy-audit --prepare-only`。核对原发布及迁移记录、停服状态、静态制品、邮件和出库基线后，去掉 `--prepare-only` 接续。保留原发布编号，两地后端使用修复提交，未变化的前端、路由和独立任务仍绑定原制品。跳过新加坡，不重跑迁移，不回退旧程序。激活开始后如再次中断，按 `startup-recovery-<发布编号>.json`、当前阶段和实际状态重新核验，禁止删除记录或盲目重试。
+
+同次发布的两地应用和静态站已验证后，出库轮询因等待执行锁超时而保持暂停。此时只使用 `--recover-outbound-activation PLAN_JSON` 入口，按下文计划格式绑定应用版本 `f215e4a4`、原发布编号和中断记录摘要。先加 `--prepare-only` 逐项核验。出库和邮件仍使用原 `aaa5fceb` 制品及原启停状态，恢复时不切换应用、静态站或数据库结构。
+
 ## 内贸跟进录音上传
 
 录音上传端点 `POST /api/domestic-followup/recordings` 业务上限 200 MiB，代理放宽到 201m 留 multipart 开销。北京 `ark-cloud.conf` 两个主域 server 直接转发本机 `127.0.0.1:8001`，录音写共享 COS；办公室 `.work`（frp 隧道入口）对该端点直接回 413，避免大文件压垮共享隧道（见 runbook Q9）。内网用户经 `lan.leshine.cloud`（Caddy 未设请求体上限）直达办公室 8001。仅精确匹配上传端点，`/recordings/{id}`、`transcript.txt` 等读取接口仍走通用 `/api/` 规则。取得路由变更授权后，用 `deploy.bat --followup-recording-routing-only --prepare-only` 核对北京候选，加 `--include-singapore` 才纳入 `.work`；激活去掉 `--prepare-only`。
@@ -18,7 +24,7 @@ P1 的图片保存在办公室 `CommissionSystem` 的 `FACTORY_INBOUND_STORAGE_R
 
 色块健康探测固定注册服务器地址，同时保留 HTTPS 域名、SNI 和证书校验，不跟随重定向或使用代理，避免多地址 DNS 把新加坡检查发到北京。它验证指定发布目标；公网 DNS 和各访问入口仍需单独验收。
 
-39色现货选色工具的公开静态站使用专项入口。方舟菜单名称随常规方舟发布同步，见 [选色工具部署](color-guide.md)。
+现货选色工具的北京站与新加坡镜像各自使用静态站专项入口。方舟菜单名称随常规方舟发布同步，见 [选色工具部署](color-guide.md)。
 
 
 ## 可用性与发布等待（2026-10-19 实现约定）
@@ -83,6 +89,14 @@ $record.steps | Sort-Object elapsed_ms -Descending | Select-Object key,status,el
 ```
 
 2026-10-17 的日志证据、重复开销及优化顺序见 [部署耗时检查](../docs/reports/2026-10-17-deployment-mechanism-audit.md)。代码实现与本地测试不代表服务器已安装。
+
+## 2026-12-12 出库激活等待共享锁超时接续
+
+3cec7750（release_id a7cb0f4ba7064f128b36c7e04cdde7d6，办公室+北京，未发新加坡）的迁移300、两地应用、路由和三个北京静态目标都已完成，只在激活出库轮询器时失败：部署器的出库围栏以零等待抢 `ark-okki-outbound-poller` 命名锁，而办公室库存执行围栏（订单同步执行、发货、补查等）同样零等待「释放后立即重取」，部署器在30秒截止前始终碰不到空档。出库仍是 installed_paused，计时器停用，`schema-writers` 停在 upgraded，北京 `shipment-tracking-mcp` 保持停止。
+
+根因修复在部署器控制端 `okki_outbound_remote.py`：部署围栏改为排队等待命名锁最多20秒（MySQL 在持有者释放时按等待顺序交给排队者，持有者下一次零等待重取会失败），整体截止60秒。业务侧的零等待语义、锁名和互斥范围都不变：围栏持锁期间，办公室库存入口照旧得到「忙」并延后，和旧轮询器运行时一样。改动只在控制端，出库工件摘要不变，所以原候选可以原样接续。若将来工件里的围栏语句变了，控制端在建立连接前拒绝执行，不会退回零等待。
+
+`deploy.bat --recover-outbound-activation PLAN_JSON --prepare-only` 现增加这一检查点。计划只含 `revision`、`release_id` 和当前 `publish-current.json` 的 SHA256；检查点固定 `include_singapore=false` 与上述六项已完成目标，不能接受含新加坡的回执，也不能加 `--include-singapore`。从受管控制候选启动，用 `--live-root D:/commission-system --revision <控制候选完整SHA> --no-pull`；去掉 `--prepare-only` 才激活出库、恢复原停止的关联写入服务、按原基线恢复邮件 Worker（原为停止，仍保持停止）与维护任务、关闭迁移记录并写成功回执。不重跑 DDL、不切换应用、不改静态站。失败时计时器保持暂停，回执与 `outbound-activation-recovery-<release_id>.json` 保留，须重新核验现场后再审查，不能直接重试。
 
 ## 2026-10-12 办公室启动等待中断接续
 
@@ -407,7 +421,19 @@ Wrangler 4.100.0 启用了本地 R2 对象直读路由。工作台通过锁定�
 
 使用固定 Caddy 2.11.4 官方 Windows 包及 SHA-512 校验，只绑定指定内网地址 443；防火墙仅允许指定局域网，反向代理本机 8001。保留现有 HTTP 入口。首次安装失败清理本次服务与规则并核验残留，已有服务配置漂移则拒绝覆盖。
 
-手动 DNS-01 证书不支持无人值守续期。续期需要重新完成 DNS 验证、受限传输新证书，保留旧证书后安排独立 HTTPS 服务重启；原方舟后端不需重启。普通重跑会核对线上叶证书，旧证书未重载时拒绝报告新证书已上线。切换到 DNS API 自动续期应另外提供最小权限凭据。
+### 证书续期与恢复
+
+办公室计划任务 `ArkOfficeHttpsExpiryReminder` 每天北京时间 09:00 检查实际提供给扫码页的证书，首次进入到期前七天时用方舟企业应用向负责人发送一条钉钉工作通知。按证书指纹去重，提前续签后随新证书重新计算。收件人来自受限目录的 `reminder-recipient.txt`，仅允许一个已核实的用户编号。任务从 CommissionSystem 服务登记读取当前 Python 路径，在 backend 工作目录执行 `office_lan_reminder.py`。加 `--check` 可只读验证应用鉴权和日期，不发消息。
+
+查看 `reminder-status.json` 和 `reminder-receipt.json`。accepted 表示钉钉已受理，明确拒绝的请求次日再试。pending 或 unknown 表示发送结果不确定，先查钉钉接收情况，避免重复发送。任务运行失败时查看 Windows 任务计划程序的运行结果。
+
+北京 Certbot 的 `lan.leshine.cloud` 使用 DNS-01 和 `reuse_key = True`。采用到期前钉钉提醒和人工 DNS 验证，不保留 DNS 写入凭据。续签时用现有 Certbot 账户、相同证书名和 `--reuse-key`。若要轮换私钥，另行安排两端密钥更新与发布脚本公钥摘要更新，禁止将私钥写入公开目录。
+
+北京 `ark-office-lan-publish.timer` 每小时运行 `/etc/letsencrypt/ark-office-lan/office_lan_publish.py`，仅将域名、公钥摘要、信任链均匹配的公开证书链原子写入已有的 `/var/www/letsencrypt/.well-known/acme-challenge/office-lan-fullchain.pem`。通过 `systemctl status ark-office-lan-publish.timer` 和 `journalctl -u ark-office-lan-publish.service` 排查。证书剩余不足 14 天时服务返回失败。
+
+办公室计划任务 `ArkOfficeHttpsRenewal` 由 SYSTEM 每天 01:35、07:35、13:35、19:35 执行。工作目录为上述受限的 `office-lan-https`，使用其中的独立 Python 运行环境。手工只读检查用 `renewal-python\python.exe -I -B office_lan_renew.py --check`。来自 HTTP 的证书链按不可信输入处理，限定大小和格式，拒绝重定向，验证本机系统信任链、唯一域名、私钥匹配和有效期。仅在新证书延长有效期时备份并替换，校验 Caddy 配置并重启 ArkOfficeHttps。通过系统信任校验、线上证书对比、`/health` 与 `/shipping/scan` 后更新 `installed.json`。失败自动恢复原文件，必要时重启同一服务。方舟后端不重启。
+
+查看 `renewal-status.json`、任务的 LastTaskResult 和 Windows 应用程序事件日志（来源 ArkOfficeHttpsRenewal，事件 401）。检查失败或余期不足 14 天会写本机告警。紧急暂停先禁用该计划任务，必要时从 `certs/fullchain.previous.pem` 恢复仍有效且匹配私钥的证书，重启独立 HTTPS 服务并核对线上证书。北京暂停同步可用 `systemctl disable --now ark-office-lan-publish.timer`，勿停其他站点共用的 certbot.timer。
 
 
 ## 2026-09-16：151 外键失败后的兼容服务恢复

@@ -323,14 +323,15 @@ def create_draft(db: Session, current_user: dict, payload: DraftCreateIn) -> tup
                 "customer_id": prep.customer_id, "template_code": payload.template_code or prep.template_code,
                 "template_version": payload.template_version or prep.template_version,
             })
-        if payload.customer_id:
+        customer_id = payload.customer_id
+        if customer_id or payload.source_task_id:
             from app.domestic_followup import record_access
-            record_access.draft_access(db, current_user, payload.customer_id, payload.source_task_id)
+            customer_id = record_access.draft_access(db, current_user, customer_id, payload.source_task_id).id
         validate_outcome(dict_service.load_values(db), payload.result_code, payload.obstacles, payload.effective_progress)
         followup, created = _new_followup(db, user_id, payload, ai_status="running")
         if not created:
             return followup, False
-        followup.customer_id = payload.customer_id
+        followup.customer_id = customer_id
         followup.prep_id = payload.prep_id
         followup.template_code = payload.template_code
         followup.template_version = payload.template_version
@@ -343,6 +344,9 @@ def create_draft(db: Session, current_user: dict, payload: DraftCreateIn) -> tup
                 followup.template_version = prep.template_version
         for name in OUTCOME_FIELDS:
             setattr(followup, name, getattr(payload, name))
+        # bind reloads the draft with populate_existing even without screenshots.
+        # SessionLocal disables autoflush, so pending customer and outcome fields would be lost.
+        db.flush()
         attachment_service.bind(db, user_id, followup.id, payload.attachment_ids)
         recording_service.bind(db, user_id, followup.id, payload.recording_ids)
         db.commit()
@@ -458,19 +462,45 @@ def _recover_stale_ai(db: Session, rows: list[Followup]) -> None:
         db.commit()
 
 
+def _draft_data(db, current_user, followup, *, detail):
+    data = serialize(db, followup, with_items=detail)
+    if followup.status == "draft" and followup.source_task_id and followup.customer_id is None:
+        from app.domestic_followup import record_access
+
+        # Restore only the response. A closed or reassigned task must not block the rest of the list.
+        task = db.get(DomesticFollowupTask, followup.source_task_id)
+        customer = record_access.draft_task_customer(db, current_user, task, required=detail)
+        if customer is not None:
+            data.update(customer_id=customer.id, shop_name=customer.shop_name)
+        if data["ai_result"]:
+            data["ai_result"] = {**data["ai_result"], "customer_id": data["customer_id"], "customer_confidence": None}
+    return data
+
+
 def get_draft(db: Session, current_user: dict, followup_id: int) -> dict:
     followup = _own_draft(db, current_user, followup_id)
     _recover_stale_ai(db, [followup])
-    return serialize(db, followup)
+    return _draft_data(db, current_user, followup, detail=True)
 
 
 def list_drafts(db: Session, current_user: dict, *, potential_only: bool = False) -> list[dict]:
     query = db.query(Followup).filter(Followup.author_user_id == visibility.uid(current_user), Followup.status == "draft")
     if potential_only:
-        query = query.filter(Followup.customer_id.in_(visibility.potential_customer_ids()))
-    rows = query.order_by(Followup.created_at.desc()).limit(20).all()
+        from app.domestic_followup import record_access
+
+        # Check legacy tasks before the limit so inaccessible drafts cannot displace usable ones.
+        task = DomesticFollowupTask
+        prospects = visibility.potential_customer_ids()
+        candidates = query.join(task, task.id == Followup.source_task_id).filter(
+            Followup.customer_id.is_(None), task.status == "todo", task.customer_id.in_(prospects),
+        ).with_entities(task)
+        allowed = [t.id for t in candidates if record_access.draft_task_customer(db, current_user, t, required=False)]
+        query = query.filter(or_(Followup.customer_id.in_(prospects),
+                                 and_(Followup.customer_id.is_(None), Followup.source_task_id.in_(allowed))))
+    rows = query.order_by(Followup.created_at.desc(), Followup.id.desc()).limit(20).all()
     _recover_stale_ai(db, rows)
-    return [serialize(db, r, with_items=False) for r in rows]
+    drafts = [_draft_data(db, current_user, row, detail=False) for row in rows]
+    return [draft for draft in drafts if not potential_only or draft["customer_id"] is not None]
 
 
 def confirm_draft(db: Session, current_user: dict, followup_id: int, payload: ConfirmIn) -> Followup:

@@ -14,7 +14,7 @@
       </div>
     </div>
 
-    <el-alert class="page-alert" title="库存单完整同步后自动生成回款；失败和待核对单请在原单处理。退货退款仅在方舟记账，实际付款另按资金凭据核对。" type="info" :closable="false" show-icon />
+    <el-alert class="page-alert" title="开单时录入的回款金额大于 0，订单完整同步后会自动生成回款单。同步失败或待核对时，请在原单处理。退货退款仅在方舟记账，实际付款另按资金凭据核对。" type="info" :closable="false" show-icon />
     <el-alert v-if="deliveryEnabled === false" class="page-alert" :title="presaleDeliveryEnabled ? '普通订单回款同步暂未启用；预售回款按预售开关独立同步。' : '小满回款同步暂未启用。已创建的回款保留在方舟，启用后自动处理。'" type="warning" :closable="false" show-icon />
 
     <section ref="panelRef" class="table-card receipt-panel">
@@ -25,7 +25,7 @@
           <el-option v-for="s in states" :key="s" :value="s" :label="statusLabel(s)" />
         </el-select>
         <el-select v-model="searchForm.source" clearable placeholder="来源" aria-label="回款来源" class="filter-w-sm">
-          <el-option label="库存单自动" value="auto" />
+          <el-option :label="sourceLabel('auto')" value="auto" />
           <el-option label="手工登记" value="manual" />
           <el-option label="退货退款" value="sales_return" />
         </el-select>

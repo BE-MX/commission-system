@@ -76,3 +76,105 @@ test('mirror already newer than original submission cannot create an old baselin
   assert.equal(result.inspection.status, 'draft');
   assert.equal(result.audits[0].payload.customer_reconcile_baseline, null);
 });
+
+function verifiedFixture() {
+  const f = fixture();
+  f.event.result.verified = {
+    update_time: f.previous.update_time, serial_id: 'OUT', remark: 'packing', warehouse_id: '5',
+    items: [{ item_id: 'okki:600', product_id: '700', sku_id: '800', order_id: '900',
+      order_record_id: '901', product_cn_name: '', product_name: 'Hair', sku: 'A',
+      spec: null, unit: 'Piece', qty: 2 }],
+  };
+  return f;
+}
+
+for (const unit of [null, '', '件', 'Piece']) {
+  test(`matched verified snapshot saves evidence without waiving a mirror recheck (unit=${unit})`, async () => {
+    const f = verifiedFixture();
+    f.existing[0].product_unit = unit;
+    f.existing[0].outbound_count = '2.0000';
+    f.outbound.record_list[0].outbound_record_id = '602';
+    const result = await mirrorRoundTrip(f);
+    const { payload, action } = result.audits[0];
+    assert.equal(action, 'mirror_recheck');
+    assert.equal(result.inspection.status, 'draft');
+    assert.deepEqual(result.event.result.required_recheck_ids, ['okki:602', '__whole__']);
+    assert.deepEqual(payload.previous_verified, f.event.result.verified);
+    assert.equal(payload.customer_reconcile_baseline.version, 2);
+    assert.equal(payload.customer_reconcile_baseline.record_list[0].product_unit, unit);
+  });
+}
+
+for (const [reason, change] of Object.entries({
+  'different time': (f, v) => { v.update_time = '2026-12-07 09:00:01'; },
+  'same second as submission': (f, v) => { f.previous.update_time = v.update_time = f.inspection.submitted_at.slice(0, 19); },
+  'different serial': (f, v) => { v.serial_id = 'other'; },
+  'different remark': (f, v) => { v.remark = 'new'; },
+  'different warehouse': (f, v) => { v.warehouse_id = 8; },
+  'missing item': (f, v) => { v.items = []; },
+  'missing old spec': f => { delete f.existing[0].product_model; },
+  'pending recheck': f => { f.event.result.required_recheck_ids = ['__whole__']; },
+  'stale media': f => { f.event.result.stale_media_ids = [11]; },
+  'different quantity': f => { f.existing[0].outbound_count = '2.0000000000000001'; },
+  'different model': f => { f.existing[0].product_model = '20'; },
+  'different order line': f => { f.existing[0].order_record_id = '902'; },
+  'different unit': f => { f.existing[0].product_unit = 'pack'; },
+  ...Object.fromEntries(Object.keys(verifiedFixture().event.result.verified.items[0])
+    .filter(key => key !== 'item_id').map(key => [`missing verified ${key}`, (f, v) => { delete v.items[0][key]; }])),
+})) {
+  test(`verified snapshot cannot establish proof with ${reason}`, async () => {
+    const f = verifiedFixture();
+    change(f, f.event.result.verified);
+    const result = await mirrorRoundTrip(f);
+    assert.equal(result.inspection.status, 'draft');
+    assert.equal(result.audits[0].payload.customer_reconcile_baseline, null);
+  });
+}
+
+for (const duplicate of ['none', 'local', 'remote', 'order']) {
+  test(`all verified rows must match once, independent of order (duplicate=${duplicate})`, async () => {
+    const f = verifiedFixture();
+    const items = f.event.result.verified.items;
+    const order_record_id = duplicate === 'order' ? '901' : '902';
+    f.existing.push({ ...f.existing[0], id: duplicate === 'local' ? '10' : '11', outbound_record_id: '601', order_record_id });
+    items.unshift({ ...items[0], item_id: duplicate === 'remote' ? 'okki:600' : 'okki:601', order_record_id });
+    const result = await mirrorRoundTrip(f);
+    const proof = result.audits[0].payload.customer_reconcile_baseline;
+    if (duplicate === 'none') assert.equal(proof.record_list.length, 2);
+    else assert.equal(proof, null);
+  });
+}
+
+for (const verified of [false, true]) {
+  test(`customer change without item changes keeps original submission and proof (verified=${verified})`, async () => {
+    const f = verified ? verifiedFixture() : fixture();
+    f.previous.company_id = 111;
+    f.outbound.company_info = { id: '222' };
+    f.outbound.invoice_warehouse_info.id = 5;
+    const result = await mirrorRoundTrip(f);
+    assert.deepEqual(result.inspection, f.inspection);
+    assert.deepEqual(result.photos, f.photos);
+    if (!verified) assert.deepEqual(result.event, f.event);
+    else assert.equal(result.event.result.verified.update_time, f.outbound.update_time);
+    assert.equal(result.previous.company_id, '222');
+    const [{ action, payload, edit_version }] = result.audits;
+    assert.equal(action, 'mirror_link');
+    assert.equal(edit_version, f.inspection.edit_version);
+    assert.equal(payload.previous_company_id, '111');
+    assert.equal(payload.company_id, '222');
+    assert.equal(payload.customer_reconcile_baseline.version, 2);
+    assert.equal(payload.customer_reconcile_baseline.header.update_time, f.previous.update_time);
+    const repeat = await mirrorRoundTrip(result);
+    assert.deepEqual(repeat.audits, []);
+  });
+}
+
+for (const previous of [null, '0', '222']) {
+  test(`no new mirror audit for unknown or unchanged customer ${previous}`, async () => {
+    const f = fixture();
+    f.previous.company_id = previous;
+    f.outbound.company_info = { id: 222 };
+    f.outbound.invoice_warehouse_info.id = 5;
+    assert.deepEqual((await mirrorRoundTrip(f)).audits, []);
+  });
+}

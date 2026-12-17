@@ -83,7 +83,7 @@ class ReceiptIntent(Base):
     __tablename__ = "ark_receipt_intents"
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     invoice_id = Column(BigInteger, ForeignKey("ark_invoices.id"), nullable=False, unique=True, comment='关联方舟订单发票 ID')
-    eligible = Column(Integer, nullable=False, default=0, comment='新库存单自动回款资格：0/1')
+    eligible = Column(Integer, nullable=False, default=0, comment='新订单自动回款资格：0/1')
     status = Column(String(16), nullable=False, default="draft", comment='自动回款意图：draft/armed/ready/converted')
     amount = Column(Numeric(14, 2), comment='本次回款原币金额，含手续费')
     purpose = Column(String(32), nullable=True, comment='首款用途，空值保留存量生成规则')

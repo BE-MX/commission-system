@@ -222,3 +222,148 @@ def test_delegate_order_amount_change_recalculates_derived_balance(db, delegated
     assert row.internal_received == Decimal("3")
     assert row.total_amount == Decimal("20")
     assert row.internal_balance == Decimal("17")
+
+
+@pytest.fixture
+def delegate_created_order(db, delegated, monkeypatch):
+    from app.invoice import okki_client, linked_outbound_service, order_sync_queue as queue
+    from app.invoice.models import OkkiOutboundTask
+    from tests.current_order_sync_helpers import install_transport
+    from tests.test_invoice_okki_push import _seed_binding, _seed_settings
+
+    identity, _ = delegated
+    install_transport(db, monkeypatch)
+    _seed_settings(db)
+    _seed_binding(db, ark_user_id=7, external_account_id="777007")
+    db.get(ArkUser, 7).okki_department_id = 24925
+    seed_authority(db, 7, "invoice:read", "invoice:write", "invoice:sync")
+    sent = []
+
+    def provider(session, payload, **kwargs):
+        sent.append(payload.get("order_id"))
+        return {"order_id": "12345", "product_list": [
+            {**item, "unique_id": "501"} for item in payload["product_list"]]}
+
+    monkeypatch.setattr(okki_client, "push_order", provider)
+    monkeypatch.setattr(linked_outbound_service, "find_related", lambda *args: [])
+    task = queue.accept(db, identity, {"id": 5})
+    result = queue.execute(db, task["id"], propagate_errors=True)
+    assert result["status"] == "done", result
+    assert not db.get(Invoice, identity).outbound_auto_requested
+    assert db.query(OkkiOutboundTask).count() == 0
+    db.rollback()
+    return identity, sent, task["id"]
+
+
+def test_owner_resumes_delegate_order_without_reposting(db, delegate_created_order):
+    from app.invoice import order_sync_queue as queue
+    from app.invoice.models import OkkiOutboundTask, InvoiceSyncLog
+
+    identity, sent, original = delegate_created_order
+    assert queue.accept(db, identity, {"id": 5})["id"] == original
+    task = queue.accept(db, identity, {"id": 7})
+    assert task["id"] != original
+    db.rollback()
+    assert queue.accept(db, identity, {"id": 7})["id"] == task["id"]
+    result = queue.execute(db, task["id"], propagate_errors=True)
+    assert result["result"]["outbound_sync"]["status"] == "pending", result
+    db.rollback()
+    assert queue.accept(db, identity, {"id": 7})["id"] == task["id"]
+    assert len(sent) == 1
+    assert db.get(Invoice, identity).outbound_auto_requested == 1
+    outbound = db.query(OkkiOutboundTask).one()
+    assert (outbound.invoice_id, outbound.order_id, outbound.status) == (identity, "12345", "pending")
+    assert db.query(InvoiceSyncLog).filter_by(action="outbound_queue").one().operator_id == 7
+
+
+def test_revoked_handoff_keeps_order_success_for_next_operator(db, delegate_created_order):
+    from app.invoice import order_sync_queue as queue
+    from app.invoice.models import OkkiOutboundTask
+
+    identity, sent, _ = delegate_created_order
+    seed_authority(db, 8, "invoice:sync", "invoice:read_all")
+    task = queue.accept(db, identity, {"id": 8})
+    db.get(ArkUser, 8).is_active = False
+    db.commit()
+    with pytest.raises(HTTPException) as revoked:
+        queue.execute(db, task["id"], propagate_errors=True)
+    assert revoked.value.status_code == 403
+    assert db.query(OkkiOutboundTask).count() == 0
+    db.rollback()
+    retry = queue.accept(db, identity, {"id": 7})
+    result = queue.execute(db, retry["id"], propagate_errors=True)
+    assert result["result"]["outbound_sync"]["status"] == "pending"
+    assert db.query(OkkiOutboundTask).count() == 1
+    assert len(sent) == 1
+
+
+def test_existing_remote_outbound_is_not_recreated_on_later_click(db, delegate_created_order, monkeypatch):
+    from app.invoice import order_sync_queue as queue, linked_outbound_service
+    from app.invoice.models import OkkiOutboundTask
+
+    identity, sent, _ = delegate_created_order
+    related = [{"outbound_invoice_id": "112233"}]
+    monkeypatch.setattr(linked_outbound_service, "find_related", lambda *args: related)
+    task = queue.accept(db, identity, {"id": 7})
+    result = queue.execute(db, task["id"], propagate_errors=True)
+    assert "已有出库单" in result["result"]["outbound_sync"]["message"]
+    db.rollback()
+    related.clear()
+    assert queue.accept(db, identity, {"id": 7})["id"] == task["id"]
+    assert db.query(OkkiOutboundTask).count() == 0
+    assert not db.get(Invoice, identity).outbound_auto_requested
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("condition", ["disabled", "presale", "missing_fact", "different_order", "uncertain"])
+def test_handoff_requires_trusted_create_and_eligible_order(db, delegate_created_order, monkeypatch, condition):
+    from app.core.config import get_settings
+    from app.invoice import outbound_task_service
+    from app.invoice.models import InvoiceSyncLog, OkkiOutboundTask
+
+    identity, _, _ = delegate_created_order
+    invoice = db.get(Invoice, identity)
+    if condition == "disabled":
+        monkeypatch.setattr(get_settings(), "OKKI_OUTBOUND_AUTO_ENABLED", False)
+    elif condition == "presale":
+        invoice.order_type = "presale"
+    elif condition == "missing_fact":
+        db.query(InvoiceSyncLog).filter_by(action="create").one().response_body = '{"order_id":"12345"}'
+    elif condition == "different_order":
+        invoice.xiaoman_order_id = "99999"
+    else:
+        db.add(OkkiOutboundTask(invoice_id=identity, order_id="12345", status="uncertain"))
+    db.flush()
+    assert not outbound_task_service.needs_delegate_handoff(db, invoice, {"id": 7})
+
+
+def test_owner_linked_update_after_delegate_create_enqueues_once(db, delegate_created_order, monkeypatch):
+    from app.invoice import linked_sync_service as linked, linked_execution
+    from app.invoice.models import OkkiOutboundTask
+    from app.receipt import remote
+
+    identity, sent, _ = delegate_created_order
+    invoice = service.get_invoice(db, identity)
+    expected = linked.edit_version(invoice)
+    item_id = invoice.items[0].id
+    db.rollback()
+    monkeypatch.setattr(remote, "order_receipts", lambda *args: [])
+    monkeypatch.setattr(remote, "order_snapshot", lambda *args: {"rows": []})
+    monkeypatch.setattr(linked_execution.balance, "calculate", lambda *args, **kw: {
+        "effective_amount": "0", "total_amount": "20", "remaining_amount": "20"})
+    body = _body()
+    body["items"][0].update(id=item_id, quantity=2)
+    with _client(db, sub="7", permissions=["invoice:read", "invoice:write", "invoice:sync"]) as client:
+        path = f"/api/invoice/invoices/{identity}/linked-sync"
+        response = client.post(path, json={"invoice": body, "request_key": "owner-after-delegate-01",
+                                           "expected_version": expected})
+        assert response.status_code == 200, response.text
+        operation = response.json()["data"]["operation"]["id"]
+        response = client.post(f"{path}/{operation}/run")
+        assert response.status_code == 200, response.text
+        steps = response.json()["data"]["steps"]
+        assert steps["order"]["status"] == "done", steps
+        assert steps["outbound"]["status"] == "pending", steps
+    assert len(sent) == 2 and str(sent[-1]) == "12345"
+    assert db.get(Invoice, identity).outbound_auto_requested == 1
+    assert db.query(OkkiOutboundTask).one().status == "pending"

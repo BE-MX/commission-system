@@ -120,7 +120,9 @@ def test_upload_rejects_fake_or_oversize(db):
     with pytest.raises(ValueError): attachments.prepare_upload(b"x" * (attachments.MAX_BYTES + 1), "x.jpg", 1)
 
 
-def test_positive_payment_without_proof_generates_and_delivers_once(db, order):
+@pytest.mark.parametrize("kind", ["stock", "production"])
+def test_positive_payment_without_proof_generates_and_delivers_once(db, order, kind):
+    order.order_type = kind
     invoice_link.save_draft(db, order, ReceiptDraft(amount="500",
         collection_date="2026-09-17", payment_type="T/T"), 1, new=True)
     token = invoice_link.arm(db, order, 1)
@@ -231,15 +233,29 @@ def test_legacy_uncertain_gross_receipt_cannot_be_confirmed_absent(db, order, mo
     assert row.sync_status == "uncertain"
 
 
-def test_ready_intent_reserves_then_transfers_once(db, order):
+@pytest.mark.parametrize("kind", ["stock", "production"])
+def test_ready_intent_reserves_then_transfers_once(db, order, kind):
+    order.order_type = kind
     draft = ReceiptDraft(**fields(db, "600").model_dump(exclude={"bank_charge"}))
     invoice_link.save_draft(db, order, draft, 1, new=True); db.commit()
-    invoice_link.arm(db, order, 1); invoice_link.mark_success(db, order); db.commit()
+    token = invoice_link.arm(db, order, 1)
+    assert invoice_link.mark_success(db, order, token)["receipt_generation_status"] == "ready"
+    invoice_link.finish_attempt(db, order, token)
+    db.commit()
     assert Decimal(service.order_balance(db, order)["remaining_amount"]) == Decimal("4260")
     sync_service.generate_ready(db); sync_service.generate_ready(db)
     assert db.query(Receipt).count() == 1
     assert Decimal(service.order_balance(db, order)["remaining_amount"]) == Decimal("4260")
     assert invoice_link.get_intent(db, order.id).status == "converted"
+    original = db.query(Receipt).one()
+    assert original.amount == Decimal("600") and original.attachment_ids == draft.attachment_ids
+    assert original.source == "auto" and original.purpose == "ordinary"
+    token = invoice_link.arm(db, order, 1)
+    assert invoice_link.mark_success(db, order, token)["receipt_id"] == original.id
+    invoice_link.finish_attempt(db, order, token)
+    db.commit()
+    sync_service.generate_ready(db)
+    assert db.query(Receipt).one().id == original.id
 
 
 def test_converted_invoice_proofs_can_be_replaced_without_changing_money(db, order):
@@ -247,7 +263,10 @@ def test_converted_invoice_proofs_can_be_replaced_without_changing_money(db, ord
     draft = ReceiptDraft(amount="600", collection_date="2026-09-17", payment_type="T/T",
                          attachment_ids=[original])
     invoice_link.save_draft(db, order, draft, 1, new=True)
-    invoice_link.arm(db, order, 1); invoice_link.mark_success(db, order); db.commit()
+    token = invoice_link.arm(db, order, 1)
+    invoice_link.mark_success(db, order, token)
+    invoice_link.finish_attempt(db, order, token)
+    db.commit()
     sync_service.generate_ready(db)
     row = db.query(Receipt).one()
     row.sync_status = "synced"; row.xiaoman_receipt_id = "701"; db.commit()
@@ -288,7 +307,10 @@ def test_converted_invoice_proof_write_requires_receipt_scope(db, order):
     original = proof(db)
     invoice_link.save_draft(db, order, ReceiptDraft(amount="600", collection_date="2026-09-17",
         payment_type="T/T", attachment_ids=[original]), 1, new=True)
-    invoice_link.arm(db, order, 1); invoice_link.mark_success(db, order); db.commit()
+    token = invoice_link.arm(db, order, 1)
+    invoice_link.mark_success(db, order, token)
+    invoice_link.finish_attempt(db, order, token)
+    db.commit()
     sync_service.generate_ready(db)
     row = db.query(Receipt).one()
     replacement = proof(db)
@@ -351,12 +373,21 @@ def test_expired_sender_never_resends(db, order, monkeypatch):
     sync_service.deliver(db, row.id)
 
 
-def test_cross_owner_hidden_and_production_not_auto(db, order):
+def test_cross_owner_hidden_and_historical_production_not_auto(db, order):
     row, _ = register(db, order)
     with pytest.raises(HTTPException): service.get(db, row.id, {**USER, "sub": "2"})
     assert service.list_receipts(db, {**USER, "sub": "2"})["total"] == 0
     order.order_type = "production"
+    order.internal_received = order.total_amount
     invoice_link.preflight(db, order, 1)
+    with pytest.raises(ValueError, match="补登记回款"):
+        invoice_link.save_draft(db, order, ReceiptDraft(amount="25"), 1)
+    token = invoice_link.arm(db, order, 1)
+    invoice_link.mark_success(db, order, token)
+    invoice_link.finish_attempt(db, order, token)
+    db.commit()
+    sync_service.generate_ready(db)
+    assert db.query(Receipt).one().id == row.id
 
 
 def test_void_releases_balance_preserves_evidence(db, order):
@@ -530,17 +561,20 @@ def test_routes_scope_permissions_private_image_and_creation(db, order):
         assert client.post("/api/receipts", json=data.model_dump(mode="json")).status_code == 403
 
 
-def test_stock_router_gates_incomplete_payment_before_inventory_or_remote_side_effect(db, order, monkeypatch):
+@pytest.mark.parametrize("kind", ["stock", "production"])
+def test_router_gates_incomplete_payment_before_inventory_or_remote_side_effect(db, order, monkeypatch, kind):
+    order.order_type = kind
     invoice_link.save_draft(db, order, ReceiptDraft(amount="1"), 1, new=True)
     db.commit()
     from app.invoice import router
     monkeypatch.setattr(router.semifinished_invoice_service, "prepare_invoice_sync", lambda *a: pytest.fail("inventory touched"))
     monkeypatch.setattr(router.xiaoman_service, "sync_invoice", lambda *a, **k: pytest.fail("remote touched"))
     from app.invoice import order_sync_execution
-    def current(db, identity, user):
+    def current(db, identity, user, *, queue_id, queue_token, follow_outbound):
+        assert queue_id and queue_token
         try:invoice_link.preflight(db, db.get(Invoice, identity), int(user.get('id') or user['sub']))
         except ValueError as error:raise HTTPException(409,str(error)) from error
-        pytest.fail('Missing proof passed the current command boundary')
+        pytest.fail('Incomplete receipt passed the current command boundary')
     monkeypatch.setattr(order_sync_execution,'run',current)
     with api_client(db, {**USER, "permissions": ["invoice:sync"]}) as client:
         response = client.post(f"/api/invoice/invoices/{order.id}/sync")
@@ -548,13 +582,16 @@ def test_stock_router_gates_incomplete_payment_before_inventory_or_remote_side_e
 
 
 @pytest.mark.parametrize("finalize_failure", [False, True])
-def test_stock_router_only_complete_success_marks_ready(db, order, monkeypatch, finalize_failure):
+@pytest.mark.parametrize("kind", ["stock", "production"])
+def test_router_only_complete_success_marks_ready(db, order, monkeypatch, finalize_failure, kind):
+    order.order_type = kind
     from app.invoice import router
     order.xiaoman_order_id = None; order.sync_status = "not_synced"
     invoice_link.save_draft(db, order, ReceiptDraft(**fields(db).model_dump(exclude={"bank_charge"})), 1, new=True)
     db.commit()
     from app.invoice import order_sync_execution
-    def push(db, identity, user):
+    def push(db, identity, user, *, queue_id, queue_token, follow_outbound):
+        assert queue_id and queue_token
         invoice=db.get(Invoice,identity)
         token=invoice_link.arm(db,invoice,int(user.get('id') or user['sub']))
         db.commit()
@@ -639,7 +676,10 @@ def test_automatic_receipt_allocates_fee_proportionally(db, order, amount, charg
     order.surcharge_amount = Decimal("17.52")
     draft = ReceiptDraft(**fields(db, amount).model_dump(exclude={"bank_charge"}))
     invoice_link.save_draft(db, order, draft, 1, new=True)
-    invoice_link.arm(db, order, 1); invoice_link.mark_success(db, order); db.commit()
+    token = invoice_link.arm(db, order, 1)
+    invoice_link.mark_success(db, order, token)
+    invoice_link.finish_attempt(db, order, token)
+    db.commit()
     sync_service.generate_ready(db)
     row = db.query(Receipt).one()
     assert row.amount == Decimal(amount)
@@ -788,7 +828,7 @@ def test_all_receipts_permission_does_not_grant_write(db, order):
         assert client.post(f"/api/receipts/{row.id}/void", json={"reason": "test"}).status_code == 403
 
 
-@pytest.mark.parametrize("kind", ["stock", "presale"])
+@pytest.mark.parametrize("kind", ["stock", "production", "presale"])
 @pytest.mark.parametrize("amount", [None, "0", "0.00"])
 def test_zero_payment_sync_skips_generation_but_keeps_attempt_fence(db, order, kind, amount):
     order.order_type = kind

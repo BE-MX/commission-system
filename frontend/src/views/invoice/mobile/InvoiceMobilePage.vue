@@ -8,6 +8,8 @@
       @copy="$emit('copy', $event)"
       @stock-monthly="$emit('stock-monthly')"
       @shipment="$emit('shipment', $event)"
+      @waybill="$emit('waybill', $event)"
+      @declaration="$emit('declaration', $event)"
       @reconcile="$emit('reconcile', $event)"
       @lifecycle="$emit('lifecycle', $event)"
     />
@@ -47,6 +49,8 @@ defineEmits([
   'paste',
   'whole-paste',
   'shipment',
+  'waybill',
+  'declaration',
   'reconcile',
   'lifecycle',
 ])
