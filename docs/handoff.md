@@ -1,3 +1,10 @@
+## 2026-12-18 出库自动核对、公开资料查询工具、发票删除按员工范围合并回 main（已合并，随本次推送，未部署，Claude）
+
+- 经亮哥批准（待办 269「12-17 可合并清单」），三条分支依次以合并提交合入 main，基点 `01fc2a65`，无数据库迁移，无冲突：`codex/outbound-auto-verify`（`9e4292cb`，合并提交 `8d1d6e41`）让出库轮询器建单后自动核对；`codex/public-catalog-tool`（`27ef0b20`，合并提交 `c3c58d18`）新增公开资料查询脚本 `scripts/public_catalog/`；`codex/invoice-deletion-employee-scope`（`fcaeba6c`，合并提交 `cc22aa06`）让订单发票删除按员工数据范围判断。
+- `codex/invoice-deletion-employee-scope` 改了已有测试 `backend/tests/test_invoice_deletion.py` 和 `backend/tests/test_invoice_soft_deleted_receipt.py`：拆分测试准备步骤，补齐导入和镜像数据，没有弱化断言。
+- 合并后复跑：约定检查（以 `01fc2a65` 为基点）无违规，diff --check、node --check、compileall 通过；出库轮询器测试 196 项、公开资料 69 项全过；后台相关测试在不含 `.env` 的临时导出里用内存 SQLite 跑 326 项全过（含门户 5 个文件），没有连生产或小满；lint:design 0 错误，主站构建成功，git_sweep --no-fetch 已跑。新增失败 0。没有跑全量测试。
+- 推送：本次已批准，仅推 main 一次，以远端 main 包含本条为准。部署：否，线上行为不变；发布需另行授权。
+
 ## 2026-12-17 建单后自动申报（隔离联调通过，未部署）
 
 - `codex/waybill-auto-declaration` 支持建单确认后自动预填和提交，缺项打开本票草稿。使用隔离方舟测试订单，DHL C、D、9610 及 FedEx C 均获测试接口受理。另验 D 类漏填合同号先留草稿，补齐后受理。未验证最终放行，沙箱不打印。
