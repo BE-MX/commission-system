@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from app.ai.http_client import apply_token_parameter, transport_http_timeout
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from app.core.time import beijing_now, utc_now_naive
 import hashlib
 import json
@@ -216,10 +216,10 @@ def _estimate_prompt_bytes(messages: list[dict], tools: list[dict]) -> int:
     return max(1, len(estimate_payload))
 
 
-def _cleanup_stale_reservations(db: Session, now: datetime) -> None:
+def _cleanup_stale_reservations(db: Session) -> None:
     """Finalize timed-out pending gateway reservations conservatively."""
     settings = get_settings()
-    stale_before = now - timedelta(seconds=settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS * 2)
+    stale_before = beijing_now() - timedelta(seconds=settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS * 2)
     stale = db.query(AiCallLog).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.status == "pending",
@@ -228,7 +228,7 @@ def _cleanup_stale_reservations(db: Session, now: datetime) -> None:
     for item in stale:
         accounting_stage = (item.usage_detail or {}).get("accounting_stage")
         item.status = "timeout"
-        item.finished_at = now
+        item.finished_at = beijing_now()
         item.cost_status = "failed"
         item.error_code = "STALE_RESERVATION_RELEASED"
         if accounting_stage == "reserved":
@@ -245,8 +245,7 @@ def _cleanup_stale_reservations(db: Session, now: datetime) -> None:
 
 def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -> int:
     settings = get_settings()
-    now = beijing_now()
-    _cleanup_stale_reservations(db, now)
+    _cleanup_stale_reservations(db)
     if db.query(AiCallLog).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.status == "pending",
@@ -254,7 +253,7 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
     ).count():
         raise ConflictError("Agent Run 已有进行中的模型请求")
 
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today = beijing_now().replace(hour=0, minute=0, second=0, microsecond=0)
     used_today = db.query(func.coalesce(func.sum(AiCallLog.tokens_used), 0)).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.created_at >= today,
