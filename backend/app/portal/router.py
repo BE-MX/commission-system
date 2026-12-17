@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.datastructures import MutableHeaders
 
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -243,6 +244,40 @@ def catalog_swatch_image(swatch_id: UUID, request: Request, version: int = Query
     content = customer_swatch(db, request.cookies.get(cookie_name("session")), swatch_id, version, size=size)
     return Response(content, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=86400',
         'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"})
+
+
+class _VideoResponse(Response):
+    """FileResponse creates separate 400/416 responses for rejected Range requests."""
+    def __init__(self, source):
+        super().__init__()
+        self.source = source
+        self.raw_headers = source.raw_headers
+
+    async def __call__(self, scope, receive, send):
+        async def send_private(message):
+            if message["type"] == "http.response.start" and message["status"] in (400, 416):
+                headers = MutableHeaders(scope=message)
+                for name in ("Cache-Control", "Pragma", "X-Content-Type-Options"):
+                    headers[name] = self.headers[name]
+            await send(message)
+
+        await self.source(scope, receive, send_private)
+
+
+@router.get("/catalog/videos/{public_id}")
+def catalog_video(public_id: UUID, request: Request, version: int = Query(..., ge=1),
+                  client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):
+    from app.portal.video_delivery import customer_video
+    return _VideoResponse(customer_video(db, request.cookies.get(cookie_name("session")), public_id, version))
+
+
+@router.get("/catalog/videos/{public_id}/poster")
+def catalog_video_poster(public_id: UUID, request: Request, version: int = Query(..., ge=1),
+                         size: Literal["thumb", "full"] = Query("full"),
+                         client_ip=Depends(_require_portal_proxy), db: Session = Depends(get_db)):
+    from app.portal.video_delivery import customer_poster
+    content = customer_poster(db, request.cookies.get(cookie_name("session")), public_id, version, size)
+    return Response(content, media_type="image/jpeg", headers={"Content-Security-Policy": "default-src 'none'"})
 
 
 @router.get("/catalog/{item_id}")

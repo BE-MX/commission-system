@@ -295,6 +295,9 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 - `GET /catalog/families` 只列启用且有可见成员的族。成员须已发布并获当前客户授权，头发还须工艺档可见，配件须已按规格归类。每族含 `variant_count` 和封面图。头发返回 `option_axes=null` 及可选的 `grades/lengths`。配件返回 `grades=[]`、`lengths=[]`、`unit_weight_grams=null`、去重色号数 `color_count` 和按规格顺序首次出现的销售单位列表 `sale_units`。列表与详情的 `option_axes` 只保留可见成员用到的选项，顺序沿用族定义。
 - `ungrouped_count` 统计未展示在这些族中的已发布授权商品，`ungrouped_image_url` 指向其中首个已配图商品，无图为 null。
 - `GET /catalog/families/{code}` 的 `variants` 含 `item_id`、`sale_unit`、按权限提供的客户价、`availability`、`stock_display` 和图片。头发按工艺档、长度、颜色选择。配件按 `option_values` 和颜色选择，详情 `grades=[]`、`grade_labels={}`，行内 `grade/grade_label/color_type/unit_weight_grams` 均为 null，`length/length_display/weight_display` 均为空字符串。配件的 `color_code` 取商品颜色，`color_label` 取客户展示名，`color_key` 为不带族前缀的规范化色号。族不存在、停用或无可见成员返回 404，编码格式非法返回 422。
+  - 头发族每个规格另含 `video_url` 和 `video_poster_url`。同族、同档次、同色号的各长度共用这两个站内地址。借用其他档次的视频也只返回本行地址，不提供拍摄档次或素材编号。无可用视频或封面时两项均为 null，配件族省略这两个字段。封面地址只带版本号，客户端按需追加 `&size=thumb` 或 `&size=full`。
+- `GET /catalog/videos/{public_id}?version={row_version}` 返回 MP4，整段为 200，合法的字节范围请求为 206。每次请求都核对客户会话、目录资格、本站启用的绑定和头发族、允许的档次、同族同档同色的已发布授权商品，以及视频和封面的素材权限与版本。未登录返回 401，绑定不可见或版本失效返回 404 `VIDEO_UNAVAILABLE`，存储故障返回 503 `VIDEO_STORAGE_UNAVAILABLE`。
+- `GET /catalog/videos/{public_id}/poster?version={row_version}&size=thumb|full` 返回 JPEG，默认 full。与视频共用资格判定，渲染前后各核对一次。渲染期间换版返回 409 `VIDEO_CHANGED`，撤销商品授权返回 404。视频与封面都禁止缓存，不跳转到云存储。
 - `GET /catalog/families/{code}/availability`：仅库存字段，供前端每 30 秒轮询，不做价格计算。
 - `GET /catalog/families/{code}/image?version={row_version}` 需同站点启用族及可见成员。渲染前后复核权限、族版本和素材批准状态。配置独立封面时 `image_url` 指向此路由，另返 `fallback_image_url`，未配置时只返回候补图作为 `image_url`。配件候补只用首张可见商品主图，无图为 null，头发还可用色卡。
 - `GET /catalog/swatches/{swatch_id}/image?version=` 要求已发布授权商品匹配该颜色。配件行仅在自身有主图且本族同色近景已启用并绑图时给出 `swatch_url`。直接取图也要求该族启用、客户有同族同色且已绑主图的可见商品，否则返回 404。其他族的同色授权无效。
