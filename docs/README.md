@@ -36,7 +36,7 @@
 | WhatsApp | [连接与历史同步](requirements/2026-10-13-whatsapp-baileys.md) · [消息助手](requirements/2026-10-13-whatsapp-ai-assistant.md) · [翻译扩展安装](whatsapp-translation-install.md) |
 | 客户下单门户 | [开发与验收入口](requirements/2026-09-30-customer-order-portal/README.md) · [受管发布、启停与经营验收](../deploy/customer-orders.md) |
 | 物流跟踪 | [物流 MCP 接入](mcp-tracking-integration.md) · [其他应用接入顺丰路由查询](integrations/sf-express-route-query.md) |
-| 知识、公告与外部 Agent | [知识 MCP](mcp-knowledge-integration.md) · [公告管理设计](requirements/2026-09-17-announcement-management-design.md) · [API 参考](api-reference.md) |
+| 知识、公告与外部 Agent | [知识中枢设计](requirements/2026-12-15-knowledge-hub-design.md) · [知识 MCP](mcp-knowledge-integration.md) · [公告管理设计](requirements/2026-09-17-announcement-management-design.md) · [API 参考](api-reference.md) |
 | 展会与现场设备 | [平板上机](expo-kiosk-tablet-setup.md) · [PDA 报工](../pda-reporting/README.md) · [Kiosk APK](../tablet-kiosk/README.md) |
 | 绩效目标与薪资 | [目标契约](requirements/2026-10-23-performance-goal-management.md) · [API 入口](api-reference.md) · [表结构](database.md) |
 | 色板与选色工具 | [色板库设计](requirements/swatch-library-redesign/2026-10-27-swatch-library-redesign.md) · [38 色工具部署](../deploy/color-guide.md) |

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>企业知识中枢 · 方舟原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<div class="app">
+  <aside class="aside">
+    <div class="logo-area">
+      <div class="logo-mark">L</div>
+      <div><span class="logo-text">LeShine Ark</span><span class="logo-sub">莱莎方舟平台</span></div>
+    </div>
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+    <div class="nav-foot">原型 · 示例数据均为虚构<br>设计说明见 2026-12-15-knowledge-hub-design.md</div>
+  </aside>
+  <div class="main">
+    <div class="chrome">
+      <header class="topbar">
+        <div class="crumbs"><span>方舟</span><i>/</i><b id="crumb"></b></div>
+        <span class="top-spacer"></span>
+        <span class="proto-note">高仿真原型 · 不连接真实数据</span>
+        <div class="avatar" title="亮哥">亮</div>
+      </header>
+      <div class="tabbar"><span class="ptab">工作台</span><span class="ptab">私海助理</span><span class="ptab is-active" id="ptab"></span></div>
+    </div>
+    <main class="content" id="content">
+      <div class="lg-aurora" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
+      <div class="page" id="page"></div>
+    </main>
+  </div>
+</div>
+<div id="overlay"></div>
+<div class="toast-wrap" id="toasts" aria-live="polite"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
