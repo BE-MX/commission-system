@@ -5,7 +5,9 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import hashlib
+from importlib.util import module_from_spec, spec_from_file_location
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +23,7 @@ from app.agent_runtime import orchestration
 from app.agent_runtime.evaluation_cases import COPILOT_EVALUATION_CASES
 from app.agent_runtime.dependencies import allowed_worker_runtimes, require_agent_worker, verify_worker_token
 from app.agent_runtime.errors import ConflictError, ForbiddenError, LeaseError, NotFoundError
-from app.agent_runtime.schemas import ArtifactInput, WorkerEventInput
+from app.agent_runtime.schemas import ArtifactInput, WorkerEventBatch, WorkerEventInput
 from app.agent_runtime.token_service import decode_run_token
 from app.auth.dependencies import get_current_user
 from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserRole
@@ -1073,6 +1075,145 @@ def test_tool_succeeded_event_persists_canonical_object_output(db):
     assert stored.payload_json == {
         "call_id": "tool-1", "output": {"evidence_refs": []},
     }
+
+
+def _load_dsh_event_normalizer():
+    events_path = (
+        Path(__file__).resolve().parents[2]
+        / "services" / "dsh-agent-worker" / "ark_dsh_worker" / "events.py"
+    )
+    spec = spec_from_file_location("ark_dsh_worker_events", events_path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.EventNormalizer
+
+
+def test_dsh_normalizer_tool_events_pass_schema_and_feed_successful_tool_evidence(
+    db, monkeypatch,
+):
+    from app.whatsapp.models import WhatsAppAccount, WhatsAppBodyGrant
+
+    WhatsAppAccount.__table__.create(db.get_bind(), checkfirst=True)
+    WhatsAppBodyGrant.__table__.create(db.get_bind(), checkfirst=True)
+
+    run = _run(db, _session(db), key="dsh-normalizer-e2e-evidence")
+    fact, digest = _ark_evidence_fact(db)
+    db.commit()
+    claim = _claim(db)
+    _start(db, run.id, claim)
+
+    request = SimpleNamespace(headers={"authorization": f"Bearer {claim['run_token']}"})
+    ctx = SimpleNamespace(request_context=SimpleNamespace(request=request))
+
+    @contextmanager
+    def fixed_session():
+        yield db
+
+    monkeypatch.setattr(agent_tools, "_read_session", fixed_session)
+    raw_tool_text = agent_tools._invoke(
+        ctx,
+        "get_customer_facts",
+        lambda session, user: customer_agent_service.get_customer_facts(
+            session, user=user, customer_id=1,
+        ),
+    )
+    parsed_tool = json.loads(raw_tool_text)
+    assert parsed_tool["ok"] is True
+    assert "Hair products" in json.dumps(parsed_tool["data"]["items"])
+    expected_refs = parsed_tool["data"]["evidence_refs"]
+    assert len(expected_refs) == 1
+
+    EventNormalizer = _load_dsh_event_normalizer()
+    normalizer = EventNormalizer(run.id, worker_service.next_sequence(db, run.id))
+    requested_event = normalizer.normalize(SimpleNamespace(
+        method="session.event",
+        payload={
+            "sessionId": "s-e2e",
+            "event": {
+                "type": "tool/call",
+                "seq": 1,
+                "data": {
+                    "turn": 1,
+                    "step": 1,
+                    "callId": "tool-1",
+                    "name": "mcp__ark__get_customer_facts",
+                    "arguments": '{"customer_id":1}',
+                },
+            },
+        },
+    ))
+    succeeded_event = normalizer.normalize(SimpleNamespace(
+        method="session.event",
+        payload={
+            "sessionId": "s-e2e",
+            "event": {
+                "type": "tool/result",
+                "seq": 2,
+                "data": {
+                    "turn": 1,
+                    "step": 1,
+                    "message": {
+                        "source": {"kind": "tool", "callId": "tool-1"},
+                        "content": [{
+                            "type": "tool-result",
+                            "toolCallId": "tool-1",
+                            "isError": False,
+                            "content": [{"type": "text", "text": raw_tool_text}],
+                        }],
+                    },
+                },
+            },
+        },
+    ))
+    assert requested_event is not None and succeeded_event is not None
+    assert succeeded_event["event_type"] == "tool.succeeded"
+
+    batch = WorkerEventBatch(
+        worker_id="dsh-worker-01",
+        lease_token=claim["lease_token"],
+        events=[requested_event, succeeded_event],
+    )
+    worker_service.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-01",
+        lease_token=claim["lease_token"],
+        events=batch.events,
+    )
+
+    stored = db.query(models.AgentEvent).filter_by(
+        run_id=run.id, event_type="tool.succeeded",
+    ).one()
+    assert set(stored.payload_json) == {"call_id", "output"}
+    assert "Hair products" not in json.dumps(stored.payload_json, ensure_ascii=False)
+
+    calls, evidence = artifact_service.successful_tool_evidence(db, run.id)
+    assert calls == {"tool-1": "get_customer_facts"}
+    assert evidence == [{
+        **expected_refs[0],
+        "tool_call_id": "tool-1",
+        "source": "get_customer_facts",
+    }]
+    assert evidence[0]["evidence_ref"] == f"fact:{fact.id}"
+    assert evidence[0]["evidence_content_hash"] == digest
+    assert evidence[0]["tool_call_id"] == "tool-1"
+    assert evidence[0]["source"] == "get_customer_facts"
+
+    completed, artifacts = worker_service.complete_run(
+        db,
+        run.id,
+        worker_id="dsh-worker-01",
+        lease_token=claim["lease_token"],
+        runtime_run_id="dsh-run-e2e",
+        artifacts=[_copilot_artifact(evidence=[_ark_citation(fact, digest)])],
+        steps_used=1,
+        prompt_tokens=20,
+        completion_tokens=10,
+        cost_usd=Decimal("0"),
+    )
+    assert completed.status == "completed"
+    assert artifacts[0].validation_status == "valid"
 
 
 @pytest.mark.parametrize(("field", "value"), (

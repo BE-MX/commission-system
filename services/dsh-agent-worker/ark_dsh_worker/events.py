@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 
+MAX_TOOL_EVIDENCE_REFS = 500
+MAX_TOOL_SUCCESS_PAYLOAD_BYTES = 256 * 1024
+
 
 def _walk_result(value, *, depth: int = 0):
     if depth > 8:
@@ -30,6 +33,21 @@ def _ark_tool_envelope(content) -> dict | None:
         if isinstance(parsed, dict) and "ok" in parsed:
             return parsed
     return None
+
+
+def _extract_evidence_refs(envelope: dict | None) -> list[dict]:
+    """Extract dict-only evidence_refs from envelope['data'] or top-level envelope."""
+    if not isinstance(envelope, dict):
+        return []
+    raw_refs = None
+    data = envelope.get("data")
+    if isinstance(data, dict) and isinstance(data.get("evidence_refs"), list):
+        raw_refs = data["evidence_refs"]
+    elif isinstance(envelope.get("evidence_refs"), list):
+        raw_refs = envelope["evidence_refs"]
+    if not isinstance(raw_refs, list):
+        return []
+    return [item for item in raw_refs if isinstance(item, dict)]
 
 
 def _tool_call_id(message: dict):
@@ -104,27 +122,50 @@ class EventNormalizer:
         elif event_type == "tool/result":
             error = data.get("error") if isinstance(data.get("error"), dict) else None
             result_message = data.get("message") if isinstance(data.get("message"), dict) else {}
-            result_serialized = json.dumps(result_message, ensure_ascii=False, sort_keys=True, default=str)
             envelope = _ark_tool_envelope(result_message.get("content"))
             business_success = envelope is not None and envelope.get("ok") is True
             nested_error = any(
                 isinstance(item, dict) and item.get("isError") is True
                 for item in _walk_result(result_message)
             )
-            normalized_type = "tool.succeeded" if not error and not nested_error and business_success else "tool.failed"
+            call_id = _tool_call_id(result_message)
+            valid_call_id = isinstance(call_id, str) and bool(call_id)
             error_code = error.get("code") if error else None
-            if error_code is None and nested_error:
-                error_code = "DSH_TOOL_ERROR"
-            elif error_code is None and not business_success:
-                error_code = "ARK_TOOL_ERROR" if envelope is not None else "INVALID_TOOL_RESULT"
+            is_success = not error and not nested_error and business_success and valid_call_id
             actor = "tool"
-            normalized_payload.update({
-                "turn": data.get("turn"), "step": data.get("step"),
-                "call_id": _tool_call_id(result_message),
-                "result_length": len(result_serialized),
-                "result_sha256": self._hash(result_message),
-                "error_code": error_code,
-            })
+            if is_success:
+                evidence_refs = _extract_evidence_refs(envelope)
+                candidate_payload = {
+                    "call_id": call_id,
+                    "output": {"evidence_refs": evidence_refs},
+                }
+                serialized_bytes = len(
+                    json.dumps(
+                        candidate_payload, ensure_ascii=False, separators=(",", ":"), default=str,
+                    ).encode("utf-8")
+                )
+                if len(evidence_refs) > MAX_TOOL_EVIDENCE_REFS or serialized_bytes > MAX_TOOL_SUCCESS_PAYLOAD_BYTES:
+                    is_success = False
+                    error_code = "EVIDENCE_PAYLOAD_TOO_LARGE"
+                else:
+                    normalized_type = "tool.succeeded"
+                    normalized_payload = candidate_payload
+            if not is_success:
+                result_serialized = json.dumps(result_message, ensure_ascii=False, sort_keys=True, default=str)
+                normalized_type = "tool.failed"
+                if error_code is None and nested_error:
+                    error_code = "DSH_TOOL_ERROR"
+                elif error_code is None and not business_success:
+                    error_code = "ARK_TOOL_ERROR" if envelope is not None else "INVALID_TOOL_RESULT"
+                elif error_code is None and not valid_call_id:
+                    error_code = "INVALID_TOOL_RESULT"
+                normalized_payload.update({
+                    "turn": data.get("turn"), "step": data.get("step"),
+                    "call_id": call_id,
+                    "result_length": len(result_serialized),
+                    "result_sha256": self._hash(result_message),
+                    "error_code": error_code,
+                })
         elif event_type == "turn/end":
             normalized_type = "plan.updated"
             reason = data.get("reason") if isinstance(data.get("reason"), dict) else {}
