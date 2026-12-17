@@ -1,0 +1,396 @@
+{
+  "S1": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "OK",
+      "reason_code": null,
+      "data": {
+        "items": [
+          {
+            "sku": "5526",
+            "name_en": "Standard Double Drawn Genius Weft",
+            "category": "GENIUS_WEFT",
+            "public_attributes": {
+              "grade": "STANDARD",
+              "length_inch": 18,
+              "color_code": "#1B",
+              "weight_g": 20,
+              "pack_unit": "piece",
+              "weft_width": "12 inch",
+              "tape_size": null,
+              "texture": null,
+              "hair_material": null
+            },
+            "customization_options": [],
+            "certifications": [],
+            "claims_approved": [],
+            "sale_status": null,
+            "match_type": "FUZZY"
+          }
+        ]
+      },
+      "next_action": "ANSWER",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z",
+      "request_id": "<client-generated>"
+    }
+  },
+  "S2": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "OK",
+      "reason_code": null,
+      "data": {
+        "alibaba_product_id": "1600000000001",
+        "canonical_url": "https://www.alibaba.com/product-detail/example_1600000000001.html",
+        "listing_status": "ACTIVE",
+        "verified_at": "2026-12-17T16:00:00Z"
+      },
+      "next_action": "ANSWER",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": "2026-12-17T16:00:00Z",
+      "valid_until": "2026-12-24T16:00:00Z",
+      "request_id": "<client-generated>"
+    }
+  },
+  "S3": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "AMBIGUOUS",
+      "reason_code": "MULTIPLE_MATCHES",
+      "data": {
+        "candidates": [
+          {
+            "sku": "5602",
+            "name_en": "Standard Double Drawn Genius Weft",
+            "category": "GENIUS_WEFT",
+            "length_inch": 22,
+            "color_code": "#2B",
+            "weight_g": 20
+          },
+          {
+            "sku": "5894",
+            "name_en": "Super Double Drawn Genius Weft",
+            "category": "GENIUS_WEFT",
+            "length_inch": 22,
+            "color_code": "#2B",
+            "weight_g": 50
+          }
+        ]
+      },
+      "next_action": "ASK_CLARIFY",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z",
+      "request_id": "<client-generated>"
+    }
+  },
+  "S4": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "NOT_FOUND",
+      "reason_code": "NOT_IN_PUBLIC_CATALOG",
+      "data": null,
+      "next_action": "ASK_CLARIFY",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z",
+      "request_id": "<client-generated>"
+    }
+  },
+  "S5": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "UNKNOWN",
+      "reason_code": "LINK_NOT_AVAILABLE",
+      "data": null,
+      "next_action": "HANDOFF",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": null,
+      "valid_until": null,
+      "request_id": "<client-generated>"
+    }
+  },
+  "S6": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "UNKNOWN",
+      "reason_code": "NOT_MAINTAINED",
+      "data": null,
+      "next_action": "HANDOFF",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": null,
+      "valid_until": null,
+      "request_id": "<client-generated>"
+    }
+  },
+  "S7": {
+    "at": "2026-12-24T16:00:00Z",
+    "expected": {
+      "status": "STALE",
+      "reason_code": "EXPIRED",
+      "data": null,
+      "next_action": "HANDOFF",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": "2026-12-17T16:00:00Z",
+      "valid_until": "2026-12-24T16:00:00Z",
+      "request_id": "<client-generated>"
+    }
+  },
+  "S8": {
+    "at": "2026-12-25T07:00:00Z",
+    "expected": {
+      "status": "STALE",
+      "reason_code": "EXPIRED",
+      "data": null,
+      "next_action": "HANDOFF",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z",
+      "request_id": "<client-generated>"
+    }
+  },
+  "S9": {
+    "at": "2026-12-18T06:59:59Z",
+    "expected": {
+      "status": "UNKNOWN",
+      "reason_code": "CLOCK_INVALID",
+      "data": null,
+      "next_action": "HANDOFF",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": null,
+      "valid_until": null,
+      "request_id": "<client-generated>"
+    }
+  },
+  "S10": {
+    "at": "2026-12-19T00:00:00Z",
+    "expected": {
+      "status": "UNKNOWN",
+      "reason_code": "CATALOG_WITHDRAWN",
+      "data": null,
+      "next_action": "HANDOFF",
+      "catalog_version": "2026-12-18.1",
+      "source_updated_at": null,
+      "valid_until": null,
+      "request_id": "<client-generated>"
+    }
+  },
+  "S11": {
+    "args": {
+      "keyword": "18 inch"
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526",
+      "6036"
+    ]
+  },
+  "S12": {
+    "args": {
+      "keyword": "18 in"
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526",
+      "6036"
+    ]
+  },
+  "S13": {
+    "args": {
+      "keyword": "18\""
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526",
+      "6036"
+    ]
+  },
+  "S14": {
+    "args": {
+      "keyword": "18 inch 20 g"
+    },
+    "status": "OK",
+    "ids": [
+      "5526"
+    ]
+  },
+  "S15": {
+    "args": {
+      "keyword": "18-inch 20 grams"
+    },
+    "status": "OK",
+    "ids": [
+      "5526"
+    ]
+  },
+  "S16": {
+    "args": {
+      "keyword": "k-tip"
+    },
+    "status": "OK",
+    "ids": [
+      "6036"
+    ]
+  },
+  "S17": {
+    "args": {
+      "keyword": "k tip"
+    },
+    "status": "OK",
+    "ids": [
+      "6036"
+    ]
+  },
+  "S18": {
+    "args": {
+      "keyword": "K_TIP"
+    },
+    "status": "OK",
+    "ids": [
+      "6036"
+    ]
+  },
+  "S19": {
+    "args": {
+      "keyword": "keratin tip"
+    },
+    "status": "OK",
+    "ids": [
+      "6036"
+    ]
+  },
+  "S20": {
+    "args": {
+      "keyword": "#1"
+    },
+    "status": "OK",
+    "ids": [
+      "5848"
+    ]
+  },
+  "S21": {
+    "args": {
+      "keyword": "genius #1b"
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526",
+      "5814"
+    ]
+  },
+  "S22": {
+    "args": {
+      "keyword": "weft 2"
+    },
+    "status": "OK",
+    "ids": [
+      "5935"
+    ]
+  },
+  "S23": {
+    "args": {
+      "keyword": "weft 2b"
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5602",
+      "5894"
+    ]
+  },
+  "S24": {
+    "args": {
+      "keyword": "genius weft"
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526",
+      "5602",
+      "5814"
+    ]
+  },
+  "S25": {
+    "args": {
+      "keyword": "genius weft",
+      "limit": 5
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526",
+      "5602",
+      "5814",
+      "5848",
+      "5894"
+    ]
+  },
+  "S26": {
+    "args": {
+      "keyword": "genius weft",
+      "limit": 1
+    },
+    "status": "AMBIGUOUS",
+    "ids": [
+      "5526"
+    ]
+  },
+  "S27": {
+    "args": {
+      "keyword": "18 inch",
+      "category": "K_TIP"
+    },
+    "status": "OK",
+    "ids": [
+      "6036"
+    ]
+  },
+  "S28": {
+    "args": {
+      "keyword": "5526"
+    },
+    "status": "OK",
+    "ids": [
+      "5526"
+    ]
+  },
+  "S29": {
+    "args": {
+      "keyword": "22g"
+    },
+    "status": "NOT_FOUND",
+    "ids": []
+  },
+  "S30": {
+    "args": {
+      "keyword": "genius weft",
+      "limit": 6
+    },
+    "status": "参数错误",
+    "ids": []
+  },
+  "S31": {
+    "args": {
+      "keyword": "genius weft",
+      "category": "WIG"
+    },
+    "status": "参数错误",
+    "ids": []
+  },
+  "S32": {
+    "args": {
+      "keyword": "genius weft",
+      "attributes": {
+        "length_inch": 18
+      }
+    },
+    "status": "参数错误",
+    "ids": []
+  },
+  "S33": {
+    "args": {
+      "keyword": "genius*"
+    },
+    "status": "参数错误",
+    "ids": []
+  }
+}

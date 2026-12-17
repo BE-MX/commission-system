@@ -1,0 +1,177 @@
+{
+  "schema_version": "1.0",
+  "catalog_version": "2026-12-18.1",
+  "catalog_status": "ACTIVE",
+  "generated_at": "2026-12-18T07:00:00Z",
+  "source_updated_at": "2026-12-16T14:53:01Z",
+  "valid_until": "2026-12-25T07:00:00Z",
+  "items": [
+    {
+      "sku": "5526",
+      "name_en": "Standard Double Drawn Genius Weft",
+      "category": "GENIUS_WEFT",
+      "public_attributes": {
+        "grade": "STANDARD",
+        "length_inch": 18,
+        "color_code": "#1B",
+        "weight_g": 20,
+        "pack_unit": "piece",
+        "weft_width": "12 inch",
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": {
+        "alibaba_product_id": "1600000000001",
+        "canonical_url": "https://www.alibaba.com/product-detail/example_1600000000001.html",
+        "listing_status": "ACTIVE",
+        "verified_at": "2026-12-17T16:00:00Z",
+        "valid_until": "2026-12-24T16:00:00Z"
+      },
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    },
+    {
+      "sku": "5602",
+      "name_en": "Standard Double Drawn Genius Weft",
+      "category": "GENIUS_WEFT",
+      "public_attributes": {
+        "grade": "STANDARD",
+        "length_inch": 22,
+        "color_code": "#2B",
+        "weight_g": 20,
+        "pack_unit": "piece",
+        "weft_width": "12 inch",
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": null,
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    },
+    {
+      "sku": "5814",
+      "name_en": "Super Double Drawn Genius Weft",
+      "category": "GENIUS_WEFT",
+      "public_attributes": {
+        "grade": "SUPER",
+        "length_inch": 24,
+        "color_code": "#1B",
+        "weight_g": 20,
+        "pack_unit": "piece",
+        "weft_width": "12 inch",
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": null,
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    },
+    {
+      "sku": "5848",
+      "name_en": "Standard Double Drawn Genius Weft",
+      "category": "GENIUS_WEFT",
+      "public_attributes": {
+        "grade": "STANDARD",
+        "length_inch": 22,
+        "color_code": "#1",
+        "weight_g": 50,
+        "pack_unit": "piece",
+        "weft_width": "24 inch",
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": null,
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    },
+    {
+      "sku": "5894",
+      "name_en": "Super Double Drawn Genius Weft",
+      "category": "GENIUS_WEFT",
+      "public_attributes": {
+        "grade": "SUPER",
+        "length_inch": 22,
+        "color_code": "#2B",
+        "weight_g": 50,
+        "pack_unit": "piece",
+        "weft_width": "24 inch",
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": null,
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    },
+    {
+      "sku": "5935",
+      "name_en": "Ultra Double Drawn Genius Weft",
+      "category": "GENIUS_WEFT",
+      "public_attributes": {
+        "grade": "ULTRA",
+        "length_inch": 22,
+        "color_code": "#2",
+        "weight_g": 20,
+        "pack_unit": "piece",
+        "weft_width": "12 inch",
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": null,
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    },
+    {
+      "sku": "6036",
+      "name_en": "Standard Double Drawn Keratin Tip Hair",
+      "category": "K_TIP",
+      "public_attributes": {
+        "grade": "STANDARD",
+        "length_inch": 18,
+        "color_code": "#1B",
+        "weight_g": 1,
+        "pack_unit": "strand",
+        "weft_width": null,
+        "tape_size": null,
+        "texture": null,
+        "hair_material": null
+      },
+      "customization_options": [],
+      "certifications": [],
+      "claims_approved": [],
+      "sale_status": null,
+      "alibaba_card": null,
+      "source_updated_at": "2026-12-16T14:53:01Z",
+      "valid_until": "2026-12-25T07:00:00Z"
+    }
+  ]
+}
