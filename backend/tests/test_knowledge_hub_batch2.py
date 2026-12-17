@@ -3595,7 +3595,7 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
     )
     assert 11_400 <= len(max_tool_output.encode("utf-8")) <= 12_000
 
-    for idx, profile_key in enumerate(("customer_order_copilot", "repurchase_risk_analyst")):
+    for idx, profile_key in enumerate(("customer_order_copilot",)):
         db.query(AiCallLog).delete()
         db.flush()
         profile = runtime_service.get_active_profile(db, profile_key)
@@ -3603,10 +3603,8 @@ def test_r3_item3_v6_profiles_multistep_budget_consistency(db, monkeypatch):
         max_steps = int(profile.limits_json["max_steps"])
         max_total_tokens = int(profile.limits_json["max_total_tokens"])
         desired_output = int(profile.limits_json["max_output_tokens"])
-        expected_steps = 6 if profile_key == "customer_order_copilot" else 4
-        expected_cap = 215_000 if profile_key == "customer_order_copilot" else 115_000
-        assert max_steps == expected_steps
-        assert max_total_tokens == expected_cap
+        assert max_steps == 6
+        assert max_total_tokens == 215_000
 
         run = runtime_models.AgentRun(
             id=900 + idx,
@@ -3877,7 +3875,6 @@ def test_option_a_item4_v6_profiles_complete_full_multistep_runs_with_real_mcp_t
     assert 11_800 <= len(max_tool_output.encode("utf-8")) <= 12_000
 
     expectations = (
-        ("repurchase_risk_analyst", "repurchase_action_card", 4, 2500, 115_000, 0.5),
         ("customer_order_copilot", "copilot_answer", 6, 4000, 215_000, None),
     )
 
@@ -4535,210 +4532,6 @@ def test_option_a_item1_global_daily_token_budget_default(monkeypatch):
     assert idx > 0 and lines[idx - 1].startswith("#")
 
 
-def test_option_a_item2_profile_daily_share_isolates_repurchase_from_copilot(db, monkeypatch):
-    from decimal import Decimal
-    from app.agent_runtime.errors import ConflictError
-    from app.ai import agent_service
-    from app.ai.models import AiCallLog, AiPreset, AiProvider
-
-    settings = type(
-        "Settings",
-        (),
-        {
-            "AGENT_RUNTIME_ENABLED": True,
-            "AGENT_RUNTIME_DSH_ENABLED": True,
-            "AGENT_RUNTIME_COPILOT_ENABLED": True,
-            "AGENT_RUNTIME_REPURCHASE_ENABLED": True,
-            "AGENT_RUNTIME_SALES_SHADOW_ENABLED": False,
-            "AGENT_RUNTIME_WEB_SEARCH_ENABLED": False,
-            "AGENT_RUNTIME_MAX_ACTIVE_PER_USER": 4,
-            "AGENT_RUNTIME_MAX_STEPS_PER_RUN": 20,
-            "AGENT_RUNTIME_RUN_TIMEOUT_SECONDS": 600,
-            "AGENT_RUNTIME_WORKER_LEASE_SECONDS": 180,
-            "AGENT_RUNTIME_DAILY_TOKEN_BUDGET": 200_000,
-        },
-    )()
-    monkeypatch.setattr(agent_service, "get_settings", lambda: settings)
-
-    runtime_seed.seed_default_profiles(db)
-    owner = _create_user(db, "opt-a-i2-owner", "Option A Item2 Owner")
-    provider = AiProvider(
-        name="opt-a-i2-provider",
-        provider_type="direct",
-        api_base="https://models.example/v1",
-        api_type="openai",
-        is_enabled=True,
-    )
-    db.add(provider)
-    db.flush()
-    for p_name in ("agent_runtime_copilot", "agent_runtime_repurchase"):
-        if db.query(AiPreset).filter(AiPreset.preset_name == p_name).one_or_none() is None:
-            db.add(AiPreset(
-                preset_name=p_name,
-                provider_id=provider.id,
-                model="deepseek-chat",
-                system_prompt="",
-                parameters={"max_tokens": 4000},
-                is_enabled=True,
-            ))
-
-    rep_profile = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
-    cop_profile = runtime_service.get_active_profile(db, "customer_order_copilot")
-    assert rep_profile.limits_json.get("max_daily_share") == 0.5
-    assert "max_daily_share" not in cop_profile.limits_json
-
-    custom_profile = runtime_models.AgentProfile(
-        profile_key="custom_unshared_ops",
-        version=1,
-        name="Unshared Ops",
-        description="Shares model preset without max_daily_share",
-        runtime="dsh",
-        mode="scheduled",
-        model_preset="agent_runtime_repurchase",
-        system_prompt="ops",
-        prompt_hash="ops-hash-v1",
-        skill_manifest=[],
-        tool_allowlist=[],
-        limits_json={"max_steps": 4, "timeout_seconds": 120, "max_output_tokens": 2000, "max_total_tokens": 60000},
-        policy_json={},
-        output_schema={},
-        status="active",
-    )
-    db.add(custom_profile)
-    db.flush()
-
-    def _new_run(profile, key: str) -> runtime_models.AgentRun:
-        sess = runtime_models.AgentSession(
-            owner_user_id=owner.id,
-            profile_id=profile.id,
-            title=key,
-            context_type="customer",
-            context_id="1",
-        )
-        db.add(sess)
-        db.flush()
-        run = runtime_models.AgentRun(
-            session_id=sess.id,
-            profile_id=profile.id,
-            owner_user_id=owner.id,
-            idempotency_key=key,
-            trigger_type="schedule",
-            source_runtime=profile.runtime,
-            mode=profile.mode,
-            status="running",
-            input_json={"customer_id": 1},
-            context_snapshot={},
-            prompt_tokens=0,
-            completion_tokens=0,
-            cost_usd=Decimal("0"),
-            steps_used=0,
-        )
-        db.add(run)
-        db.flush()
-        return run
-
-    rep_run_1 = _new_run(rep_profile, "opt-a-i2-rep-1")
-    rep_run_2 = _new_run(rep_profile, "opt-a-i2-rep-2")
-    cop_run = _new_run(cop_profile, "opt-a-i2-cop-1")
-    custom_run_1 = _new_run(custom_profile, "opt-a-i2-custom-1")
-    custom_run_2 = _new_run(custom_profile, "opt-a-i2-custom-2")
-
-    # A custom profile sharing `agent_runtime_repurchase` consumes 40k tokens:
-    # relational attribution must NOT charge this against repurchase_risk_analyst's 50% share.
-    db.add(AiCallLog(
-        task_id=f"agent-run-{custom_run_1.id}-1000",
-        caller_module="agent_runtime",
-        caller_user_id=owner.id,
-        preset_name="agent_runtime_repurchase",
-        provider_id=provider.id,
-        provider_type="direct",
-        model="deepseek-chat",
-        prompt_snapshot="{}",
-        status="success",
-        tokens_prompt=38_000,
-        tokens_completion=2_000,
-        tokens_used=40_000,
-        created_at=core_time.beijing_now(),
-    ))
-    # Repurchase consumes 60k tokens (only 60k / 100k repurchase share used so far).
-    db.add(AiCallLog(
-        task_id=f"agent-run-{rep_run_1.id}-1000",
-        caller_module="agent_runtime",
-        caller_user_id=owner.id,
-        preset_name="agent_runtime_repurchase",
-        provider_id=provider.id,
-        provider_type="direct",
-        model="deepseek-chat",
-        prompt_snapshot="{}",
-        status="success",
-        tokens_prompt=58_000,
-        tokens_completion=2_000,
-        tokens_used=60_000,
-        created_at=core_time.beijing_now(),
-    ))
-    db.flush()
-
-    # Repurchase still has 40k share left (not poisoned by custom_unshared_ops's 40k).
-    allowed_rep, _, _ = agent_service._reserve_budget(
-        db,
-        rep_run_2,
-        rep_profile,
-        messages=[{"role": "user", "content": "check share"}],
-        tools=[],
-        desired_output_tokens=2500,
-    )
-    assert allowed_rep == 2500
-
-    # Once repurchase itself reaches 50% of the global pool (100k / 200k), next repurchase fails,
-    # while both customer_order_copilot and custom_unshared_ops still succeed on the same day.
-    db.add(AiCallLog(
-        task_id=f"agent-run-{rep_run_1.id}-2000",
-        caller_module="agent_runtime",
-        caller_user_id=owner.id,
-        preset_name="agent_runtime_repurchase",
-        provider_id=provider.id,
-        provider_type="direct",
-        model="deepseek-chat",
-        prompt_snapshot="{}",
-        status="success",
-        tokens_prompt=38_000,
-        tokens_completion=2_000,
-        tokens_used=40_000,
-        created_at=core_time.beijing_now(),
-    ))
-    db.flush()
-
-    with pytest.raises(ConflictError, match="Token 预算已用尽"):
-        agent_service._reserve_budget(
-            db,
-            rep_run_2,
-            rep_profile,
-            messages=[{"role": "user", "content": "blocked"}],
-            tools=[],
-            desired_output_tokens=2500,
-        )
-
-    allowed_cop, _, _ = agent_service._reserve_budget(
-        db,
-        cop_run,
-        cop_profile,
-        messages=[{"role": "user", "content": "copilot still works"}],
-        tools=[],
-        desired_output_tokens=4000,
-    )
-    assert allowed_cop == 4000
-
-    allowed_custom, _, _ = agent_service._reserve_budget(
-        db,
-        custom_run_2,
-        custom_profile,
-        messages=[{"role": "user", "content": "custom still works"}],
-        tools=[],
-        desired_output_tokens=2000,
-    )
-    assert allowed_custom == 2000
-
-
 def test_option_a_item2_beijing_midnight_and_non_utc8_server_tz(db, monkeypatch):
     import subprocess
     import sys
@@ -4778,33 +4571,33 @@ def test_option_a_item2_beijing_midnight_and_non_utc8_server_tz(db, monkeypatch)
     )
     db.add(provider)
     db.flush()
-    if db.query(AiPreset).filter(AiPreset.preset_name == "agent_runtime_repurchase").one_or_none() is None:
+    if db.query(AiPreset).filter(AiPreset.preset_name == "agent_runtime_copilot").one_or_none() is None:
         db.add(AiPreset(
-            preset_name="agent_runtime_repurchase",
+            preset_name="agent_runtime_copilot",
             provider_id=provider.id,
             model="deepseek-chat",
             system_prompt="",
-            parameters={"max_tokens": 2500},
+            parameters={"max_tokens": 4000},
             is_enabled=True,
         ))
-    rep_profile = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    cop_profile = runtime_service.get_active_profile(db, "customer_order_copilot")
     sess = runtime_models.AgentSession(
         owner_user_id=owner.id,
-        profile_id=rep_profile.id,
+        profile_id=cop_profile.id,
         title="tz-boundary",
         context_type="customer",
         context_id="1",
     )
     db.add(sess)
     db.flush()
-    rep_run = runtime_models.AgentRun(
+    cop_run = runtime_models.AgentRun(
         session_id=sess.id,
-        profile_id=rep_profile.id,
+        profile_id=cop_profile.id,
         owner_user_id=owner.id,
-        idempotency_key="opt-a-i2-tz-rep",
-        trigger_type="schedule",
-        source_runtime=rep_profile.runtime,
-        mode=rep_profile.mode,
+        idempotency_key="opt-a-i2-tz-cop",
+        trigger_type="user",
+        source_runtime=cop_profile.runtime,
+        mode=cop_profile.mode,
         status="running",
         input_json={"customer_id": 1},
         context_snapshot={},
@@ -4813,21 +4606,21 @@ def test_option_a_item2_beijing_midnight_and_non_utc8_server_tz(db, monkeypatch)
         cost_usd=Decimal("0"),
         steps_used=0,
     )
-    db.add(rep_run)
+    db.add(cop_run)
     db.flush()
     db.add(AiCallLog(
-        task_id=f"agent-run-{rep_run.id}-1000",
+        task_id=f"agent-run-{cop_run.id}-1000",
         caller_module="agent_runtime",
         caller_user_id=owner.id,
-        preset_name="agent_runtime_repurchase",
+        preset_name="agent_runtime_copilot",
         provider_id=provider.id,
         provider_type="direct",
         model="deepseek-chat",
         prompt_snapshot="{}",
         status="success",
-        tokens_prompt=98_000,
-        tokens_completion=2_000,
-        tokens_used=100_000,
+        tokens_prompt=196_000,
+        tokens_completion=4_000,
+        tokens_used=200_000,
         created_at=datetime(2026, 12, 15, 23, 59, 58),
     ))
     db.commit()
@@ -4844,24 +4637,24 @@ def test_option_a_item2_beijing_midnight_and_non_utc8_server_tz(db, monkeypatch)
         with pytest.raises(ConflictError, match="Token 预算已用尽"):
             agent_service._reserve_budget(
                 db,
-                rep_run,
-                rep_profile,
+                cop_run,
+                cop_profile,
                 messages=[{"role": "user", "content": "before midnight"}],
                 tools=[],
-                desired_output_tokens=2500,
+                desired_output_tokens=4000,
             )
 
         # 2026-12-16 00:00:00 Beijing (new Beijing day; still 2026-12-15 11:00:00 EST / 16:00 UTC) -> reset.
         monkeypatch.setattr(agent_service, "beijing_now", lambda: datetime(2026, 12, 16, 0, 0, 0))
         allowed, _, _ = agent_service._reserve_budget(
             db,
-            rep_run,
-            rep_profile,
+            cop_run,
+            cop_profile,
             messages=[{"role": "user", "content": "after midnight"}],
             tools=[],
-            desired_output_tokens=2500,
+            desired_output_tokens=4000,
         )
-        assert allowed == 2500
+        assert allowed == 4000
     finally:
         if prev_tz is None:
             os.environ.pop("TZ", None)
@@ -4889,7 +4682,7 @@ from app.auth.models import ArkUser
 from app.agent_runtime import models as runtime_models, seed as runtime_seed, service as runtime_service
 from app.agent_runtime.errors import ConflictError
 from app.ai import agent_service
-from app.ai.models import AiCallLog, AiPreset, AiProvider
+from app.ai.models import AiCallLog, AiProvider
 
 engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
 _seen_idx = set()
@@ -4937,52 +4730,49 @@ rep_run = mk_run(rep_profile, "sub-rep")
 cop_run = mk_run(cop_profile, "sub-cop")
 today_bj = beijing_now().replace(hour=0, minute=0, second=0, microsecond=0)
 
-# Usage 1 second before Beijing midnight does not count toward today's share even under TZ=America/New_York.
+# Usage 1 second before Beijing midnight does not count toward today's budget even under TZ=America/New_York.
 db.add(AiCallLog(
-    task_id=f"agent-run-{rep_run.id}-prev",
+    task_id=f"agent-run-{cop_run.id}-prev",
     caller_module="agent_runtime",
     caller_user_id=user.id,
-    preset_name="agent_runtime_repurchase",
+    preset_name="agent_runtime_copilot",
     provider_id=provider.id,
     provider_type="direct",
     model="deepseek-chat",
     prompt_snapshot="{}",
     status="success",
-    tokens_used=100_000,
+    tokens_used=200_000,
     created_at=today_bj - timedelta(seconds=1),
 ))
 db.commit()
 allowed, _, _ = agent_service._reserve_budget(
-    db, rep_run, rep_profile, messages=[{"role": "user", "content": "ok"}], tools=[], desired_output_tokens=2500,
+    db, cop_run, cop_profile, messages=[{"role": "user", "content": "ok"}], tools=[], desired_output_tokens=4000,
 )
-assert allowed == 2500
+assert allowed == 4000
 
-# Usage at Beijing 00:00:00 exhausts repurchase's 50% share while copilot still succeeds.
+# Usage at Beijing 00:00:00 exhausts the global daily pool for all profiles.
 db.add(AiCallLog(
-    task_id=f"agent-run-{rep_run.id}-today",
+    task_id=f"agent-run-{cop_run.id}-today",
     caller_module="agent_runtime",
     caller_user_id=user.id,
-    preset_name="agent_runtime_repurchase",
+    preset_name="agent_runtime_copilot",
     provider_id=provider.id,
     provider_type="direct",
     model="deepseek-chat",
     prompt_snapshot="{}",
     status="success",
-    tokens_used=100_000,
+    tokens_used=200_000,
     created_at=today_bj,
 ))
 db.commit()
-try:
-    agent_service._reserve_budget(
-        db, rep_run, rep_profile, messages=[{"role": "user", "content": "deny"}], tools=[], desired_output_tokens=2500,
-    )
-    raise AssertionError("expected ConflictError")
-except ConflictError:
-    pass
-allowed_cop, _, _ = agent_service._reserve_budget(
-    db, cop_run, cop_profile, messages=[{"role": "user", "content": "cop"}], tools=[], desired_output_tokens=4000,
-)
-assert allowed_cop == 4000
+for run_obj, prof_obj, want_out in ((cop_run, cop_profile, 4000), (rep_run, rep_profile, 2500)):
+    try:
+        agent_service._reserve_budget(
+            db, run_obj, prof_obj, messages=[{"role": "user", "content": "deny"}], tools=[], desired_output_tokens=want_out,
+        )
+        raise AssertionError("expected ConflictError")
+    except ConflictError:
+        pass
 """
     env = {**os.environ, "TZ": "America/New_York", "PYTHONPATH": backend_root}
     proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
@@ -5109,16 +4899,15 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
     )
     db.add(provider)
     db.flush()
-    for p_name, max_tok in (("agent_runtime_copilot", 4000), ("agent_runtime_repurchase", 2500)):
-        if db.query(AiPreset).filter(AiPreset.preset_name == p_name).one_or_none() is None:
-            db.add(AiPreset(
-                preset_name=p_name,
-                provider_id=provider.id,
-                model="deepseek-chat",
-                system_prompt="",
-                parameters={"max_tokens": max_tok},
-                is_enabled=True,
-            ))
+    if db.query(AiPreset).filter(AiPreset.preset_name == "agent_runtime_copilot").one_or_none() is None:
+        db.add(AiPreset(
+            preset_name="agent_runtime_copilot",
+            provider_id=provider.id,
+            model="deepseek-chat",
+            system_prompt="",
+            parameters={"max_tokens": 4000},
+            is_enabled=True,
+        ))
     db.commit()
 
     fake_settings = type(
@@ -5147,7 +4936,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
     monkeypatch.setattr(token_service, "get_settings", lambda: fake_settings)
     monkeypatch.setattr(agent_service, "get_settings", lambda: fake_settings)
 
-    rep_profile = runtime_service.get_active_profile(db, "repurchase_risk_analyst")
+    cop_profile = runtime_service.get_active_profile(db, "customer_order_copilot")
     sec_info = service.get_document_section(db, fx["reader_id"], fx["doc1"].id, 0, exclude_managed=True)
     fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
 
@@ -5162,13 +4951,13 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         }
         for t in asyncio.run(mcp.list_tools())
     ]
-    rep_tools = [
+    cop_tools = [
         item for item in real_tools
-        if item["function"]["name"].split("__", 2)[-1] in set(rep_profile.tool_allowlist)
+        if item["function"]["name"].split("__", 2)[-1] in set(cop_profile.tool_allowlist)
     ]
 
     messages = [
-        {"role": "user", "content": "结合客户事实与企业知识生成复购行动卡"},
+        {"role": "user", "content": "结合客户事实与企业知识生成建议"},
         {
             "role": "assistant",
             "content": "",
@@ -5182,17 +4971,15 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         },
         {"role": "tool", "tool_call_id": "t-kn", "content": json.dumps({"ok": True, "data": {"policy": "standard MOQ"}})},
     ]
-    governed_base = [{"role": "system", "content": rep_profile.system_prompt}, *messages]
-    bytes_with_tools = len(json.dumps(
-        {"messages": governed_base, "tools": rep_tools}, ensure_ascii=False, sort_keys=True, default=str,
-    ).encode("utf-8"))
-    final_instr = getattr(agent_service, "_FINAL_STEP_INSTRUCTION", "")
-    bytes_final = len(json.dumps(
-        {"messages": [*governed_base, {"role": "user", "content": final_instr}], "tools": []},
-        ensure_ascii=False, sort_keys=True, default=str,
-    ).encode("utf-8"))
-    desired_output = int(rep_profile.limits_json["max_output_tokens"])
-    assert bytes_final + desired_output < bytes_with_tools
+    governed_base = [{"role": "system", "content": cop_profile.system_prompt}, *messages]
+    bytes_with_tools = agent_service._estimate_prompt_bytes(governed_base, cop_tools)
+    final_instr = agent_service._final_step_instruction(cop_profile)
+    bytes_final = agent_service._estimate_prompt_bytes(
+        [*governed_base, {"role": "user", "content": final_instr}],
+        [],
+    )
+    desired_output = int(cop_profile.limits_json["max_output_tokens"])
+    assert bytes_final < bytes_with_tools
 
     fact_ev = {
         "claim_id": "c-f",
@@ -5215,10 +5002,12 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         "freshness": "current",
     }
     valid_artifact_json = json.dumps({
-        "action_reason": "客户为发廊客户，结合公司政策可安排复购触达",
-        "suggested_next_action": "联系客户确认补货计划",
-        "suggested_message": "Hi, checking in on your next restock order.",
+        "summary": "客户为发廊客户，结合公司政策可安排跟进",
+        "key_findings": [{"text": "客户属于发廊行业", "evidence_call_ids": ["t-fact", "t-kn"]}],
+        "risks": [],
+        "recommended_actions": [{"text": "联系客户确认补货计划", "evidence_call_ids": ["t-fact"]}],
         "evidence": [fact_ev, kn_ev],
+        "open_questions": [],
     }, ensure_ascii=False)
 
     captured_requests: list[dict] = []
@@ -5263,24 +5052,22 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
     def _create_started_run(idem_key: str):
         sess = runtime_service.create_session(
             db,
-            {"profile_key": "repurchase_risk_analyst", "title": idem_key, "context_type": "customer", "context_id": str(cust.id)},
+            {"profile_key": "customer_order_copilot", "title": idem_key, "context_type": "customer", "context_id": str(cust.id)},
             user_id=sales_user.id,
-            system_initiated=True,
         )
         run = runtime_service.create_run(
             db,
             sess.id,
             {
                 "idempotency_key": idem_key,
-                "input": {"customer_id": cust.id, "question": "复购分析"},
-                "trigger_type": "schedule",
+                "input": {"customer_id": cust.id, "question": "分析客户"},
+                "trigger_type": "user",
                 "business_ref_type": "customer",
                 "business_ref_id": str(cust.id),
             },
             user_id=sales_user.id,
             permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
             roles=["opt_a_i3_role"],
-            system_initiated=True,
         )
         db.commit()
         claim = runtime_worker.claim_run(db, worker_id="dsh-worker-opt-a", runtimes=["dsh"])
@@ -5311,23 +5098,22 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         )
         return db.get(runtime_models.AgentRun, run.id), claim
 
-    # Subcase A: Repurchase share (50% of 200k = 100k) leaves just enough for tool-free final step (E_final + desired_output),
-    # while a tool-bearing call (E_tools + desired_output) would exceed remaining budget.
+    # Subcase A: With-tools allowed_output <= 0 while tool-free leaves >= desired_output -> concludes without tools.
     run_a, claim_a = _create_started_run("opt-a-i3-run-a")
-    share_cap = int(fake_settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET * 0.5)
-    remaining_for_final = bytes_final + desired_output + 100
-    assert remaining_for_final < bytes_with_tools
+    daily_pool = int(fake_settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET)
+    remaining_for_final = min(bytes_with_tools, bytes_final + desired_output)
+    assert bytes_final < remaining_for_final <= bytes_with_tools
     db.add(AiCallLog(
         task_id=f"agent-run-{run_a.id}-prior",
         caller_module="agent_runtime",
         caller_user_id=sales_user.id,
-        preset_name=rep_profile.model_preset,
+        preset_name=cop_profile.model_preset,
         provider_id=provider.id,
         provider_type="direct",
         model="deepseek-chat",
         prompt_snapshot="{}",
         status="success",
-        tokens_used=share_cap - remaining_for_final,
+        tokens_used=daily_pool - remaining_for_final,
         created_at=core_time.beijing_now(),
     ))
     db.commit()
@@ -5336,7 +5122,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         db,
         claims=decode_run_token(claim_a["run_token"]),
         messages=messages,
-        tools=rep_tools,
+        tools=cop_tools,
         tool_choice="auto",
         parallel_tool_calls=True,
     )
@@ -5346,7 +5132,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
     assert "tools" not in body_a
     assert "tool_choice" not in body_a
     assert "parallel_tool_calls" not in body_a
-    assert body_a["max_tokens"] == desired_output
+    assert body_a["max_tokens"] == min(desired_output, remaining_for_final - bytes_final)
     assert body_a["messages"][-1] == {"role": "user", "content": agent_service._FINAL_STEP_INSTRUCTION}
 
     final_log = db.query(AiCallLog).filter(AiCallLog.task_id.like(f"agent-run-{run_a.id}-%")).order_by(AiCallLog.id.desc()).first()
@@ -5361,8 +5147,8 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         runtime_run_id="opt-a-i3-a",
         artifacts=[
             ArtifactInput(
-                artifact_type="repurchase_action_card",
-                title="Graceful Final Card",
+                artifact_type="copilot_answer",
+                title="Graceful Final Answer",
                 content=json.loads(valid_artifact_json),
                 evidence=[fact_ev, kn_ev],
             )
@@ -5379,21 +5165,23 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
     db.query(AiCallLog).delete()
     db.commit()
     run_b, claim_b = _create_started_run("opt-a-i3-run-b")
-    run_b.prompt_tokens = int(rep_profile.limits_json["max_total_tokens"]) - (bytes_final + desired_output + 100)
+    run_b.prompt_tokens = int(cop_profile.limits_json["max_total_tokens"]) - remaining_for_final
     db.commit()
     stream_b, _ = agent_service.prepare_agent_chat(
         db,
         claims=decode_run_token(claim_b["run_token"]),
         messages=messages,
-        tools=rep_tools,
+        tools=cop_tools,
         tool_choice="auto",
     )
     b"".join(stream_b)
     knowledge_only_content = {
-        "action_reason": "仅凭公司政策做客户判断",
-        "suggested_next_action": "联系客户",
-        "suggested_message": "Hello",
+        "summary": "仅凭公司政策做客户判断",
+        "key_findings": [{"text": "仅引用知识段落", "evidence_call_ids": ["t-kn"]}],
+        "risks": [],
+        "recommended_actions": [],
         "evidence": [kn_ev],
+        "open_questions": [],
     }
     with pytest.raises(ConflictError, match="成果校验失败"):
         runtime_worker.complete_run(
@@ -5404,7 +5192,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
             runtime_run_id="opt-a-i3-b",
             artifacts=[
                 ArtifactInput(
-                    artifact_type="repurchase_action_card",
+                    artifact_type="copilot_answer",
                     title="Invalid Knowledge Only",
                     content=knowledge_only_content,
                     evidence=[kn_ev],
@@ -5416,7 +5204,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
             cost_usd=Decimal("0"),
         )
 
-    # Subcase C: Conclusion degrades output tokens down to the 800-token floor; below floor fails closed.
+    # Subcase C: Without-tools allowed_output > 0 concludes without any floor; <= 0 fails closed.
     db.query(AiCallLog).delete()
     db.commit()
     run_c_deg, claim_c_deg = _create_started_run("opt-a-i3-run-c-deg")
@@ -5424,13 +5212,13 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         task_id=f"agent-run-{run_c_deg.id}-prior",
         caller_module="agent_runtime",
         caller_user_id=sales_user.id,
-        preset_name=rep_profile.model_preset,
+        preset_name=cop_profile.model_preset,
         provider_id=provider.id,
         provider_type="direct",
         model="deepseek-chat",
         prompt_snapshot="{}",
         status="success",
-        tokens_used=share_cap - (bytes_final + 1_200),
+        tokens_used=daily_pool - (bytes_final + 500),
         created_at=core_time.beijing_now(),
     ))
     db.commit()
@@ -5438,11 +5226,11 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         db,
         claims=decode_run_token(claim_c_deg["run_token"]),
         messages=messages,
-        tools=rep_tools,
+        tools=cop_tools,
         tool_choice="auto",
     )
     b"".join(stream_deg)
-    assert captured_requests[-1]["max_tokens"] == 1_200
+    assert captured_requests[-1]["max_tokens"] == 500
     assert "tools" not in captured_requests[-1]
 
     db.query(AiCallLog).delete()
@@ -5452,13 +5240,13 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
         task_id=f"agent-run-{run_c.id}-prior",
         caller_module="agent_runtime",
         caller_user_id=sales_user.id,
-        preset_name=rep_profile.model_preset,
+        preset_name=cop_profile.model_preset,
         provider_id=provider.id,
         provider_type="direct",
         model="deepseek-chat",
         prompt_snapshot="{}",
         status="success",
-        tokens_used=share_cap - (bytes_final + 799),
+        tokens_used=daily_pool - bytes_final,
         created_at=core_time.beijing_now(),
     ))
     db.commit()
@@ -5467,7 +5255,7 @@ def test_option_a_item3_graceful_tool_free_final_step_completes_and_validates_ou
             db,
             claims=decode_run_token(claim_c["run_token"]),
             messages=messages,
-            tools=rep_tools,
+            tools=cop_tools,
             tool_choice="auto",
         )
 
@@ -5658,6 +5446,7 @@ def test_option_a_item3_max_steps_reached_forces_tool_free_final_step(db, monkey
             messages=msgs,
             tools=cop_tools,
             tool_choice="auto",
+            parallel_tool_calls=True,
         )
         b"".join(stream)
         log = db.query(AiCallLog).filter(AiCallLog.task_id.like(f"agent-run-{run.id}-%")).order_by(AiCallLog.id.desc()).first()
@@ -5665,10 +5454,12 @@ def test_option_a_item3_max_steps_reached_forces_tool_free_final_step(db, monkey
         if step < max_steps:
             assert "tools" in body and len(body["tools"]) == len(cop_tools)
             assert body.get("tool_choice") == "auto"
+            assert body.get("parallel_tool_calls") is True
             assert log.usage_detail["graceful_final_step"] is False
         else:
             assert "tools" not in body
             assert "tool_choice" not in body
+            assert "parallel_tool_calls" not in body
             assert body["messages"][-1] == {"role": "user", "content": agent_service._FINAL_STEP_INSTRUCTION}
             assert log.usage_detail["graceful_final_step"] is True
             assert log.usage_detail["final_step_reason"] == "max_steps"

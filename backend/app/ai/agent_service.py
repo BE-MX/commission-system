@@ -14,14 +14,13 @@ from app.core.time import beijing_now, utc_now_naive
 import hashlib
 import json
 import logging
-import math
 import time
 from typing import Iterator
 
 from app.ai.provider_config import request_timeout, transport_options
 
 import httpx
-from sqlalchemy import String, and_, case, func
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.contracts import RunStatus
@@ -71,17 +70,6 @@ _GENERIC_EVIDENCE_FINAL_STEP_INSTRUCTION = (
 _SCHEMA_ONLY_FINAL_STEP_INSTRUCTION = (
     "已达本次运行的预算或步数收尾边界，本轮不再提供工具调用。"
     "请直接收敛并输出符合 required_output_schema 的最终 JSON 对象；不得编造未确认的信息。"
-)
-_AGENT_RUN_TOOL_OUTPUT_CAP_BYTES = 12_000
-_TOOL_OUTPUT_ESCAPE_FACTOR = 1.1
-_TOOL_ROUND_FRAMING_BYTES = 400
-_TOOL_ROUND_LOOKAHEAD_BYTES = int(_AGENT_RUN_TOOL_OUTPUT_CAP_BYTES * _TOOL_OUTPUT_ESCAPE_FACTOR) + _TOOL_ROUND_FRAMING_BYTES
-_MIN_FINAL_OUTPUT_TOKENS = 800
-_CUSTOMER_FACT_TOOLS = {"get_customer_facts", "get_customer_evidence"}
-_RELEASEABLE_TRANSPORT_ERRORS = (
-    httpx.ConnectError,
-    httpx.ConnectTimeout,
-    httpx.PoolTimeout,
 )
 
 
@@ -228,193 +216,6 @@ def _estimate_prompt_bytes(messages: list[dict], tools: list[dict]) -> int:
     return max(1, len(estimate_payload))
 
 
-def _parse_max_daily_share(profile: AgentProfile) -> float | None:
-    limits = profile.limits_json or {}
-    raw = limits.get("max_daily_share")
-    if raw is None:
-        return None
-    if isinstance(raw, bool):
-        raise ConflictError("Agent Profile max_daily_share 必须在 (0, 1] 范围内")
-    try:
-        share = float(raw)
-    except (TypeError, ValueError) as exc:
-        raise ConflictError("Agent Profile max_daily_share 必须在 (0, 1] 范围内") from exc
-    if not math.isfinite(share) or share <= 0 or share > 1:
-        raise ConflictError("Agent Profile max_daily_share 必须在 (0, 1] 范围内")
-    return share
-
-
-def _daily_usage_group_expressions(dialect_name: str):
-    tail = func.substr(AiCallLog.task_id, 11)
-    dash_pos = func.instr(tail, "-")
-    token = case((dash_pos > 0, func.substr(tail, 1, dash_pos - 1)), else_=tail)
-    json_run_raw = func.json_extract(AiCallLog.usage_detail, "$.run_id")
-    json_pkey_raw = func.json_extract(AiCallLog.usage_detail, "$.profile_key")
-
-    if dialect_name == "mysql":
-        json_run_id_expr = case(
-            (
-                and_(func.json_type(json_run_raw) == "INTEGER", json_run_raw > 0),
-                func.json_unquote(json_run_raw),
-            ),
-            else_=None,
-        )
-        task_run_id_expr = case(
-            (
-                and_(
-                    AiCallLog.task_id.like("agent-run-%"),
-                    token != "",
-                    token.op("REGEXP")("^[0-9]+$"),
-                ),
-                token,
-            ),
-            else_=None,
-        )
-        detail_profile_key_expr = case(
-            (
-                and_(
-                    func.json_type(json_pkey_raw) == "STRING",
-                    func.json_unquote(json_pkey_raw) != "",
-                ),
-                func.json_unquote(json_pkey_raw),
-            ),
-            else_=None,
-        )
-    else:
-        json_run_id_expr = case(
-            (
-                and_(
-                    func.json_type(AiCallLog.usage_detail, "$.run_id") == "integer",
-                    json_run_raw > 0,
-                ),
-                func.cast(json_run_raw, String),
-            ),
-            else_=None,
-        )
-        task_run_id_expr = case(
-            (
-                and_(
-                    AiCallLog.task_id.like("agent-run-%"),
-                    func.substr(AiCallLog.task_id, 1, 10) == "agent-run-",
-                    token != "",
-                    ~token.op("GLOB")("*[^0-9]*"),
-                ),
-                token,
-            ),
-            else_=None,
-        )
-        detail_profile_key_expr = case(
-            (
-                and_(
-                    func.json_type(AiCallLog.usage_detail, "$.profile_key") == "text",
-                    json_pkey_raw != "",
-                ),
-                func.cast(json_pkey_raw, String),
-            ),
-            else_=None,
-        )
-    return func.coalesce(json_run_id_expr, task_run_id_expr), detail_profile_key_expr
-
-
-def _daily_used_tokens(
-    db: Session,
-    *,
-    current_run: AgentRun | None,
-    current_profile: AgentProfile,
-    today: datetime,
-    share: float | None,
-) -> tuple[int, int]:
-    base_filter = (
-        AiCallLog.caller_module == "agent_runtime",
-        AiCallLog.created_at >= today,
-        # Error/timeout requests may still have reached the provider. Their
-        # conservative reservation remains a charge unless the stale-pending
-        # cleanup above can prove that no final accounting was recorded.
-        AiCallLog.tokens_used.isnot(None),
-    )
-    if share is None:
-        total = db.query(func.coalesce(func.sum(AiCallLog.tokens_used), 0)).filter(*base_filter).scalar()
-        return int(total or 0), 0
-
-    dialect_name = db.bind.dialect.name if db.bind is not None else "sqlite"
-    run_id_key_expr, detail_profile_key_expr = _daily_usage_group_expressions(dialect_name)
-    grouped = (
-        db.query(
-            run_id_key_expr,
-            detail_profile_key_expr,
-            AiCallLog.preset_name,
-            func.coalesce(func.sum(AiCallLog.tokens_used), 0),
-        )
-        .filter(*base_filter)
-        .group_by(run_id_key_expr, detail_profile_key_expr, AiCallLog.preset_name)
-        .all()
-    )
-    if not grouped:
-        return 0, 0
-
-    global_used = 0
-    buckets: list[tuple[int | None, str | None, str | None, int]] = []
-    for raw_run_id, detail_pkey, preset_name, total_tokens in grouped:
-        tokens = int(total_tokens or 0)
-        global_used += tokens
-        run_id: int | None = None
-        if raw_run_id is not None:
-            try:
-                run_id = int(raw_run_id)
-            except (TypeError, ValueError) as exc:
-                logger.warning("Ignoring non-integer grouped run_id: %s", type(exc).__name__)
-                print(f"[agent_gateway] non-integer grouped run_id: {type(exc).__name__}", flush=True)
-                run_id = None
-        pkey = detail_pkey if isinstance(detail_pkey, str) and detail_pkey else None
-        buckets.append((run_id, pkey, preset_name, tokens))
-
-    run_profile_map: dict[int, str] = {}
-    if current_run is not None and current_run.id is not None:
-        run_profile_map[int(current_run.id)] = current_profile.profile_key
-    lookup_run_ids = {
-        run_id for run_id, _, _, _ in buckets if run_id is not None and run_id not in run_profile_map
-    }
-    if lookup_run_ids:
-        for rid, pkey in (
-            db.query(AgentRun.id, AgentProfile.profile_key)
-            .join(AgentProfile, AgentProfile.id == AgentRun.profile_id)
-            .filter(AgentRun.id.in_(lookup_run_ids))
-            .all()
-        ):
-            run_profile_map[int(rid)] = pkey
-
-    unresolved_presets = {
-        preset_name
-        for run_id, detail_pkey, preset_name, _ in buckets
-        if (run_id is None or run_id not in run_profile_map) and not detail_pkey and preset_name
-    }
-    unique_preset_map: dict[str, str] = {}
-    if unresolved_presets:
-        by_preset: dict[str, set[str]] = {}
-        for m_preset, pkey in (
-            db.query(AgentProfile.model_preset, AgentProfile.profile_key)
-            .filter(AgentProfile.model_preset.in_(unresolved_presets))
-            .distinct()
-            .all()
-        ):
-            by_preset.setdefault(m_preset, set()).add(pkey)
-        for m_preset, pkeys in by_preset.items():
-            if len(pkeys) == 1:
-                unique_preset_map[m_preset] = next(iter(pkeys))
-
-    profile_used = 0
-    for run_id, detail_pkey, preset_name, tokens in buckets:
-        if run_id is not None and run_id in run_profile_map:
-            row_profile_key = run_profile_map[run_id]
-        elif detail_pkey:
-            row_profile_key = detail_pkey
-        else:
-            row_profile_key = unique_preset_map.get(preset_name or "")
-        if row_profile_key == current_profile.profile_key:
-            profile_used += tokens
-    return global_used, profile_used
-
-
 def _cleanup_stale_reservations(db: Session, now: datetime) -> None:
     """Finalize timed-out pending gateway reservations conservatively."""
     settings = get_settings()
@@ -442,42 +243,8 @@ def _cleanup_stale_reservations(db: Session, now: datetime) -> None:
         db.flush()
 
 
-def _remaining_daily_profile_budget(
-    db: Session,
-    profile: AgentProfile,
-    *,
-    current_run: AgentRun | None,
-    now: datetime,
-) -> int:
-    settings = get_settings()
-    share = _parse_max_daily_share(profile)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    global_used, profile_used = _daily_used_tokens(
-        db, current_run=current_run, current_profile=profile, today=today, share=share,
-    )
-    global_budget = int(settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET)
-    daily_available = global_budget - global_used
-    if share is not None:
-        profile_cap = math.floor(global_budget * share)
-        daily_available = min(daily_available, profile_cap - profile_used)
-    return daily_available
-
-
-def remaining_daily_profile_budget(
-    db: Session,
-    profile: AgentProfile,
-    *,
-    now: datetime | None = None,
-) -> int:
-    """Return remaining daily tokens for a profile on the current Beijing day."""
-    current_now = now or beijing_now()
-    _cleanup_stale_reservations(db, current_now)
-    return _remaining_daily_profile_budget(
-        db, profile, current_run=None, now=current_now,
-    )
-
-
 def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -> int:
+    settings = get_settings()
     now = beijing_now()
     _cleanup_stale_reservations(db, now)
     if db.query(AiCallLog).filter(
@@ -487,9 +254,16 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
     ).count():
         raise ConflictError("Agent Run 已有进行中的模型请求")
 
-    daily_available = _remaining_daily_profile_budget(
-        db, profile, current_run=run, now=now,
-    )
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    used_today = db.query(func.coalesce(func.sum(AiCallLog.tokens_used), 0)).filter(
+        AiCallLog.caller_module == "agent_runtime",
+        AiCallLog.created_at >= today,
+        # Error/timeout requests may still have reached the provider. Their
+        # conservative reservation remains a charge unless the stale-pending
+        # cleanup above can prove that no final accounting was recorded.
+        AiCallLog.tokens_used.isnot(None),
+    ).scalar() or 0
+    daily_available = int(settings.AGENT_RUNTIME_DAILY_TOKEN_BUDGET) - int(used_today)
     run_limit = int((profile.limits_json or {}).get("max_total_tokens") or 0)
     run_available = (
         run_limit - int(run.prompt_tokens or 0) - int(run.completion_tokens or 0)
@@ -498,55 +272,13 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
     return min(daily_available, run_available)
 
 
-def _raise_budget_exhausted(db: Session, run: AgentRun, *, has_evidence: bool) -> None:
-    """Persist a step-1 budget-only rejection marker on Run before raising."""
-    if (
-        not has_evidence
-        and int(run.prompt_tokens or 0) == 0
-        and int(run.completion_tokens or 0) == 0
-    ):
-        run.context_snapshot = {
-            **(run.context_snapshot or {}),
-            "last_gateway_rejection": "TOKEN_BUDGET_EXHAUSTED",
-        }
-        db.commit()
-    raise ConflictError("Agent Run Token 预算已用尽")
-
-
-def _has_successful_evidence_tool_call(
-    db: Session,
-    run: AgentRun,
-    profile: AgentProfile,
-    messages: list[dict],
-) -> bool:
-    policy = profile.policy_json or {}
-    require_claim_fact = bool(policy.get("claim_evidence_required"))
-    require_evidence = require_claim_fact or bool(policy.get("evidence_required"))
-    if not require_evidence:
+def _has_successful_tool_result(db: Session, run: AgentRun, messages: list[dict]) -> bool:
+    """Return True if this Run already has at least one successful tool result."""
+    if db.query(AgentEvent.id).filter(
+        AgentEvent.run_id == run.id,
+        AgentEvent.event_type == "tool.succeeded",
+    ).first() is not None:
         return True
-
-    from app.agent_runtime import artifact_service
-
-    successful_calls, returned_evidence = artifact_service.successful_tool_evidence(db, run.id)
-    if require_claim_fact and any(
-        isinstance(ref, dict) and str(ref.get("evidence_ref") or "").startswith("fact:")
-        for ref in returned_evidence
-    ):
-        return True
-    if not require_claim_fact and successful_calls:
-        return True
-
-    call_id_to_tool: dict[str, str] = {}
-    for msg in messages:
-        if msg.get("role") != "assistant":
-            continue
-        for tc in msg.get("tool_calls") or []:
-            if not isinstance(tc, dict):
-                continue
-            call_id = str(tc.get("id") or "")
-            tool_name = _raw_tool_name(str(((tc.get("function") or {}).get("name")) or ""))
-            if call_id and tool_name:
-                call_id_to_tool[call_id] = tool_name
 
     for msg in messages:
         if msg.get("role") != "tool":
@@ -557,56 +289,18 @@ def _has_successful_evidence_tool_call(
             try:
                 parsed = json.loads(raw_content)
             except (TypeError, ValueError) as exc:
-                logger.warning("Ignoring non-JSON tool message during evidence check: %s", type(exc).__name__)
-                print(f"[agent_gateway] non-json tool message during evidence check: {type(exc).__name__}", flush=True)
+                logger.warning("Ignoring non-JSON tool message during tool result check: %s", type(exc).__name__)
+                print(f"[agent_gateway] non-json tool message during tool result check: {type(exc).__name__}", flush=True)
                 continue
-        if isinstance(parsed, dict) and parsed.get("ok") is False:
-            continue
-        data = parsed.get("data") if isinstance(parsed, dict) and "ok" in parsed else parsed
-        if require_claim_fact:
-            if isinstance(data, dict) and "evidence_refs" in data:
-                if any(
-                    isinstance(ref, dict) and str(ref.get("evidence_ref") or "").startswith("fact:")
-                    for ref in (data.get("evidence_refs") or [])
-                ):
-                    return True
-            elif isinstance(data, dict):
-                call_id = str(msg.get("tool_call_id") or "")
-                tool_name = call_id_to_tool.get(call_id) or successful_calls.get(call_id) or ""
-                if call_id in successful_calls and tool_name in _CUSTOMER_FACT_TOOLS:
-                    return True
-        else:
-            if isinstance(data, list) and data:
-                return True
-            if isinstance(data, dict) and any(data.get(k) for k in ("text", "items", "evidence_refs")):
-                return True
+        if isinstance(parsed, dict):
+            if parsed.get("ok") is False or parsed.get("isError") is True:
+                continue
+            if parsed.get("error") is not None and parsed.get("ok") is not True:
+                continue
+            return True
+        if isinstance(parsed, list) and parsed:
+            return True
     return False
-
-
-def _min_final_output_tokens(profile: AgentProfile, max_output: int) -> int:
-    """Resolve the minimum output token floor needed for a valid final JSON conclusion."""
-    limits = profile.limits_json if isinstance(profile.limits_json, dict) else {}
-    configured_floor = limits.get("min_final_output_tokens")
-    if configured_floor is not None:
-        try:
-            floor_val = int(configured_floor)
-        except (TypeError, ValueError) as exc:
-            logger.warning("Ignoring invalid min_final_output_tokens=%r: %s", configured_floor, type(exc).__name__)
-            print(f"[agent_gateway] invalid min_final_output_tokens: {type(exc).__name__}", flush=True)
-            floor_val = 0
-        if floor_val > 0:
-            return floor_val
-    schema = profile.output_schema if isinstance(profile.output_schema, dict) else {}
-    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
-    if "key_findings" in props:
-        derived = 2000
-    elif "candidates" in props:
-        derived = 1800
-    elif "evidence" in props:
-        derived = 1200
-    else:
-        derived = _MIN_FINAL_OUTPUT_TOKENS
-    return min(max_output, derived)
 
 
 def _final_step_instruction(profile: AgentProfile) -> str:
@@ -633,13 +327,14 @@ def _final_step_instruction(profile: AgentProfile) -> str:
 def _reserve_budget(
     db: Session, run: AgentRun, profile: AgentProfile,
     *, messages: list[dict], tools: list[dict], desired_output_tokens: int,
+    available: int | None = None,
 ) -> tuple[int, int, int]:
-    available = _available_token_budget(db, run, profile)
+    if available is None:
+        available = _available_token_budget(db, run, profile)
     estimated_prompt = _estimate_prompt_bytes(messages, tools)
     allowed_output = min(desired_output_tokens, available - estimated_prompt)
     if allowed_output <= 0:
-        has_evidence = _has_successful_evidence_tool_call(db, run, profile, messages)
-        _raise_budget_exhausted(db, run, has_evidence=has_evidence)
+        raise ConflictError("Agent Run Token 预算已用尽")
     return allowed_output, estimated_prompt + allowed_output, estimated_prompt
 
 
@@ -657,7 +352,7 @@ def _step_and_runtime_limits(db: Session, run: AgentRun, profile: AgentProfile) 
     prior_calls = db.query(func.count(AiCallLog.id)).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.task_id.like(f"agent-run-{run.id}-%"),
-        AiCallLog.status == "success",
+        AiCallLog.status != "pending",
         AiCallLog.tokens_used.isnot(None),
     ).scalar() or 0
     current_step = max(int(requested_steps), int(run.steps_used or 0), int(prior_calls) + 1)
@@ -719,54 +414,38 @@ def prepare_agent_chat(
         raise ConflictError("Agent Profile 必须配置 max_output_tokens")
     configured = body.get("max_completion_tokens", body.get("max_tokens", max_output))
     desired_output = min(int(configured), max_output)
-    min_final_output = _min_final_output_tokens(profile, max_output)
+    available = _available_token_budget(db, run, profile)
     final_step_reason: str | None = None
-    if effective_tools:
-        available = _available_token_budget(db, run, profile)
+    if current_step >= max_steps:
+        final_step_reason = "max_steps"
+    elif effective_tools:
         estimated_with_tools = _estimate_prompt_bytes(governed_messages, effective_tools)
-        final_instruction = _final_step_instruction(profile)
-        estimated_final_base = _estimate_prompt_bytes(
-            [*governed_messages, {"role": "user", "content": final_instruction}],
-            [],
-        )
-        conclusion_output_reserve = max(desired_output, min_final_output)
-        next_conclusion_estimate = (
-            max(estimated_with_tools, estimated_final_base)
-            + _TOOL_ROUND_LOOKAHEAD_BYTES
-            + conclusion_output_reserve
-        )
-        if current_step >= max_steps:
-            final_step_reason = "max_steps"
-        elif available < estimated_with_tools + desired_output + next_conclusion_estimate:
+        allowed_with_tools = min(desired_output, available - estimated_with_tools)
+        if allowed_with_tools <= 0:
             final_step_reason = "budget"
-        if final_step_reason is not None:
-            has_evidence = _has_successful_evidence_tool_call(
-                db, run, profile, governed_messages,
-            )
-            if final_step_reason == "budget" and not has_evidence:
-                _raise_budget_exhausted(db, run, has_evidence=False)
-            # Omit tools/tool_choice/parallel_tool_calls so OpenAI/DeepSeek APIs
-            # do not reject tool_choice without tools while freeing tool bytes.
-            governed_messages = [
-                *governed_messages,
-                {"role": "user", "content": final_instruction},
-            ]
-            body["messages"] = governed_messages
-            effective_tools = []
-            estimated_final = _estimate_prompt_bytes(governed_messages, [])
-            allowed_output = min(desired_output, available - estimated_final)
-            if allowed_output < min_final_output or allowed_output <= 0:
-                _raise_budget_exhausted(db, run, has_evidence=has_evidence)
-            reserved_prompt_tokens = estimated_final
-            reserved_tokens = estimated_final + allowed_output
         else:
-            allowed_output = desired_output
+            allowed_output = allowed_with_tools
             reserved_prompt_tokens = estimated_with_tools
             reserved_tokens = estimated_with_tools + allowed_output
-    else:
+    if final_step_reason is not None:
+        if final_step_reason == "budget" and not _has_successful_tool_result(db, run, governed_messages):
+            raise ConflictError("Agent Run Token 预算已用尽")
+        # Omit tools/tool_choice/parallel_tool_calls so OpenAI/DeepSeek APIs
+        # do not reject tool_choice without tools while freeing tool bytes.
+        governed_messages = [
+            *governed_messages,
+            {"role": "user", "content": _final_step_instruction(profile)},
+        ]
+        body["messages"] = governed_messages
+        effective_tools = []
         allowed_output, reserved_tokens, reserved_prompt_tokens = _reserve_budget(
             db, run, profile, messages=governed_messages, tools=[],
-            desired_output_tokens=desired_output,
+            desired_output_tokens=desired_output, available=available,
+        )
+    elif not effective_tools:
+        allowed_output, reserved_tokens, reserved_prompt_tokens = _reserve_budget(
+            db, run, profile, messages=governed_messages, tools=[],
+            desired_output_tokens=desired_output, available=available,
         )
     body["max_tokens"] = allowed_output
     body.pop("max_completion_tokens", None)
@@ -825,8 +504,6 @@ def prepare_agent_chat(
         error_code = None
         error_message = None
         saw_done = False
-        stream_opened = False
-        release_reservation = False
         try:
             # prepare_agent_chat returns a lazy iterator. Mark the reservation
             # dispatched only when that iterator is actually advanced, before
@@ -842,7 +519,6 @@ def prepare_agent_chat(
             with httpx.Client(timeout=transport_http_timeout(timeout, transport_options(provider, preset)), verify=True, follow_redirects=False) as client:
                 with client.stream("POST", url, headers=headers, json=body) as response:
                     response.raise_for_status()
-                    stream_opened = True
                     for line in response.iter_lines():
                         now_monotonic = time.monotonic()
                         if now_monotonic >= absolute_deadline:
@@ -898,22 +574,17 @@ def prepare_agent_chat(
             error_message = "Agent Runtime 已停止接收模型流"
             raise
         except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code
-            release_reservation = (not stream_opened) and (400 <= status_code < 500)
-            disposition = "releasing reservation" if release_reservation else "charging reservation"
             error_code = "UPSTREAM_HTTP_ERROR"
-            error_message = f"上游模型请求失败 (HTTP {status_code})"
-            logger.warning("Agent model upstream HTTP error: %s (%s)", status_code, disposition)
-            print(f"[agent_gateway] upstream HTTP error: {status_code} ({disposition})", flush=True)
+            error_message = f"上游模型请求失败 (HTTP {exc.response.status_code})"
+            logger.warning("Agent model upstream HTTP error: %s", exc.response.status_code)
+            print(f"[agent_gateway] upstream HTTP error: {exc.response.status_code}", flush=True)
             payload = {"error": {"message": error_message, "type": "upstream_error", "code": error_code}}
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
         except Exception as exc:  # noqa: BLE001
-            release_reservation = (not stream_opened) and isinstance(exc, _RELEASEABLE_TRANSPORT_ERRORS)
-            disposition = "releasing reservation" if release_reservation else "charging reservation"
             error_code = "UPSTREAM_REQUEST_FAILED"
             error_message = "上游模型连接失败"
-            logger.warning("Agent model stream failed: %s (%s)", type(exc).__name__, disposition)
-            print(f"[agent_gateway] model stream failed: {type(exc).__name__} ({disposition})", flush=True)
+            logger.warning("Agent model stream failed: %s", type(exc).__name__)
+            print(f"[agent_gateway] model stream failed: {type(exc).__name__}", flush=True)
             payload = {"error": {"message": error_message, "type": "upstream_error", "code": error_code}}
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode("utf-8")
         finally:
@@ -931,14 +602,6 @@ def prepare_agent_chat(
                     # Preserve the full charge even when the split is absent.
                     charged_completion += max(0, charged_total - charged_prompt - charged_completion)
                     accounting_source = "provider_usage"
-                elif status != "success" and release_reservation and not stream_opened:
-                    # Only release when the request could not reach or was
-                    # explicitly refused by the provider (connect/pool timeout
-                    # or HTTP 4xx); read timeouts, protocol errors and 5xx stay charged.
-                    charged_total = None
-                    charged_prompt = 0
-                    charged_completion = 0
-                    accounting_source = "upstream_rejected"
                 else:
                     # Missing usage, a partial stream, or consumer disconnect
                     # must not release the reservation and make hard budgets
@@ -967,8 +630,8 @@ def prepare_agent_chat(
                 }
                 current_log.status = status
                 current_log.finished_at = finished_at
-                current_log.tokens_prompt = None if accounting_source == "upstream_rejected" else charged_prompt
-                current_log.tokens_completion = None if accounting_source == "upstream_rejected" else charged_completion
+                current_log.tokens_prompt = charged_prompt
+                current_log.tokens_completion = charged_completion
                 current_log.tokens_used = charged_total
                 current_log.duration_ms = int((time.time() - started) * 1000)
                 current_log.error_code = error_code

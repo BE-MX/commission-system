@@ -483,6 +483,13 @@ def test_profile_seed_is_immutable_and_idempotent(db):
     assert not {"get_knowledge_document", "track_shipment", "get_standard_price"}.intersection(
         profile.tool_allowlist,
     )
+    rep_profile = service.get_active_profile(db, "repurchase_risk_analyst")
+    assert rep_profile.version == 5
+    assert not {"list_knowledge_catalog", "search_knowledge", "get_knowledge_section", "get_knowledge_document"}.intersection(
+        rep_profile.tool_allowlist,
+    )
+    shadow_profile = service.get_active_profile(db, "sales_discovery_shadow")
+    assert shadow_profile.version == 1
 
 
 def test_existing_v1_customer_profile_is_superseded_by_new_trust_contract(db):
@@ -523,24 +530,29 @@ def test_existing_v4_customer_profiles_are_superseded_by_knowledge_v6(db):
         ))
     db.commit()
     assert seed.seed_default_profiles(db) >= 2
-    for profile_key in ("customer_order_copilot", "repurchase_risk_analyst"):
-        active = service.get_active_profile(db, profile_key)
-        assert active.version == 6
-        assert {"list_knowledge_catalog", "search_knowledge", "get_knowledge_section"} <= set(active.tool_allowlist)
-        assert not {"get_knowledge_document", "track_shipment", "get_standard_price"}.intersection(
-            active.tool_allowlist,
-        )
-        assert db.query(models.AgentProfile.status).filter_by(
-            profile_key=profile_key, version=4,
-        ).scalar() != "active"
-    cop_limits = service.get_active_profile(db, "customer_order_copilot").limits_json
-    rep_limits = service.get_active_profile(db, "repurchase_risk_analyst").limits_json
-    assert cop_limits["max_steps"] == 6
-    assert cop_limits["max_total_tokens"] == 215_000
-    assert "max_daily_share" not in cop_limits
-    assert rep_limits["max_steps"] == 4
-    assert rep_limits["max_total_tokens"] == 115_000
-    assert rep_limits["max_daily_share"] == 0.5
+    cop = service.get_active_profile(db, "customer_order_copilot")
+    assert cop.version == 6
+    assert {"list_knowledge_catalog", "search_knowledge", "get_knowledge_section"} <= set(cop.tool_allowlist)
+    assert not {"get_knowledge_document", "track_shipment", "get_standard_price"}.intersection(
+        cop.tool_allowlist,
+    )
+    assert db.query(models.AgentProfile.status).filter_by(
+        profile_key="customer_order_copilot", version=4,
+    ).scalar() != "active"
+
+    rep = service.get_active_profile(db, "repurchase_risk_analyst")
+    assert rep.version == 5
+    assert not {"list_knowledge_catalog", "search_knowledge", "get_knowledge_section", "get_knowledge_document", "track_shipment", "get_standard_price"}.intersection(
+        rep.tool_allowlist,
+    )
+    assert db.query(models.AgentProfile.status).filter_by(
+        profile_key="repurchase_risk_analyst", version=4,
+    ).scalar() != "active"
+
+    cop_limits = cop.limits_json
+    rep_limits = rep.limits_json
+    assert cop_limits == {"max_steps": 6, "timeout_seconds": 300, "max_output_tokens": 4000, "max_total_tokens": 215_000}
+    assert rep_limits == {"max_steps": 8, "timeout_seconds": 240, "max_output_tokens": 2500, "max_total_tokens": 8_000}
 
 
 def test_seeded_run_token_can_read_raw_message_and_source_chunk(db, monkeypatch):
@@ -596,31 +608,46 @@ def test_seeded_run_token_can_read_raw_message_and_source_chunk(db, monkeypatch)
 
 
 def test_customer_profile_evidence_schema_requires_exact_envelope_fields(db):
-    customer_and_knowledge_tools = {
+    customer_tools = {
         "resolve_customer", "search_customers", "get_customer_profile",
         "get_customer_facts", "get_customer_orders", "search_customer_messages",
         "get_customer_actions", "get_customer_evidence", "get_customer_source_chunks",
+    }
+    customer_and_knowledge_tools = customer_tools | {
         "list_knowledge_catalog", "search_knowledge", "get_knowledge_section",
     }
-    for profile_key in ("customer_order_copilot", "repurchase_risk_analyst"):
-        profile = service.get_active_profile(db, profile_key)
-        one_of = profile.output_schema["properties"]["evidence"]["items"]["oneOf"]
-        assert len(one_of) == 2
-        assert set(one_of[0]["required"]) == {
-            "claim_id", "tool_call_id", "source", "evidence_ref",
-            "evidence_content_hash", "customer_id", "profile_version", "freshness",
-        }
-        assert one_of[0]["properties"]["evidence_ref"]["pattern"] == "^fact:"
-        assert set(one_of[1]["required"]) == {
-            "evidence_ref", "tool_call_id", "source", "evidence_content_hash",
-        }
-        assert one_of[1]["properties"]["evidence_ref"]["pattern"] == "^knowledge:"
-        assert set(profile.tool_allowlist).issubset(customer_and_knowledge_tools)
-        assert "get_knowledge_document" not in profile.tool_allowlist
-        assert all(field in profile.system_prompt for field in (
-            "evidence_ref", "evidence_content_hash", "customer_id",
-            "profile_version", "freshness", "JSON object", "payload.output", "fact:*",
-        ))
+    cop = service.get_active_profile(db, "customer_order_copilot")
+    one_of = cop.output_schema["properties"]["evidence"]["items"]["oneOf"]
+    assert len(one_of) == 2
+    assert set(one_of[0]["required"]) == {
+        "claim_id", "tool_call_id", "source", "evidence_ref",
+        "evidence_content_hash", "customer_id", "profile_version", "freshness",
+    }
+    assert one_of[0]["properties"]["evidence_ref"]["pattern"] == "^fact:"
+    assert set(one_of[1]["required"]) == {
+        "evidence_ref", "tool_call_id", "source", "evidence_content_hash",
+    }
+    assert one_of[1]["properties"]["evidence_ref"]["pattern"] == "^knowledge:"
+    assert set(cop.tool_allowlist).issubset(customer_and_knowledge_tools)
+    assert "get_knowledge_document" not in cop.tool_allowlist
+    assert all(field in cop.system_prompt for field in (
+        "evidence_ref", "evidence_content_hash", "customer_id",
+        "profile_version", "freshness", "JSON object", "payload.output", "fact:*",
+    ))
+
+    rep = service.get_active_profile(db, "repurchase_risk_analyst")
+    rep_item_schema = rep.output_schema["properties"]["evidence"]["items"]
+    assert "oneOf" not in rep_item_schema
+    assert set(rep_item_schema["required"]) == {
+        "claim_id", "tool_call_id", "source", "evidence_ref",
+        "evidence_content_hash", "customer_id", "profile_version", "freshness",
+    }
+    assert set(rep.tool_allowlist).issubset(customer_tools)
+    assert "knowledge:" not in rep.system_prompt
+    assert all(field in rep.system_prompt for field in (
+        "evidence_ref", "evidence_content_hash", "customer_id",
+        "profile_version", "freshness", "JSON object", "payload.output",
+    ))
 
 
 def test_create_run_is_idempotent_and_owner_scoped(db):
