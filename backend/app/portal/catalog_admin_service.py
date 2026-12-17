@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.portal import admin_service as admin, mapping_service, sku_source
 from app.portal.domain import require_version
 from app.portal.errors import reject
+from app.portal.item_attributes import is_option_item
 from app.portal.models import AuditEvent, CatalogGrant, CatalogItem, CustomerAccess, ProductFamily, Quote
 
 
@@ -43,7 +44,8 @@ def list_items(db, actor_id, *, page=1, page_size=20, status=None, keyword=None,
             CatalogItem.product_id == keyword, CatalogItem.sku_id == keyword))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(CatalogItem.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
-    return {"items": [{**view(row), "family_code": families.get(row.family_id), "grade": row.grade} for row in rows],
+    return {"items": [{**view(row), "family_code": families.get(row.family_id), "grade": row.grade,
+                       "option_values": row.option_values_json} for row in rows],
             "total": total, "page": page, "page_size": page_size}
 
 
@@ -86,14 +88,19 @@ def lookup_import(db, actor_id, *, product_id, sku_id):
 
 
 def _apply(item, body):
+    family = None
+    if item.family_id is not None:
+        from app.portal.family_service import check_option_colors, inherit
+        db = object_session(item)
+        family = db.get(ProductFamily, item.family_id)
+        if family.sale_unit is not None and family.sale_unit != body.sale_unit:
+            reject("INVALID_INPUT", f"商品属于产品族，销售单位须为 {family.sale_unit}。", 422)
+        if is_option_item(item) and item.color_name != body.color_name:
+            check_option_colors(db, family, item.option_values_json, {item.id: body})
     for key in CONFIG_FIELDS:
         value = getattr(body, key)
         setattr(item, key, Decimal(value) if key in {"conversion_factor", "safety_buffer"} else value)
-    if item.family_id is not None:
-        from app.portal.family_service import inherit
-        family = object_session(item).get(ProductFamily, item.family_id)
-        if family.sale_unit != item.sale_unit:
-            reject("INVALID_INPUT", f"商品属于产品族，销售单位须为 {family.sale_unit}。", 422)
+    if family is not None:
         inherit(item, family)
 
 

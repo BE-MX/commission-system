@@ -4,6 +4,7 @@ from sqlalchemy import select
 from app.portal import admin_service as admin
 from app.portal.domain import require_version
 from app.portal.errors import reject
+from app.portal.item_attributes import spec_fields
 from app.portal.mapping_service import current_projection
 from app.portal.models import CatalogGrant, CatalogItem, Quote
 
@@ -21,7 +22,7 @@ def view(db, access):
         reject("CATALOG_TOO_LARGE", "客户目录超过5000个规格，请由管理员处理。", 422)
     return {**admin.access_view(access), "items": [{"id": row.public_id,
         "model_name": row.display_name, "color_name": row.color_name,
-        "length": (row.standard_json or {}).get("length"), "weight": (row.standard_json or {}).get("weight"),
+        **spec_fields(row),
         "sale_unit": row.sale_unit, "status": row.status} for row in rows]}
 
 
