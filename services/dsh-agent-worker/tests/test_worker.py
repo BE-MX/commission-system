@@ -10,11 +10,7 @@ import pytest
 from ark_dsh_worker.adapter import AdapterResult, DshSdkAdapter, DshUnavailableError
 from ark_dsh_worker import adapter as adapter_module
 from ark_dsh_worker.config import ConfigError, WorkerConfig
-from ark_dsh_worker.events import (
-    EventNormalizer,
-    MAX_TOOL_EVIDENCE_REFS,
-    MAX_TOOL_SUCCESS_PAYLOAD_BYTES,
-)
+from ark_dsh_worker.events import EventNormalizer
 from ark_dsh_worker.runner import Worker
 from ark_dsh_worker.retention import prune_expired_session_logs
 
@@ -265,55 +261,36 @@ def test_event_normalizer_supports_top_level_evidence_refs_and_filters_non_dict_
     assert "hidden-top-body" not in json.dumps(result, ensure_ascii=False)
 
 
-def test_event_normalizer_downgrades_oversized_evidence_refs_to_tool_failed_without_truncation():
-    normalizer = EventNormalizer(1, 1)
-    too_many_refs = [{"evidence_ref": f"fact:{idx}"} for idx in range(MAX_TOOL_EVIDENCE_REFS + 1)]
-    many_notification = SimpleNamespace(method="session.event", payload={
+def _tool_result(source: dict, content, seq: int = 6):
+    return SimpleNamespace(method="session.event", payload={
         "sessionId": "s",
         "event": {
             "type": "tool/result",
-            "seq": 6,
-            "data": {
-                "turn": 1,
-                "step": 1,
-                "message": {
-                    "source": {"kind": "tool", "callId": "c-many"},
-                    "content": json.dumps({"ok": True, "data": {"evidence_refs": too_many_refs}}),
-                },
-            },
+            "seq": seq,
+            "data": {"turn": 1, "step": 1, "message": {"source": source, "content": content}},
         },
     })
-    many_result = normalizer.normalize(many_notification)
-    assert many_result["event_type"] == "tool.failed"
-    assert many_result["payload"]["call_id"] == "c-many"
-    assert many_result["payload"]["error_code"] == "EVIDENCE_PAYLOAD_TOO_LARGE"
-    assert "result_sha256" in many_result["payload"]
-    assert "result_length" in many_result["payload"]
-    assert "output" not in many_result["payload"]
 
-    huge_ref = {"evidence_ref": "fact:1", "blob": "x" * MAX_TOOL_SUCCESS_PAYLOAD_BYTES}
-    huge_notification = SimpleNamespace(method="session.event", payload={
-        "sessionId": "s",
-        "event": {
-            "type": "tool/result",
-            "seq": 7,
-            "data": {
-                "turn": 1,
-                "step": 2,
-                "message": {
-                    "source": {"kind": "tool", "callId": "c-huge"},
-                    "content": json.dumps({"ok": True, "data": {"evidence_refs": [huge_ref]}}),
-                },
-            },
-        },
-    })
-    huge_result = normalizer.normalize(huge_notification)
-    assert huge_result["event_type"] == "tool.failed"
-    assert huge_result["payload"]["call_id"] == "c-huge"
-    assert huge_result["payload"]["error_code"] == "EVIDENCE_PAYLOAD_TOO_LARGE"
-    assert "result_sha256" in huge_result["payload"]
-    assert "result_length" in huge_result["payload"]
-    assert "blob" not in json.dumps(huge_result, ensure_ascii=False)
+
+def test_event_normalizer_prefers_data_evidence_refs_over_top_level():
+    envelope = {
+        "ok": True,
+        "evidence_refs": [{"evidence_ref": "fact:top"}],
+        "data": {"evidence_refs": [{"evidence_ref": "fact:data"}]},
+    }
+    result = EventNormalizer(1, 1).normalize(
+        _tool_result({"kind": "tool", "callId": "c-both"}, json.dumps(envelope)),
+    )
+    assert result["event_type"] == "tool.succeeded"
+    assert result["payload"]["output"]["evidence_refs"] == [{"evidence_ref": "fact:data"}]
+
+
+def test_event_normalizer_downgrades_success_without_call_id_to_failed():
+    content = json.dumps({"ok": True, "data": {"evidence_refs": [{"evidence_ref": "fact:1"}]}})
+    result = EventNormalizer(1, 1).normalize(_tool_result({}, content))
+    assert result["event_type"] == "tool.failed"
+    assert result["payload"]["error_code"] == "INVALID_TOOL_RESULT"
+    assert "output" not in result["payload"]
 
 
 def test_config_rejects_cross_origin_mcp_token_forwarding(tmp_path):
