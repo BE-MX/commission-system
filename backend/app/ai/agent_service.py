@@ -272,35 +272,12 @@ def _available_token_budget(db: Session, run: AgentRun, profile: AgentProfile) -
     return min(daily_available, run_available)
 
 
-def _has_successful_tool_result(db: Session, run: AgentRun, messages: list[dict]) -> bool:
+def _has_successful_tool_result(db: Session, run: AgentRun) -> bool:
     """Return True if this Run already has at least one successful tool result."""
-    if db.query(AgentEvent.id).filter(
+    return db.query(AgentEvent.id).filter(
         AgentEvent.run_id == run.id,
         AgentEvent.event_type == "tool.succeeded",
-    ).first() is not None:
-        return True
-
-    for msg in messages:
-        if msg.get("role") != "tool":
-            continue
-        raw_content = msg.get("content")
-        parsed = raw_content
-        if isinstance(raw_content, str):
-            try:
-                parsed = json.loads(raw_content)
-            except (TypeError, ValueError) as exc:
-                logger.warning("Ignoring non-JSON tool message during tool result check: %s", type(exc).__name__)
-                print(f"[agent_gateway] non-json tool message during tool result check: {type(exc).__name__}", flush=True)
-                continue
-        if isinstance(parsed, dict):
-            if parsed.get("ok") is False or parsed.get("isError") is True:
-                continue
-            if parsed.get("error") is not None and parsed.get("ok") is not True:
-                continue
-            return True
-        if isinstance(parsed, list) and parsed:
-            return True
-    return False
+    ).first() is not None
 
 
 def _final_step_instruction(profile: AgentProfile) -> str:
@@ -349,15 +326,14 @@ def _step_and_runtime_limits(db: Session, run: AgentRun, profile: AgentProfile) 
         AgentEvent.run_id == run.id,
         AgentEvent.event_type == "model.requested",
     ).scalar() or 0
+    if int(requested_steps) > max_steps or run.steps_used > max_steps:
+        raise ConflictError("Agent 步骤数超过 Profile 限制")
     prior_calls = db.query(func.count(AiCallLog.id)).filter(
         AiCallLog.caller_module == "agent_runtime",
         AiCallLog.task_id.like(f"agent-run-{run.id}-%"),
-        AiCallLog.status != "pending",
-        AiCallLog.tokens_used.isnot(None),
+        AiCallLog.status == "success",
     ).scalar() or 0
-    current_step = max(int(requested_steps), int(run.steps_used or 0), int(prior_calls) + 1)
-    if current_step > max_steps:
-        raise ConflictError("Agent 步骤数超过 Profile 限制")
+    current_step = int(prior_calls) + 1
     timeout_seconds = min(
         int(limits.get("timeout_seconds", settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS)),
         settings.AGENT_RUNTIME_RUN_TIMEOUT_SECONDS,
@@ -428,7 +404,7 @@ def prepare_agent_chat(
             reserved_prompt_tokens = estimated_with_tools
             reserved_tokens = estimated_with_tools + allowed_output
     if final_step_reason is not None:
-        if final_step_reason == "budget" and not _has_successful_tool_result(db, run, governed_messages):
+        if final_step_reason == "budget" and not _has_successful_tool_result(db, run):
             raise ConflictError("Agent Run Token 预算已用尽")
         # Omit tools/tool_choice/parallel_tool_calls so OpenAI/DeepSeek APIs
         # do not reject tool_choice without tools while freeing tool bytes.

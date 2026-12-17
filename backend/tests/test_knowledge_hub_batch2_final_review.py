@@ -19,7 +19,7 @@ from app.agent_runtime import (
 from app.agent_runtime.schemas import WorkerEventInput
 from app.agent_runtime.token_service import decode_run_token
 from app.ai import agent_service
-from app.ai.models import AiPreset, AiProvider
+from app.ai.models import AiCallLog, AiPreset, AiProvider
 from app.auth.models import ArkPermission, ArkRole, ArkRolePermission, ArkUser, ArkUserRole
 from app.core import time as core_time
 from app.core.config import Settings
@@ -509,7 +509,7 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
     _grant_role(db, sales, "p3_i4_sales_role", ("agent_runtime:invoke", "customer:read", "knowledge:read"))
     cust_fx = _setup_customer_with_dense_data(db, sales, suffix="4")
     cust = cust_fx["customer"]
-    _seed_presets(db)
+    provider = _seed_presets(db)
     db.commit()
 
     tools_by_name = _real_dsh_tools()
@@ -600,6 +600,21 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
                 ],
             ],
         )
+        for idx in range(max_steps - 1):
+            db.add(AiCallLog(
+                task_id=f"agent-run-{run.id}-prior-{idx}",
+                caller_module="agent_runtime",
+                caller_user_id=sales.id,
+                preset_name=prof.model_preset,
+                provider_id=provider.id,
+                provider_type="direct",
+                model="deepseek-chat",
+                prompt_snapshot="{}",
+                status="success",
+                tokens_used=10,
+                created_at=core_time.beijing_now(),
+            ))
+        db.commit()
         stream, _ = agent_service.prepare_agent_chat(
             db,
             claims=decode_run_token(claim["run_token"]),
@@ -640,12 +655,17 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
     )
     db.commit()
     shadow_claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final", runtimes=["dsh"])
+    shadow_seq = shadow_claim["next_sequence_no"]
     runtime_worker.append_worker_events(
         db,
         shadow_run.id,
         worker_id="dsh-worker-final",
         lease_token=shadow_claim["lease_token"],
-        events=[WorkerEventInput(sequence_no=shadow_claim["next_sequence_no"], event_id="i4-shadow-start", event_type="run.started", actor_type="runtime", payload={})],
+        events=[
+            WorkerEventInput(sequence_no=shadow_seq, event_id="i4-shadow-start", event_type="run.started", actor_type="runtime", payload={}),
+            WorkerEventInput(sequence_no=shadow_seq + 1, event_id="i4-shadow-t1", event_type="tool.requested", actor_type="tool", payload={"call_id": "web_1", "tool_name": "fetch_public_page"}),
+            WorkerEventInput(sequence_no=shadow_seq + 2, event_id="i4-shadow-t2", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "web_1", "output": {"evidence_refs": [{"source_url": "https://example.co.uk", "source": "fetch_public_page", "tool_call_id": "web_1"}]}}),
+        ],
     )
     web_msgs = [
         {"role": "user", "content": "搜索潜在客户"},

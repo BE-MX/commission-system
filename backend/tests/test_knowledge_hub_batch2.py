@@ -5439,7 +5439,16 @@ def test_option_a_item3_max_steps_reached_forces_tool_free_final_step(db, monkey
     claims = decode_run_token(claim["run_token"])
     msgs = [{"role": "user", "content": "请分析客户订单"}]
 
+    seq = claim["next_sequence_no"] + 1
     for step in range(1, max_steps + 1):
+        runtime_worker.append_worker_events(
+            db,
+            run.id,
+            worker_id="dsh-worker-steps",
+            lease_token=claim["lease_token"],
+            events=[WorkerEventInput(sequence_no=seq, event_id=f"steps-m{step}", event_type="model.requested", actor_type="model", payload={"step": step})],
+        )
+        seq += 1
         stream, _ = agent_service.prepare_agent_chat(
             db,
             claims=claims,
@@ -5464,6 +5473,13 @@ def test_option_a_item3_max_steps_reached_forces_tool_free_final_step(db, monkey
             assert log.usage_detail["graceful_final_step"] is True
             assert log.usage_detail["final_step_reason"] == "max_steps"
 
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-steps",
+        lease_token=claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=seq, event_id="steps-m-over", event_type="model.requested", actor_type="model", payload={"step": max_steps + 1})],
+    )
     with pytest.raises(ConflictError, match="步骤数超过 Profile 限制"):
         agent_service.prepare_agent_chat(
             db,
