@@ -21,6 +21,8 @@
 - MySQL 迁移、历史升级、`catalog_scope`、`quote_constraints`、`mapping_race`、`assignment_races` 和 `services` 均通过。`order_outbound_chain` 返回 HTTP 500，基线也复现了该错误。
 - 主站 `portal` 单测 71 项通过，客户门户单测 167 项通过，两站构建均通过。
 - 浏览器新增用例和主要回归通过。`portalMapping` 和 `images` 两个脚本失败，在基线同样失败。
+- 在一次性 MySQL 隔离库中创建并归类 50 个合成配件商品。配件与一件头发混合加购、核价、提交均通过。人工确认运费后，客户接受提案，员工审核生成 PI，货款项显示 `Products`。再次下单成功。
+- 退回验证通过。移出全部 50 个配件商品后，确认映射来源均恢复原值。以上结果仅限隔离环境，配件族功能未部署。
 
 ## v1.74 员工登记密码登录（2026-10-10）
 
