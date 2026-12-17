@@ -174,7 +174,7 @@ const amount = (value, currency = 'USD') => value == null ? '待确认' : `${cur
         <h3>{{ snapshotTitle(detail) }}</h3>
         <article v-for="item in detail.items" :key="item.line_key" class="request-line">
           <strong>{{ item.display_snapshot.model_name }} · {{ item.display_snapshot.color_name }}</strong>
-          <p>{{ item.display_snapshot.customer_sku || '未设置客户货号' }} · {{ item.display_snapshot.length || '—' }} · {{ item.display_snapshot.weight || '—' }}</p>
+          <p>{{ [item.display_snapshot.customer_sku || '未设置客户货号', item.display_snapshot.length, item.display_snapshot.weight].filter(Boolean).join(' · ') }}</p>
           <div>{{ item.quantity }} {{ item.display_snapshot.unit }} × {{ amount(item.unit_price, detail.currency) }}</div>
           <div>优惠：{{ amount(item.discount_amount, detail.currency) }} · 行金额：{{ amount(item.line_amount, detail.currency) }}</div>
         </article>

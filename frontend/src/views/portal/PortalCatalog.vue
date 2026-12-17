@@ -11,13 +11,13 @@ import ImageBindingDialog from './ImageBindingDialog.vue'
 import AssignFamilyDialog from './AssignFamilyDialog.vue'
 import FamilyPanel from './FamilyPanel.vue'
 import SwatchPanel from './SwatchPanel.vue'
-import { gradeLabels } from './familyConfiguration.mjs'
+import { gradeLabels, specText } from './familyConfiguration.mjs'
 import { CATALOG_STATUS } from './portalStatus'
 
 const auth = useAuthStore(), error = ref(''), notice = ref(''), editor = ref(null), imageItem = ref(null)
 const tab = ref('items'), families = ref([]), selected = ref([]), assigning = ref(false)
 const columnDefs = [
-  { key: 'model', label: '标准型号' }, { key: 'color', label: '颜色' }, { key: 'family', label: '产品族 / 工艺档' },
+  { key: 'model', label: '标准型号' }, { key: 'color', label: '颜色' }, { key: 'family', label: '产品族 / 工艺档或规格' },
   { key: 'source', label: '来源' }, { key: 'conversion', label: '销售换算' }, { key: 'status', label: '状态' },
 ]
 const { density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullscreen } = useTableView('portal-catalog', columnDefs)
@@ -69,7 +69,12 @@ function familiesChanged() { loadFamilies(); fetchList() }
           <el-table-column type="selection" min-width="48" :sortable="false" />
           <el-table-column v-if="visibleKeys.includes('model')" prop="display_name" label="标准型号" min-width="180" max-width="300" show-overflow-tooltip />
           <el-table-column v-if="visibleKeys.includes('color')" prop="color_name" label="颜色" min-width="120" max-width="220" show-overflow-tooltip />
-          <el-table-column v-if="visibleKeys.includes('family')" label="产品族 / 工艺档" min-width="180" max-width="280" :sort-by="row => row.family_code ? familyName(row.family_code) : ''"><template #default="{ row }"><template v-if="row.family_code">{{ familyName(row.family_code) }}<span class="cell-hint">{{ gradeLabels[row.grade] }}</span></template><span v-else class="cell-hint">未归类</span></template></el-table-column>
+          <el-table-column v-if="visibleKeys.includes('family')" label="产品族 / 工艺档或规格" min-width="210" max-width="280" :sort-by="row => row.family_code ? familyName(row.family_code) : ''">
+            <template #default="{ row }">
+              <template v-if="row.family_code">{{ familyName(row.family_code) }}<span class="cell-hint">{{ row.option_values != null ? specText(row.option_values) : gradeLabels[row.grade] }}</span></template>
+              <span v-else class="cell-hint">未归类</span>
+            </template>
+          </el-table-column>
           <el-table-column v-if="visibleKeys.includes('source')" label="来源" min-width="160" max-width="260" :sort-by="row => `${row.product_id}/${row.sku_id}`" show-overflow-tooltip><template #default="{ row }">{{ row.product_id }} / {{ row.sku_id }}</template></el-table-column>
           <el-table-column v-if="visibleKeys.includes('conversion')" label="销售换算" min-width="170" max-width="260" :sort-by="row => Number(row.conversion_factor)" show-overflow-tooltip><template #default="{ row }">1 {{ row.sale_unit }} = {{ row.conversion_factor }} {{ row.inventory_unit }}</template></el-table-column>
           <el-table-column v-if="visibleKeys.includes('status')" prop="status" label="状态" min-width="120" max-width="170"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="CATALOG_STATUS" effect="plain" /></template></el-table-column>

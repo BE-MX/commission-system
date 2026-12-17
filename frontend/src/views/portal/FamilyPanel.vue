@@ -6,7 +6,7 @@ import { Edit, MagicStick, Refresh } from '@element-plus/icons-vue'
 import { portalAdminApi } from '@/api/portal'
 import { isFeedbackCancelled, msgSuccessText, promptAction } from '@/utils/feedback'
 import { statusDictionary } from '@/utils/status'
-import { familyBody, gradeLabels, packHint } from './familyConfiguration.mjs'
+import { familyBody, gradeLabels, isAccessory, packHint } from './familyConfiguration.mjs'
 const ENABLED_STATE = statusDictionary([['enabled', '启用', 'success'], ['disabled', '停用', 'info']])
 const emit = defineEmits(['changed'])
 const auth = useAuthStore(), imageFamily = ref(null)
@@ -31,8 +31,10 @@ async function seed() {
 function edit(row) {
   editing.value = row
   form.value = { display_name: row.display_name, unit_weight_grams: row.unit_weight_grams, min_qty: row.min_qty, step_qty: row.step_qty,
-    out_of_stock_below: row.out_of_stock_below, allowed_grades: [...row.allowed_grades], sort_order: row.sort_order, status: row.status, reason: '' }
+    out_of_stock_below: row.out_of_stock_below, option_axes: row.option_axes, allowed_grades: row.allowed_grades?.slice(), sort_order: row.sort_order, status: row.status, reason: '' }
 }
+const axisDescription = family => family.option_axes.map(axis => `${axis.label}：${axis.values.join('、')}`).join('；')
+const gradeOrSpec = family => isAccessory(family) ? axisDescription(family) : family.allowed_grades.map(g => gradeLabels[g]).join('、')
 async function save() {
   if (saving.value) return
   let body
@@ -61,9 +63,9 @@ defineExpose({ load })
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="panel-alert" />
     <el-table v-loading="loading" :data="families" border class="list-table" v-sticky-scrollbar><template #empty><el-empty v-if="!loading" :image-size="96" description="暂无产品族；点击「初始化默认产品族」创建默认产品族" /></template>
       <el-table-column prop="display_name" label="产品族" min-width="180" max-width="280" show-overflow-tooltip />
-      <el-table-column label="起订 / 步长" min-width="180" max-width="280" :sort-by="row => row.min_qty"><template #default="{ row }">{{ row.min_qty }} / {{ row.step_qty }} {{ row.sale_unit }}<span class="cell-hint">{{ packHint(row) }}</span></template></el-table-column>
-      <el-table-column label="无货阈值" min-width="110" max-width="160" :sort-by="row => Number(row.out_of_stock_below)"><template #default="{ row }">&lt; {{ +row.out_of_stock_below }} {{ row.sale_unit }}</template></el-table-column>
-      <el-table-column label="展示工艺档" min-width="180" max-width="280" :sort-by="row => row.allowed_grades.length" show-overflow-tooltip><template #default="{ row }">{{ row.allowed_grades.map(g => gradeLabels[g]).join('、') }}</template></el-table-column>
+      <el-table-column label="起订 / 步长" min-width="180" max-width="280" :sort-by="row => row.min_qty"><template #default="{ row }">{{ row.min_qty }} / {{ row.step_qty }} {{ row.sale_unit || '（按商品单位）' }}<span class="cell-hint">{{ packHint(row) }}</span></template></el-table-column>
+      <el-table-column label="无货阈值" min-width="110" max-width="160" :sort-by="row => Number(row.out_of_stock_below)"><template #default="{ row }">&lt; {{ +row.out_of_stock_below }} {{ row.sale_unit || '（按商品单位）' }}</template></el-table-column>
+      <el-table-column label="工艺档 / 规格" min-width="180" max-width="280" :sort-by="row => row.allowed_grades?.length ?? 0" show-overflow-tooltip><template #default="{ row }">{{ gradeOrSpec(row) }}</template></el-table-column>
       <el-table-column label="商品（已发布/全部）" min-width="150" max-width="200" :sort-by="row => total(row, 'published')"><template #default="{ row }">{{ total(row, 'published') }} / {{ total(row, 'total') }}</template></el-table-column>
       <el-table-column prop="status" label="状态" min-width="100" max-width="140"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="ENABLED_STATE" effect="plain" /></template></el-table-column>
       <el-table-column label="操作" min-width="180" max-width="240" fixed="right" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_site:admin'" variant="link" :left-icon="Edit" @click="edit(row)">编辑</GlassButton><GlassButton v-if="auth.hasPermission('portal_site:admin')" v-permission="'asset:admin'" variant="link" @click="imageFamily = row.code">展示封面</GlassButton></template></el-table-column>
@@ -74,14 +76,15 @@ defineExpose({ load })
       <el-form label-position="top" :disabled="saving" class="dialog-form">
         <el-form-item label="客户可见名称"><el-input v-model="form.display_name" maxlength="128" /></el-form-item>
         <div class="grid">
-          <el-form-item :label="`单位克重（g / ${editing.sale_unit}）`"><el-input v-model="form.unit_weight_grams" /></el-form-item>
-          <el-form-item :label="`无货阈值（${editing.sale_unit}）`"><el-input v-model="form.out_of_stock_below" /></el-form-item>
+          <el-form-item v-if="!isAccessory(form)" :label="`单位克重（g / ${editing.sale_unit}）`"><el-input v-model="form.unit_weight_grams" /></el-form-item>
+          <el-form-item :label="`无货阈值（${editing.sale_unit || '按商品单位'}）`"><el-input v-model="form.out_of_stock_below" /></el-form-item>
           <el-form-item label="起订量"><el-input-number v-model="form.min_qty" :min="1" :max="10000" /></el-form-item>
           <el-form-item label="步长"><el-input-number v-model="form.step_qty" :min="1" :max="10000" /></el-form-item>
           <el-form-item label="排序"><el-input-number v-model="form.sort_order" :min="0" :max="9999" /></el-form-item>
           <el-form-item label="状态"><el-radio-group v-model="form.status"><el-radio value="enabled">启用</el-radio><el-radio value="disabled">停用</el-radio></el-radio-group></el-form-item>
         </div>
-        <el-form-item label="向客户展示的工艺档"><el-checkbox-group v-model="form.allowed_grades"><el-checkbox v-for="(label, grade) in gradeLabels" :key="grade" :value="grade">{{ label }}</el-checkbox></el-checkbox-group></el-form-item>
+        <el-form-item v-if="isAccessory(form)" label="规格">{{ axisDescription(form) }}</el-form-item>
+        <el-form-item v-else label="向客户展示的工艺档"><el-checkbox-group v-model="form.allowed_grades"><el-checkbox v-for="(label, grade) in gradeLabels" :key="grade" :value="grade">{{ label }}</el-checkbox></el-checkbox-group></el-form-item>
         <el-form-item label="操作原因" required><el-input v-model="form.reason" maxlength="500" /></el-form-item>
       </el-form>
       <template #footer><div class="dialog-footer"><GlassButton variant="ghost" :disabled="saving" @click="editing = null">取消</GlassButton><GlassButton v-permission="'portal_site:admin'" variant="primary" :loading="saving" @click="save">保存</GlassButton></div></template>

@@ -5,7 +5,7 @@ import { portalAdminApi } from '@/api/portal'
 import NotificationDialog from './NotificationDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { msgError, msgSuccess } from '@/utils/feedback'
-import { invalidEntries, mappingConflicts, mappingKinds, mappingPayload, sourceOptions } from './mappingDraft.mjs'
+import { invalidEntries, mappingConflicts, mappingKinds, mappingPayload, sourceOptions, standardSpec } from './mappingDraft.mjs'
 
 const props = defineProps({ access: { type: Object, required: true } })
 const emit = defineEmits(['close', 'changed'])
@@ -170,7 +170,7 @@ load()
             <el-table-column label="标准型号 / 颜色" min-width="190"><template #default="{ row }">{{ sourceById.get(row.item_id)?.model_name }} / {{ sourceById.get(row.item_id)?.color_name }}</template></el-table-column>
             <el-table-column prop="model_name" label="客户型号名" min-width="160" /><el-table-column prop="color_name" label="客户颜色名" min-width="150" />
             <el-table-column label="客户货号" min-width="150"><template #default="{ row }">{{ row.customer_sku || '未设置' }}</template></el-table-column>
-            <el-table-column label="标准规格（不变）" min-width="200"><template #default="{ row }">长度 {{ row.length }} · 重量 {{ row.weight }} · {{ row.unit }}</template></el-table-column>
+            <el-table-column label="标准规格（不变）" min-width="200"><template #default="{ row }">{{ standardSpec(row) || '—' }}</template></el-table-column>
           </el-table>
           <el-pagination v-model:current-page="previewPage" v-model:page-size="previewPageSize" :page-sizes="[20, 50, 100]" :total="preview.items.length" layout="total, sizes, prev, pager, next" @size-change="previewPage = 1" />
           <el-checkbox v-if="preview.valid" v-model="confirmed" :disabled="!editable">我已核对完整展示效果，确认发布并使旧报价失效</el-checkbox>

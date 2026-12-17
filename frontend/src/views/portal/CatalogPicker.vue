@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useListPage } from '@/composables/useListPage'
 import { portalAdminApi } from '@/api/portal'
 import PortalProductFilters from './PortalProductFilters.vue'
+import { standardSpec } from './mappingDraft.mjs'
 const props = defineProps({ modelValue: { type: Array, required: true }, disabled: Boolean, title: { type: String, default: '初始商品授权' } })
 const emit = defineEmits(['update:modelValue', 'denied'])
 const error = ref(''), errorSummary = ref(null), facets = ref({})
@@ -75,10 +76,10 @@ onBeforeUnmount(() => { disposed = true; sequence++; errorSequence++; controller
     <el-table :scrollbar-tabindex="0" v-loading="loading" :data="list" border class="list-table" v-sticky-scrollbar><template #empty><el-empty :image-size="72" description="没有匹配的已发布商品，请先完成站点商品配置" /></template>
       <el-table-column label="授权" min-width="80"><template #default="{ row }"><el-checkbox :model-value="selected(row.id)" :disabled="disabled" :aria-label="`授权 ${row.model_name} ${row.color_name} ${row.id}`" @change="value => toggle(row, value)" /></template></el-table-column>
       <el-table-column prop="model_name" label="标准型号" min-width="150" /><el-table-column prop="color_name" label="标准颜色" min-width="130" />
-      <el-table-column label="规格" min-width="200"><template #default="{ row }">长度 {{ row.length || '未标注' }} · 重量 {{ row.weight || '未标注' }} · {{ row.sale_unit }}</template></el-table-column>
+      <el-table-column label="规格" min-width="200"><template #default="{ row }">{{ standardSpec(row, row.sale_unit) || '—' }}</template></el-table-column>
     </el-table>
     <el-pagination :disabled="disabled" :current-page="page" :page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="handlePageChange" @size-change="handleSizeChange" />
-    <details v-if="modelValue.length"><summary>查看已选规格（{{ modelValue.length }}）</summary><div class="selected-items"><el-tag v-for="item in modelValue" :key="item.id"><span class="selected-label">{{ item.model_name }} / {{ item.color_name }} · {{ item.length }} · {{ item.weight }} · {{ item.sale_unit }}{{ item.status && item.status !== 'published' ? ' · 已下架' : '' }}</span><button type="button" class="selected-remove" :disabled="disabled" :aria-label="`移除授权规格 ${item.model_name} ${item.color_name} ${item.id}`" @click="toggle(item, false)"><span aria-hidden="true">×</span></button></el-tag></div></details>
+    <details v-if="modelValue.length"><summary>查看已选规格（{{ modelValue.length }}）</summary><div class="selected-items"><el-tag v-for="item in modelValue" :key="item.id"><span class="selected-label">{{ [`${item.model_name} / ${item.color_name}`, item.length, item.weight, item.sale_unit].filter(Boolean).join(' · ') }}{{ item.status && item.status !== 'published' ? ' · 已下架' : '' }}</span><button type="button" class="selected-remove" :disabled="disabled" :aria-label="`移除授权规格 ${item.model_name} ${item.color_name} ${item.id}`" @click="toggle(item, false)"><span aria-hidden="true">×</span></button></el-tag></div></details>
   </section>
 </template>
 
