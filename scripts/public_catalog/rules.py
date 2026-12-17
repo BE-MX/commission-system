@@ -28,7 +28,7 @@ BAD_TEXT = re.compile(r"[<>\x00-\x1f\x7f-\x9f]|_x00[01][0-9a-f]_", re.I)
 URL = re.compile(r"://|www\.|(?:[\w-]+\.)+[a-z]{2,}\b", re.I)
 HEADERS = ("序号 SKU（方舟产品编号） 英文名称 产品族 工艺档 长度（英寸） 色号 单件克重（克） "
            "销售单位 帘宽或贴片尺寸 国际站商品编号 国际站商品链接 是否在架 核对日期 自动检查 决定 备注 链接域名（自动计算）").split()
-META = {"整批决定": 2, "审批日期": 2, "批准有效至": 1, "最少可用商品数": 2, "规格查询时间": 2}
+META = {"整批决定": 2, "审批日期": 2, "批准有效至": 1, "规格查询时间": 2}
 
 
 def clock():
@@ -226,7 +226,7 @@ def sheet_rows(sheet, errors):
             if "英文名称" not in names and "SKU（方舟产品编号）" not in names:
                 for j, name in enumerate(names):
                     for label, offset in META.items():
-                        if name != label and not (label == "最少可用商品数" and name.startswith(label + "（")):
+                        if name != label:
                             continue
                         if label in labels:
                             errors.append(f"{row[j].coordinate} 请删除重复的{label}标签")
@@ -310,7 +310,7 @@ def approval(labels, report, now, prior):
         report.errors.append(f"第{cell('规格查询时间')[0]}行 规格查询时间缺失或错误")
     decision = None
     if prior:
-        report.meta = {k: prior[k] for k in ("approved_on", "approval_valid_until", "minimum_usable", "sheet_skus")}
+        report.meta = {k: prior[k] for k in ("approved_on", "approval_valid_until", "sheet_skus")}
         expires = date.fromisoformat(prior["approval_valid_until"])
         if not prior["items"]:
             report.pending.append("整份已停用，请重签整表")
@@ -318,15 +318,12 @@ def approval(labels, report, now, prior):
         decision = cell("整批决定")[1]
         if decision not in ("全部批准", "按单行决定"):
             report.pending.append(f"第{cell('整批决定')[0]}行 未选整批决定或决定无效")
-        minimum = cell("最少可用商品数")[1]
-        if type(minimum) is not int or minimum < 1:
-            report.pending.append(f"第{cell('最少可用商品数')[0]}行 最少可用商品数须为正整数")
         dates = [day_value(cell(k)[1], f"第{cell(k)[0]}行 {k}", report.pending)
                  for k in ("审批日期", "批准有效至")]
         signed, expires = dates
         if signed and signed > now.date():
             report.pending.append(f"第{cell('审批日期')[0]}行 审批日期晚于今天")
-        report.meta.update(approved_on=str(signed), approval_valid_until=str(expires), minimum_usable=minimum)
+        report.meta.update(approved_on=str(signed), approval_valid_until=str(expires))
     if expires and expires < now.date():
         report.pending.append(f"第{cell('批准有效至')[0]}行 批准已到期，请重签整表")
     report.end = stamp(min(now + WEEK, midnight(expires) + timedelta(days=1)) if expires else now + WEEK)

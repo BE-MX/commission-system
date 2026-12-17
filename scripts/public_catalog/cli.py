@@ -18,9 +18,9 @@ HASH = FILE + ".sha256"
 LOG = "approval_records.jsonl"
 MARKER = ".writing"
 BUSY = "目录正在写入或上次写入中断，请暂停交付，确认写入结束并核对三份文件后再清理 .writing"
-META = ("approved_on", "approval_valid_until", "minimum_usable", "sheet_skus")
+META = ("approved_on", "approval_valid_until", "sheet_skus")
 KEYS = {*META, "action", "catalog_version", "catalog_sha256", "approval_version", "previous_version",
-        "approval_sheet_sha256", "approver", "pilot_ready", "items", "built_by", "built_at"}
+        "approval_sheet_sha256", "approver", "items", "built_by", "built_at"}
 VALIDATOR = Draft202012Validator(r.SCHEMA)
 
 
@@ -58,8 +58,7 @@ def check_record(rec, last):
             or action not in ("APPROVE", "REUSE", "WITHDRAW")
             or not is_hash(rec["catalog_sha256"]) or not is_hash(rec["approval_sheet_sha256"])
             or rec["approver"] != "亮哥" or not isinstance(rec["built_by"], str) or not rec["built_by"].strip()
-            or type(rec["pilot_ready"]) is not bool or not isinstance(items, dict)
-            or type(rec["minimum_usable"]) is not int or rec["minimum_usable"] < 1
+            or not isinstance(items, dict)
             or not isinstance(ids, list) or not ids or len(ids) != len(set(ids))
             or any(not re.fullmatch(r.FIELDS["sku"]["pattern"], s) for s in ids)
             or not items.keys() <= set(ids) or (not items and action != "WITHDRAW")
@@ -148,7 +147,7 @@ def publish(folder, now, last, action, report, sheet_hash, operator, cleanup):
     rec = dict(report.meta, action=action, catalog_version=version, catalog_sha256=r.digest(raw),
                approval_version=version if action == "APPROVE" else last["approval_version"],
                previous_version=prev, approval_sheet_sha256=sheet_hash, approver="亮哥",
-               pilot_ready=usable >= report.meta["minimum_usable"], built_by=operator, built_at=doc["generated_at"],
+               built_by=operator, built_at=doc["generated_at"],
                items={sku: dict(approved=report.approved[sku], output=output_digest(item),
                                 link_approved=report.link_approved[sku]) for sku, item in report.items.items()})
     try:
@@ -166,7 +165,7 @@ def publish(folder, now, last, action, report, sheet_hash, operator, cleanup):
         for name in (FILE, HASH):
             (stage / name).replace(folder / name)
         write_synced(folder / LOG, r.encode(rec), "ab")
-    print(version, doc["catalog_status"], f"可用商品数 {usable}", "可开始试点" if rec["pilot_ready"] else "不可开始试点")
+    print(version, doc["catalog_status"], f"可用商品数 {usable}")
 
 
 def show(report):
@@ -219,9 +218,11 @@ def run(args, now):
                 raise ValueError("尚无原批准，请重签整表")
             raw = args.sheet.read_bytes()
             report = r.inspect(raw, now, last if args.reuse else None)
-            show(report)
             if report.errors or report.pending:
+                show(report)
                 return 1
+            for message in report.notes:
+                print(message, file=sys.stderr)
             action, sheet_hash = ("REUSE" if args.reuse else "APPROVE"), r.digest(raw)
         publish(folder, now, last, action, report, sheet_hash, args.by, cleanup)
         lock.unlink()

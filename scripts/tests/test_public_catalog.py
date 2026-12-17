@@ -121,7 +121,6 @@ class Catalog(unittest.TestCase):
         self.assertEqual(self.doc()["source_updated_at"], "2026-12-16T14:53:00Z")
         self.assertEqual(self.doc()["items"][0]["public_attributes"]["weft_width"], "24 inch")
         self.assertEqual(self.doc()["items"][2]["public_attributes"]["tape_size"], "4 x 0.8 cm")
-        self.assertTrue(cli.latest(self.out)["pilot_ready"])
         self.assertEqual(cli.latest(self.out)["approval_sheet_sha256"], r.digest(self.sheet.read_bytes()))
         self.edit(S7="成本", S8="private123", Q8="private123")
         book = load_workbook(self.sheet)
@@ -138,9 +137,9 @@ class Catalog(unittest.TestCase):
         self.assertTrue(all(i["claims_approved"] == [] for i in self.doc()["items"]))
 
     def test_check_separates_pending(self):
-        for changes in [dict(C4=None, P8="批准"), dict(C4="其他"), dict(C5=None), dict(C5=0), dict(G4=None),
+        for changes in [dict(C4=None, P8="批准"), dict(C4="其他"), dict(G4=None),
                         dict(J4=None), dict(G4="2026-12-19"), dict(J4="2026-12-17"),
-                        dict(G4=None, J4=None, C4=None, C5=None)]:
+                        dict(G4=None, J4=None, C4=None)]:
             with self.subTest(changes=changes):
                 self.edit(**changes)
                 self.assertIn("尚未审批，不能生成", self.call("check"))
@@ -181,15 +180,25 @@ class Catalog(unittest.TestCase):
         self.call()
         self.assertIsNone(self.doc()["items"][2]["alibaba_card"])
 
+    def test_single_approved_item(self):
+        self.edit(C4="按单行决定", P8="批准")
+        self.assertEqual(self.call().strip(), "2026-12-18.1 ACTIVE 可用商品数 1")
+        self.call("verify")
+        self.assertEqual([item["sku"] for item in self.doc()["items"]], ["EX-1"])
+        self.assertEqual(r.decode(self.query("EX-1"))["status"], "OK")
+        self.assertEqual(r.decode(self.query("EX-2"))["status"], "NOT_FOUND")
+        result = lookup.lookup(self.file, cli.latest(self.out)["catalog_sha256"], "search", keyword="EX-1", at=NOW)
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["data"]["items"][0]["sku"], "EX-1")
+
     def test_decisions_and_privacy(self):
         self.edit(C4="按单行决定")
         self.assertIn("没有已批准的商品", self.call(ok=False))
         self.edit(C4="按单行决定", P8="批准", P9="批准", P10="不批准")
-        self.assertIn("审批可用数 2", self.call())
+        self.assertIn("可用商品数 2", self.call())
         self.assertEqual(len(self.doc()["items"]), 2)
         self.edit(P8="不批准")
-        self.assertIn("审批可用数 3", self.call())
-        self.assertFalse(cli.latest(self.out)["pilot_ready"])
+        self.assertIn("可用商品数 3", self.call())
         self.call("withdraw", "--sku", "EX-2")
         self.assertEqual(self.query("EX-1"), self.query("EX-2"))
         self.assertEqual(self.query("EX-2"), self.query("absent"))
@@ -199,7 +208,7 @@ class Catalog(unittest.TestCase):
     def test_clock_and_expiry(self):
         self.now = datetime.fromisoformat("2026-12-18T07:59:59-08:00")
         self.edit(J4="2026-12-18")
-        self.assertIn("审批可用数 4", self.call())
+        self.assertIn("可用商品数 4", self.call())
         self.assertEqual(self.doc()["valid_until"], "2026-12-18T16:00:00Z")
         self.assertEqual(self.doc()["items"][0]["alibaba_card"]["valid_until"], self.doc()["valid_until"])
         self.now += timedelta(seconds=1)
@@ -209,14 +218,12 @@ class Catalog(unittest.TestCase):
         self.assertIn("已满 7 天", self.call())
         self.assertEqual(self.doc()["catalog_version"], "2026-12-19.1")
         self.assertIsNone(self.doc()["items"][0]["alibaba_card"])
-        self.assertFalse(cli.latest(self.out)["pilot_ready"])
 
     def test_reuse_and_withdraw(self):
         self.edit(P8="不批准")
         self.call()
         first = cli.latest(self.out)
         self.assertEqual(len(first["sheet_skus"]), 6)
-        self.assertEqual(first["minimum_usable"], 4)
         for change in [dict(C9="Standard Butterfly Wefts"), dict(H9=21), dict(K9="1600000000092"),
                        dict(L9="https://alibaba.com/x_1600000000002.html"), dict(B14="NEW"),
                        dict(B9="EX-1"), dict(G5="2026-12-16 22:54")]:
@@ -225,7 +232,7 @@ class Catalog(unittest.TestCase):
                 self.call("build", "--reuse", ok=False)
         self.edit(B9=None)
         self.assertIn("withdraw", self.call("build", "--reuse", ok=False))
-        self.edit(C4=None, C5=None, G4=None, J4=None, M9="否", N10="2026-12-17")
+        self.edit(C4=None, G4=None, J4=None, M9="否", N10="2026-12-17")
         self.now += timedelta(hours=1)
         self.assertIn("EX-1", self.call("build", "--reuse"))
         second = cli.latest(self.out)
@@ -291,7 +298,7 @@ class Catalog(unittest.TestCase):
         self.log.write_bytes(raw)
         self.call("build", "--reuse")
         reuse = cli.latest(self.out)
-        for field, value in [("minimum_usable", 1), ("sheet_skus", ["EX-1"]), ("previous_version", None),
+        for field, value in [("sheet_skus", ["EX-1"]), ("previous_version", None),
                              ("catalog_version", first["catalog_version"]), ("approval_version", "bad")]:
             with self.subTest(field=field):
                 self.log.write_bytes(raw + r.encode(dict(reuse, **{field: value})))
@@ -316,7 +323,7 @@ print(lookup.lookup(p, rules.digest(p.read_bytes()), 'search',
         self.call()
         before = self.doc()
         self.now += timedelta(days=8)
-        self.edit(C4=None, C5=None, G4=None, J4=None, N8="2026-12-26")
+        self.edit(C4=None, G4=None, J4=None, N8="2026-12-26")
         self.call("build", "--reuse")
         self.assertGreater(self.doc()["valid_until"], before["valid_until"])
         self.assertEqual(cli.latest(self.out)["approval_valid_until"], "2027-01-17")
@@ -515,15 +522,13 @@ print(lookup.lookup(p, rules.digest(p.read_bytes()), 'search',
     def test_integer_normalization(self):
         self.call()
         self.rewrite_xml("xl/worksheets/sheet1.xml", b"<v>18</v>", b"<v>18.0</v>")
-        self.rewrite_xml("xl/worksheets/sheet1.xml", b"<v>4</v>", b"<v>4.0</v>")
         self.rewrite_xml("xl/worksheets/sheet1.xml", b"<v>20</v>", b"<v>20.0</v>")
         self.call("build", "--reuse")
         self.call()
         attrs = self.doc()["items"][0]["public_attributes"]
         self.assertIs(type(attrs["length_inch"]), int)
         self.assertIs(type(attrs["weight_g"]), int)
-        self.assertIs(type(cli.latest(self.out)["minimum_usable"]), int)
-        for key in ("F8", "H8", "C5"):
+        for key in ("F8", "H8"):
             self.edit(**{key:"18"})
             self.call(ok=False)
 
