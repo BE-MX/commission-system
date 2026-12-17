@@ -21,9 +21,13 @@
             <StatusBadge :value="selected.status" :dictionary="waybillStatus" />
             <strong v-if="selected.tracking_no" class="tracking">{{ selected.tracking_no }}</strong>
             <span v-if="selected.reference && selected.status !== 'created'">参考号 {{ selected.reference }}</span>
+            <span v-if="shipmentAccount">{{ draft ? '上次建单' : '运单' }}月结账号 {{ shipmentAccount }}</span>
             <StatusBadge v-if="selected.print_status" :value="selected.print_status" :dictionary="printStatus" />
             <span v-if="selected.print_channel && !data.sandbox">打印渠道 {{ selected.print_channel }}</span>
             <span v-if="selected.printer && !data.sandbox">{{ selected.printer }}</span>
+          </div>
+          <div v-if="selected.status === 'created'" v-permission="'invoice_declaration:write'">
+            <GlassButton :disabled="busy" @click="$emit('declaration', selected.id)">打开申报单</GlassButton>
           </div>
           <el-alert v-if="selected.error" type="error" :title="selected.error" :closable="false" />
           <el-alert v-if="selected.status === 'uncertain'" type="warning" :closable="false"
@@ -37,6 +41,7 @@
         <template v-if="draft">
           <el-alert v-if="additional" type="warning" :closable="false"
             :title="previousHint + '请只填写这次寄出的商品、数量和重量，避免重复发货。'" />
+          <strong v-if="draftAccount">本次月结账号 {{ draftAccount }}</strong>
           <p>运费寄付，关税由收件人支付。收寄信息请用英文填写。{{ printHint }}</p>
           <InvoiceWaybillForm v-model="draft" v-model:errors="errors" :data="data" :disabled="writing" />
         </template>
@@ -72,7 +77,7 @@ import InvoiceLabelPreview from './InvoiceLabelPreview.vue'
 import InvoiceWaybillForm from './InvoiceWaybillForm.vue'
 
 const props = defineProps({ invoice: { type: Object, required: true } })
-defineEmits(['close'])
+defineEmits(['close', 'declaration'])
 const { data, draft, errors, error, latest, selected, shipments, loading, writing, busy, uncertain,
   canAdd, canReprint, add, read, select, submit } = useInvoiceWaybill(props.invoice.id, invoiceShipping)
 const content = ref(null)
@@ -85,6 +90,8 @@ const previousHint = computed(() => {
   return '原运单 ' + previous.tracking_no + ' 仍有效' + (status ? '，' + status : '') + '。'
 })
 const carrier = computed(() => draft.value ? data.value.carrier : selected.value?.carrier || data.value?.carrier)
+const draftAccount = computed(() => draft.value && data.value.carrier === 'DHL' ? data.value.dhl_account_label : '')
+const shipmentAccount = computed(() => selected.value?.carrier === 'DHL' ? selected.value.dhl_account_label : '')
 const printHint = computed(() => data.value.sandbox ? '测试面单不会打印。' : data.value.printer
   ? '建单后自动打印至 ' + data.value.printer + '。' : '打印助手暂未就绪。面单会排队等待，恢复后自动打印。若已手动打印，请先在服务器端取消排队。')
 
@@ -98,10 +105,11 @@ async function confirm(body) {
   const title = body ? (additional.value ? '确认再建一票' : '确认创建运单') : '确认重印面单'
   const message = body
     ? [invoice_no, carrier.value, body.recipient.name, body.recipient.city, body.recipient.country, body.weight_kg + ' kg'].join(' · ')
-      + '。' + previousHint.value
-      + '将向承运商发送收寄件信息、品名、数量、货值和原产地。国内 9610 等报关手续仍需另办。'
+      + '。' + (draftAccount.value ? '本次月结账号 ' + draftAccount.value + '。' : '') + previousHint.value
+      + '将向承运商发送收寄件信息、品名、数量、货值和原产地。建单后请在申报单中办理或登记国内申报。'
       + (sandbox ? '仅提交测试环境，不产生正式运费。' : '正式下单可能产生运费。运费寄付，关税收方支付。') + printHint.value
-    : '将重印 ' + selected.value.carrier + ' 运单 ' + selected.value.tracking_no + '，将按当前渠道设置排队，请先确认没有重复打印。'
+    : '将重印 ' + selected.value.carrier + ' 运单 ' + selected.value.tracking_no
+      + (shipmentAccount.value ? '（月结账号 ' + shipmentAccount.value + '）' : '') + '，将按当前渠道设置排队，请先确认没有重复打印。'
   try {
     await confirmAction(message, title, {
       type: 'warning', closeOnClickModal: false, cancelButtonText: '取消',

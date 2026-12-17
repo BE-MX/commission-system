@@ -9,7 +9,7 @@ from app.invoice_shipping.models import PrintJob, Shipment
 
 def latest_carriers(db, invoice_ids, user):
     if not invoice_ids or not user or (
-        "super_admin" not in user.get("roles", ()) and "invoice_shipping:write" not in user.get("permissions", ())
+        "super_admin" not in user.get("roles", ()) and not {"invoice_shipping:write", "invoice_declaration:write"}.intersection(user.get("permissions", ()))
     ):
         return {}
     ids = select(func.max(Shipment.id)).where(
@@ -38,6 +38,7 @@ def describe(row, job):
     if status == "creating" and row.created_at < beijing_now() - timedelta(minutes=5):
         status, error = "uncertain", "未收到完整建单结果，请联系管理员按参考号核实，勿重复建单。"
     return {
+        "dhl_account_label": row.request_data.get("dhl_account_label", "") if row.carrier == "DHL" else "",
         "id": row.id, "carrier": row.carrier, "status": status, "error": error or "",
         "tracking_no": row.tracking_no or "", "page_count": row.page_count or 0,
         "reference": row.reference, "created_at": to_beijing_time(row.created_at),

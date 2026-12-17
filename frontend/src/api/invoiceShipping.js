@@ -19,3 +19,15 @@ export const invoiceShipping = {
     return client.get(`/${id}/label`, { ...options, signal, params: { shipment_id }, responseType: 'blob' })
   },
 }
+
+export const invoiceDeclarations = {
+  async lookupHs(id, body, signal) {
+    return (await client.post(`/${id}/declarations/hs-code`, body, { ...options, signal })).data
+  },
+  async read(id, shipment_id, signal) {
+    return (await client.get(`/${id}/declarations`, { ...options, signal, params: { shipment_id } })).data
+  },
+  async write(id, action, body) {
+    return (await client.post(`/${id}/declarations/${action}`, body, writeOptions)).data
+  },
+}

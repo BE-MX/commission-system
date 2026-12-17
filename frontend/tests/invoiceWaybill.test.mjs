@@ -3,7 +3,7 @@ import test from 'node:test'
 import { effectScope, nextTick, reactive } from 'vue'
 import { viewController } from './helpers/viewController.mjs'
 import { createInvoiceSubmissionGuard } from '../src/views/invoice/composables/invoiceSubmissionGuard.js'
-import { hasWaybillEntry, waybillPayload } from '../src/views/invoice/composables/invoiceWaybill.js'
+import { hasWaybillEntry, printStatus, waybillPayload, waybillStatus } from '../src/views/invoice/composables/invoiceWaybill.js'
 import { useInvoiceWaybill } from '../src/views/invoice/composables/useInvoiceWaybill.js'
 import { currentBeijingDate } from '../src/utils/datetime.js'
 
@@ -219,6 +219,90 @@ test('sandbox labels cannot print and blocking reasons disable new orders', asyn
   assert.equal(vm.draft.value, null)
   assert.equal(vm.canAdd.value, false)
   assert.equal(vm.canReprint.value, false)
+})
+
+async function openDialog(t, result, create) {
+  const prompts = []
+  const { vm } = viewController(t, '../../src/views/invoice/components/InvoiceWaybillDialog.vue',
+    'read, draft, draftAccount, shipmentAccount, select, add, write, canAdd, canReprint', {
+      '@props': { invoice: { id: ++sequence } },
+      '@/api/invoiceShipping': { invoiceShipping: { read: async () => result, create } },
+      '../composables/invoiceWaybill': { printStatus, waybillStatus },
+      '../composables/useInvoiceWaybill': { useInvoiceWaybill },
+      '@/utils/feedback': {
+        confirmAction: async (message, title) => {
+          prompts.push({ message, title })
+          if (title === '确认重印面单') throw 'cancel'
+        },
+        isFeedbackCancelled: error => error === 'cancel',
+      },
+    })
+  await vm.read()
+  return { ...vm, prompts }
+}
+
+test('reprint uses the recorded DHL account, another parcel uses the current account, and neither is sent in the payload', async t => {
+  const regular = { ...issued(2), dhl_account_label: '普货 / 报关 · 尾号 1100' }
+  const legacy = { ...issued(1), dhl_account_label: '' }
+  const current = '跨境电商 · 尾号 4243'
+  const writes = []
+  const vm = await openDialog(t, { ...response(regular, legacy), dhl_account_label: current }, async (_, body) => {
+    writes.push(body)
+    return { ...response({ ...issued(3), dhl_account_label: current }, regular, legacy), dhl_account_label: regular.dhl_account_label }
+  })
+  assert.equal(vm.draftAccount.value, '')
+  assert.equal(vm.shipmentAccount.value, regular.dhl_account_label)
+  await vm.write('reprint')
+  assert.match(vm.prompts[0].message, /1100/)
+  assert.doesNotMatch(vm.prompts[0].message, /4243/)
+  vm.select(1)
+  assert.equal(vm.shipmentAccount.value, '')
+  await vm.write('reprint')
+  assert.doesNotMatch(vm.prompts[1].message, /月结账号|1100|4243/)
+  vm.select(2)
+  vm.add()
+  assert.equal(vm.draftAccount.value, current)
+  await vm.write('create')
+  assert.match(vm.prompts[2].message, /4243/)
+  assert.doesNotMatch(vm.prompts[2].message, /1100/)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].previous_id, 2)
+  assert.doesNotMatch(JSON.stringify(writes[0]), /account|1100|4243/)
+  assert.equal(vm.draftAccount.value, '')
+  assert.equal(vm.shipmentAccount.value, current)
+})
+
+test('blocked DHL account never offers a draft or a new parcel and keeps old labels available', async t => {
+  const previous = { ...issued(1), dhl_account_label: '普货 / 报关 · 尾号 1100' }
+  for (const shipments of [[], [previous]]) {
+    const vm = await openDialog(t, { ...response(...shipments), blocking_reason: 'DHL9610 未开通', dhl_account_label: '跨境电商' })
+    assert.equal(vm.canAdd.value, false)
+    vm.add()
+    assert.equal(vm.draft.value, null)
+    assert.equal(vm.draftAccount.value, '')
+    await vm.write('create')
+    assert.deepEqual(vm.prompts, [])
+    assert.equal(vm.canReprint.value, !!shipments.length)
+    assert.equal(vm.shipmentAccount.value, shipments[0]?.dhl_account_label || '')
+  }
+})
+
+test('failed attempt and retry keep distinct DHL accounts, while FedEx never displays a DHL account', async t => {
+  const failed = { ...issued(1), status: 'failed', dhl_account_label: '普货 / 报关 · 尾号 1100' }
+  const result = { ...response(failed), dhl_account_label: '跨境电商 · 尾号 4243' }
+  const vm = await openDialog(t, result, async () => response(issued(2)))
+  assert.equal(vm.draftAccount.value, result.dhl_account_label)
+  assert.equal(vm.shipmentAccount.value, failed.dhl_account_label)
+  await vm.write('create')
+  assert.match(vm.prompts[0].message, /4243/)
+  assert.doesNotMatch(vm.prompts[0].message, /1100/)
+  const fedex = { ...response(), carrier: 'FEDEX', dhl_account_label: result.dhl_account_label }
+  fedex.draft.service = 'INTERNATIONAL_PRIORITY'
+  const other = await openDialog(t, fedex, async () => response({ ...issued(3), carrier: 'FEDEX' }))
+  assert.equal(other.draftAccount.value, '')
+  await other.write('create')
+  assert.match(other.prompts[0].message, /FEDEX/)
+  assert.doesNotMatch(other.prompts[0].message, /月结账号|4243/)
 })
 
 test('the invoice list closes the private label when the reader loses the shipping permission', t => {

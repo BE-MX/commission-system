@@ -34,6 +34,7 @@ export const PREFIX_LABELS = {
   // ── 外贸订单与财务 ──
   invoice: '订单发票',
   invoice_shipping: '订单物流单',
+  invoice_declaration: '订单申报单',
   invoice_price: '价格与产品配置',
   invoice_okki: 'OKKI 推单设置',
   invoice_repair: '回款日期修复',
@@ -181,6 +182,7 @@ export const PAGE_PARENTS = {
   product_sales_trend: 'product_sales',
   // 外贸订单与财务
   invoice_shipping: 'invoice',
+  invoice_declaration: 'invoice',
   invoice_price: 'invoice',
   invoice_okki: 'invoice',
   invoice_repair: 'invoice',
@@ -269,7 +271,7 @@ export const PERMISSION_GROUPS = [
     label: '外贸订单与财务',
     shortLabel: '外贸订单',
     prefixes: [
-      'invoice', 'invoice_shipping', 'invoice_price', 'invoice_okki', 'invoice_repair', 'invoice_private_filter',
+      'invoice', 'invoice_shipping', 'invoice_declaration', 'invoice_price', 'invoice_okki', 'invoice_repair', 'invoice_private_filter',
       'receipt', 'shipment', 'sales_return', 'sales_return_receiving',
       'cross_border', 'fx_settlement', 'order_intelligence',
       'perf_goal', 'battle_report', 'festival', 'festival_order',

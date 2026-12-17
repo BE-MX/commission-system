@@ -19,6 +19,7 @@ function policies(source) {
     const event = node.props.find(prop => prop.type === 7 && prop.name === 'on' && ['click', 'command'].includes(prop.arg?.content))
     if (!event?.exp) return
     let handler = event.exp.content.replace("$emit('shipment', row)", 'shipmentInvoice = row').replace("$emit('reconcile', row.id)", 'customerReconcileId = row.id')
+      .replace("$emit('declaration', row)", 'openDeclaration(row)')
       .replace("$emit('waybill', row)", 'waybillInvoice = row')
     const context = [...ancestors, node].flatMap(parent => (parent.props || []).filter(prop => prop.type === 7 && ['if', 'else-if', 'permission', 'any-permission'].includes(prop.name)).map(prop => `${prop.name}:${prop.exp.content}`)).sort()
     result.push({ handler, context, disabled: directive(node, 'bind') && node.props.find(prop => prop.type === 7 && prop.arg?.content === 'disabled')?.exp?.content || '' })
@@ -60,7 +61,12 @@ test('every mobile row command retains all desktop visibility, permission and di
   const end = manage.indexOf('\n            </div>', start) + '\n            </div>'.length
   const desktop = policies(manage.slice(start, end))
   const phone = policies(parse(mobile('InvoiceMobileOrderActions.vue')).descriptor.template.content)
-  assert.equal(desktop.length, 15, 'exercise every command including waybills, exceptional and destructive actions')
+  assert.equal(desktop.length, 16, 'exercise every command including waybills, exceptional and destructive actions')
+  const declaration = desktop.find(item => item.handler.includes('openDeclaration'))
+  for (const permission of ['invoice:write', 'invoice_declaration:write']) {
+    assert.ok(declaration.context.some(value => value.startsWith('permission:') && value.includes(permission)))
+  }
+  assert.ok(!declaration.context.some(value => value.includes('invoice_shipping:write')))
   const waybill = desktop.find(item => item.handler.includes('waybillInvoice'))
   for (const permission of ['invoice:write', 'invoice_shipping:write']) {
     assert.ok(waybill.context.some(value => value.startsWith('permission:') && value.includes(permission)))

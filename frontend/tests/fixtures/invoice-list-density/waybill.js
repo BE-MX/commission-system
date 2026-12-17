@@ -1,3 +1,4 @@
+import { mockDeclarations } from './declarations'
 import { currentBeijingDate, currentBeijingDateTime } from '../../../src/utils/datetime'
 
 function preview(label) {
@@ -31,8 +32,13 @@ function pdf(label) {
 
 // No network requests, carrier credentials, print jobs or actual charges.
 export function mockWaybill(rows, state) {
+  const regular = '普货 / 报关 · 尾号 1100'
+  const ecommerce = '跨境电商 · 尾号 4243'
   rows[0].express_channel = 'DHL普货'
   rows[1].express_channel = 'FEDEX9610'
+  rows[2].express_channel = 'DHL9610'
+  rows[3].express_channel = 'DHL9610'
+  Object.assign(rows[6], { express_channel: 'DHL9610', commerce_status: 'confirmed' })
   rows[9].express_channel = 'DHL报关'
   const orders = new Map()
   function initial(row, sandbox) {
@@ -47,7 +53,29 @@ export function mockWaybill(rows, state) {
         items: [{ description: 'Hair extensions', hs_code: '', origin: 'CN', quantity: 2, unit_price: 25, weight_kg: 0.2 }],
         length_cm: 20, width_cm: 14, height_cm: 7, weight_kg: 0.3,
       },
-      printer: 'TEST-PRINTER', revision: 'a'.repeat(64), shipment: null, shipments: [], blocking_reason: '',
+      printer: 'TEST-PRINTER', revision: 'a'.repeat(64), shipment: null, shipments: [],
+      dhl_account_label: sandbox || row.id === 4 ? '' : row.express_channel === 'DHL9610' ? ecommerce : regular,
+      blocking_reason: row.id === 4 ? 'DHL9610 月结账号尚未开通，请联系管理员。' : '',
+    }
+  }
+  const history = initial(rows[6], false)
+  history.shipments = [regular, ''].map((dhl_account_label, index) => ({
+    id: 2 - index, status: 'created', created_at: currentBeijingDateTime(), tracking_no: 'TEST-7-' + (2 - index),
+    carrier: 'DHL', dhl_account_label, printer: history.printer, page_count: 2, print_job_id: (2 - index) * 100, print_status: 'sent',
+  }))
+  history.shipment = history.shipments[0]
+  orders.set('7', history)
+  const declarations = mockDeclarations(rows, state)
+  const mode = new URLSearchParams(location.search).get('declarations')
+  if (mode === '1' || mode === 'D') {
+    if (mode === 'D') rows[0].express_channel = 'DHL报关'
+    rows[4].express_channel = 'FEDEX普货'
+    for (const key of [1, 2, 3, 5, 10]) {
+      const sample = initial(rows[key - 1], [2, 5].includes(key))
+      sample.shipment = { ...history.shipment, id: 1, tracking_no: 'TEST-' + key + '-1', carrier: sample.carrier,
+        dhl_account_label: sample.dhl_account_label }
+      sample.shipments = [sample.shipment]
+      orders.set(String(key), sample)
     }
   }
   return async request => {
@@ -56,6 +84,7 @@ export function mockWaybill(rows, state) {
     const data = orders.get(key)
     const selected = data.shipments.find(s => s.id === request.params?.shipment_id)
     const result = body => ({ data: body, status: 200, statusText: 'OK', headers: {}, config: request })
+    if (action === 'declarations') return result({ code: 200, data: declarations(request, key, page, data) })
     if (action === 'preview') return result(await preview(selected.tracking_no + ' / ' + page))
     if (action === 'label') return result(pdf(selected.tracking_no))
     if (request.method === 'post') {
@@ -66,10 +95,12 @@ export function mockWaybill(rows, state) {
         selected.print_status = 'pending'
         selected.print_error = ''
       } else {
+        if (data.blocking_reason) throw new Error(data.blocking_reason)
         const id = data.shipments.length + 1
         data.shipment = { id, status: 'created', created_at: currentBeijingDateTime(), tracking_no: 'TEST-' + key + '-' + id,
           carrier: data.carrier, print_channel: data.sandbox ? '' : key === '10' ? 'OLD' : 'PACK_2',
           printer: key === '10' ? '' : data.printer, page_count: 2, print_job_id: data.sandbox ? null : id * 100,
+          dhl_account_label: data.dhl_account_label,
           print_status: data.sandbox ? 'sandbox' : 'pending' }
         data.shipments.unshift(data.shipment)
         data.revision = String(id).padStart(64, '0')

@@ -16,7 +16,9 @@ from app.core.time import beijing_now
 from app.invoice import edit_authority, read_authority, service as invoices
 from app.invoice.linked_sync_service import edit_version
 from app.invoice.models import Invoice
-from app.invoice_shipping import carriers, history, print_queue
+from app.invoice_shipping import carriers, dhl_billing, history, print_queue
+from app.invoice_shipping.declaration_form import invoice_channel
+from app.invoice_shipping.declaration_types import fedex_fingerprint
 from app.invoice_shipping.draft import SERVICES, build_draft, carrier_for
 from app.invoice_shipping.models import PrintJob, Shipment
 from app.invoice_shipping.printer import PrintError, render_preview
@@ -28,23 +30,23 @@ logger = logging.getLogger(__name__)
 PERMISSIONS = ("invoice:write", "invoice_shipping:write")
 
 
-def _authorize(db, invoice_id, claims, *, write=False):
+def _authorize(db, invoice_id, claims, *, write=False, permissions=PERMISSIONS):
     if write:
         try:
-            invoice, user = edit_authority.prepare_local(db, invoice_id, claims, *PERMISSIONS)
+            invoice, user = edit_authority.prepare_local(db, invoice_id, claims, *permissions)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         if user is claims:
             # On installations without the portal authority table, refresh the JWT scope too.
             from app.auth.service import get_live_user_authorization
-            roles, permissions = get_live_user_authorization(db, int(claims["sub"]))
-            user = {**claims, "roles": roles, "permissions": permissions, "id": int(claims["sub"])}
+            roles, live_permissions = get_live_user_authorization(db, int(claims["sub"]))
+            user = {**claims, "roles": roles, "permissions": live_permissions, "id": int(claims["sub"])}
     else:
-        user = read_authority.current_user(db, claims, *PERMISSIONS)
+        user = read_authority.current_user(db, claims, *permissions)
         invoice = invoices.get_invoice(db, invoice_id)
     if "super_admin" not in user["roles"]:
-        if not user["roles"] or not set(PERMISSIONS).issubset(user["permissions"]):
-            raise HTTPException(403, "当前账号无权操作订单物流单")
+        if not user["roles"] or not set(permissions).issubset(user["permissions"]):
+            raise HTTPException(403, "当前账号无权操作该订单单据")
         viewer = None if "invoice:read_all" in user["permissions"] else int(user["id"])
         visible = invoices._visible_invoice_query(db, viewer_user_id=viewer, user=user)
         if not visible.filter(Invoice.id == invoice_id).with_entities(Invoice.id).first():
@@ -54,7 +56,7 @@ def _authorize(db, invoice_id, claims, *, write=False):
     return invoice, int(user["id"])
 
 
-def _blocker(invoice, carrier, settings):
+def _blocker(invoice, carrier, settings, billing):
     if not carrier:
         return "请先在订单中选择 FedEx 或 DHL 渠道。"
     if invoice.status in {"cancelled", "cancel_pending"} or invoice.commerce_status in {"cancelled", "closed"}:
@@ -63,6 +65,8 @@ def _blocker(invoice, carrier, settings):
         return "请先完成订单发票，再创建物流单。"
     if invoice.linked_sync_id:
         return "订单正在同步，请稍后再建单。"
+    if billing and billing.blocker:
+        return billing.blocker
     try:
         carriers.ensure_configured(carrier, settings)
     except carriers.CarrierRejected as exc:
@@ -70,10 +74,14 @@ def _blocker(invoice, carrier, settings):
     return ""
 
 
-def _revision(invoice, sandbox, latest):
+def _revision(invoice, settings, latest, billing):
     # Separate the test and production confirmations, including the very first shipment.
     raw = (invoice.id, edit_version(invoice), invoice.status, invoice.commerce_status,
-           invoice.commerce_version, sandbox, latest.id if latest else 0, latest.status if latest else "")
+           invoice.commerce_version, settings.SHIPPING_SANDBOX, latest.id if latest else 0, latest.status if latest else "")
+    if billing:
+        raw += (billing.channel, billing.fingerprint(settings.JWT_SECRET_KEY), billing.blocker)
+    elif carrier_for(invoice) == "FEDEX":
+        raw += (fedex_fingerprint(settings),)
     return hashlib.sha256(repr(raw).encode()).hexdigest()
 
 
@@ -88,6 +96,7 @@ def detail(db, invoice_id, claims):
     invoice, _ = _authorize(db, invoice_id, claims)
     settings = get_settings()
     carrier = carrier_for(invoice)
+    billing = dhl_billing.resolve(invoice.express_channel, settings) if carrier == "DHL" else None
     rows = _history(db, invoice, settings.SHIPPING_SANDBOX)
     jobs = history.last_jobs(db, [r.id for r in rows])
     entries = [history.describe(row, jobs.get(row.id)) for row in rows]
@@ -102,13 +111,14 @@ def detail(db, invoice_id, claims):
     latest = rows[0] if rows else None
     draft = build_draft(db, invoice, carrier, settings)
     if latest and latest.status == "failed" and latest.source_version == edit_version(invoice):
-        draft = {k: v for k, v in latest.request_data.items() if k != "reference"}
+        draft = {k: latest.request_data[k] for k in draft if k in latest.request_data}
     return {
         "carrier": carrier or "", "invoice_no": invoice.invoice_no, "source_address": invoice.delivery_address or "",
-        "revision": _revision(invoice, settings.SHIPPING_SANDBOX, latest),
+        "revision": _revision(invoice, settings, latest, billing),
+        "dhl_account_label": billing.label if billing else "",
         "draft": draft, "sandbox": settings.SHIPPING_SANDBOX,
         "printer": printers.get(target, ""),
-        "blocking_reason": _blocker(invoice, carrier, settings),
+        "blocking_reason": _blocker(invoice, carrier, settings, billing),
         "shipment": entries[0] if entries else None, "shipments": entries,
     }
 
@@ -116,21 +126,28 @@ def detail(db, invoice_id, claims):
 def _reserve(db, invoice_id, claims, request: ShipmentRequest, settings):
     invoice, actor = _authorize(db, invoice_id, claims, write=True)
     carrier = carrier_for(invoice)
-    reason = _blocker(invoice, carrier, settings)
+    billing = dhl_billing.resolve(invoice.express_channel, settings) if carrier == "DHL" else None
+    reason = _blocker(invoice, carrier, settings, billing)
     if reason:
         raise HTTPException(409, reason)
     rows = _history(db, invoice, settings.SHIPPING_SANDBOX, lock=True)
     last = rows[0] if rows else None
     if (request.previous_id != (last.id if last else None)
-            or request.revision != _revision(invoice, settings.SHIPPING_SANDBOX, last)
+            or request.revision != _revision(invoice, settings, last, billing)
             or (last and last.status in ("creating", "uncertain"))):
-        raise HTTPException(409, "订单或建单记录已变化，请刷新核对，勿重复建单。")
+        raise HTTPException(409, "订单、建单记录或月结账号已变化，请刷新核对，勿重复建单。")
     if request.service not in SERVICES[carrier] or request.currency != invoice.currency:
         raise HTTPException(422, "运输服务或币种与当前订单不一致。")
     now = beijing_now()
     reference = f"ARK-{invoice_id}-{uuid4().hex[:10]}"
     payload = request.model_dump(mode="json", exclude={"previous_id", "revision"})
     payload["reference"] = reference
+    payload["express_channel"] = invoice_channel(invoice)
+    if billing:
+        payload.update(dhl_channel=billing.channel, dhl_account_label=billing.label,
+                       dhl_account_fingerprint=billing.fingerprint(settings.JWT_SECRET_KEY))
+    else:
+        payload["fedex_account_fingerprint"] = fedex_fingerprint(settings)
     row = Shipment(invoice_id=invoice_id, customer_id=invoice.customer_id, carrier=carrier, sandbox=settings.SHIPPING_SANDBOX,
                    previous_id=request.previous_id or 0, status="creating", reference=reference,
                    source_version=edit_version(invoice), request_data=payload, created_by=actor,
@@ -146,6 +163,9 @@ def _reserve(db, invoice_id, claims, request: ShipmentRequest, settings):
     except Exception:
         db.rollback()
         raise
+    # Keep the full number out of stored snapshots, including failed attempts.
+    if billing:
+        payload = {**payload, "dhl_account": billing.number}
     return row_id, carrier, payload
 
 

@@ -1,8 +1,14 @@
 # 莱莎方舟 数据库表参考
 
+## 订单申报（305_invoice_declarations）
+
+- `ark_invoice_declarations` 以 `shipment_id` 为主键并关联已创建的物流单。一票一单，订单、客户与环境沿运单关联。记录制单渠道、表单、状态、操作版本、回执和后续查询时间。`query_until` 避免后台与人工同时查询同票。按下次查询时间与运单记录编号建索引。
+- `ark_invoice_declaration_events` 以运单和版本唯一，记录操作人、时间、结果、凭证及提交或人工登记当时的申报快照。后台操作人为空。两个外键均禁止级联删除。申报应用凭据不入库，历史数据与表单按订单申报权限保护。
+- 本次起制单快照保留 `express_channel`，FedEx 另记录 `fedex_account_fingerprint`。不按订单当前值倒推旧运单的制单渠道或账号。既有跨境核对导入记录独立保留。
+
 ## 订单发票物流面单（302_invoice_shipping）
 
-- `ark_invoice_shipments` 关联 `ark_invoices.id`，保存申请人、客户标识、订单版本、渠道、参考号、寄递信息、运单号、PDF、页数和结果。状态依次为 creating 及 created、failed 或 uncertain 之一。唯一键 `(invoice_id, sandbox, previous_id)` 约束同一次确认只能提交一次，首票的 previous_id 为 0。按运单号、环境索引，验货关联会检查客户。PDF 按需加载，面单及收寄资料按订单权限保护。
+- `ark_invoice_shipments` 关联 `ark_invoices.id`，保存申请人、客户标识、订单版本、渠道、参考号、寄递信息、运单号、PDF、页数和结果。状态依次为 creating 及 created、failed 或 uncertain 之一。唯一键 `(invoice_id, sandbox, previous_id)` 约束同一次确认只能提交一次，首票的 previous_id 为 0。按运单号、环境索引，验货关联会检查客户。PDF 按需加载，面单及收寄资料按订单权限保护。新增 DHL 建单在 `request_data` 保存 `dhl_channel`、`dhl_account_label` 和 `dhl_account_fingerprint`，记录当次渠道、账号用途及尾号和用于区分同尾号账号的带密钥摘要，不存完整月结账号或 MyDHL 登录凭据。旧记录不回填，接口只展示用途及尾号。
 - `ark_invoice_shipment_print_jobs` 记录正式票首次打印及每次人工重印，外键指向物流单。按状态与编号取任务，按物流单和编号取最近状态。状态为 pending、printing、sent、failed 或 cancelled。保存订单版本、执行设备和回执摘要，数据库不保存原始回执。sent 表示队列接受，不能据此断言实物已出纸。
 - 迁移 `303_dynamic_print_channels` 增加 `ark_invoice_shipment_print_jobs.channel_code` 和渠道、状态、编号联合索引。入队后目标固定，旧任务空值按原运单承运商处理。
 - `ark_invoice_print_channels` 以 `carrier` 为渠道代码，预置 DHL、FEDEX，记录显示名、暂停标志、接单设备和最后操作时间及设备。自定义渠道仅存随机密钥的 SHA-256 摘要 `key_hash`，唯一索引允许预置渠道留空。预置行的 `route_to` 表示该承运商新任务的目标代码，默认本渠道，仅解析一次。`ark_invoice_print_devices` 按角色和设备标识登记最近心跳、版本、本机打印机、暂停和错误。各表业务时间均为北京时间。

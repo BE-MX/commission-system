@@ -99,6 +99,9 @@
             <div v-permission="'invoice_shipping:write'" role="none">
               <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="$emit('waybill', row)">物流面单</el-dropdown-item>
             </div>
+            <div v-permission="'invoice_declaration:write'" role="none">
+              <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="$emit('declaration', row)">申报单</el-dropdown-item>
+            </div>
           </div>
           <div
             v-if="
@@ -263,7 +266,7 @@ const props = defineProps({
   editor: Object,
   shipmentCapabilities: Object,
 })
-const emit = defineEmits(['shipment', 'waybill', 'reconcile', 'lifecycle'])
+const emit = defineEmits(['shipment', 'waybill', 'declaration', 'reconcile', 'lifecycle'])
 const router = useRouter()
 const {
   isInvoiceDeleting,
