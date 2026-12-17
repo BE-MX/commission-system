@@ -7,7 +7,7 @@ from sqlalchemy import and_, insert, select, update
 from app.core.time import beijing_now
 from app.portal import admin_service as admin, pricing
 from app.portal.browse_pricing import BrowsePrices
-from app.portal.customer_config_service import classified, distribution, rule_data
+from app.portal.customer_config_service import distribution, rule_data, workspace_fields
 from app.portal.domain import content_hash, require_version
 from app.portal.errors import reject
 from app.portal.models import (CatalogGrant, CatalogItem, CatalogPriceChange, OrderRequest,
@@ -69,19 +69,12 @@ def price_view(db, access, *, can_manage):
         basis = pricing.price_basis(db, access, item, "USD", browse=browse, for_workbench=True)
         quote, source, unavailable = basis.quote(grant.unit_price)
         default, default_source, _ = basis.quote(None)
-        standard = item.standard_json if isinstance(item.standard_json, dict) else {}
-        group = classified(item, family)
         snapshot = grant.price_percentage_json
         drift = bool(snapshot and basis.standard is not None
                      and snapshot["applied_standard"] != amount_text(basis.standard))
         recalculated = recalculate_percentage(snapshot, basis.standard) if drift else None
         items.append({
-            "id": item.public_id, "model_name": item.display_name, "color_name": item.color_name,
-            "length": standard.get("length"), "weight": standard.get("weight"), "sale_unit": item.sale_unit,
-            "color_type": colors.label(standard.get("color") or item.color_name),
-            "family_code": family.code if group else None, "family_name": family.display_name if group else None,
-            "family_status": family.status if group else None, "grade": item.grade if group else None,
-            "status": item.status, "standard_price": amount_text(basis.standard),
+            **workspace_fields(item, family, colors), "standard_price": amount_text(basis.standard),
             "unit_price": amount_text(grant.unit_price), "unit_price_set_at": grant.unit_price_set_at,
             "quote_amount": amount_text(quote), "quote_source": source, "quote_reason": unavailable,
             "default_amount": amount_text(default), "default_source": default_source,

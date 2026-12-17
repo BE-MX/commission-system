@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from app.core.time import beijing_now
 from app.portal import admin_service, catalog_service, mapping_service, order_queries, proposal_service
 from app.portal.domain import content_hash, normalize_text, total_amount
+from app.portal.item_attributes import spec_fields, standard_color
 
 
 def managed(db, actor_id, public_id):
@@ -21,13 +22,14 @@ def catalog(db, actor_id, public_id, *, keyword='', page=1, page_size=20):
     items = []
     for row in catalog_service.authorized_items(db, SimpleNamespace(site=site, access=access)):
         display = aliases[row.public_id]
-        standard = row.standard_json
+        standard = {'model': row.standard_json.get('model'), 'color': standard_color(row),
+                    **spec_fields(row), 'product_display': row.standard_json.get('product_display')}
         haystack = ' '.join(str(value or '') for value in [display['model_name'], display['color_name'],
-            display['customer_sku'], standard.get('model'), standard.get('color'), row.product_id, row.sku_id])
+            display['customer_sku'], standard['model'], standard['color'], row.product_id, row.sku_id])
         if needle and needle not in normalize_text(haystack).casefold():
             continue
         items.append({'item_id': row.public_id, 'display_snapshot': deepcopy(display),
-            'standard': {key: standard.get(key) for key in ('model', 'color', 'length', 'weight', 'product_display')},
+            'standard': standard,
             'product_id': str(row.product_id), 'sku_id': str(row.sku_id), 'product_kind': row.product_kind,
             'sale_unit': row.sale_unit, 'min_order_qty': row.min_qty, 'step_qty': row.step_qty})
     return {'request_id': order.public_id, 'row_version': order.row_version,

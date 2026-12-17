@@ -5,7 +5,11 @@ const kinds = { added: '新增', removed: '移除', changed: '有变化', unchan
 const fields = { quantity: '数量', unit_price: '单价', discount_amount: '折扣', line_amount: '行金额', display_snapshot: '客户展示' }
 const fees = { shipping_amount: '运费', packaging_amount: '包装费', surcharge_amount: '附加费' }
 const amount = value => value == null ? '待确认' : value
-const label = line => line ? `${line.display_snapshot.model_name} / ${line.display_snapshot.color_name} · ${line.display_snapshot.length} · ${line.display_snapshot.weight}` : '—'
+function label(line) {
+  if (!line) return '—'
+  const display = line.display_snapshot
+  return [`${display.model_name} / ${display.color_name}`, display.length, display.weight].filter(Boolean).join(' · ')
+}
 </script>
 
 <template>

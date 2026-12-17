@@ -7,6 +7,10 @@ const props = defineProps({ checkout: { type: Object, required: true }, state: {
 const emit = defineEmits(['checkout'])
 const error = ref('')
 const weight = computed(() => selectionWeight(props.state.lines))
+function lineDetails(line) {
+  const grams = gramsFor(line)
+  return [grams == null ? null : formatGrams(grams), stockLimitLabel(line.max_order_qty)].filter(Boolean).join(' · ')
+}
 async function act(operation) {
   error.value = ''
   try { await operation() } catch (problem) { if (problem.code !== 'STALE_SCOPE') error.value = problem.message }
@@ -27,15 +31,15 @@ async function quantity(line, event) {
     <p v-if="!state.lines.length" class="small muted">Products you add appear here. Adjust quantities before you finish.</p>
     <ul v-else>
       <li v-for="line in state.lines" :key="line.item_id" :class="{ unavailable: line.unavailable }">
-        <div><p class="selection-name">{{ line.model_name }}</p><p class="small muted">{{ line.color_name }} · {{ line.length_display }} · {{ unitPrice(line.unit_price) }} / {{ line.sale_unit }}</p></div>
+        <div><p class="selection-name">{{ line.model_name }}</p><p class="small muted">{{ [line.color_name, line.length_display, unitPrice(line.unit_price)].filter(Boolean).join(' · ') }} / {{ line.sale_unit }}</p></div>
         <div class="stepper compact"><button type="button" class="icon-button" :aria-label="`Decrease ${line.model_name}, ${line.color_name}`" :disabled="state.checkingQuantity || line.unavailable || line.quantity <= minimumQuantity(line)" @click="step(line, -1)">−</button><input type="number" inputmode="numeric" :aria-label="`Quantity for ${line.model_name}, ${line.color_name}`" :value="line.quantity" :min="minimumQuantity(line)" :step="line.step_qty" max="10000" :disabled="state.checkingQuantity || line.unavailable" @change="quantity(line, $event)" /><button type="button" class="icon-button" :aria-label="`Increase ${line.model_name}, ${line.color_name}`" :disabled="state.checkingQuantity || line.unavailable || line.quantity + line.step_qty > 10000" @click="step(line, 1)">+</button></div>
-        <p class="small muted">{{ formatGrams(gramsFor(line)) }}<span v-if="stockLimitLabel(line.max_order_qty)"> · {{ stockLimitLabel(line.max_order_qty) }}</span></p>
+        <p v-if="gramsFor(line) != null || stockLimitLabel(line.max_order_qty)" class="small muted">{{ lineDetails(line) }}</p>
         <button type="button" class="text-button small" :aria-label="`Remove ${line.model_name}, ${line.color_name}`" :disabled="state.checkingQuantity" @click="act(() => checkout.remove(line.item_id))">Remove</button>
       </li>
     </ul>
     <p v-if="error" class="alert error small" role="alert">{{ error }}</p>
     <footer v-if="state.lines.length">
-      <p><span class="muted">Total weight</span> <strong>{{ formatGrams(weight.grams) }}</strong><span v-if="!weight.complete" class="small muted"> + items with unconfirmed weight</span></p>
+      <p v-if="weight.grams"><span class="muted">Total weight</span> <strong>{{ formatGrams(weight.grams) }}</strong><span v-if="!weight.complete" class="small muted"> + items with unconfirmed weight</span></p>
       <button type="button" class="button primary" @click="emit('checkout')">Finish selection</button>
     </footer>
   </aside>

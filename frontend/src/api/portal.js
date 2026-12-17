@@ -99,7 +99,7 @@ export const portalAdminApi = {
     return response.data
   },
   async colorSwatches(params, signal) {
-    const response = await portalAdminClient.get('/color-swatches', { params: { keyword: params.keyword || undefined, missing_image: params.missing_image || undefined }, signal, showLoading: false, suppressToast: true })
+    const response = await portalAdminClient.get('/color-swatches', { params: { keyword: params.keyword || undefined, missing_image: params.missing_image || undefined, family: params.family || undefined }, signal, showLoading: false, suppressToast: true })
     return response.data
   },
   async syncColorSwatches(reason) {

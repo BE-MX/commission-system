@@ -14,8 +14,10 @@ MANUAL_REASONS = ("unknown_weight", "over_limit")
 
 def unit_weight(item, family=None):
     """Grams per sale unit: family rule first, else a gram-based inventory conversion."""
-    if family is not None:
+    if family is not None and family.unit_weight_grams is not None:
         return Decimal(family.unit_weight_grams).normalize()
+    if family is not None and family.option_axes_json is not None:
+        return None
     if item.inventory_unit == "g":
         return Decimal(item.conversion_factor).normalize()
     return None

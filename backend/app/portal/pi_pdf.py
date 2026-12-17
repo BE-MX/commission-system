@@ -39,6 +39,22 @@ def grams_text(grams):
     return f"{grams / 1000:.2f} kg" if grams >= 1000 else f"{grams.normalize():f} g"
 
 
+def _line_grams(item):
+    weight = item.get("unit_weight_grams")
+    return Decimal(weight) * item["quantity"] if weight else None
+
+
+def _weight_summary(items):
+    weighted = any(item.get("unit_weight_grams") for item in items)
+    if not weighted:
+        return "Products", None, None
+    complete = all(item.get("unit_weight_grams") for item in items)
+    total = sum(grams for item in items if (grams := _line_grams(item)) is not None)
+    if complete:
+        return "Hair cost", "Total weight", total
+    return "Products", "Total weight (weighed items only)", total
+
+
 def render(snapshot):
     font = registered_font(str(get_settings().PDF_CJK_FONT_PATH))
     normal = ParagraphStyle("body", fontName=font, fontSize=9, leading=14, textColor=colors.HexColor("#292820"))
@@ -67,11 +83,11 @@ def render(snapshot):
         if header.get(key):
             story += [paragraph(label+": "+str(header[key]),small),Spacer(1,4)]
     # Weight column only for snapshots that carry per-unit weight (portal-pi-v2 onwards).
-    weighted = any(item.get("unit_weight_grams") for item in snapshot["items"])
+    products_label, weight_label, total_grams = _weight_summary(snapshot["items"])
+    weighted = weight_label is not None
     headings = ("PRODUCT / YOUR REFERENCE", "QTY", "WEIGHT", "UNIT PRICE", "DISCOUNT", "AMOUNT") if weighted \
         else ("PRODUCT / YOUR REFERENCE", "QTY", "UNIT PRICE", "DISCOUNT", "AMOUNT")
     rows = [[paragraph(value,small) for value in headings]]
-    total_grams = Decimal("0")
     for item in snapshot["items"]:
         display = item["display_snapshot"]
         description = " · ".join(str(display.get(key) or "") for key in ("model_name", "color_name", "length", "weight") if display.get(key))
@@ -81,9 +97,7 @@ def render(snapshot):
             description += "\nUnit: "+str(display["unit"])
         cells = [paragraph(description), paragraph(item["quantity"],right)]
         if weighted:
-            grams = Decimal(item["unit_weight_grams"]) * item["quantity"] if item.get("unit_weight_grams") else None
-            total_grams += grams if grams is not None else 0
-            cells.append(paragraph(grams_text(grams), right))
+            cells.append(paragraph(grams_text(_line_grams(item)), right))
         rows.append(cells + [paragraph(item["unit_price"],right), paragraph(item["discount_amount"],right), paragraph(item["line_amount"],right)])
     widths = [190,35,55,70,65,96] if weighted else [230,35,82,82,82]
     table = Table(rows, colWidths=widths, repeatRows=1, hAlign="LEFT")
@@ -93,11 +107,11 @@ def render(snapshot):
         ("LINEBELOW",(0,1),(-1,-1),0.4,colors.HexColor("#e7e5dc"))]))
     story += [table, Spacer(1,18)]
     fees = snapshot["fees"]
-    totals = [("Hair cost" if weighted else "Products",snapshot["product_amount"]),("Shipping",fees["shipping_amount"]),
+    totals = [(products_label,snapshot["product_amount"]),("Shipping",fees["shipping_amount"]),
         ("Packaging",fees["packaging_amount"]),(fees.get("surcharge_name") or "Additional charges",fees["surcharge_amount"]),
         ("TOTAL · "+snapshot["currency"],snapshot["total_amount"])]
     if weighted:
-        totals.insert(0, ("Total weight", grams_text(total_grams)))
+        totals.insert(0, (weight_label, grams_text(total_grams)))
     summary = Table([[paragraph(label),paragraph(amount,right)] for label,amount in totals], colWidths=[185,80],hAlign="RIGHT")
     summary.setStyle(TableStyle([("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),
         ("BACKGROUND",(0,-1),(-1,-1),colors.HexColor("#ffdf52"))]))

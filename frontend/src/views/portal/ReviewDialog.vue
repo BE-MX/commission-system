@@ -9,7 +9,7 @@ import { createAdminCommand } from './command.mjs'
 import ReviewSnapshot from './ReviewSnapshot.vue'
 import ProposalCatalogPicker from './ProposalCatalogPicker.vue'
 import ProposalPreview from './ProposalPreview.vue'
-import { proposalLine, validateProposalPreview } from './proposalPreparation.mjs'
+import { proposalLabel, proposalLine, validateProposalPreview } from './proposalPreparation.mjs'
 
 const props = defineProps({ requestId: { type: String, default: '' } })
 const emit = defineEmits(['close', 'changed'])
@@ -39,7 +39,7 @@ async function load() {
     const order = data.order
     const rules = new Map((data.quantity_rules || []).map(row => [row.item_id, row]))
     Object.assign(draft, { action: '', reason: '', confirmed: false,
-      items: order.items.map(line => ({ item_id: line.display_snapshot.item_id, quantity: line.quantity, min_order_qty: rules.has(line.display_snapshot.item_id) ? Math.ceil(rules.get(line.display_snapshot.item_id).min_order_qty / rules.get(line.display_snapshot.item_id).step_qty) * rules.get(line.display_snapshot.item_id).step_qty : null, step_qty: rules.get(line.display_snapshot.item_id)?.step_qty, unavailable: !rules.has(line.display_snapshot.item_id), label: `${line.display_snapshot.model_name} / ${line.display_snapshot.color_name} / ${line.display_snapshot.length} / ${line.display_snapshot.weight}` })),
+      items: order.items.map(line => ({ item_id: line.display_snapshot.item_id, quantity: line.quantity, min_order_qty: rules.has(line.display_snapshot.item_id) ? Math.ceil(rules.get(line.display_snapshot.item_id).min_order_qty / rules.get(line.display_snapshot.item_id).step_qty) * rules.get(line.display_snapshot.item_id).step_qty : null, step_qty: rules.get(line.display_snapshot.item_id)?.step_qty, unavailable: !rules.has(line.display_snapshot.item_id), label: proposalLabel(line.display_snapshot) })),
       fees: { shipping_amount: order.fees?.shipping_amount ?? '', packaging_amount: order.fees?.packaging_amount ?? '', surcharge_amount: order.fees?.surcharge_amount ?? '', surcharge_name: order.fees?.surcharge_name || '' },
       delivery: structuredClone(order.delivery), remark: order.remark || '',
       payment_terms: order.payment_terms_snapshot?.code || data.policy.default_payment_term_code || '',

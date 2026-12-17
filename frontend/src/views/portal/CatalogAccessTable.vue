@@ -57,8 +57,8 @@ const actions = { on: '取消授权', off: '授权', add: '撤销授权', remove
       <el-table-column prop="color_name" label="颜色 / 类型" min-width="154" sortable="custom">
         <template #default="{ row }">{{ row.color_name }} <small>{{ row.color_type }}</small></template>
       </el-table-column>
-      <el-table-column prop="length" label="长度" min-width="100" sortable="custom" />
-      <el-table-column prop="weight" label="克重" min-width="100" sortable="custom" />
+      <el-table-column prop="length" label="长度" min-width="100" sortable="custom"><template #default="{ row }">{{ row.length || '—' }}</template></el-table-column>
+      <el-table-column prop="weight" label="克重" min-width="100" sortable="custom"><template #default="{ row }">{{ row.weight || '—' }}</template></el-table-column>
       <el-table-column v-if="editable" label="操作" min-width="130" :sortable="false">
         <template #default="{ row }">
           <GlassButton variant="link" :disabled="frozen"

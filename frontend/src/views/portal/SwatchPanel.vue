@@ -4,12 +4,23 @@ import { Edit, Refresh } from '@element-plus/icons-vue'
 import { portalAdminApi } from '@/api/portal'
 import { isFeedbackCancelled, msgSuccessText, promptAction } from '@/utils/feedback'
 import { statusDictionary } from '@/utils/status'
-import { colorTypeLabels, colorTypeSources, swatchBody } from './familyConfiguration.mjs'
+import { colorTypeLabels, colorTypeSources, swatchBody, swatchSearch } from './familyConfiguration.mjs'
 const ENABLED_STATE = statusDictionary([['enabled', '启用', 'success'], ['disabled', '停用', 'info']])
 const IMAGE_STATE = statusDictionary([[true, '已绑定', 'success'], [false, '未绑定', 'warning']])
-const DEFAULT_FILTERS = { keyword: '', missing_image: false }
+const DEFAULT_FILTERS = { keyword: '', family: '', missing_image: false }
+const families = ref([])
+const familyNames = computed(() => new Map(families.value.map(family => [family.code, family.display_name])))
+const familyName = row => row.family_code ? familyNames.value.get(row.family_code) : '头发'
+const swatchName = row => `${familyName(row)} #${row.color_code.replace(/^#/, '')}`
+function unregisteredName(key) {
+  const separator = key.indexOf(':')
+  const code = key.slice(0, separator)
+  return separator > 0 && familyNames.value.has(code)
+    ? swatchName({ family_code: code, color_code: key.slice(separator + 1) }) : key
+}
 const swatches = ref([]), unregistered = ref([]), loading = ref(false), error = ref(''), filters = ref({ ...DEFAULT_FILTERS }), applied = ref({ ...DEFAULT_FILTERS })
-const pending = computed(() => filters.value.keyword !== applied.value.keyword || filters.value.missing_image !== applied.value.missing_image)
+const pending = computed(() => Object.keys(DEFAULT_FILTERS).some(key => filters.value[key] !== applied.value[key]))
+const filtered = computed(() => Boolean(applied.value.keyword || applied.value.family || applied.value.missing_image))
 const editing = ref(null), form = ref(null), saving = ref(false)
 const assets = ref([]), assetKeyword = ref(''), assetsLoading = ref(false), preview = ref(''), previewing = ref(false)
 let controller, assetController, previewController
@@ -17,7 +28,12 @@ const message = e => e?.response?.data?.message || e?.message || '色块操作�
 const imageCount = computed(() => swatches.value.filter(row => row.image_asset_id).length)
 async function load() {
   controller?.abort(); controller = new AbortController(); loading.value = true; error.value = ''
-  try { const data = await portalAdminApi.colorSwatches(applied.value, controller.signal); swatches.value = data.items; unregistered.value = data.unregistered_colors }
+  try {
+    const data = await portalAdminApi.colorSwatches(applied.value, controller.signal)
+    families.value = data.families || []
+    swatches.value = data.items
+    unregistered.value = data.unregistered_colors
+  }
   catch (e) { if (e?.name !== 'CanceledError') error.value = message(e) }
   finally { loading.value = false }
 }
@@ -33,8 +49,7 @@ async function sync() {
 function clearPreview() { previewController?.abort(); if (preview.value) URL.revokeObjectURL(preview.value); preview.value = ''; previewing.value = false }
 function edit(row) {
   clearPreview(); assets.value = []; editing.value = row
-  // File names carry the color code, so the asset search starts from it.
-  assetKeyword.value = row.color_code.replace(/^#/, '').split(/[/-]/)[0]
+  assetKeyword.value = swatchSearch(row)
   form.value = { color_code: row.color_code, display_name: row.display_name || '', status: row.status, image: row.image_asset_id ? 'keep' : 'new', asset_id: '', asset_reference: '', reason: '' }
 }
 async function searchAssets() {
@@ -71,24 +86,35 @@ onBeforeUnmount(() => { controller?.abort(); assetController?.abort(); clearPrev
   <div class="tab-body">
     <FilterBar label="色块筛选" :loading="loading" :pending="pending" @search="search" @reset="reset">
       <el-input v-model="filters.keyword" aria-label="搜索色号" placeholder="色号，如 9ATP9A" maxlength="64" clearable class="filter-w-md" />
+      <el-select v-model="filters.family" aria-label="产品族" placeholder="全部产品族" class="filter-w-md">
+        <el-option label="全部产品族" value="" />
+        <el-option label="头发" value="hair" />
+        <el-option v-for="family in families" :key="family.code" :label="family.display_name" :value="family.code" />
+      </el-select>
       <el-checkbox v-model="filters.missing_image">只看未绑定图片</el-checkbox>
     </FilterBar>
     <div class="action-bar">
       <GlassButton v-permission="'portal_site:admin'" variant="primary" :left-icon="Refresh" @click="sync">同步目录颜色</GlassButton>
-      <span class="action-hint">共 {{ swatches.length }} 个色号，已绑定图片 {{ imageCount }} 个。色型取自方舟「色号→计价颜色类型」表，与标准价格一致。</span>
+      <span class="action-hint">共 {{ swatches.length }} 个色号，已绑定图片 {{ imageCount }} 个。头发色型取自方舟「色号→计价颜色类型」表，与标准价格一致。</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="panel-alert" />
-    <el-alert v-if="unregistered.length" :title="`目录中有 ${unregistered.length} 个颜色尚未登记色块：${unregistered.slice(0, 12).join('、')}${unregistered.length > 12 ? ' …' : ''}`" type="warning" :closable="false" show-icon class="panel-alert" />
-    <el-table v-loading="loading" :data="swatches" border class="list-table" v-sticky-scrollbar><template #empty><el-empty v-if="!loading" :image-size="96" :description="applied.keyword || applied.missing_image ? '没有符合条件的色块' : '暂无色块；先导入商品，再点「同步目录颜色」'"><GlassButton v-if="applied.keyword || applied.missing_image" left-icon="RefreshLeft" @click="reset">重置筛选</GlassButton></el-empty></template>
+    <el-alert v-if="unregistered.length" :title="`目录中有 ${unregistered.length} 个颜色尚未登记色块：${unregistered.slice(0, 12).map(unregisteredName).join('、')}${unregistered.length > 12 ? ' …' : ''}`" type="warning" :closable="false" show-icon class="panel-alert" />
+    <el-table v-loading="loading" :data="swatches" border class="list-table" v-sticky-scrollbar><template #empty><el-empty v-if="!loading" :image-size="96" :description="filtered ? '没有符合条件的色块' : '暂无色块；先导入商品，再点「同步目录颜色」'"><GlassButton v-if="filtered" left-icon="RefreshLeft" @click="reset">重置筛选</GlassButton></el-empty></template>
+      <el-table-column label="产品族" min-width="140" max-width="220" :sort-by="familyName" show-overflow-tooltip><template #default="{ row }">{{ familyName(row) }}</template></el-table-column>
       <el-table-column prop="color_code" label="色号" min-width="140" max-width="220" show-overflow-tooltip />
       <el-table-column prop="display_name" label="展示名" min-width="140" max-width="220" show-overflow-tooltip><template #default="{ row }">{{ row.display_name || '—' }}</template></el-table-column>
-      <el-table-column label="色型" min-width="170" max-width="260" :sort-by="row => colorTypeLabels[row.color_type] || ''"><template #default="{ row }">{{ colorTypeLabels[row.color_type] || '未识别' }}<span :class="['source', row.color_type_source]">{{ colorTypeSources[row.color_type_source] }}</span></template></el-table-column>
+      <el-table-column label="色型" min-width="170" max-width="260" :sort-by="row => row.family_code ? '' : colorTypeLabels[row.color_type] || ''">
+        <template #default="{ row }">
+          <template v-if="row.family_code">—</template>
+          <template v-else>{{ colorTypeLabels[row.color_type] || '未识别' }}<span :class="['source', row.color_type_source]">{{ colorTypeSources[row.color_type_source] }}</span></template>
+        </template>
+      </el-table-column>
       <el-table-column prop="item_count" label="使用商品数" min-width="110" max-width="160" />
       <el-table-column label="色块图" min-width="100" max-width="140" :sort-by="row => row.image_asset_id ? 1 : 0"><template #default="{ row }"><StatusBadge :value="Boolean(row.image_asset_id)" :dictionary="IMAGE_STATE" effect="plain" /></template></el-table-column>
       <el-table-column prop="status" label="状态" min-width="100" max-width="140"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="ENABLED_STATE" effect="plain" /></template></el-table-column>
       <el-table-column label="操作" min-width="100" max-width="140" fixed="right" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'portal_site:admin'" variant="link" :left-icon="Edit" @click="edit(row)">编辑</GlassButton></template></el-table-column>
     </el-table>
-    <el-dialog v-if="editing" :model-value="true" :title="`编辑色块 · ${editing.color_code}`" width="760px" class="portal-swatch-dialog" :close-on-click-modal="false" @update:model-value="v => { if (!v) close() }">
+    <el-dialog v-if="editing" :model-value="true" :title="`编辑色块 · ${swatchName(editing)}`" width="760px" class="portal-swatch-dialog" :close-on-click-modal="false" @update:model-value="v => { if (!v) close() }">
       <el-form label-position="top" :disabled="saving">
         <div class="grid">
           <el-form-item label="标准色号写法（只能调整格式）"><el-input v-model="form.color_code" maxlength="64" /></el-form-item>
@@ -104,7 +130,7 @@ onBeforeUnmount(() => { controller?.abort(); assetController?.abort(); clearPrev
             <el-table-column prop="name" label="素材文件名" min-width="260" max-width="480" show-overflow-tooltip />
             <el-table-column label="操作" min-width="90" max-width="120" class-name="table-action-column" :sortable="false"><template #default="{ row }"><GlassButton v-permission="'asset:admin'" variant="link" :left-icon="form.asset_id === row.id ? 'Check' : 'Pointer'" :disabled="previewing" @click="choose(row)">{{ form.asset_id === row.id ? '已选' : '选择' }}</GlassButton></template></el-table-column>
           </el-table>
-          <div v-loading="previewing" class="preview"><img v-if="preview" :src="preview" :alt="`${editing.color_code} 色块预览`" /><p v-else>选择素材后在此核对色块图。</p></div>
+          <div v-loading="previewing" class="preview"><img v-if="preview" :src="preview" :alt="`${swatchName(editing)} 色块预览`" /><p v-else>选择素材后在此核对色块图。</p></div>
         </template>
         <el-form-item label="操作原因" required><el-input v-model="form.reason" maxlength="500" /></el-form-item>
       </el-form>

@@ -433,8 +433,8 @@ def catalog_families(actor=Depends(_require_portal_employee), db: Session = Depe
 
 @router.post("/catalog-families/defaults")
 def seed_catalog_families(body: ReasonInput, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
-    from app.portal.family_service import seed_defaults
-    data = seed_defaults(db, actor, body.reason)
+    from app.portal.family_service import ACCESSORY_FAMILIES, DEFAULT_FAMILIES, seed_defaults
+    data = seed_defaults(db, actor, body.reason, specs=(*DEFAULT_FAMILIES, *ACCESSORY_FAMILIES))
     db.commit()
     return ok(data)
 
@@ -481,9 +481,10 @@ def update_catalog_family(code: str, body: FamilyUpdate, expected=Depends(expect
 
 @router.get("/color-swatches")
 def color_swatches(keyword: str | None = Query(None, max_length=64), missing_image: bool = False,
+                   family: str | None = Query(None, pattern=r"^[a-z0-9_]{1,32}$"),
                    actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
     from app.portal.family_service import list_swatches
-    data = list_swatches(db, actor, keyword=keyword, missing_image=missing_image)
+    data = list_swatches(db, actor, keyword=keyword, missing_image=missing_image, family=family)
     db.commit()
     return ok(data)
 

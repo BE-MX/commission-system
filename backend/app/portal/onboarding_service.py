@@ -8,6 +8,7 @@ from app.customer.models import CustomerAccount, CustomerAssignment, CustomerExt
 from app.portal import admin_service as admin
 from app.portal.errors import reject
 from app.portal import product_traits
+from app.portal.item_attributes import spec_fields
 from app.portal.models import CatalogItem, CustomerAccess
 from app.portal.product_traits import ColorTypes, traits
 
@@ -133,7 +134,7 @@ def catalog_options(db, actor_id, *, filters=None, page=1, page_size=20):
     matched = [(row, info) for row, info in described if product_traits.matches(row, info, **(filters or {}))]
     start = (page - 1) * page_size
     return {"items": [{"id": row.public_id, "model_name": row.display_name, "color_name": row.color_name,
-        "length": (row.standard_json or {}).get("length"), "weight": (row.standard_json or {}).get("weight"),
+        **spec_fields(row),
         "sale_unit": row.sale_unit, "product_kind": row.product_kind, **info} for row, info in matched[start:start + page_size]],
         "total": len(matched), "page": page, "page_size": page_size,
         "facets": product_traits.facets([{**info, "model_name": row.display_name} for row, info in described])}

@@ -11,7 +11,9 @@ const props = defineProps({
 })
 const emit = defineEmits(['filter'])
 const codeOf = group => group.code || UNCLASSIFIED
-const cellKeys = group => group.code ? Object.keys(CATALOG_GRADES) : ['unclassified']
+const spansGrades = group => 'unclassified' in group.cells
+const cellKeys = group => spansGrades(group) ? ['unclassified'] : Object.keys(CATALOG_GRADES)
+const filterGrade = grade => grade === 'unclassified' ? '' : grade
 const cell = (group, grade) => group.cells[grade]
 const change = (group, grade) => props.delta.get(`${codeOf(group)}|${grade}`)
 const active = (group, grade = '') => props.family === codeOf(group) && props.grade === grade
@@ -35,10 +37,10 @@ function changeLabel(group, grade) {
             <span v-else class="matrix-truncate" :title="group.name">{{ group.name }}</span>
             <span v-if="group.status === 'disabled'" class="matrix-disabled" title="客户前台在「其他」中显示这些商品">系列未启用</span>
           </th>
-          <td v-for="gradeKey in cellKeys(group)" :key="gradeKey" :colspan="group.code ? 1 : 3">
+          <td v-for="gradeKey in cellKeys(group)" :key="gradeKey" :colspan="spansGrades(group) ? 3 : 1">
             <button v-if="interactive && cell(group, gradeKey)" class="matrix-cell" type="button"
               :aria-label="!$slots.cell ? `${group.name} ${CATALOG_GRADES[gradeKey] || ''}，已授权 ${cell(group, gradeKey).granted} 项，共 ${cell(group, gradeKey).total} 项` : undefined"
-              :aria-pressed="active(group, group.code ? gradeKey : '')" @click="filter(group, group.code ? gradeKey : '')">
+              :aria-pressed="active(group, filterGrade(gradeKey))" @click="filter(group, filterGrade(gradeKey))">
               <slot name="cell" :group="group" :grade="gradeKey" :cell="cell(group, gradeKey)">
                 <span>{{ cell(group, gradeKey).granted }} / {{ cell(group, gradeKey).total }} <small>{{ changeLabel(group, gradeKey) }}</small></span>
               </slot>

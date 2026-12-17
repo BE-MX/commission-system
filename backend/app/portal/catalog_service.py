@@ -7,6 +7,7 @@ from app.portal import mapping_service, pricing
 from app.portal.domain import normalize_text
 from app.portal.errors import PortalError, reject
 from app.portal.inventory import item_safety_buffer, public_stock_limit, sellable_units, validate_item_quantity
+from app.portal.item_attributes import is_option_item
 from app.portal.models import CatalogGrant, CatalogItem, ProductFamily
 
 
@@ -32,7 +33,11 @@ def enabled_families(db, principal):
 
 def visible_in_family(row, families):
     family = families.get(row.family_id)
-    return family is not None and row.grade in family.allowed_grades
+    if family is None:
+        return False
+    if family.option_axes_json is not None:
+        return is_option_item(row)
+    return row.grade in family.allowed_grades
 
 
 def item_image_url(row):

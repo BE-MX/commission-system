@@ -115,13 +115,15 @@ invitations 明确保存 `account_version, access_version, membership_version`�
 
 ## 商品目录与映射
 
+产品族与目录商品通过 `family_id` 关联。头发族要求工艺档和单位克重。配件族用 `option_axes_json` 定义规格层级，成员用 `option_values_json` 保存按层选择的值，工艺档和单位克重为空。同族、同一组规格值下规范化色号不得重复。完整列定义见[数据库参考](../../database.md#客户下单门户配件产品族306_portal_accessory_families)。
+
 | 表后缀 | 字段与约束 | 说明 |
 | --- | --- | --- |
 | catalog_items | site_id；public_id；product_kind hair/accessory；source_namespace；product_id VARCHAR(64)；sku_id VARCHAR(64) NN；standard_fingerprint；display_name；color_name；length/unit/weight 的标准快照；image_asset_id；status draft/published/disabled；inventory_unit；sale_unit；conversion_factor Decimal；min_qty；step_qty；safety_buffer；row_version | UQ(site_id,source_namespace,product_id,sku_id)；P0 上架必须完整标准 SKU，未知单位或多义转换不发布 |
 | catalog_grants | access_id；catalog_item_id；status enabled/disabled | UQ(access_id,catalog_item_id)，且同站点；首版直接配置，不先建设复杂价格/目录规则引擎 |
 | mapping_revisions | access_id；version BIGINT；status draft/published；created_by；published_at；base_version；snapshot_json；digest CHAR(64) | UQ(access_id,version)；发布快照不可变。JSON 元素含 stable item_id/属性标准键、display_value、customer_sku；整份快照事务校验后切换 active 指针 |
 
-映射使用整份客户配置快照，来源键必须稳定，不能以当前中文/英文名称作主键。优先级为 SKU 精确覆盖、属性覆盖、站点默认。发布计算全部受影响 SKU 的最终展示键：规范化 Unicode、trim、合并空白、大小写折叠后检查客户货号唯一和规格组合不歧义；同一颜色名可以合法复用到不同长度，禁止只因整张表出现同名色就全拒绝。
+映射使用整份客户配置快照，SKU 精确覆盖始终按商品 ID 识别。已按规格归类的配件用规范化后的目录型号名和颜色名作属性映射键，长度、重量为空字符串。其他商品沿用原标准快照，保留区分规格所需的尺寸。优先级为 SKU 精确覆盖、属性覆盖、站点默认。发布计算全部受影响 SKU 的最终展示键：规范化 Unicode、trim、合并空白、大小写折叠后检查客户货号唯一和规格组合不歧义；同一颜色名可以合法复用到不同长度，禁止只因整张表出现同名色就全拒绝。
 
 最终唯一标识是 `(customer_model_key, customer_color_key, length, weight, unit, product_kind)`，客户货号存在时也须唯一。两个标准色映射为同名但规格完全不同，仍需产品级语义校验，不能把属性冲突藏进长度。相同标准颜色跨型号使用相同展示名是合法的。
 
