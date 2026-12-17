@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "catalog_version",
+    "catalog_status",
+    "generated_at",
+    "source_updated_at",
+    "valid_until",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "catalog_version": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}\\.[1-9]\\d*$"
+    },
+    "catalog_status": {
+      "enum": [
+        "ACTIVE",
+        "WITHDRAWN"
+      ]
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "source_updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "valid_until": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sku",
+          "name_en",
+          "category",
+          "public_attributes",
+          "customization_options",
+          "certifications",
+          "claims_approved",
+          "sale_status",
+          "alibaba_card",
+          "source_updated_at",
+          "valid_until"
+        ],
+        "properties": {
+          "sku": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "name_en": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^[^<>\\u0000-\\u001f]+$"
+          },
+          "category": {
+            "enum": [
+              "GENIUS_WEFT",
+              "BUTTERFLY_WEFT",
+              "TAPE_HAIR",
+              "K_TIP",
+              "NANO_TIP"
+            ]
+          },
+          "public_attributes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "grade",
+              "length_inch",
+              "color_code",
+              "weight_g",
+              "pack_unit",
+              "weft_width",
+              "tape_size",
+              "texture",
+              "hair_material"
+            ],
+            "properties": {
+              "grade": {
+                "enum": [
+                  "STANDARD",
+                  "SUPER",
+                  "ULTRA"
+                ]
+              },
+              "length_inch": {
+                "enum": [
+                  16,
+                  18,
+                  20,
+                  22,
+                  24
+                ]
+              },
+              "color_code": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^[#A-Za-z0-9][#A-Za-z0-9 /-]*$"
+              },
+              "weight_g": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 500
+              },
+              "pack_unit": {
+                "enum": [
+                  "piece",
+                  "strand"
+                ]
+              },
+              "weft_width": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^\\d+(\\.\\d+)? (inch|cm)$"
+              },
+              "tape_size": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^\\d+(\\.\\d+)? x \\d+(\\.\\d+)? cm$"
+              },
+              "texture": {
+                "type": "null"
+              },
+              "hair_material": {
+                "type": "null"
+              }
+            }
+          },
+          "customization_options": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "certifications": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "claims_approved": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "sale_status": {
+            "type": "null"
+          },
+          "alibaba_card": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "alibaba_product_id",
+                  "canonical_url",
+                  "listing_status",
+                  "verified_at",
+                  "valid_until"
+                ],
+                "properties": {
+                  "alibaba_product_id": {
+                    "type": "string",
+                    "pattern": "^\\d{6,20}$"
+                  },
+                  "canonical_url": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "pattern": "^https://([a-z0-9-]+\\.)*alibaba\\.com/[^\\s<>]+$"
+                  },
+                  "listing_status": {
+                    "const": "ACTIVE"
+                  },
+                  "verified_at": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                  },
+                  "valid_until": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                  }
+                }
+              }
+            ]
+          },
+          "source_updated_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+          },
+          "valid_until": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "catalog_status": {
+        "const": "WITHDRAWN"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "items": {
+        "maxItems": 0
+      }
+    }
+  }
+}

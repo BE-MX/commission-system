@@ -4,7 +4,7 @@
  * pending / waiting_stock -> running -> done / skipped / waiting_stock / failed / uncertain.
  * A confirmed existing live outbound (including partial/manual) is skipped.
  * Pre-submit failures retry with backoff, up to five attempts. Ambiguous writes,
- * killed children, or invalid success envelopes are uncertain and never retried.
+ * unproven kills and invalid success envelopes get read-only verification.
  * A MySQL named lock serializes pollers; each task is claimed just before use,
  * and final writes require the same running attempt version.
  * Configuration: .ark-outbound.env (mode 600), ARK_DB_* / ARK_BUSINESS_DB_NAME,
@@ -17,7 +17,9 @@ import {assertLegacyMode} from './okki_outbound_mode.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertLegacyTransactions } from './okki_outbound_creator.mjs';
+import {createHash} from 'node:crypto';
+import {assertNoOriginalAttempt,recordNativeAssociation} from './okki_outbound_stock.mjs';
+import {assertLegacyTransactions,regenerationDirectory,requestOkki,verifySubmitted,VerificationLimit} from './okki_outbound_creator.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -161,18 +163,33 @@ export function generationFromReason(reason) {
   return /^regenerate:([1-9]\d*)(?:\s|$)/.exec(reason || '')?.[1] || null;
 }
 
-function runCreateOutbound(task, generationSyncLogId, lockOwner) {
+export async function runCreateOutbound(task, generationSyncLogId, lockOwner, settings=config) {
+  // A stale running lease can outlive the parent. Never use the normal
+  // first-match recovery path for a possibly accepted managed submission.
+  if (task.priorStatus === 'running') {
+    try {
+      const dir = generationSyncLogId ? regenerationDirectory(settings.scriptDir,generationSyncLogId) : settings.scriptDir;
+      for (const file of intentFiles(dir,task.order_id)) {
+        const saved = JSON.parse(fs.readFileSync(file,'utf8'));
+        if (saved.order_id!==task.order_id || saved.outcome!=='stock_rejected') throw Error('Pending intent');
+      }
+      if (ledgerRows(dir,task.order_id).length) throw Error('Prior success');
+    } catch {
+      return {code:3,output:'Interrupted submission requires verification'};
+    }
+  }
   return new Promise((resolve) => {
     const child = spawn(
       process.execPath,
-      [path.join(config.scriptDir, 'okki_outbound_creator.mjs'), String(task.order_id), '--run',
+      [path.join(settings.scriptDir, 'okki_outbound_creator.mjs'), String(task.order_id), '--run',
         '--claimed-sync-log=' + String(task.claimedSyncLogId ?? ''),
         '--claimed-attempt=' + String(task.attempts),
         '--poller-lock-owner=' + String(lockOwner),
         ...(generationSyncLogId ? ['--regeneration-sync-log=' + generationSyncLogId] : [])],
-      { cwd: config.scriptDir, env: process.env },
+      { cwd: settings.scriptDir, env: process.env, stdio:['ignore','pipe','pipe','ipc'] },
     );
-    let output = '';
+    let output = '', timedOut = false, vacant = false;
+    child.on('message', message=>{ if (message?.vacant===String(task.order_id)) vacant=true; });
     const onData = (chunk) => {
       output += chunk.toString();
       if (output.length > 64000) output = output.slice(-64000); // 只留尾部，防内存膨胀
@@ -180,17 +197,17 @@ function runCreateOutbound(task, generationSyncLogId, lockOwner) {
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      timedOut = child.kill('SIGKILL');
       // Wait for close: never release claim while the killed child might still run.
-      output += '\n[outbound-poller] timeout; manual review required';
-    }, config.timeoutMs);
+      output += '\n[outbound-poller] timeout';
+    }, settings.timeoutMs);
     child.on('error', (err) => {
       clearTimeout(timer);
       resolve({ code: -1, output: `${output}\n[outbound-poller] spawn error: ${err.message}` });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, output });
+      resolve({ code, output, timedOut, vacant });
     });
   });
 }
@@ -277,7 +294,199 @@ export async function advanceGeneration(conn, task, generation, status, reason) 
     [nextStatus, nextReason, beijingNow(), task.id, status, task.attempts, reason.slice(0, 255)]);
 }
 
-async function runOnce(conn) {
+function intentFiles(directory, orderId) {
+  if (!/^[1-9]\d*$/.test(orderId)) throw Error('Invalid order identity');
+  const folder = path.join(directory,'logs','ark-outbound-intents');
+  const base = orderId + '.json';
+  let names;
+  try { names = fs.readdirSync(folder); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const files = names.filter(name=>name===base || name.startsWith(base+'.retry-'));
+  return files.map((_,index)=>{
+    const name = index ? base+'.retry-'+index : base;
+    if (!files.includes(name)) throw Error('Incomplete submission history');
+    return path.join(folder,name);
+  });
+}
+
+function ledgerRows(directory, orderId) {
+  let raw;
+  try { raw = fs.readFileSync(path.join(directory,'logs','created-outbound.jsonl'),'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  return raw.split('\n').filter(Boolean).map(line=>JSON.parse(line)).filter(row=>{
+    if (!/^[1-9]\d*$/.test(String(row.order_id))) throw Error('Invalid ledger');
+    return String(row.order_id)===orderId;
+  });
+}
+
+// The child's preflight message proves live absence and serial vacancy. Only
+// inspect durable evidence after close, when the child can no longer submit.
+export function retryableTimeout(task, root, {timedOut,vacant}) {
+  if (!timedOut || !vacant) return false;
+  try {
+    const generation = generationFromReason(task.reason);
+    const dir = generation ? regenerationDirectory(root,generation) : root;
+    return !intentFiles(dir,task.order_id).length && !ledgerRows(dir,task.order_id).length;
+  } catch { return false; }
+}
+
+function readEvidence(root, task) {
+  const generation = generationFromReason(task.reason);
+  const sync = String(task.sync_id);
+  if (generation && generation !== sync) throw Error('Generation changed');
+  // Older pollers discarded the regeneration prefix on uncertain exits.
+  const regenerated = regenerationDirectory(root,sync);
+  const scoped = intentFiles(regenerated,task.order_id);
+  const dir = generation || scoped.length ? regenerated : root;
+  const files = dir === root ? intentFiles(root,task.order_id) : scoped;
+  if (!files.length) throw Error('No submission intent');
+  let saved, digest;
+  for (const file of files) {
+    const raw = fs.readFileSync(file,'utf8');
+    saved = JSON.parse(raw);
+    if (saved.order_id !== task.order_id ||
+        (file !== files.at(-1) ? saved.outcome !== 'stock_rejected' : saved.outcome !== undefined))
+      throw Error('Invalid submission history');
+    digest = createHash('sha256').update(raw).digest('hex');
+  }
+  const payload = saved.payload;
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(saved.started_at) ||
+      !task.processed_at || saved.started_at > task.processed_at ||
+      (saved.sync_log_id !== undefined ? String(saved.sync_log_id)!==sync :
+        dir === root && !(saved.started_at > task.synced_at)) ||
+      !task.invoice_no || ![task.invoice_no,task.invoice_no+' ['+task.order_id+']'].includes(payload.serial_id) ||
+      payload.remark !== (task.remark ?? '')) throw Error('Intent and invoice differ');
+  return {payload,digest,orderDigest:saved.order_digest,ledger:ledgerRows(dir,task.order_id)};
+}
+
+const VERIFY_TASK = `SELECT t.id,t.invoice_id,t.order_id,t.attempts,t.reason,t.last_error,
+    t.processed_at,i.invoice_no,i.remark,l.id AS sync_id,l.created_at AS synced_at
+  FROM ark_okki_outbound_tasks t
+  JOIN ark_invoices i ON i.id=t.invoice_id AND i.xiaoman_order_id=t.order_id
+  JOIN ark_invoice_sync_logs l ON l.id=(SELECT MAX(s.id) FROM ark_invoice_sync_logs s
+    WHERE s.invoice_id=i.id AND s.success=1 AND s.action IN ('create','update'))
+  WHERE t.status='uncertain' AND i.sync_status='synced' AND i.linked_sync_id IS NULL
+    AND i.order_type<>'presale' AND i.status NOT IN ('cancel_pending','cancelled')
+    AND (t.reason='See last_error' OR t.reason REGEXP '^regenerate:[1-9][0-9]* See last_error$')`;
+
+async function liveReader(signal) {
+  const {OkkiAuth,OKKI_CONFIG} = await import('./auth.js');
+  const auth = new OkkiAuth();
+  return route=>requestOkki(auth,OKKI_CONFIG.baseUrl,route,undefined,fetch,signal);
+}
+
+export async function verifyIdle(conn, root=config.scriptDir, reader) {
+  assertLegacyTransactions();
+  await assertLegacyMode(conn);
+  const now = beijingNow();
+  const [candidates] = await conn.query(VERIFY_TASK + `
+    AND t.updated_at <= DATE_SUB(?, INTERVAL 15 MINUTE)
+    AND COALESCE(JSON_EXTRACT(IF(JSON_VALID(t.last_error),t.last_error,'{}'),'$.auto_checks'),0) < 3
+    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(t.last_error),t.last_error,'{}'),'$.auto_stopped')),'false') <> 'true'
+    ORDER BY t.updated_at,t.id`,[now]);
+  // Old timeouts without intent stay untouched, even their audit timestamps.
+  const task = candidates.find(row=>{
+    try {
+      const scoped = regenerationDirectory(root,row.sync_id);
+      return intentFiles(scoped,row.order_id).length ||
+        (!generationFromReason(row.reason) && intentFiles(root,row.order_id).length);
+    } catch { return false; }
+  });
+  if (!task) return false;
+  let previous;
+  try { previous = JSON.parse(task.last_error); } catch { /* Original creator stderr. */ }
+  const count = previous?.auto_checks ?? 0;
+  if (previous?.auto_stopped || !Number.isInteger(count) || count<0 || count>=3) return false;
+  const checkpoint = JSON.stringify({auto_checks:count+1,checked_at:now,
+    error:count ? previous.error : task.last_error});
+  // Commit the budget before the first GET, including interrupted checks.
+  const [claim] = await conn.query(`UPDATE ark_okki_outbound_tasks SET last_error=?,updated_at=?
+    WHERE id=? AND status='uncertain' AND attempts=? AND reason=? AND last_error <=> ?`,
+    [checkpoint,now,task.id,task.attempts,task.reason,task.last_error]);
+  if (claim.affectedRows !== 1) return false;
+  task.last_error = checkpoint;
+  const recordFailure = async (reason,stopped=false) => {
+    // Never copy supplier bodies, headers or driver exceptions to diagnostics.
+    const failure = JSON.stringify({...JSON.parse(checkpoint),check_reason:reason,auto_stopped:stopped});
+    const [saved] = await conn.query(`UPDATE ark_okki_outbound_tasks SET last_error=?,updated_at=updated_at
+      WHERE id=? AND status='uncertain' AND attempts=? AND reason=? AND last_error=?`,
+      [failure,task.id,task.attempts,task.reason,checkpoint]);
+    const state = saved.affectedRows===1 ? 'remains uncertain' : 'changed, skipped failure write';
+    log(`task#${task.id} ${state} after check ${count+1}: ${reason}`);
+    return false;
+  };
+  const cancel = new AbortController();
+  let detail, evidence, deadline;
+  let stage = 'Original outbound attempt not cleared';
+  try {
+    await assertNoOriginalAttempt(conn,task.invoice_id);
+    stage = 'Invalid or changed submission evidence';
+    evidence = readEvidence(root,task);
+    stage = 'Reader initialization failed';
+    deadline = AbortSignal.timeout(120000);
+    const expired = new Promise((_,reject)=>deadline.addEventListener('abort',()=>reject(deadline.reason),{once:true}));
+    const signal = AbortSignal.any([deadline,cancel.signal]);
+    const read = reader || await Promise.race([expired,liveReader(signal)]);
+    let requests = 0;
+    detail = await Promise.race([expired,verifySubmitted(async route=>{
+      deadline.throwIfAborted();
+      if (++requests>520) throw Error('Verification budget exhausted');
+      const target = route.includes('serial_id=') ? 'Serial' : route.includes('/order/') ? 'Order'
+        : route.includes('/list?') ? 'Active list' : 'Outbound detail';
+      stage = target+' read failed';
+      const data = await read(route);
+      stage = target+' missing or inconsistent';
+      return data;
+    },task.order_id,evidence.payload,evidence.orderDigest)]);
+    deadline.throwIfAborted();
+    stage = 'Ledger differs';
+    if (evidence.ledger.some(row=>String(row.outbound_invoice_id)!==String(detail.outbound_invoice_id) ||
+        row.serial_id!==detail.serial_id)) throw Error('Ledger differs');
+  } catch (error) {
+    if (error instanceof VerificationLimit) return recordFailure(error.message,true);
+    if (deadline?.aborted) return recordFailure('Verification deadline exceeded');
+    const known = ['Submitted serial not found','Submitted serial is not active','No matching active outbound',
+      'Multiple active outbounds','Outbound header differs','Outbound lines differ','Active outbounds changed',
+      'Submitted order changed','Order customer changed','Verification budget exhausted','Incomplete outbound association',
+      'Outbound list count changed','Outbound pagination repeated','Incomplete outbound pagination'];
+    return recordFailure(known.includes(error?.message) ? error.message : stage);
+  } finally {
+    // A failed detail read must also stop its siblings and any pending retries.
+    cancel.abort();
+  }
+  assertLegacyTransactions();
+  await assertLegacyMode(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    await conn.query('SELECT id FROM ark_invoices WHERE id=? FOR UPDATE',[task.invoice_id]);
+    const [[current]] = await conn.query(VERIFY_TASK+' AND t.id=? FOR UPDATE',[task.id]);
+    if (!current || Object.keys(task).some(key=>current[key]!==task[key]) ||
+        JSON.stringify(readEvidence(root,current))!==JSON.stringify(evidence)) {
+      log(`task#${task.id} verification discarded: task, invoice or evidence changed`);
+      await conn.query('ROLLBACK');
+      return false;
+    }
+    await assertNoOriginalAttempt(conn,task.invoice_id);
+    const at = beijingNow();
+    const reason = `auto-verified sync=${task.sync_id} outbound=${detail.outbound_invoice_id} check=${count+1} intent_sha256=${evidence.digest}`;
+    const [result] = await conn.query(`UPDATE ark_okki_outbound_tasks SET status='done',reason=?,last_error=NULL,processed_at=?,updated_at=?
+      WHERE id=? AND status='uncertain' AND attempts=? AND reason=? AND last_error=?`,
+      [reason,at,at,task.id,task.attempts,task.reason,checkpoint]);
+    if (result.affectedRows !== 1) {
+      await conn.query('ROLLBACK');
+      return false;
+    }
+    await recordNativeAssociation(conn,task.invoice_id,task.order_id,detail,at);
+    await conn.query('COMMIT');
+    log(`task#${task.id} ${reason}`);
+    return true;
+  } catch (error) {
+    await conn.query('ROLLBACK');
+    throw error;
+  }
+}
+
+export async function runOnce(conn) {
   await refreshFailedRetryPolicy(conn);
   let ok = 0, failed = 0;
   for (let n = 0; n < config.batch; n++) {
@@ -288,8 +497,11 @@ async function runOnce(conn) {
     if (!task) break;
     log(`start task#${task.id} order=${task.order_id} attempt=${task.attempts}`);
     const generation = generationFromReason(task.reason);
-    const {code, output} = await runCreateOutbound(task, generation, owner.id);
-    const result = resultFromOutput(code, output, task.order_id);
+    const execution = await runCreateOutbound(task, generation, owner.id);
+    const {code, output} = execution;
+    const result = retryableTimeout(task,config.scriptDir,execution)
+      ? {outcome:'waiting_stock',order_id:task.order_id,reason:'Pre-submit timeout after confirmed outbound and serial vacancy'}
+      : resultFromOutput(code, output, task.order_id);
     if (result) {
       const status = result.outcome === 'waiting_stock' ? 'waiting_stock' : result.outcome === 'existing' ? 'skipped' : 'done';
       const reason = (generation && status === 'waiting_stock' ? `regenerate:${generation} ` : '') +
@@ -300,18 +512,17 @@ async function runOnce(conn) {
       ok++;
       log(`task#${task.id} ${status}`, result);
     } else {
-      // code 1 is a definite pre-submit failure. Kill/unknown/intent failures
-      // are quarantined instead of risking a duplicate after a lost response.
-      const status = code === 1 ? (task.priorStatus === 'waiting_stock' ? 'waiting_stock' : 'failed') : 'uncertain';
-      const reason = (generation && status !== 'uncertain' ? `regenerate:${generation} ` : '') + 'See last_error';
+      const status = code === 1 && !execution.timedOut ? (task.priorStatus === 'waiting_stock' ? 'waiting_stock' : 'failed') : 'uncertain';
+      const reason = (generation ? `regenerate:${generation} ` : '') + 'See last_error';
       await finishTask(conn, task, status, reason,
         status === 'failed' ? failureEvidence(task, `exit=${code}\n${output}`)
           : `exit=${code}\n${output}`.slice(-1500));
-      if (code === 1) await advanceGeneration(conn, task, generation, status, reason);
+      if (status !== 'uncertain') await advanceGeneration(conn, task, generation, status, reason);
       failed++;
       log(`task#${task.id} ${status}`, output.slice(-500));
     }
   }
+  if (!ok && !failed) await verifyIdle(conn);
   return {ok, failed};
 }
 
