@@ -40,11 +40,22 @@ export function mockWaybill(rows, state) {
   rows[3].express_channel = 'DHL9610'
   Object.assign(rows[6], { express_channel: 'DHL9610', commerce_status: 'confirmed' })
   rows[9].express_channel = 'DHL报关'
+  const auto = new URLSearchParams(location.search).get('auto')
+  const messages = {
+    needs_input: '申报资料不完整，请补齐后提交。',
+    blocked: '尚未开通在线申报，请联系管理员。',
+    rejected: '承运商未受理，请核对申报品名。',
+    pending: '已提交申报，等待承运商处理。',
+    uncertain: '申报结果待核实，请勿重复提交。',
+  }
+  if (auto === 'needs_input') rows[0].express_channel = 'DHL报关'
   const orders = new Map()
   function initial(row, sandbox) {
     const carrier = sandbox ? 'FEDEX' : 'DHL'
     const address = { company: '', phone: '1234567890', email: '', address2: '' }
     return {
+      auto_declare: Object.hasOwn(messages, auto) && row.id !== 2,
+      auto_declare_hint: auto === 'blocked' ? messages.blocked : '建单后将自动填写申报单，资料完整时自动向承运商提交申报，缺项时请补齐后提交。',
       invoice_no: row.invoice_no, carrier, source_address: '1 Example Road, Miami, FL 33101, US', sandbox,
       draft: {
         shipper: { ...address, name: 'Sample Sender', country: 'CN', state: 'SD', city: 'Qingdao', postal_code: '266000', address1: '2 Sample Road' },
@@ -87,6 +98,7 @@ export function mockWaybill(rows, state) {
     if (action === 'declarations') return result({ code: 200, data: declarations(request, key, page, data) })
     if (action === 'preview') return result(await preview(selected.tracking_no + ' / ' + page))
     if (action === 'label') return result(pdf(selected.tracking_no))
+    let auto_declaration = null
     if (request.method === 'post') {
       state.writes.push({ url: request.url, params: request.params, body: request.data })
       if (action === 'reprint') {
@@ -103,6 +115,15 @@ export function mockWaybill(rows, state) {
           dhl_account_label: data.dhl_account_label,
           print_status: data.sandbox ? 'sandbox' : 'pending' }
         data.shipments.unshift(data.shipment)
+        if (data.auto_declare && JSON.parse(request.data).auto_declare) {
+          auto_declaration = { shipment_id: id, status: auto, message: messages[auto], issues: [] }
+          if (auto === 'needs_input' && key === '1') auto_declaration.issues = [
+            { item: 0, field: 'tradeAreaCode', msg: '请填写贸易国别。' },
+            { item: 0, field: 'contrNo', msg: '请填写合同协议号。' },
+            { item: 1, field: 'districtCode', msg: '请填写境内货源地。' },
+          ]
+          declarations({ params: { shipment_id: id } }, key, null, data, auto_declaration)
+        }
         data.revision = String(id).padStart(64, '0')
       }
     } else {
@@ -111,6 +132,6 @@ export function mockWaybill(rows, state) {
         if (row.print_status === 'failed') row.print_error = '模拟打印机离线'
       }
     }
-    return result({ code: 200, data: structuredClone(data) })
+    return result({ code: 200, data: { ...structuredClone(data), auto_declaration } })
   }
 }

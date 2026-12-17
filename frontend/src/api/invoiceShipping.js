@@ -7,7 +7,7 @@ export const invoiceShipping = {
     return (await client.get(`/${id}`, { ...options, signal })).data
   },
   async create(id, body) {
-    return (await client.post(`/${id}`, body, writeOptions)).data
+    return (await client.post(`/${id}`, body, body.auto_declare ? { ...writeOptions, timeout: 120000 } : writeOptions)).data
   },
   async reprint(id, shipment_id, print_job_id) {
     return (await client.post(`/${id}/reprint`, null, { ...writeOptions, params: { shipment_id, print_job_id } })).data

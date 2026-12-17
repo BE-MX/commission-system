@@ -10,7 +10,7 @@ function errorText(error, fallback) {
   return typeof detail === 'string' ? detail : detail?.message || error?.response?.data?.message || fallback
 }
 
-export function useInvoiceWaybill(invoiceId, api) {
+export function useInvoiceWaybill(invoiceId, api, canDeclare) {
   const data = shallowRef(null)
   const draft = ref(null)
   const errors = ref({})
@@ -23,6 +23,12 @@ export function useInvoiceWaybill(invoiceId, api) {
   const latest = computed(() => data.value?.shipment)
   const shipments = computed(() => data.value?.shipments || [])
   const selected = computed(() => shipments.value.find(s => s.id === selectedId.value) || latest.value)
+  const receipt = shallowRef(null)
+  const autoDeclaration = computed(() => receipt.value?.shipment_id === selected.value?.id && data.value?.auto_declare
+    ? receipt.value : null)
+  function clearDeclaration(id) {
+    if (receipt.value?.shipment_id === id) receipt.value = null
+  }
   const busy = computed(() => loading.value || writing.value)
   const canDraft = computed(() => !uncertain.value && !needsRead.value && !data.value?.blocking_reason
     && !!data.value?.draft && !!data.value?.revision && typeof data.value.sandbox === 'boolean'
@@ -98,6 +104,7 @@ export function useInvoiceWaybill(invoiceId, api) {
       errors.value = checked.errors
       if (Object.keys(errors.value).length) return
       body = checked.body
+      if (data.value.auto_declare === true && canDeclare.value) body.auto_declare = true
     } else if (action !== 'reprint' || !canReprint.value || draft.value) return
 
     writing.value = true
@@ -105,6 +112,7 @@ export function useInvoiceWaybill(invoiceId, api) {
     let submitted = false
     try {
       if (!await confirm(body) || signal.aborted) return
+      if (body?.auto_declare && !canDeclare.value) return
       if (create && pendingCreates.has(invoiceId)) {
         uncertain.value = true
         draft.value = null
@@ -118,6 +126,11 @@ export function useInvoiceWaybill(invoiceId, api) {
       if (signal.aborted) return
       polls = 0
       apply(result, !create)
+      if (create && body.auto_declare && latest.value?.status === 'created'
+        && latest.value.id !== body.previous_id && latest.value.id === result.auto_declaration?.shipment_id) {
+        receipt.value = result.auto_declaration
+        if (['needs_input', 'blocked', 'rejected'].includes(autoDeclaration.value?.status)) return autoDeclaration.value
+      }
     } catch (failure) {
       const status = failure.response?.status
       const rejected = [400, 401, 403, 404, 409, 422].includes(status)
@@ -140,5 +153,5 @@ export function useInvoiceWaybill(invoiceId, api) {
   }
 
   return { data, draft, errors, error, latest, selected, shipments, loading, writing, busy,
-    uncertain, needsRead, canAdd, canReprint, add, read, select, submit }
+    autoDeclaration, clearDeclaration, uncertain, needsRead, canAdd, canReprint, add, read, select, submit }
 }

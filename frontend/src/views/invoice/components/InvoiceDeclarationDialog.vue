@@ -29,6 +29,12 @@
           :type="selected.status === 'rejected' ? 'error' : 'info'" />
         <el-alert v-if="selected.warning" type="warning" :title="selected.warning" :closable="false" />
         <el-alert v-if="blocker" type="warning" :title="blocker" :closable="false" />
+        <el-alert v-if="issues.length" type="warning" title="请补齐或核对以下申报资料" :closable="false">
+          <ul class="issues">
+            <li v-for="(issue, index) in issues" :key="index">{{ issue.item ? '商品 ' + issue.item + ' · ' : '' }}{{ issue.msg }}</li>
+          </ul>
+        </el-alert>
+        <el-alert v-else-if="initialNotice" type="warning" :title="initialNotice" :closable="false" />
         <el-alert v-if="canRecord" type="warning" :title="recordHint" :closable="false" />
         <el-form v-if="canRecord" label-position="top" :disabled="!!busy" @submit.prevent>
           <el-form-item label="官网结果" required>
@@ -88,11 +94,12 @@ import { confirmAction, isFeedbackCancelled, msgSuccess } from '@/utils/feedback
 import { declarationKindLabel, declarationStatus, useInvoiceDeclaration } from '../composables/useInvoiceDeclaration'
 import InvoiceDeclarationForm from './InvoiceDeclarationForm.vue'
 
-const props = defineProps({ invoice: { type: Object, required: true }, shipmentId: Number })
-const emit = defineEmits(['close', 'waybill'])
+const props = defineProps({ invoice: { type: Object, required: true }, shipmentId: Number, autoDeclaration: Object })
+const emit = defineEmits(['close', 'waybill', 'declaration-updated'])
 const { data, selected, form, hsRows, record, editable, canRecord, canSubmit, canRefresh, dirty, busy, error, stale, read, write }
   = useInvoiceDeclaration(props.invoice.id, props.shipmentId, invoiceDeclarations)
 const content = ref(null)
+const opening = ref(props.autoDeclaration)
 const writing = computed(() => !!busy.value && busy.value !== 'read')
 const kind = computed(() => declarationKindLabel(selected.value.kind))
 const totals = computed(() => {
@@ -105,6 +112,8 @@ const totals = computed(() => {
   return { amount, weight }
 })
 const blocker = computed(() => selected.value.blocking_reason || (editable.value && !selected.value.manual && selected.value.submit_blocker))
+const issues = computed(() => selected.value.issues ?? (editable.value ? opening.value?.issues : null) ?? [])
+const initialNotice = computed(() => !selected.value.message && !blocker.value && editable.value && opening.value?.message)
 const recordHint = computed(() => selected.value.manual
   ? '请先在承运商官网完成申报，再登记官网结果。登记不会向承运商发送资料。'
   : selected.value.status === 'pending' ? '已受理，请在承运商官网核对最终结果后登记。'
@@ -126,7 +135,10 @@ async function close() {
   if (!writing.value && await discard()) emit('close')
 }
 async function change(id) {
-  if (await discard()) await read(id)
+  if (await discard()) {
+    opening.value = null
+    await read(id)
+  }
 }
 function confirm(action, body) {
   const { channel, tracking_no, account_label } = selected.value
@@ -139,7 +151,12 @@ function confirm(action, body) {
   return ask(heading + '。' + body.form.items.length + ' 项商品，申报金额 ' + body.form.currency + ' ' + totals.value.amount + '，净重 ' + totals.value.weight + ' kg，毛重 ' + body.form.weight_kg + ' kg。' + effect, '确认提交申报', '确认提交')
 }
 async function act(action) {
+  const previous = selected.value
   await write(action, confirm)
+  if (previous !== selected.value) {
+    opening.value = null
+    emit('declaration-updated', previous.shipment_id)
+  }
   if (action === 'save' && !error.value && selected.value?.status === 'draft') msgSuccess('保存申报草稿')
   await nextTick()
   content.value?.scrollIntoView({ block: 'start' })
@@ -154,6 +171,7 @@ strong { font-size: 16px; font-variant-numeric: tabular-nums; user-select: all; 
 .totals { justify-content: space-between; padding: 12px; border-radius: 8px; background: var(--el-fill-color-light); }
 .meta, .history, p { color: var(--text-secondary); }
 .history { margin-top: 12px; }
+.issues { margin: 4px 0 0; padding-inline-start: 20px; line-height: 1.6; }
 summary { cursor: pointer; }
 @media (max-width: 640px) {
   :global(.el-dialog.invoice-declaration) { width: calc(100vw - 24px); padding: 0; }

@@ -36,7 +36,7 @@ export const hsSamples = [
 
 export function mockDeclarations(rows, state) {
   const records = new Map()
-  return (request, key, action, data) => {
+  return (request, key, action, data, auto) => {
     const body = request.data ? JSON.parse(request.data) : {}
     if (action === 'hs-code' && body.codes) return { items: hsSamples.filter(entry => body.codes.includes(entry.hs_code)) }
     if (action === 'hs-code') return { items: hsSamples.filter(entry => body.code
@@ -63,7 +63,14 @@ export function mockDeclarations(rows, state) {
           quantity: 2, unit_price: '25.00', weight_kg: '0.20', extra: kind === 'D' ? { districtCode: '', dutyMode: '1' } : hs_lookup ? { knockdownUnit: '011' } : { sizing: '14 in' } }] },
     })
     const record = records.get(id)
+    if (auto) {
+      record.status = ['blocked', 'needs_input'].includes(auto.status) ? 'draft' : auto.status
+      record.issues = auto.issues
+      if (auto.status === 'blocked') record.submit_blocker = auto.message
+      if (auto.status === 'rejected') record.message = auto.message
+    }
     if (action) {
+      record.issues = []
       state.writes.push({ url: request.url, body })
       if (body.revision !== record.revision) throw new Error('Stale revision')
       record.revision = String(Number(record.revision) + 1)

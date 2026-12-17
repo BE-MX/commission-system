@@ -1,5 +1,6 @@
 """One declaration per issued waybill. Claim the exact reviewed version before dispatch."""
 from datetime import timedelta
+from decimal import Decimal
 import hashlib
 import logging
 
@@ -9,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
 from app.core.time import beijing_now, to_beijing_time
+from app.finance.models import Currency
 from app.invoice.linked_sync_service import edit_version
 from app.invoice_shipping import declaration_form as forms, fedex_hs, service
 from app.invoice_shipping.declaration_types import Result
@@ -74,6 +76,7 @@ def _view(invoice, shipment, row, settings):
         "carrier": shipment.carrier, "kind": kind, "manual": not adapter, "status": status,
         "account_label": shipment.request_data.get("dhl_account_label", ""),
         "revision": revision, "form": row.form_data if row else forms.default_form(invoice, shipment, fields),
+        "issues": (row.carrier_context or {}).get("issues", []) if status == "draft" else [],
         "fields": fields, "blocking_reason": blocker, "submit_blocker": activation,
         "warning": " ".join(warnings),
         "querying": querying,
@@ -141,8 +144,9 @@ def _change(db, row, actor, status, message, receipt="", *, snapshot=False):
                             snapshot=row.form_data if snapshot else None))
 
 
-def _target(db, invoice_id, claims, request, settings, *, write=True):
-    invoice, actor = service._authorize(db, invoice_id, claims, write=write, permissions=PERMISSIONS)
+def _target(db, invoice_id, claims, request, settings, *, write=True, automatic=False):
+    permissions = (*PERMISSIONS, "invoice_shipping:write") if automatic else PERMISSIONS
+    invoice, actor = service._authorize(db, invoice_id, claims, write=write, permissions=permissions)
     stmt = select(Shipment).where(
         Shipment.id == request.shipment_id, Shipment.invoice_id == invoice_id, Shipment.status == "created",
         Shipment.sandbox == settings.SHIPPING_SANDBOX, Shipment.customer_id == invoice.customer_id,
@@ -182,7 +186,7 @@ def hs_codes(db, invoice_id, claims, request):
     return {"items": items}
 
 
-def _check_hs_before_submit(db, invoice_id, claims, request, settings):
+def _check_hs_before_submit(db, invoice_id, claims, request, settings, rules=None):
     # Validate against current carrier rules without holding the invoice or employee lock.
     # The write below reacquires live authority and compares the reviewed version again.
     _, _, shipment, _, view = _target(db, invoice_id, claims, request, settings, write=False)
@@ -195,10 +199,11 @@ def _check_hs_before_submit(db, invoice_id, claims, request, settings):
     if len(form["items"]) > 20 or any(len(code) != 10 for code in codes):
         raise HTTPException(422, "FedEx C 类限 20 行商品，请填写十位 HS 编码。")
     db.rollback()
-    try:
-        rules = fedex_hs.lookup_many(settings, codes)
-    except fedex_hs.LookupFailure:
-        raise _lookup_error() from None
+    if rules is None:
+        try:
+            rules = fedex_hs.lookup_many(settings, codes)
+        except fedex_hs.LookupFailure:
+            raise _lookup_error() from None
     for number, item in enumerate(form["items"], 1):
         rule = rules.get(item["hs_code"])
         reason = fedex_hs.validate_line(item, rule) if rule else "未找到匹配的 FedEx 商品编码。"
@@ -206,11 +211,24 @@ def _check_hs_before_submit(db, invoice_id, claims, request, settings):
             raise HTTPException(422, f"第 {number} 行商品，{reason}")
 
 
-def act(db, invoice_id, claims, request, action):
+def other_waybill(db, shipment):
+    return db.scalar(select(Shipment.id).where(
+        Shipment.invoice_id == shipment.invoice_id, Shipment.sandbox == shipment.sandbox,
+        Shipment.id != shipment.id, Shipment.status.in_(("created", "creating", "uncertain")),
+    ).limit(1)) is not None
+
+
+def act(db, invoice_id, claims, request, action, *, auto_issues=None, hs_rules=None):
+    automatic = auto_issues is not None
     settings = get_settings()
     if action == "submit":
-        _check_hs_before_submit(db, invoice_id, claims, request, settings)
-    invoice, actor, shipment, row, view = _target(db, invoice_id, claims, request, settings)
+        _check_hs_before_submit(db, invoice_id, claims, request, settings, hs_rules)
+    invoice, actor, shipment, row, view = _target(db, invoice_id, claims, request, settings, automatic=automatic)
+    if automatic and row:
+        raise HTTPException(409, "本票已有申报记录，请重新核对。")
+    if automatic and action == "submit" and (auto_issues or other_waybill(db, shipment)
+                                             or shipment.source_version != edit_version(invoice)):
+        raise HTTPException(422, "请核对订单变更、其他运单及分票金额。")
     if action == "refresh":
         if not view["can_refresh"]:
             raise HTTPException(409, "当前申报单不可在线查询。")
@@ -229,6 +247,11 @@ def act(db, invoice_id, claims, request, action):
         raise HTTPException(409, view["submit_blocker"])
     form = request.form.model_dump()
     forms.validate_form(form, shipment, view["fields"], submit=action == "submit", manual=action == "manual")
+    if automatic and action == "submit" and view["kind"] == "C" and form["currency"] != "CNY":
+        currency = db.get(Currency, form["currency"])
+        total = sum(Decimal(item["unit_price"]) * item["quantity"] for item in form["items"])
+        if not currency or not currency.active or currency.rate_to_cny <= 0 or total * currency.rate_to_cny >= 5000:
+            raise HTTPException(422, "请人工核对外币货值折算结果是否符合 C 类申报限额。")
     if not row:
         row = Declaration(shipment_id=shipment.id, version=0, channel=view["channel"], carrier_context={}, receipt="")
         db.add(row)
@@ -236,7 +259,8 @@ def act(db, invoice_id, claims, request, action):
         raise HTTPException(409, "登记回执不能同时修改已提交的申报资料。")
     row.form_data = form
     if action == "save":
-        _change(db, row, actor, "draft", "已保存申报草稿。")
+        row.carrier_context = {"issues": auto_issues} if auto_issues else {}
+        _change(db, row, actor, "draft", "建单后已自动预填，请核对申报资料。" if automatic else "已保存申报草稿。")
         _commit(db)
     elif action == "manual":
         message = "已人工核对官网退回。" if request.outcome == "rejected" else "已人工核对并登记官网结果。"
@@ -253,7 +277,8 @@ def act(db, invoice_id, claims, request, action):
             raise HTTPException(422, reason)
         row.submitted_at = beijing_now()
         row.next_query_at = row.submitted_at + TIMEOUT if view["carrier"] == "FEDEX" else None
-        _change(db, row, actor, "submitting", "已确认提交，正在等待承运商响应。", snapshot=True)
+        message = "建单后自动提交，正在等待承运商响应。" if automatic else "已确认提交，正在等待承运商响应。"
+        _change(db, row, actor, "submitting", message, snapshot=True)
         dispatch(db, row, adapter.submit, payload, settings, actor, query=False)
     return detail(db, invoice_id, claims, request.shipment_id)
 

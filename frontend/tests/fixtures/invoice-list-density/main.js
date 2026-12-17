@@ -63,7 +63,15 @@ for (const client of Object.values(clients)) {
   if (!client?.defaults) continue
   client.defaults.adapter = async request => {
     state.requests.push({ url: request.url, method: request.method, params: request.params })
-    if (waybill && client === clients.invoiceShippingClient) return waybill(request)
+    if (client === clients.invoiceShippingClient) {
+      try {
+        if (!waybill) throw new Error('预览链接缺少 waybill=1')
+        return await waybill(request)
+      } catch (error) {
+        error.response = { data: { detail: '模拟面单读取失败 · ' + error.message } }
+        throw error
+      }
+    }
     if (request.method !== 'get') {
       state.writes.push({ url: request.url, method: request.method })
       throw new Error(`Fixture rejects writes: ${request.method} ${request.url}`)

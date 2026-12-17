@@ -451,9 +451,11 @@
     />
 
     <ShipmentSettlementDialog v-if="shipmentInvoice" :invoice="shipmentInvoice" @close="shipmentInvoice = null" @saved="refreshUpdate" />
-    <InvoiceWaybillDialog v-if="waybillInvoice" :key="waybillInvoice.id" :invoice="waybillInvoice" @close="waybillInvoice = null"
-      @declaration="openDeclaration(waybillInvoice, $event)" />
+    <InvoiceWaybillDialog ref="waybillDialog" v-if="waybillInvoice" :key="waybillInvoice.id" :invoice="waybillInvoice" @close="waybillInvoice = null"
+      @declaration="openDeclaration(waybillInvoice, $event)"
+      @auto-declaration="openDeclaration(waybillInvoice, $event.shipment_id, $event)" />
     <InvoiceDeclarationDialog v-if="declaration" :key="declaration.invoice.id" v-bind="declaration"
+      @declaration-updated="waybillDialog?.clearDeclaration($event)"
       @close="declaration = null" @waybill="waybillInvoice = declaration.invoice; declaration = null" />
     <InvoiceScreenshotImport
       :presale-enabled="shipmentCapabilities.enabled"
@@ -552,10 +554,12 @@ const isMobile = useInvoiceMobile()
 const invoiceDetailRef = ref(null)
 const customerReconcileId = ref(null)
 const InvoiceDeclarationDialog = defineAsyncComponent(() => import('./components/InvoiceDeclarationDialog.vue'))
+const waybillDialog = ref(null)
 const { waybillInvoice, declaration } = listPage
-function openDeclaration(invoice, shipmentId) {
-  declaration.value = { invoice, shipmentId }
-  waybillInvoice.value = null
+function openDeclaration(invoice, shipmentId, autoDeclaration) {
+  if (!invoice) return
+  declaration.value = { invoice, shipmentId, autoDeclaration }
+  if (!autoDeclaration) waybillInvoice.value = null
 }
 onDeactivated(() => {
   waybillInvoice.value = null

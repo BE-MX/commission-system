@@ -26,7 +26,9 @@
             <span v-if="selected.print_channel && !data.sandbox">打印渠道 {{ selected.print_channel }}</span>
             <span v-if="selected.printer && !data.sandbox">{{ selected.printer }}</span>
           </div>
-          <div v-if="selected.status === 'created'" v-permission="'invoice_declaration:write'">
+          <el-alert v-if="autoDeclaration && canDeclare" :type="autoDeclaration.status === 'pending' ? 'info' : 'warning'"
+            :title="'建单时的申报结果 · ' + autoDeclaration.message" :closable="false" />
+          <div v-if="selected.status === 'created' && canDeclare">
             <GlassButton :disabled="busy" @click="$emit('declaration', selected.id)">打开申报单</GlassButton>
           </div>
           <el-alert v-if="selected.error" type="error" :title="selected.error" :closable="false" />
@@ -68,6 +70,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import { invoiceShipping } from '@/api/invoiceShipping'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import { confirmAction, isFeedbackCancelled } from '@/utils/feedback'
@@ -77,9 +80,12 @@ import InvoiceLabelPreview from './InvoiceLabelPreview.vue'
 import InvoiceWaybillForm from './InvoiceWaybillForm.vue'
 
 const props = defineProps({ invoice: { type: Object, required: true } })
-defineEmits(['close', 'declaration'])
+const emit = defineEmits(['close', 'declaration', 'auto-declaration'])
+const auth = useAuthStore()
+const canDeclare = computed(() => auth.hasPermission('invoice_declaration:write'))
 const { data, draft, errors, error, latest, selected, shipments, loading, writing, busy, uncertain,
-  canAdd, canReprint, add, read, select, submit } = useInvoiceWaybill(props.invoice.id, invoiceShipping)
+  autoDeclaration, clearDeclaration, canAdd, canReprint, add, read, select, submit } = useInvoiceWaybill(props.invoice.id, invoiceShipping, canDeclare)
+defineExpose({ clearDeclaration })
 const content = ref(null)
 const adding = computed(() => draft.value && latest.value?.status === 'created')
 const additional = computed(() => shipments.value.some(row => row.status === 'created'))
@@ -106,7 +112,8 @@ async function confirm(body) {
   const message = body
     ? [invoice_no, carrier.value, body.recipient.name, body.recipient.city, body.recipient.country, body.weight_kg + ' kg'].join(' · ')
       + '。' + (draftAccount.value ? '本次月结账号 ' + draftAccount.value + '。' : '') + previousHint.value
-      + '将向承运商发送收寄件信息、品名、数量、货值和原产地。建单后请在申报单中办理或登记国内申报。'
+      + '将向承运商发送收寄件信息、品名、数量、货值和原产地。'
+      + (body.auto_declare ? data.value.auto_declare_hint || '建单后将自动填写申报单，校验通过后自动提交申报。' : '建单后请另行安排国内申报。')
       + (sandbox ? '仅提交测试环境，不产生正式运费。' : '正式下单可能产生运费。运费寄付，关税收方支付。') + printHint.value
     : '将重印 ' + selected.value.carrier + ' 运单 ' + selected.value.tracking_no
       + (shipmentAccount.value ? '（月结账号 ' + shipmentAccount.value + '）' : '') + '，将按当前渠道设置排队，请先确认没有重复打印。'
@@ -128,7 +135,8 @@ async function startAnother() {
   content.value?.scrollIntoView({ block: 'start' })
 }
 async function write(action) {
-  await submit(action, confirm)
+  const followUp = await submit(action, confirm)
+  if (followUp && canDeclare.value) emit('auto-declaration', followUp)
   await nextTick()
   const invalid = content.value?.querySelector('.el-form-item.is-error')
   if (invalid) {

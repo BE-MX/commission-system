@@ -39,13 +39,15 @@ class DeclarationForm(Form):
     extra: Extra = Field(default_factory=dict)
 
 
-class Target(Form):
+class ShipmentRef(Form):
     shipment_id: int = Field(gt=0)
+
+
+class Target(ShipmentRef):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class HSQuery(Form):
-    shipment_id: int = Field(gt=0)
+class HSQuery(ShipmentRef):
     code: str = Field(default="", pattern=r"^(?:[0-9]{4,10})?$")
     name: str = Field(default="", max_length=100)
     codes: list[Annotated[str, StringConstraints(pattern=r"^[0-9]{10}$")]] = Field(default_factory=list, max_length=20)
@@ -72,6 +74,10 @@ def channel_for(shipment):
 
 
 def route(shipment):
+    return route_for(channel_for(shipment))
+
+
+def route_for(channel):
     from app.invoice_shipping import dhl_declaration, fedex_declaration
     return {
         "DHL普货": ("C", dhl_declaration),
@@ -79,7 +85,7 @@ def route(shipment):
         "DHL9610": ("9610", dhl_declaration),
         "FEDEX普货": ("C", fedex_declaration),
         "FEDEX9610": ("9610", None),
-    }.get(channel_for(shipment), ("manual", None))
+    }.get(channel, ("manual", None))
 
 
 def account(shipment, settings):
@@ -102,14 +108,21 @@ def configured(shipment, settings):
         return "请在承运商官网完成申报后登记结果。"
     if shipment.sandbox != settings.SHIPPING_SANDBOX:
         return "运单与申报环境不一致。"
-    if shipment.carrier == "FEDEX":
+    return account(shipment, settings)[1] or activation(channel_for(shipment), settings)
+
+
+def activation(channel, settings):
+    kind, adapter = route_for(channel)
+    if not adapter:
+        return "请在承运商官网完成申报后登记结果。"
+    if channel.startswith("FEDEX"):
         enabled = settings.FEDEX_DECLARATION_ENABLED
     else:
         enabled = {"C": settings.DHL_DPS_C_ENABLED, "D": settings.DHL_DPS_D_ENABLED,
                    "9610": settings.DHL_DPS_9610_ENABLED}[kind]
     if not enabled:
         return "该渠道在线申报尚未启用，可先保存草稿。"
-    return account(shipment, settings)[1] or adapter.blocker(kind, settings)
+    return adapter.blocker(kind, settings)
 
 
 def default_form(invoice, shipment, fields):

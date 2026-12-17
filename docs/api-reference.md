@@ -44,6 +44,10 @@
 
 统一前缀 `/api/invoice-shipping/{invoice_id}`。同时要求 `invoice:write`、`invoice_shipping:write` 和当前可操作的订单范围，服务端复查实时权限。成功返回私有、不可缓存的响应。详见[面单操作与配置](invoice-shipping.md)。
 
+详情的 `auto_declare` 标识该操作人和渠道能否联办，`auto_declare_hint` 用于建单确认，包含开通状态。确认后 POST 根路径传布尔值 `auto_declare=true`，额外要求申报权限。省略或传 false 仅制单。承运商出单且运单已保存后，服务端再次核对权限和版本，执行预填、校验和提交。配置改变后需重新确认。
+
+本次联办结果见 `auto_declaration`，字段为 `shipment_id`、`status`、`message` 和 `issues`。只在匹配本次运单时展示。缺资料 `needs_input`、受限 `blocked` 和明确退回 `rejected` 时打开该票申报单。已受理 `pending`、不确定 `uncertain` 和无法确认 `unavailable` 时先查询，不重发。缺项含 `field`、`msg`、`item`（0 为表头，商品从 1 起）。自动草稿重开可从 `selected.issues` 读取，人工保存或提交后清空。GET 和补打返回 `auto_declaration=null`，不发起申报。
+
 详情顶层 `dhl_account_label` 对应当前发票拟使用的月结账号用途及尾号，`shipment` 和 `shipments` 中的同名字段对应各自的建单记录。非 DHL 和未留存账号的旧运单返回空字符串。建单请求不得传入账号或渠道。DHL9610 未启用、账号配置无效或确认后账号发生变化时拒绝建单（409），已生成运单仍可按原权限查看、补打。
 
 | 方法 | 相对路径 | 说明 |

@@ -157,6 +157,7 @@ class Settings(BaseSettings):
 
     # Carrier creation uses a separate FedEx project from tracking.
     SHIPPING_SANDBOX: bool = True
+    SHIPPING_DECLARATION_PROFILES: list[dict] = Field(default_factory=list, repr=False)
     DHL_DPS_C_ENABLED: bool = False
     DHL_DPS_D_ENABLED: bool = False
     DHL_DPS_9610_ENABLED: bool = False

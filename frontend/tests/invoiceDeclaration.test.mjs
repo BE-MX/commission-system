@@ -464,3 +464,27 @@ test('exact lookup groups at most twenty unique codes and retains single-code re
   assert.deepEqual(calls, [{ shipment_id: 1, codes: codes.slice(0, 20) }, { shipment_id: 1, code: codes[20], name: '' }])
   for (const item of vm.form.value.items) assert.equal(vm.hsRows.get(item).match.hs_code, item.hs_code)
 })
+
+test('opening a declaration uses current issues and clears the create receipt on save or switch', async t => {
+  const current = [{ item: 1, field: 'name_cn', msg: '请核对中文品名。' }]
+  const invoiceDeclarations = {
+    read: async (_, id) => sample({ shipment_id: id, issues: id === 1 ? current : [] }),
+    write: async () => sample({ status: 'draft', revision: 'v2', issues: [] }),
+  }
+  const { vm, messages } = viewController(t, '../../src/views/invoice/components/InvoiceDeclarationDialog.vue',
+    'read, act, change, issues, initialNotice', {
+      '@props': { invoice: { id: 10 }, shipmentId: 1,
+        autoDeclaration: { shipment_id: 1, message: '请核对', issues: [{ item: 0, msg: '旧提示' }] } },
+      '@/api/invoiceShipping': { invoiceDeclarations },
+      '../composables/useInvoiceDeclaration': { declarationKindLabel, useInvoiceDeclaration },
+    })
+  await vm.read()
+  assert.deepEqual(vm.issues.value, current)
+  await vm.act('save')
+  assert.deepEqual(vm.issues.value, [])
+  assert.equal(vm.initialNotice.value, undefined)
+  assert.deepEqual(messages[0], { event: 'declaration-updated', args: [1] })
+  await vm.change(2)
+  assert.deepEqual(vm.issues.value, [])
+  assert.equal(vm.initialNotice.value, undefined)
+})
