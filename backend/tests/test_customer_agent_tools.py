@@ -273,31 +273,12 @@ def test_facts_apply_row_budget_and_return_stale_evidence_metadata(db, settings)
     for index in range(2, 60):
         _fact(db, customer.id, source.id, suffix=index)
     db.commit()
-    # Non-run callers retain the 50-row / 64 KiB cap.
-    non_run = {"sub": "7", "roles": [], "permissions": ["customer:read"]}
-    human_first = agent_service.get_customer_facts(
-        db, user=non_run, customer_id=customer.id, limit=100,
-        now=datetime(2026, 8, 31),
-    )
-    assert len(human_first["items"]) == 50
-    assert human_first["has_more"] is True
-    human_second = agent_service.get_customer_facts(
-        db, user=non_run, customer_id=customer.id,
-        cursor=human_first["cursor"], limit=50, now=datetime(2026, 8, 31),
-    )
-    assert len(human_second["items"]) == 9
-    assert human_second["has_more"] is False
-
-    # Agent Run identities enforce the 12 KB serialized output cap and default limit=20.
     result = agent_service.get_customer_facts(
-        db, user=_identity(customer.id), customer_id=customer.id,
+        db, user=_identity(customer.id), customer_id=customer.id, limit=100,
         now=datetime(2026, 8, 31),
     )
-    assert len(result["items"]) == 20
-    assert len(agent_service.serialize_envelope(result)) <= 11_976
+    assert len(result["items"]) == 50
     assert result["has_more"] is True
-    assert result["truncated"] is True
-    assert result["next_page_hint"]
     stale_item = next(item for item in result["items"] if item["fact_id"] == stale.id)
     assert stale_item["stale"] is True
     assert stale_item["can_support_current_claim"] is False
@@ -305,18 +286,12 @@ def test_facts_apply_row_budget_and_return_stale_evidence_metadata(db, settings)
     assert ref["customer_id"] == customer.id
     assert ref["freshness"] == "stale"
     assert len(ref["evidence_content_hash"]) == 64
-
-    seen_ids = [item["fact_id"] for item in result["items"]]
-    cursor = result["cursor"]
-    while cursor:
-        page_res = agent_service.get_customer_facts(
-            db, user=_identity(customer.id), customer_id=customer.id,
-            cursor=cursor, limit=50, now=datetime(2026, 8, 31),
-        )
-        assert len(agent_service.serialize_envelope(page_res)) <= 11_976
-        seen_ids.extend(item["fact_id"] for item in page_res["items"])
-        cursor = page_res["cursor"] if page_res["has_more"] else None
-    assert len(seen_ids) == 59 and len(set(seen_ids)) == 59
+    second = agent_service.get_customer_facts(
+        db, user=_identity(customer.id), customer_id=customer.id,
+        cursor=result["cursor"], limit=50, now=datetime(2026, 8, 31),
+    )
+    assert len(second["items"]) == 9
+    assert second["has_more"] is False
 
 
 @pytest.mark.skipif(agent_service is None, reason="service not implemented")

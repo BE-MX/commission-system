@@ -42,17 +42,14 @@ from app.customer.agent_query_service import (
 from app.customer.agent_tool_contract import (
     MAX_LIST_BYTES, MAX_LIST_ITEMS, MAX_NESTED_ITEMS,
     MAX_PROFILE_BYTES, MAX_SECTION_BYTES, MAX_SOURCE_BYTES, MAX_SOURCE_CHARS,
-    MAX_STRING_CHARS, PROFILE_SECTIONS, SOURCE_LOCATOR_HINT, CustomerAgentAccessError,
+    MAX_STRING_CHARS, PROFILE_SECTIONS, CustomerAgentAccessError,
     clip as _clip,
     decode_cursor,
     deny as _deny,
-    effective_list_limit as _effective_list_limit,
-    effective_max_bytes as _effective_max_bytes,
     encode_cursor,
     envelope as _envelope,
     fit as _fit,
     fit_page as _fit_page,
-    is_agent_run as _is_agent_run,
     page as _page,
     plain_text as _plain_text,
     serialize_envelope,
@@ -152,11 +149,7 @@ def get_customer_profile(
         "truncated": truncated,
         "truncation_reason": "string_or_section_budget" if truncated else None,
     })
-    return _fit(
-        result,
-        max_bytes=_effective_max_bytes(user, MAX_PROFILE_BYTES),
-        agent_run=_is_agent_run(user),
-    )
+    return _fit(result, max_bytes=MAX_PROFILE_BYTES)
 
 
 def _fact_ref(
@@ -175,7 +168,7 @@ def _fact_ref(
 def get_customer_facts(
     db: Session, *, user: dict, customer_id: int, fact_keys: list[str] | None = None,
     layers: list[str] | None = None, statuses: list[str] | None = None,
-    cursor: str | None = None, limit: int | None = None, now: datetime | None = None,
+    cursor: str | None = None, limit: int = 50, now: datetime | None = None,
 ) -> dict:
     access = _access(db, user, customer_id)
     customer_id = access.customer_id
@@ -194,7 +187,7 @@ def get_customer_facts(
     filters = {"fact_keys": fact_keys or [], "layers": layers or [], "statuses": statuses or []}
     page, has_more = ascending_id_page(
         query, CustomerFact.id, user=user, customer_id=customer_id, filters=filters,
-        profile_version=version_no, cursor=cursor, limit=_effective_list_limit(user, limit),
+        profile_version=version_no, cursor=cursor, limit=limit,
     )
     current = now or beijing_now()
     items, refs = [], []
@@ -226,7 +219,7 @@ def get_customer_facts(
 def get_customer_orders(
     db: Session, *, user: dict, customer_id: int, date_from: date | None = None,
     date_to: date | None = None, include_items: bool = False,
-    cursor: str | None = None, limit: int | None = None,
+    cursor: str | None = None, limit: int = 50,
 ) -> dict:
     access = _access(db, user, customer_id)
     customer_id = access.customer_id
@@ -248,7 +241,7 @@ def get_customer_orders(
     page, has_more = descending_pair_page(
         query, CustomerOrder.account_date, CustomerOrder.id, sort_type=date,
         user=user, customer_id=customer_id, filters=filters,
-        profile_version=version_no, cursor=cursor, limit=_effective_list_limit(user, limit),
+        profile_version=version_no, cursor=cursor, limit=limit,
     )
     detail_by_order: dict[int, list[CustomerOrderItem]] = {}
     if include_items and page:
@@ -359,7 +352,7 @@ def search_customer_messages(
 
 def get_customer_actions(
     db: Session, *, user: dict, customer_id: int, statuses: list[str] | None = None,
-    cursor: str | None = None, limit: int | None = None,
+    cursor: str | None = None, limit: int = 50,
 ) -> dict:
     access = _access(db, user, customer_id)
     customer_id = access.customer_id
@@ -375,7 +368,7 @@ def get_customer_actions(
     page, has_more = descending_pair_page(
         query, CustomerAction.action_date, CustomerAction.id, sort_type=date,
         user=user, customer_id=customer_id, filters=filters,
-        profile_version=version_no, cursor=cursor, limit=_effective_list_limit(user, limit),
+        profile_version=version_no, cursor=cursor, limit=limit,
     )
     items = [{
         "action_id": row.id, "action_type": row.action_type, "priority": row.priority,
@@ -417,7 +410,7 @@ def get_customer_evidence(
         json.dumps(ids, separators=(",", ":")).encode()).hexdigest()}
     selected, has_more, next_cursor = _page(
         ordered_rows, user=user, customer_id=customer_id, filters=filters,
-        profile_version=version_no, cursor=cursor, limit=_effective_list_limit(user, None),
+        profile_version=version_no, cursor=cursor, limit=MAX_LIST_ITEMS,
     )
     current = beijing_now()
     refs, items = [], []
@@ -463,40 +456,16 @@ def get_customer_source_chunks(
     start = int((locator or {}).get("start") or 0)
     if start < 0 or start > len(raw):
         raise ValueError("INVALID_SOURCE_LOCATOR")
-    step_chars = min(maximum, max(0, len(raw) - start))
-    chunk = _plain_text(raw[start: start + step_chars], maximum)
-    run_caller = _is_agent_run(user)
-    target_max_bytes = _effective_max_bytes(user, MAX_SOURCE_BYTES)
-
-    def _source_envelope(slice_chars: int, content_text: str) -> dict:
-        env = _envelope(profile_version=None, data_as_of=row.occurred_at or row.captured_at, items=[{
-            "source_record_id": row.id, "source_system": row.source_system,
-            "source_entity_type": row.source_entity_type,
-            "locator": {"start": start, "length": len(content_text)}, "content": content_text,
-            "content_hash": hashlib.sha256(content_text.encode()).hexdigest(),
-            "untrusted_content": True,
-        }])
-        env["customer_id"] = customer_id
-        if run_caller and (start + slice_chars < len(raw) or slice_chars < step_chars):
-            env["truncated"] = True
-            env["has_more"] = True
-            env["truncation_reason"] = "output_budget" if slice_chars < step_chars else "page_limit"
-            env["next_page_hint"] = SOURCE_LOCATOR_HINT
-            env["next_locator"] = {"start": start + slice_chars}
-        return env
-
-    result = _source_envelope(step_chars, chunk)
-    if run_caller and len(serialize_envelope(result)) > target_max_bytes and step_chars > 0:
-        lo, hi = 0, step_chars
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            candidate = _plain_text(raw[start: start + mid], mid)
-            if len(serialize_envelope(_source_envelope(mid, candidate))) <= target_max_bytes:
-                lo = mid
-            else:
-                hi = mid - 1
-        result = _source_envelope(lo, _plain_text(raw[start: start + lo], lo))
-    return _fit(result, max_bytes=target_max_bytes, agent_run=run_caller)
+    chunk = _plain_text(raw[start: start + maximum], maximum)
+    result = _envelope(profile_version=None, data_as_of=row.occurred_at or row.captured_at, items=[{
+        "source_record_id": row.id, "source_system": row.source_system,
+        "source_entity_type": row.source_entity_type,
+        "locator": {"start": start, "length": len(chunk)}, "content": chunk,
+        "content_hash": hashlib.sha256(chunk.encode()).hexdigest(),
+        "untrusted_content": True,
+    }])
+    result["customer_id"] = customer_id
+    return _fit(result, max_bytes=MAX_SOURCE_BYTES)
 
 
 __all__ = [

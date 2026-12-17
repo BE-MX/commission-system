@@ -16,13 +16,6 @@ from app.core.config import get_settings
 
 SCHEMA_VERSION = "customer_agent_tool_v1"
 MAX_LIST_ITEMS = 50
-AGENT_RUN_DEFAULT_LIST_LIMIT = 20
-AGENT_RUN_MAX_TOOL_OUTPUT_BYTES = 12_000
-MCP_OK_ENVELOPE_OVERHEAD_BYTES = 24
-AGENT_RUN_ENVELOPE_MAX_BYTES = AGENT_RUN_MAX_TOOL_OUTPUT_BYTES - MCP_OK_ENVELOPE_OVERHEAD_BYTES
-NEXT_PAGE_HINT = "Pass cursor to fetch the next page, or narrow filters (fact_keys/layers/statuses/date_from/limit)."
-PROFILE_SECTIONS_HINT = "Pass sections=[...] to request specific remaining profile sections."
-SOURCE_LOCATOR_HINT = "Pass locator={'start': next_start} or smaller max_chars to read remaining source text."
 MAX_NESTED_ITEMS = 100
 MAX_STRING_CHARS = 2_000
 MAX_PROFILE_BYTES = 32 * 1024
@@ -45,22 +38,6 @@ class CustomerAgentAccessError(ValueError):
 
 def deny() -> None:
     raise CustomerAgentAccessError("CUSTOMER_NOT_FOUND_OR_FORBIDDEN")
-
-
-def is_agent_run(user: dict | None) -> bool:
-    return bool(isinstance(user, dict) and user.get("_agent_run"))
-
-
-def effective_max_bytes(user: dict | None, default_max_bytes: int) -> int:
-    if is_agent_run(user):
-        return min(default_max_bytes, AGENT_RUN_ENVELOPE_MAX_BYTES)
-    return default_max_bytes
-
-
-def effective_list_limit(user: dict | None, limit: int | None) -> int:
-    if limit is None:
-        return AGENT_RUN_DEFAULT_LIST_LIMIT if is_agent_run(user) else MAX_LIST_ITEMS
-    return min(max(int(limit), 1), MAX_LIST_ITEMS)
 
 
 def effective_permissions(user: dict) -> list[str]:
@@ -235,25 +212,11 @@ def _prune_growth_field(value: dict, field: str, max_bytes: int) -> None:
 def fit(
     value: dict, *, max_bytes: int,
     cursor_for_count: Callable[[int], str] | None = None,
-    agent_run: bool = False,
 ) -> dict:
-    if agent_run:
-        if value.get("has_more"):
-            value["truncated"] = True
-            if not value.get("truncation_reason"):
-                value["truncation_reason"] = "page_limit"
-            value.setdefault("next_page_hint", NEXT_PAGE_HINT)
-        elif value.get("truncated") and isinstance(value.get("sections"), dict):
-            value.setdefault("next_page_hint", PROFILE_SECTIONS_HINT)
     if len(serialize_envelope(value)) <= max_bytes:
         return value
     value["truncated"] = True
     value["truncation_reason"] = "output_budget"
-    if agent_run:
-        if isinstance(value.get("sections"), dict):
-            value.setdefault("next_page_hint", PROFILE_SECTIONS_HINT)
-        elif cursor_for_count is not None:
-            value.setdefault("next_page_hint", NEXT_PAGE_HINT)
     items = value.get("items")
     if isinstance(items, list):
         original_count = len(items)
@@ -270,15 +233,6 @@ def fit(
         if cursor_for_count is not None and len(items) < original_count:
             value["has_more"] = True
             value["cursor"] = cursor_for_count(len(items))
-            while items and len(serialize_envelope(value)) > max_bytes:
-                if len(items) == 1:
-                    if _shrink_single_item(value, max_bytes):
-                        break
-                    raise ValueError("OUTPUT_BUDGET_EXCEEDED")
-                items.pop()
-                if parallel_refs:
-                    refs.pop()
-                value["cursor"] = cursor_for_count(len(items))
     sections = value.get("sections")
     if isinstance(sections, dict):
         for key in reversed(list(sections)):
@@ -310,12 +264,11 @@ def fit_page(
         profile_version=profile_version,
     ) if incoming_cursor else 0
     return fit(
-        value, max_bytes=effective_max_bytes(user, max_bytes),
+        value, max_bytes=max_bytes,
         cursor_for_count=lambda count: encode_cursor(
             user=user, customer_id=customer_id, filters=filters,
             profile_version=profile_version, position=position + count,
         ),
-        agent_run=is_agent_run(user),
     )
 
 

@@ -11,10 +11,8 @@ from app.customer.agent_tool_contract import (
     MAX_LIST_ITEMS,
     decode_keyset_cursor,
     deny,
-    effective_max_bytes,
     encode_keyset_cursor,
     fit,
-    is_agent_run,
 )
 
 
@@ -83,12 +81,7 @@ def finish_keyset_page(
 
     value["has_more"] = has_more
     value["cursor"] = cursor_for_count(len(rows)) if has_more else None
-    return fit(
-        value,
-        max_bytes=effective_max_bytes(user, max_bytes),
-        cursor_for_count=cursor_for_count,
-        agent_run=is_agent_run(user),
-    )
+    return fit(value, max_bytes=max_bytes, cursor_for_count=cursor_for_count)
 
 
 def id_key(row) -> dict:
