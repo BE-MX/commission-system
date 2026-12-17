@@ -1,5 +1,20 @@
 # 莱莎方舟 数据库表参考
 
+## 客户下单门户配件产品族（306_portal_accessory_families）
+
+父迁移为 `304_print_center`。只改表结构，不建默认族，不回填商品，不改小满快照。原有头发族和商品的两个新增字段均为 SQL NULL。
+
+| 表 | 列 | 含义 |
+| --- | --- | --- |
+| `ark_order_portal_product_families` | 新增 `option_axes_json` JSON，可空 | NULL 表示头发族。配件族按顺序保存各层的 `label` 和候选 `values`，颜色单独取商品颜色 |
+| `ark_order_portal_catalog_items` | 新增 `option_values_json` JSON，可空 | 配件商品按层级顺序保存所选值，如 `["Roll","5 mm"]`。未按规格归类时为 NULL |
+| `ark_order_portal_product_families` | `sale_unit` VARCHAR(32) 改为可空 | NULL 表示沿用各成员的销售单位，允许 Micro Beads 同族按瓶或卷销售。Thread 固定用 `piece` |
+| `ark_order_portal_product_families` | `unit_weight_grams` NUMERIC(14,6) 改为可空 | 配件族为 NULL，表示没有用于自动算运费的单重。头发族仍要求正克重 |
+
+配件族的 `allowed_grades` 存空数组。商品的 `grade` 为 NULL 时，须结合 `family_id` 和 `option_values_json` 判断归属。未归类商品三列都为空，已归类配件有族和规格值，已归类头发有族和工艺档。199 的 `ck_op_catalog_family_grade` 未改，已有族且工艺档为空时，`grade IN (...)` 的结果为 UNKNOWN，MySQL 的 CHECK 允许通过。服务层按族类型校验组合。
+
+**降级限制**　只要任一族有规格层级、销售单位为空或单位克重为空，或任一商品仍有规格值，降级就会在改表前中止。只移出商品或停用配件族仍不足以降级。检查通过后才恢复两列非空并删除新增列。生产退回按[配件族上线步骤](requirements/2026-09-30-customer-order-portal/rollout.md)处理，不执行数据库降级。
+
 ## 订单发票物流面单（302_invoice_shipping）
 
 - `ark_invoice_shipments` 关联 `ark_invoices.id`，保存申请人、客户标识、订单版本、渠道、参考号、寄递信息、运单号、PDF、页数和结果。状态依次为 creating 及 created、failed 或 uncertain 之一。唯一键 `(invoice_id, sandbox, previous_id)` 约束同一次确认只能提交一次，首票的 previous_id 为 0。按运单号、环境索引，验货关联会检查客户。PDF 按需加载，面单及收寄资料按订单权限保护。

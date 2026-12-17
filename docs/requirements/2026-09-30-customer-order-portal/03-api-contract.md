@@ -168,11 +168,13 @@ not_found只观察，原POST可能锁外取证或仍执行，不能证明失败/
 | 方法及客户路径 | 参数 | 返回 |
 | --- | --- | --- |
 | GET `/catalog` | keyword<=100；category；in_stock_only；page/page_size；sort=curated/name | 授权商品卡片，过滤后的分类/facet/count |
+| GET `/catalog/families` | 当前客户目录权限 | 只统计已授权且已发布的可见成员。配件族按原顺序返回裁剪后的 `option_axes`、去重颜色数和销售单位列表 |
+| GET `/catalog/families/{code}` | 启用且有可见成员的族编码 | 按实际商品返回 `variants`。配件按 `option_values` 和颜色定位商品，不从选项拼出未授权组合 |
 | GET `/catalog/{item_id}` | 当前授权目录中的 item_id | 该系列/颜色的允许规格、标准单位的展示、价格/库存状态 |
 | POST `/quotes` | items、delivery、customer_po、remark | 创建客户绑定 quote，201；过期/失效目录返回明确错误 |
 | GET `/quotes/{quote_id}` | 仅创建该 quote 的账号 | 不可变报价预览与到期时间；不重新计算覆盖 |
 
-目录 item 字段包括 item_id、model_name、color_name、customer_sku nullable、length_display、weight_display、sale_unit、image_url（本站受控资源）、availability=available/unavailable/unknown、inventory_observed_at、min_order_qty、step_qty、unit_price nullable、currency。无 view_price 时不返回 unit_price、价格区间或价格排序功能。库存展示用 `stock_display` 分档。目录与产品族库存刷新里的 `max_order_qty` 仅向有下单及价格权限的客户返回，按下文购物车规则分档。
+目录 item 字段包括 item_id、model_name、color_name、customer_sku nullable、length_display、weight_display、sale_unit、image_url（本站受控资源）、availability=available/unavailable/unknown、inventory_observed_at、min_order_qty、step_qty、unit_price nullable、currency。已按规格归类的配件返回空字符串长度和重量，按商品销售单位下单。无 view_price 时不返回 unit_price、价格区间或价格排序功能。库存展示用 `stock_display` 分档。目录与产品族库存刷新里的 `max_order_qty` 仅向有下单及价格权限的客户返回，按下文购物车规则分档。归类、近景筛选、图片权限和错误条件见[产品族与色块库](../../api-reference.md#客户下单门户产品族与色块库2026-10-19)。
 
 请求结构：
 
