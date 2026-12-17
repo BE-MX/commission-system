@@ -36,10 +36,11 @@ export function viewController(t, path, names, extraModules = {}) {
       const declaration = binding.startsWith('{') ? binding.replace(/\bas\b/g, ':') : '{ default: ' + binding + ' }'
       return 'const ' + declaration + ' = modules[' + JSON.stringify(key) + '];'
     }).replace(/export (?=(?:function|const))/g, '')
-  const vm = scope.run(() => new Function('modules', 'defineProps', 'defineEmits', script + '\nreturn { ' + names + ' };')(
-    modules, () => extraModules['@props'] || {}, () => (event, ...args) => messages.push({ event, args }),
+  const exposed = {}
+  const vm = scope.run(() => new Function('modules', 'defineProps', 'defineEmits', 'defineExpose', script + '\nreturn { ' + names + ' };')(
+    modules, () => extraModules['@props'] || {}, () => (event, ...args) => messages.push({ event, args }), bindings => Object.assign(exposed, bindings),
   ))
   t.after(() => scope.stop())
-  return { vm, auth, messages }
+  return { vm, auth, messages, exposed }
 }
 

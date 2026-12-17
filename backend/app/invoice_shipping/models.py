@@ -91,3 +91,42 @@ class PrintDevice(Base):
     is_paused = Column(Boolean, nullable=False, comment="是否本机暂停")
     version = Column(String(32), nullable=False, comment="助手版本号")
     last_seen = Column(DateTime, nullable=False, comment="最近上报时间（北京时间）")
+
+
+class Declaration(Base):
+    __tablename__ = "ark_invoice_declarations"
+    __table_args__ = (
+        Index("idx_inv_decl_due", "next_query_at", "shipment_id"),
+        {"comment": "按已出单运单保存的申报单"},
+    )
+
+    shipment_id = Column(BigInteger, ForeignKey("ark_invoice_shipments.id", ondelete="RESTRICT"), primary_key=True, comment="建单记录，每票一份申报单")
+    channel = Column(String(20), nullable=False, comment="制单时的物流渠道")
+    version = Column(Integer, nullable=False, comment="操作版本，防止覆盖和重复提交")
+    status = Column(String(16), nullable=False, comment="草稿、提交、待回执、退回、结果不明、放行或人工登记")
+    form_data = Column(JSON, nullable=False, comment="业务员核对的申报数据")
+    receipt = Column(String(160), nullable=False, comment="承运商回执或人工核对凭证号")
+    message = Column(String(500), nullable=False, comment="最近一次结果说明")
+    carrier_context = Column(JSON, nullable=False, comment="承运商查询所需标识，不含凭据")
+    submitted_at = Column(DateTime, comment="最近发起提交时间（北京时间）")
+    next_query_at = Column(DateTime, comment="下次自动查询时间（北京时间）")
+    query_until = Column(DateTime, comment="本票查询占用到期时间（北京时间）")
+    updated_at = Column(DateTime, nullable=False, comment="最近一次状态更新（北京时间）")
+
+
+class DeclarationEvent(Base):
+    __tablename__ = "ark_invoice_declaration_events"
+    __table_args__ = (
+        UniqueConstraint("shipment_id", "version", name="uq_inv_declaration_version"),
+        {"comment": "申报操作及承运商回执历史"},
+    )
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True, comment="历史记录编号")
+    shipment_id = Column(BigInteger, ForeignKey("ark_invoice_declarations.shipment_id", ondelete="RESTRICT"), nullable=False, comment="关联申报单")
+    version = Column(Integer, nullable=False, comment="操作版本")
+    status = Column(String(16), nullable=False, comment="操作后状态")
+    message = Column(String(500), nullable=False, comment="本次操作及回执说明")
+    receipt = Column(String(160), nullable=False, comment="本次回执号")
+    actor_id = Column(Integer, comment="操作人，后台查询为空")
+    snapshot = Column(JSON, comment="提交或人工登记时的表单快照")
+    created_at = Column(DateTime, nullable=False, comment="操作时间（北京时间）")

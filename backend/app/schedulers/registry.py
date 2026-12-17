@@ -252,6 +252,11 @@ def _register_jobs(scheduler: AsyncIOScheduler, *, outbound_mode: str) -> None:
     from app.invoice_shipping.print_queue import expire_unconfirmed, expire_center_labels
     scheduler.add_job(expire_center_labels, trigger="interval", minutes=1,
                       id="print_center_test_timeout", replace_existing=True, max_instances=1, coalesce=True)
+    if getattr(settings, "FEDEX_DECLARATION_ENABLED", False):
+        from app.invoice_shipping.declaration_poll import poll_receipts
+        scheduler.add_job(poll_receipts, trigger="interval", minutes=1, id="invoice_declaration_receipts",
+                          replace_existing=True, max_instances=1, coalesce=True)
+
     if not settings.SHIPPING_SANDBOX:
         scheduler.add_job(expire_unconfirmed, trigger="interval", minutes=1,
                           id="invoice_shipping_print_timeout", replace_existing=True, max_instances=1, coalesce=True)

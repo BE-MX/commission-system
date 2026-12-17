@@ -25,9 +25,30 @@
 
 测试渠道领取结果另含 `job.test_source=true`，状态列表采用 `carrier=TEST` 和 `TEST-` 开头的标识。沙箱只禁止正式承运商面单，测试标签能实际打印。中心等待领取 2 分钟、领取后等待回执 7 分钟。超时未确认须人工核对。详见[接入说明](invoice-shipping.md#统一打印中心接入仓库测试站)。
 
+## 订单发票申报单
+
+前缀 `/api/invoice-shipping/{invoice_id}/declarations`。要求 `invoice:write`、`invoice_declaration:write` 和当前可操作的发票范围。服务端按发票、客户、环境与已出单记录复查，复用私有且禁止缓存的响应。所有写操作均传 `shipment_id` 和最近读取的 `revision`。未返回确认结果时先查询，禁止无条件重发。
+
+| 方法 | 相对路径 | 说明 |
+| --- | --- | --- |
+| GET | 根路径 | 可选查询参数 `shipment_id`，默认最新已出单票。返回环境、订单号、票列表和 `selected`，无运单时为空。所选票含表单、额外字段、状态、版本、可用操作与历史。 |
+| POST | /hs-code | 只读。仅当 `selected.hs_lookup` 为真时可用。传 `shipment_id`，按 `name`（2 至 100 字）或 `code`（4 至 10 位）查询。单独传十位编码精查，同票多行可改传 `codes`（最多 20 个十位编码）。返回 `items`，含编码、中文名、限制、法定单位和精查后的有序要素及选项。 |
+| POST | /save | 传 `form` 保存未完成资料。币种沿用制单记录，通用商品行以外的字段按接口给出的 `fields` 分别写到表头或商品行的 `extra`。 |
+| POST | /submit | 传核对后的 `form`。按已存制单渠道和月结账号指纹选择 DHL 普货 C 类、DHL 报关 D 类、DHL9610 或 FedEx C 类，不能传入账号、渠道或环境。DHL C/D 类最多 50 行，D 类表头传 `tradeAreaCode`，一般贸易必填 `contrNo`，商品行传 `districtCode`、`dutyMode`，均按 `fields` 写入对应 `extra`。 |
+| POST | /refresh | 只查询支持在线回执的待处理运单。禁止通过此操作重新提交。 |
+| POST | /manual | 传 `form`、`receipt`、`outcome`（recorded 或 rejected）及 `note`，退回原因必填。仅允许人工渠道或无在线查询能力的待核实运单。已提交的商品内容不得随登记变更。 |
+
+写操作成功返回最新详情。按 `selected.status` 判断草稿 draft、提交中 submitting、待回执 pending、待核实 uncertain、退回 rejected、放行 completed 或人工登记完成 recorded。提交版本过期、业务状态不符返回 409，资料错误返回 422。哪些渠道可用见[申报说明](invoice-shipping.md#办理申报)。
+
 ## 订单发票物流面单
 
 统一前缀 `/api/invoice-shipping/{invoice_id}`。同时要求 `invoice:write`、`invoice_shipping:write` 和当前可操作的订单范围，服务端复查实时权限。成功返回私有、不可缓存的响应。详见[面单操作与配置](invoice-shipping.md)。
+
+详情的 `auto_declare` 标识该操作人和渠道能否联办，`auto_declare_hint` 用于建单确认，包含开通状态。确认后 POST 根路径传布尔值 `auto_declare=true`，额外要求申报权限。省略或传 false 仅制单。承运商出单且运单已保存后，服务端再次核对权限和版本，执行预填、校验和提交。配置改变后需重新确认。
+
+本次联办结果见 `auto_declaration`，字段为 `shipment_id`、`status`、`message` 和 `issues`。只在匹配本次运单时展示。缺资料 `needs_input`、受限 `blocked` 和明确退回 `rejected` 时打开该票申报单。已受理 `pending`、不确定 `uncertain` 和无法确认 `unavailable` 时先查询，不重发。缺项含 `field`、`msg`、`item`（0 为表头，商品从 1 起）。自动草稿重开可从 `selected.issues` 读取，人工保存或提交后清空。GET 和补打返回 `auto_declaration=null`，不发起申报。
+
+详情顶层 `dhl_account_label` 对应当前发票拟使用的月结账号用途及尾号，`shipment` 和 `shipments` 中的同名字段对应各自的建单记录。非 DHL 和未留存账号的旧运单返回空字符串。建单请求不得传入账号或渠道。DHL9610 未启用、账号配置无效或确认后账号发生变化时拒绝建单（409），已生成运单仍可按原权限查看、补打。
 
 | 方法 | 相对路径 | 说明 |
 | --- | --- | --- |

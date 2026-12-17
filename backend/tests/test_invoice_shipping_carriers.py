@@ -21,7 +21,9 @@ def settings():
         SHIPPING_FEDEX_ACCOUNT="test-account",
         DHL_API_USERNAME="dhl-test",
         DHL_API_PASSWORD="dummy",
-        SHIPPING_DHL_ACCOUNT="dhl-account",
+        SHIPPING_DHL_ACCOUNT="123456789",
+        SHIPPING_DHL_9610_ACCOUNT="987654321",
+        SHIPPING_DHL_9610_ENABLED=True,
     )
 
 
@@ -33,6 +35,7 @@ def payload():
         "address1": "First street", "address2": "",
     }
     return {
+        "dhl_channel": "DHL普货", "dhl_account": "123456789",
         "shipper": party,
         "recipient": {**party, "name": "Example Recipient", "company": "", "country": "US",
                       "city": "New York", "state": "NY", "postal_code": "10001",
@@ -128,7 +131,11 @@ def test_fedex_ships_one_parcel_retains_all_label_pages(wire, settings, payload,
 
 
 @pytest.mark.parametrize("sandbox", [True, False])
-def test_dhl_label_only_no_pickup(wire, settings, payload, label, sandbox):
+@pytest.mark.parametrize(("channel", "account"), [
+    ("DHL普货", "123456789"), ("DHL报关", "123456789"), ("DHL9610", "987654321"),
+])
+def test_dhl_label_only_no_pickup(wire, settings, payload, label, sandbox, channel, account):
+    payload.update(dhl_channel=channel, dhl_account=account)
     settings.SHIPPING_SANDBOX = sandbox
     payload["shipper"]["postal_code"] = ""
     requests, responses = wire
@@ -146,7 +153,7 @@ def test_dhl_label_only_no_pickup(wire, settings, payload, label, sandbox):
     body = json.loads(request.content)
     assert body["pickup"] == {"isRequested": False}
     assert body["plannedShippingDateAndTime"] == "2026-12-18T12:00:00 GMT+08:00"
-    assert body["accounts"] == [{"typeCode": "shipper", "number": "dhl-account"}]
+    assert body["accounts"] == [{"typeCode": "shipper", "number": account}]
     assert body["customerDetails"]["receiverDetails"]["postalAddress"]["provinceCode"] == "NY"
     assert "postalCode" not in body["customerDetails"]["shipperDetails"]["postalAddress"]
     assert body["customerReferences"][0]["value"] == payload["reference"]
@@ -177,6 +184,14 @@ def test_missing_config_fails_before_http(wire, settings, payload, carrier, fiel
     setattr(settings, field, " ")
     with pytest.raises(carriers.CarrierRejected):
         carriers.create_shipment(carrier, payload, settings)
+    assert not wire[0]
+
+
+@pytest.mark.parametrize("channel", ["DHL9610", "DHL未知", None])
+def test_dhl_rejects_mismatched_or_unknown_billing_before_http(wire, settings, payload, channel):
+    payload["dhl_channel"] = channel
+    with pytest.raises(carriers.CarrierRejected):
+        carriers.create_shipment("DHL", payload, settings)
     assert not wire[0]
 
 
@@ -218,7 +233,7 @@ def test_ambiguous_response_is_not_retried(wire, settings, payload, failure):
 
 @pytest.mark.parametrize("carrier", ["DHL", "FEDEX"])
 def test_carrier_credentials_are_not_exposed(wire, settings, payload, capsys, caplog, carrier):
-    secrets = ["private-id", "private-secret", "private-token", "private-account"]
+    secrets = ["private-id", "private-secret", "private-token", "123456789"]
     settings.DHL_API_USERNAME = settings.SHIPPING_FEDEX_CLIENT_ID = secrets[0]
     settings.DHL_API_PASSWORD = settings.SHIPPING_FEDEX_CLIENT_SECRET = secrets[1]
     settings.SHIPPING_FEDEX_ACCOUNT = settings.SHIPPING_DHL_ACCOUNT = secrets[3]
@@ -227,6 +242,7 @@ def test_carrier_credentials_are_not_exposed(wire, settings, payload, capsys, ca
     wire[1].append(httpx.Response(403, json={"detail": " ".join(secrets)}))
     with pytest.raises(carriers.CarrierRejected) as exc:
         carriers.create_shipment(carrier, payload, settings)
+    assert wire[0][-1].url.path.endswith("/shipments")
     out, err = capsys.readouterr()
     for value in secrets:
         assert value not in (str(exc.value) + out + err + caplog.text)

@@ -39,9 +39,12 @@ def shipping(engine, monkeypatch):
                                           net_weight_grams="20g", quantity=2, total_price=Decimal("10"))]))
         db.commit()
     config = get_settings()
-    for field in ("DHL_API_USERNAME", "DHL_API_PASSWORD", "SHIPPING_DHL_ACCOUNT",
+    for field in ("DHL_API_USERNAME", "DHL_API_PASSWORD",
                   "SHIPPING_FEDEX_CLIENT_ID", "SHIPPING_FEDEX_CLIENT_SECRET", "SHIPPING_FEDEX_ACCOUNT"):
         monkeypatch.setattr(config, field, "fixture")
+    monkeypatch.setattr(config, "SHIPPING_DHL_ACCOUNT", "123456789")
+    monkeypatch.setattr(config, "SHIPPING_DHL_9610_ACCOUNT", "987654321")
+    monkeypatch.setattr(config, "SHIPPING_DHL_9610_ENABLED", True)
     monkeypatch.setattr(config, "SHIPPING_SANDBOX", False)
     for identity in ("DHL", "FEDEX", "SERVER"):
         monkeypatch.setattr(config, f"PRINT_{identity}_KEY", token_hex(32))
@@ -145,6 +148,97 @@ def test_shared_shipper_address_uses_invoice_owner_not_creator(shipping, channel
     assert draft(client)["shipper"]["email"] == "snapshot@example.org"
 
 
+@pytest.mark.parametrize(("channel", "expected"), [
+    ("DHL", "123456789"), ("DHL普货", "123456789"), ("DHL报关", "123456789"),
+    ("DHL9610", "987654321"),
+])
+def test_dhl_account_locked_to_invoice_and_saved_in_private_snapshot(shipping, channel, expected):
+    client, sessions, calls, _ = shipping
+    with sessions() as db:
+        db.get(Invoice, 10).express_channel = channel
+        db.commit()
+    view = client.get("/10").json()["data"]
+    assert view["dhl_account_label"].endswith(expected[-4:]) and expected not in str(view)
+    body = draft(client)
+    for key in ("dhl_account", "dhl_channel", "dhl_account_label"):
+        assert client.post("/10", json={**body, key: "987654321"}).status_code == 422
+    assert not calls
+    item = issue(client, body)
+    assert item["dhl_account_label"] == view["dhl_account_label"]
+    assert calls[0][1]["dhl_account"] == expected
+    with sessions() as db:
+        row = db.get(Shipment, item["id"])
+        assert expected not in str(row.request_data)
+        assert row.request_data["dhl_account_label"] == item["dhl_account_label"]
+        assert len(row.request_data["dhl_account_fingerprint"]) == 64
+        assert row.request_data["dhl_channel"] == ("DHL普货" if channel == "DHL" else channel)
+        row.request_data = {k: v for k, v in row.request_data.items() if not k.startswith("dhl_")}
+        db.commit()
+    assert client.get("/10").json()["data"]["shipment"]["dhl_account_label"] == ""
+
+
+@pytest.mark.parametrize(("enabled", "number"), [
+    (False, "987654321"), (False, "123456789"), (True, ""), (True, "123456789"), (True, "0987ab123"), (True, "１２３４５６７８９"),
+])
+def test_invalid_or_unopened_9610_cannot_bill_standard(shipping, monkeypatch, enabled, number):
+    client, sessions, calls, _ = shipping
+    monkeypatch.setattr(get_settings(), "SHIPPING_DHL_9610_ENABLED", enabled)
+    monkeypatch.setattr(get_settings(), "SHIPPING_DHL_9610_ACCOUNT", number)
+    view = client.get("/10").json()["data"]
+    assert "月结账号" in view["blocking_reason"]
+    assert client.post("/10", json=draft(client)).status_code == 409
+    with sessions() as db:
+        assert not calls and not db.query(Shipment).count() and not db.query(PrintJob).count()
+        db.get(Invoice, 10).express_channel = "DHL报关"
+        db.commit()
+    assert issue(client, draft(client))["dhl_account_label"].endswith("6789")
+
+
+def test_dhl_disabled_account_preserves_history_and_reprint(shipping, monkeypatch):
+    client, sessions, calls, printed = shipping
+    item = issue(client, draft(client))
+    collect(client, printed)
+    monkeypatch.setattr(get_settings(), "SHIPPING_DHL_9610_ENABLED", False)
+    view = client.get("/10").json()["data"]
+    assert "尚未启用" in view["blocking_reason"]
+    assert view["shipment"]["dhl_account_label"] == item["dhl_account_label"]
+    assert client.post("/10", json=draft(client)).status_code == 409
+    params = dict(shipment_id=item["id"], print_job_id=item["print_job_id"])
+    assert client.post("/10/reprint", params=params).status_code == 200
+    collect(client, printed)
+    assert len(printed) == 2 and len(calls) == 1
+
+
+def test_dhl_account_fingerprint_is_keyed_and_distinguishes_same_suffix():
+    from app.invoice_shipping.dhl_billing import Billing
+    account = Billing("DHL9610", "987654321")
+    other = Billing("DHL9610", "555554321")
+    assert account.label == other.label
+    key = token_hex(32)
+    assert account.fingerprint(key) != other.fingerprint(key)
+    assert account.fingerprint(key) != account.fingerprint(token_hex(32))
+    assert account.number not in repr(account)
+
+
+def test_dhl_revision_and_history_survive_account_changes(shipping, monkeypatch):
+    client, sessions, calls, _ = shipping
+    first = issue(client, draft(client))
+    body = draft(client)
+    monkeypatch.setattr(get_settings(), "SHIPPING_DHL_9610_ACCOUNT", "555554321")
+    assert client.post("/10", json=body).status_code == 409
+    fresh = draft(client)
+    assert fresh["revision"] != body["revision"]  # changed number, same visible suffix
+    with sessions() as db:
+        db.get(Invoice, 10).express_channel = "DHL普货"
+        db.commit()
+    assert client.post("/10", json=fresh).status_code == 409 and len(calls) == 1
+    view = client.get("/10").json()["data"]
+    assert view["dhl_account_label"].endswith("6789")
+    assert view["shipment"]["dhl_account_label"] == first["dhl_account_label"]
+    assert view["shipment"]["dhl_account_label"].endswith("4321")
+    assert "987654321" not in str(view)
+
+
 def test_dhl_prefill_register_print_and_reprint(shipping):
     client, sessions, calls, printed = shipping
     body = draft(client)
@@ -174,6 +268,22 @@ def test_dhl_prefill_register_print_and_reprint(shipping):
     assert len(printed) == 2 and len(calls) == 1
     second = issue(client, draft(client))
     assert second["id"] != first["id"] and len(calls) == 2
+
+
+def test_fedex_account_change_requires_new_confirmation(shipping, monkeypatch):
+    client, sessions, calls, _ = shipping
+    with sessions() as db:
+        db.get(Invoice, 10).express_channel = "FedEx普货"
+        db.commit()
+    monkeypatch.setattr(get_settings(), "SHIPPING_FEDEX_ACCOUNT", "123456789")
+    body = draft(client)
+    monkeypatch.setattr(get_settings(), "SHIPPING_FEDEX_ACCOUNT", "987656789")
+    assert client.post("/10", json=body).status_code == 409
+    assert not calls
+    fresh = draft(client)
+    assert fresh["revision"] != body["revision"]
+    issue(client, fresh)
+    assert len(calls) == 1
 
 
 def test_fedex_sandbox_isolation(shipping, monkeypatch):
@@ -209,6 +319,9 @@ def test_reject_vs_uncertain(shipping, monkeypatch):
 
     monkeypatch.setattr(carriers, "create_shipment", reject)
     assert issue(client, draft(client))["status"] == "failed"
+    view = client.get("/10").json()["data"]
+    assert "987654321" not in str(view) and not any(k.startswith("dhl_") for k in view["draft"])
+    assert "dhl_account_fingerprint" not in str(view)
     monkeypatch.setattr(carriers, "create_shipment", timeout)
     assert issue(client, draft(client))["status"] == "uncertain"
     assert client.post("/10", json=draft(client)).status_code == 409

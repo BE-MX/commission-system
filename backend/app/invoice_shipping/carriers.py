@@ -7,6 +7,7 @@ import httpx
 from pypdf import PdfReader
 
 from app.core.time import beijing_today
+from app.invoice_shipping import dhl_billing
 
 
 class CarrierRejected(Exception):
@@ -21,7 +22,7 @@ def ensure_configured(carrier: str, settings) -> None:
     if carrier == "FEDEX":
         fields = ("SHIPPING_FEDEX_CLIENT_ID", "SHIPPING_FEDEX_CLIENT_SECRET", "SHIPPING_FEDEX_ACCOUNT")
     elif carrier == "DHL":
-        fields = ("DHL_API_USERNAME", "DHL_API_PASSWORD", "SHIPPING_DHL_ACCOUNT")
+        fields = ("DHL_API_USERNAME", "DHL_API_PASSWORD")
     else:
         raise CarrierRejected("请选择 FedEx 或 DHL 建单。")
     if not isinstance(getattr(settings, "SHIPPING_SANDBOX", None), bool) or any(
@@ -231,7 +232,10 @@ def create_shipment(carrier: str, payload: dict, settings) -> tuple[str, bytes]:
         else:
             base = "https://express.api.dhl.com/mydhlapi"
             url = f"{base}/test/shipments" if sandbox else f"{base}/shipments"
-            body = _dhl_request(payload, settings.SHIPPING_DHL_ACCOUNT)
+            billing = dhl_billing.resolve(payload.get("dhl_channel"), settings)
+            if billing.blocker or billing.number != payload.get("dhl_account"):
+                raise CarrierRejected(billing.blocker or "DHL 月结账号已变化，请重新核对后建单。")
+            body = _dhl_request(payload, billing.number)
             auth = {"auth": (settings.DHL_API_USERNAME, settings.DHL_API_PASSWORD)}
         try:
             response = client.post(url, json=body, **auth)

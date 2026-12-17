@@ -58,6 +58,7 @@ class Goods(Form):
 
 
 class ShipmentRequest(Form):
+    auto_declare: bool = Field(default=False, strict=True)
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     previous_id: int | None = Field(default=None, gt=0)
     shipper: Contact

@@ -6,7 +6,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "306_portal_accessory_families"
-down_revision = "304_print_center"
+down_revision = "305_invoice_declarations"
 branch_labels = None
 depends_on = None
 

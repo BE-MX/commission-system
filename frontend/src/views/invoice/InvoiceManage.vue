@@ -4,7 +4,7 @@
       :can-paste-import="canPasteImport" :paste-import-disabled-reason="pasteImportDisabledReason" :linked-task-active="linkedTaskActive"
       @detail="row => invoiceDetailRef.open(row)" @copy="copyInvoiceNo" @stock-monthly="stockMonthlyVisible = true"
       @paste="pasteImportVisible = true" @whole-paste="wholeOrderPasteVisible = true"
-      @shipment="shipmentInvoice = $event" @waybill="waybillInvoice = $event" @reconcile="customerReconcileId = $event" @lifecycle="openLifecycle" />
+      @shipment="shipmentInvoice = $event" @waybill="waybillInvoice = $event" @declaration="openDeclaration($event)" @reconcile="customerReconcileId = $event" @lifecycle="openLifecycle" />
     <template v-else>
     <!-- 金色极光背景（纯装饰；与工作台同源 styles/liquid-glass.css） -->
     <div class="invoice-aurora lg-aurora" aria-hidden="true">
@@ -190,6 +190,9 @@
                     <div v-if="hasWaybillEntry(row)" v-permission="'invoice:write'" role="none">
                       <div v-permission="'invoice_shipping:write'" role="none">
                         <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="waybillInvoice = row">物流面单</el-dropdown-item>
+                      </div>
+                      <div v-permission="'invoice_declaration:write'" role="none">
+                        <el-dropdown-item :disabled="isInvoiceDeleting(row.id)" @click="openDeclaration(row)">申报单</el-dropdown-item>
                       </div>
                     </div>
                     <div v-if="!row.delegate_read_only && !row.delegate_portal_followup && !invoiceIsLocal(row) && row.order_type === 'stock' && row.xiaoman_order_id && ['manual', 'okki_screenshot', 'external_api'].includes(row.source_type)" v-permission="'invoice:write'" role="none">
@@ -448,7 +451,12 @@
     />
 
     <ShipmentSettlementDialog v-if="shipmentInvoice" :invoice="shipmentInvoice" @close="shipmentInvoice = null" @saved="refreshUpdate" />
-    <InvoiceWaybillDialog v-if="waybillInvoice" :key="waybillInvoice.id" :invoice="waybillInvoice" @close="waybillInvoice = null" />
+    <InvoiceWaybillDialog ref="waybillDialog" v-if="waybillInvoice" :key="waybillInvoice.id" :invoice="waybillInvoice" @close="waybillInvoice = null"
+      @declaration="openDeclaration(waybillInvoice, $event)"
+      @auto-declaration="openDeclaration(waybillInvoice, $event.shipment_id, $event)" />
+    <InvoiceDeclarationDialog v-if="declaration" :key="declaration.invoice.id" v-bind="declaration"
+      @declaration-updated="waybillDialog?.clearDeclaration($event)"
+      @close="declaration = null" @waybill="waybillInvoice = declaration.invoice; declaration = null" />
     <InvoiceScreenshotImport
       :presale-enabled="shipmentCapabilities.enabled"
       v-model="screenshotImportVisible"
@@ -504,7 +512,7 @@ import InvoiceAnomalyBadge from './components/InvoiceAnomalyBadge.vue'
 import { useInvoiceShipments, orderTypeLabel } from './composables/useInvoiceShipments'
 import { useInvoiceImportDialogs } from './composables/useInvoiceImportDialogs'
 import InvoiceLifecycle from './components/InvoiceLifecycle.vue'
-import { computed, nextTick, onDeactivated, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onDeactivated, onUnmounted, ref, watch } from 'vue'
 import { ArrowDown, Box, Calendar, CopyDocument, DArrowLeft, DArrowRight, Delete, Document, Download, Edit, Refresh, RefreshLeft, Search, Tools } from '@element-plus/icons-vue'
 import { copyText } from '@/utils/clipboard'
 import { notifyFeedback } from '@/utils/feedback'
@@ -545,8 +553,18 @@ const listPage = useInvoiceManagePage()
 const isMobile = useInvoiceMobile()
 const invoiceDetailRef = ref(null)
 const customerReconcileId = ref(null)
-const { waybillInvoice } = listPage
-onDeactivated(() => { waybillInvoice.value = null })
+const InvoiceDeclarationDialog = defineAsyncComponent(() => import('./components/InvoiceDeclarationDialog.vue'))
+const waybillDialog = ref(null)
+const { waybillInvoice, declaration } = listPage
+function openDeclaration(invoice, shipmentId, autoDeclaration) {
+  if (!invoice) return
+  declaration.value = { invoice, shipmentId, autoDeclaration }
+  if (!autoDeclaration) waybillInvoice.value = null
+}
+onDeactivated(() => {
+  waybillInvoice.value = null
+  declaration.value = null
+})
 const stockMonthlyVisible = ref(false)
 // 结算栏收起状态按用户记忆：明细列多的人长期要宽表格，不必每次手动收
 const SIDE_COLLAPSE_KEY = 'invoice-drawer-side-collapsed'

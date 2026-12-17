@@ -3,7 +3,7 @@ import test from 'node:test'
 import { effectScope, nextTick, reactive } from 'vue'
 import { viewController } from './helpers/viewController.mjs'
 import { createInvoiceSubmissionGuard } from '../src/views/invoice/composables/invoiceSubmissionGuard.js'
-import { hasWaybillEntry, waybillPayload } from '../src/views/invoice/composables/invoiceWaybill.js'
+import { hasWaybillEntry, printStatus, waybillPayload, waybillStatus } from '../src/views/invoice/composables/invoiceWaybill.js'
 import { useInvoiceWaybill } from '../src/views/invoice/composables/useInvoiceWaybill.js'
 import { currentBeijingDate } from '../src/utils/datetime.js'
 
@@ -26,7 +26,7 @@ let sequence = 0
 async function open(t, api, id = ++sequence) {
   const scope = effectScope()
   t.after(() => scope.stop())
-  const vm = scope.run(() => useInvoiceWaybill(id, api))
+  const vm = scope.run(() => useInvoiceWaybill(id, api, { value: true }))
   await vm.read()
   return { ...vm, id, close: () => scope.stop() }
 }
@@ -221,6 +221,90 @@ test('sandbox labels cannot print and blocking reasons disable new orders', asyn
   assert.equal(vm.canReprint.value, false)
 })
 
+async function openDialog(t, result, create) {
+  const prompts = []
+  const { vm, messages, exposed, auth } = viewController(t, '../../src/views/invoice/components/InvoiceWaybillDialog.vue',
+    'read, autoDeclaration, draft, draftAccount, shipmentAccount, select, add, write, canAdd, canReprint', {
+      '@props': { invoice: { id: ++sequence } },
+      '@/api/invoiceShipping': { invoiceShipping: { read: async () => result, create } },
+      '../composables/invoiceWaybill': { printStatus, waybillStatus },
+      '../composables/useInvoiceWaybill': { useInvoiceWaybill },
+      '@/utils/feedback': {
+        confirmAction: async (message, title) => {
+          prompts.push({ message, title })
+          if (title === '确认重印面单') throw 'cancel'
+        },
+        isFeedbackCancelled: error => error === 'cancel',
+      },
+    })
+  await vm.read()
+  return { ...vm, prompts, messages, exposed, auth }
+}
+
+test('reprint uses the recorded DHL account, another parcel uses the current account, and neither is sent in the payload', async t => {
+  const regular = { ...issued(2), dhl_account_label: '普货 / 报关 · 尾号 1100' }
+  const legacy = { ...issued(1), dhl_account_label: '' }
+  const current = '跨境电商 · 尾号 4243'
+  const writes = []
+  const vm = await openDialog(t, { ...response(regular, legacy), dhl_account_label: current }, async (_, body) => {
+    writes.push(body)
+    return { ...response({ ...issued(3), dhl_account_label: current }, regular, legacy), dhl_account_label: regular.dhl_account_label }
+  })
+  assert.equal(vm.draftAccount.value, '')
+  assert.equal(vm.shipmentAccount.value, regular.dhl_account_label)
+  await vm.write('reprint')
+  assert.match(vm.prompts[0].message, /1100/)
+  assert.doesNotMatch(vm.prompts[0].message, /4243/)
+  vm.select(1)
+  assert.equal(vm.shipmentAccount.value, '')
+  await vm.write('reprint')
+  assert.doesNotMatch(vm.prompts[1].message, /月结账号|1100|4243/)
+  vm.select(2)
+  vm.add()
+  assert.equal(vm.draftAccount.value, current)
+  await vm.write('create')
+  assert.match(vm.prompts[2].message, /4243/)
+  assert.doesNotMatch(vm.prompts[2].message, /1100/)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].previous_id, 2)
+  assert.doesNotMatch(JSON.stringify(writes[0]), /account|1100|4243/)
+  assert.equal(vm.draftAccount.value, '')
+  assert.equal(vm.shipmentAccount.value, current)
+})
+
+test('blocked DHL account never offers a draft or a new parcel and keeps old labels available', async t => {
+  const previous = { ...issued(1), dhl_account_label: '普货 / 报关 · 尾号 1100' }
+  for (const shipments of [[], [previous]]) {
+    const vm = await openDialog(t, { ...response(...shipments), blocking_reason: 'DHL9610 未开通', dhl_account_label: '跨境电商' })
+    assert.equal(vm.canAdd.value, false)
+    vm.add()
+    assert.equal(vm.draft.value, null)
+    assert.equal(vm.draftAccount.value, '')
+    await vm.write('create')
+    assert.deepEqual(vm.prompts, [])
+    assert.equal(vm.canReprint.value, !!shipments.length)
+    assert.equal(vm.shipmentAccount.value, shipments[0]?.dhl_account_label || '')
+  }
+})
+
+test('failed attempt and retry keep distinct DHL accounts, while FedEx never displays a DHL account', async t => {
+  const failed = { ...issued(1), status: 'failed', dhl_account_label: '普货 / 报关 · 尾号 1100' }
+  const result = { ...response(failed), dhl_account_label: '跨境电商 · 尾号 4243' }
+  const vm = await openDialog(t, result, async () => response(issued(2)))
+  assert.equal(vm.draftAccount.value, result.dhl_account_label)
+  assert.equal(vm.shipmentAccount.value, failed.dhl_account_label)
+  await vm.write('create')
+  assert.match(vm.prompts[0].message, /4243/)
+  assert.doesNotMatch(vm.prompts[0].message, /1100/)
+  const fedex = { ...response(), carrier: 'FEDEX', dhl_account_label: result.dhl_account_label }
+  fedex.draft.service = 'INTERNATIONAL_PRIORITY'
+  const other = await openDialog(t, fedex, async () => response({ ...issued(3), carrier: 'FEDEX' }))
+  assert.equal(other.draftAccount.value, '')
+  await other.write('create')
+  assert.match(other.prompts[0].message, /FEDEX/)
+  assert.doesNotMatch(other.prompts[0].message, /月结账号|4243/)
+})
+
 test('the invoice list closes the private label when the reader loses the shipping permission', t => {
   const auth = reactive({ user: { id: 31 }, accessToken: 'fixture', roles: [], permissions: ['invoice:write', 'invoice_shipping:write'] })
   const { vm: { page } } = viewController(t, '../../src/views/invoice/composables/useInvoiceManagePage.js', 'page: useInvoiceManagePage()', {
@@ -284,4 +368,99 @@ test('switching label pages discards a late image, keeps the PDF available, and 
   assert.equal(await (await fetch(vm.url.value)).text(), 'second')
   await vm.download()
   assert.deepEqual(downloads, [[[21, 301], 'DHL-301.pdf']])
+})
+
+test('only a confirmed eligible create returns a matching declaration to open, once', async t => {
+  for (const status of ['needs_input', 'blocked', 'rejected', 'pending', 'uncertain', 'unavailable']) {
+    const receipt = { shipment_id: 2, status, message: status, issues: [{ item: 1, msg: '请填写中文品名' }] }
+    let latest = { ...response(issued(1)), auto_declare: true }
+    let creates = 0
+    const vm = await open(t, {
+      read: async () => latest,
+      create: async (_, body) => {
+        creates++
+        assert.equal(body.auto_declare, true)
+        latest = { ...response(issued(2), issued(1)), auto_declare: true }
+        return { ...latest, auto_declaration: receipt }
+      },
+      reprint: async () => ({ ...latest, auto_declaration: receipt }),
+    })
+    vm.add()
+    const confirm = async body => body.auto_declare === true
+    const [result, duplicate] = await Promise.all([vm.submit('create', confirm), vm.submit('create', confirm)])
+    assert.equal(creates, 1)
+    assert.equal(result, ['needs_input', 'blocked', 'rejected'].includes(status) ? receipt : undefined)
+    assert.equal(duplicate, undefined)
+    assert.equal(await vm.read(), undefined)
+    assert.equal(vm.autoDeclaration.value, receipt)
+    vm.select(1)
+    assert.equal(vm.autoDeclaration.value, null)
+    assert.equal(await vm.submit('reprint', accept), undefined)
+    vm.select(2)
+    vm.clearDeclaration(1)
+    assert.equal(vm.autoDeclaration.value, receipt)
+    vm.clearDeclaration(2)
+    assert.equal(vm.autoDeclaration.value, null)
+  }
+})
+
+test('ineligible or mismatched declarations never surface after a shipment write', async t => {
+  for (const auto_declare of [undefined, false, true]) {
+    let request
+    const vm = await open(t, {
+      read: async () => ({ ...response(), auto_declare }),
+      create: async (_, body) => {
+        request = body
+        return { ...response(issued(1)), auto_declare,
+          auto_declaration: { status: 'needs_input', shipment_id: auto_declare ? 2 : 1 } }
+      },
+    })
+    assert.equal(await vm.submit('create', accept), undefined)
+    assert.equal(Object.hasOwn(request, 'auto_declare'), auto_declare === true)
+    assert.equal(vm.autoDeclaration.value, null)
+  }
+})
+
+test('disposed dialog ignores a late auto declaration and reopening never replays it', async t => {
+  let finish
+  const vm = await open(t, {
+    read: async () => ({ ...response(), auto_declare: true }),
+    create: () => new Promise(resolve => { finish = resolve }),
+  })
+  const result = vm.submit('create', accept)
+  await nextTick()
+  vm.close()
+  const issuedResponse = { ...response(issued(3)), auto_declare: true,
+    auto_declaration: { shipment_id: 3, status: 'needs_input' } }
+  finish(issuedResponse)
+  assert.equal(await result, undefined)
+  const reopened = await open(t, { read: async () => issuedResponse }, vm.id)
+  assert.equal(reopened.autoDeclaration.value, null)
+  assert.equal(reopened.selected.value.id, 3)
+})
+
+test('confirmation discloses the automatic submission and opens only the exact incomplete waybill', async t => {
+  const auto_declare_hint = '建单后将自动提交申报。'
+  const receipt = { shipment_id: 9, status: 'needs_input', issues: [{ item: 1, msg: '请填写中文品名。' }] }
+  const vm = await openDialog(t, { ...response(), auto_declare: true, auto_declare_hint },
+    async () => ({ ...response(issued(9)), auto_declare: true, auto_declaration: receipt }))
+  await vm.write('create')
+  assert.ok(vm.prompts[0].message.includes(auto_declare_hint))
+  assert.deepEqual(vm.messages, [{ event: 'auto-declaration', args: [receipt] }])
+  vm.exposed.clearDeclaration(9)
+  assert.equal(vm.autoDeclaration.value, null)
+})
+
+test('a local reader without declaration permission does not receive declaration details or opt in', async t => {
+  let sent
+  const vm = await openDialog(t, { ...response(), auto_declare: true, auto_declare_hint: '自动提交申报。' },
+    async (_, body) => {
+      sent = body
+      return { ...response(issued(9)), auto_declare: true, auto_declaration: { shipment_id: 9, status: 'blocked' } }
+    })
+  vm.auth.hasPermission = () => false
+  await vm.write('create')
+  assert.doesNotMatch(vm.prompts[0].message, /自动提交申报/)
+  assert.equal(Object.hasOwn(sent, 'auto_declare'), false)
+  assert.deepEqual(vm.messages, [])
 })
