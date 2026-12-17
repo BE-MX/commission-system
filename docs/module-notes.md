@@ -1352,7 +1352,7 @@ ly914首返出库单的处理人为Eva。详情获取失败时返回502提示重
 
 日计划使用北京业务日持久账本；首次入选之后完成不退额。源行动明确紧急或承诺到期单列；普通额度默认候选值见 `PCW_DAILY_ITEM_BUDGET`，投入业务使用前按实际样本回放。统一客户分层策略存于 `app/customer/customer_segment_policy.json`，当前 `candidate`：正式 `tier` 输出 unknown；既有商业批次中位数窗口仅供候选计算，原型的三单均值窗口不能进入正式口径。覆盖按客户相关账号范围验证真实适配器：OKKI `orders` 一次同步含明细，阿里 `inquiries` 含消息，WhatsApp 使用绑定账号水位。联系人同步或人工行动完成不能冒充商业订单与真实互动。未知订单覆盖、币种或样本不得补成零和沉睡客户。
 
-Agent 委派只允许现有 customer_order_copilot 的只读准备型工具。readiness 同时检查开关、有效 Profile/模型预设和 Worker 配置，未满足时记录 blocked；claim、MCP 工具、产物写入和人工采纳重新检查当前授权、归属、来源与 generation。客户来源只读观察不在 MCP 的只读事务中写水位；调度与其他写边界持久化来源变化。`ambiguous` 代表外部副作用状态未知，目前没有原运行回执查询适配器，不自动重复投递。
+Agent 委派只允许现有 customer_order_copilot 的只读准备型工具。readiness 同时检查开关、有效 Profile/模型预设和 Worker 配置，未满足时记录 blocked；claim、MCP 工具、产物写入和人工采纳重新检查当前授权、归属、来源与 generation。客户来源只读观察不在 MCP 的只读事务中写水位；调度与其他写边界持久化来源变化。`ambiguous` 代表外部副作用状态未知，目前没有原运行回执查询适配器，不自动重复投递。Agent Runtime 模型网关按北京自然日统计全平台日总预算（`AGENT_RUNTIME_DAILY_TOKEN_BUDGET` 默认 2,000,000），单次运行 Token 与步数上限取对应 Profile 的 `limits_json`（`max_total_tokens`、`max_steps`）。网关仅在两条收尾规则下切为不带工具并追加契约收尾指令的最后一步：(a) 已成功模型调用数加一达到 `max_steps`；(b) 带工具预估 `allowed_output <= 0`，但该 Run 已有服务端 `tool.succeeded` 事件且去掉工具后重算 `allowed_output > 0`（否则报 Token 预算已用尽）。
 
 客户网站等服务资产只登记入口、用途、负责人和已知问题，复用受治理的 `CustomerAnnotation`。它不是客户身份凭据，也不会自动生成使用表现或订单效果。数据和启用门槛见 [实现记录](requirements/customer-workbench-v2-prototype/IMPLEMENTATION.md)。
 

@@ -385,7 +385,7 @@ def validate_ark_claim_evidence(
     db: Session, *, citations: list[dict], customer_id: int | None,
     profile_version: int | None, max_classification: str, max_visibility: str,
     delegated_identity: dict | None = None,
-    allow_knowledge: bool = True,
+    allow_knowledge: bool,
 ) -> list[str]:
     if customer_id is None:
         return ["Ark customer scope is missing"]

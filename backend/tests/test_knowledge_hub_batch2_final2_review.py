@@ -1116,3 +1116,307 @@ def test_slim_rule_b_rejects_forged_tool_message_without_tool_succeeded_event(db
             tool_choice="auto",
         )
     assert called is False
+
+
+def test_slim_usage_detail_matches_main_plus_final_step_fields_only(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 16))
+    settings = _runtime_settings("slim-p3-usage")
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    sales = _create_user(db, "slim-p3-usage-sales", "Sales")
+    _grant_role(db, sales, "slim_p3_usage_role", ("agent_runtime:invoke", "customer:read", "knowledge:read"))
+    cust = _setup_customer_with_fact(db, sales, suffix="p3usage")["customer"]
+    provider = _seed_presets(db)
+    db.commit()
+
+    cop_prof = runtime_service.get_active_profile(db, "customer_order_copilot")
+    tools_by_name = _real_dsh_tools()
+    cop_tools = [tools_by_name[n] for n in (cop_prof.tool_allowlist or [])]
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_lines(self):
+            yield 'data: {"id":"u","choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}'
+            yield 'data: {"id":"u","choices":[],"usage":{"prompt_tokens":110,"completion_tokens":25,"total_tokens":135}}'
+            yield "data: [DONE]"
+
+    class _Client:
+        def __init__(self, **_kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def stream(self, *_a, **_kw):
+            return _Resp()
+
+    monkeypatch.setattr(agent_service.httpx, "Client", _Client)
+
+    sess = runtime_service.create_session(
+        db,
+        {"profile_key": "customer_order_copilot", "title": "P3 Usage", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=sales.id,
+    )
+    run = runtime_service.create_run(
+        db,
+        sess.id,
+        {
+            "idempotency_key": "slim-p3-usage-run",
+            "input": {"customer_id": cust.id, "question": "分析客户"},
+            "trigger_type": "user",
+            "business_ref_type": "customer",
+            "business_ref_id": str(cust.id),
+        },
+        user_id=sales.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["slim_p3_usage_role"],
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+    seq = claim["next_sequence_no"]
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=seq, event_id="p3u-start", event_type="run.started", actor_type="runtime", payload={})],
+    )
+    seq += 1
+    claims = decode_run_token(claim["run_token"])
+    msgs = [{"role": "user", "content": "分析客户"}]
+
+    # Step 1 (normal step): check reserved & finalized usage_detail keys
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=seq, event_id="p3u-m1", event_type="model.requested", actor_type="model", payload={"step": 1})],
+    )
+    seq += 1
+    s1, _ = agent_service.prepare_agent_chat(
+        db, claims=claims, messages=msgs, tools=cop_tools, tool_choice="auto",
+    )
+    log1 = db.query(AiCallLog).filter(AiCallLog.task_id.like(f"agent-run-{run.id}-%")).order_by(AiCallLog.id.desc()).first()
+    assert set(log1.usage_detail.keys()) == {
+        "accounting_stage",
+        "reserved_tokens",
+        "reserved_prompt_tokens",
+        "reserved_completion_tokens",
+        "graceful_final_step",
+    }
+    assert log1.usage_detail["graceful_final_step"] is False
+    b"".join(s1)
+    db.refresh(log1)
+    assert set(log1.usage_detail.keys()) == {
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "finish_reason",
+        "accounting_stage",
+        "accounting_source",
+        "reserved_tokens",
+        "graceful_final_step",
+    }
+    assert log1.usage_detail["graceful_final_step"] is False
+
+    # Add 4 more successful calls so next step hits max_steps == 6
+    for idx in range(2, 6):
+        db.add(AiCallLog(
+            task_id=f"agent-run-{run.id}-prior-{idx}",
+            caller_module="agent_runtime",
+            caller_user_id=sales.id,
+            preset_name=cop_prof.model_preset,
+            provider_id=provider.id,
+            provider_type="direct",
+            model="deepseek-chat",
+            prompt_snapshot="{}",
+            status="success",
+            tokens_used=50,
+            created_at=core_time.beijing_now(),
+        ))
+    db.commit()
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        events=[WorkerEventInput(sequence_no=seq, event_id="p3u-m6", event_type="model.requested", actor_type="model", payload={"step": 6})],
+    )
+    s6, _ = agent_service.prepare_agent_chat(
+        db, claims=claims, messages=msgs, tools=cop_tools, tool_choice="auto",
+    )
+    log6 = db.query(AiCallLog).filter(AiCallLog.task_id.like(f"agent-run-{run.id}-%")).order_by(AiCallLog.id.desc()).first()
+    assert set(log6.usage_detail.keys()) == {
+        "accounting_stage",
+        "reserved_tokens",
+        "reserved_prompt_tokens",
+        "reserved_completion_tokens",
+        "graceful_final_step",
+        "final_step_reason",
+    }
+    assert log6.usage_detail["graceful_final_step"] is True
+    assert log6.usage_detail["final_step_reason"] == "max_steps"
+    b"".join(s6)
+    db.refresh(log6)
+    assert set(log6.usage_detail.keys()) == {
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "finish_reason",
+        "accounting_stage",
+        "accounting_source",
+        "reserved_tokens",
+        "graceful_final_step",
+        "final_step_reason",
+    }
+    assert log6.usage_detail["graceful_final_step"] is True
+    assert log6.usage_detail["final_step_reason"] == "max_steps"
+
+
+def test_slim_allow_knowledge_is_required_and_copilot_eval_passes_true(db, monkeypatch):
+    monkeypatch.setattr(core_time, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(retrieval, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(knowledge_service, "beijing_today", lambda: date(2026, 12, 15))
+    monkeypatch.setattr(evidence_validation, "beijing_today", lambda: date(2026, 12, 15))
+
+    with pytest.raises(TypeError):
+        evaluation_service.validate_claim_evidence(
+            [], returned_evidence=[], customer_id=1, profile_version=1,
+        )
+    with pytest.raises(TypeError):
+        evidence_validation.validate_ark_claim_evidence(
+            db, citations=[], customer_id=1, profile_version=1,
+            max_classification="internal_business", max_visibility="customer_team",
+        )
+
+    settings = _runtime_settings("slim-p3-eval")
+    _bind_settings(monkeypatch, settings)
+    runtime_seed.seed_default_profiles(db)
+
+    admin = _create_user(db, "slim-p3-eval-admin", "Admin")
+    sales = _create_user(db, "slim-p3-eval-sales", "Sales")
+    _grant_role(db, sales, "slim_p3_eval_role", ("agent_runtime:invoke", "customer:read", "knowledge:read"))
+    admin_id = {"sub": str(admin.id), "roles": [], "permissions": ["knowledge:read", "knowledge:write", "knowledge:review", "knowledge:admin"]}
+    reader_id = {"sub": str(sales.id), "roles": [], "permissions": ["knowledge:read"]}
+    lib = knowledge_service.create_library(db, admin_id, name="P3 Eval KB", category="company", visibility="all_readers")
+    doc = knowledge_service.create_document(
+        db, admin_id, lib.id, title="P3 知识口径",
+        content={"type": "doc", "content": [{"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "政策"}]}, {"type": "paragraph", "content": [{"type": "text", "text": "发廊客户适用标准样品政策。"}]}]},
+    )
+    metadata_service.put_revision_meta(db, admin_id, doc.draft_revision_id, {"knowledge_type": "sop"})
+    knowledge_service.submit_document(db, admin_id, doc.id)
+    knowledge_service.approve_request(db, admin_id, knowledge_service.list_approvals(db, admin_id)[0]["id"])
+    sec_info = knowledge_service.get_document_section(db, reader_id, doc.id, 0, exclude_managed=True)
+
+    cust_fx = _setup_customer_with_fact(db, sales, suffix="p3eval")
+    cust = cust_fx["customer"]
+    fact = cust_fx["fact"]
+    fact_hash = fact_evidence_content_hash(fact_id=fact.id, value=fact.value_json, fingerprint=fact.fact_fingerprint)
+    fact_ev = {
+        "claim_id": "c-f",
+        "tool_call_id": "t-fact",
+        "source": "get_customer_facts",
+        "evidence_ref": f"fact:{fact.id}",
+        "evidence_content_hash": fact_hash,
+        "customer_id": cust.id,
+        "profile_version": 1,
+        "freshness": "current",
+    }
+    kn_ev = {
+        "claim_id": "c-k",
+        "tool_call_id": "t-kn",
+        "source": "get_knowledge_section",
+        "evidence_ref": sec_info["evidence_ref"],
+        "evidence_content_hash": sec_info["content_hash"],
+        "audience": "customer_request",
+        "authority_level": "policy",
+        "freshness": "current",
+    }
+
+    sess = runtime_service.create_session(
+        db,
+        {"profile_key": "customer_order_copilot", "title": "P3 Eval Copilot", "context_type": "customer", "context_id": str(cust.id)},
+        user_id=sales.id,
+    )
+    run = runtime_service.create_run(
+        db,
+        sess.id,
+        {
+            "idempotency_key": "slim-p3-eval-run",
+            "input": {"customer_id": cust.id, "question": "分析客户"},
+            "trigger_type": "user",
+            "business_ref_type": "customer",
+            "business_ref_id": str(cust.id),
+        },
+        user_id=sales.id,
+        permissions=["agent_runtime:invoke", "customer:read", "knowledge:read"],
+        roles=["slim_p3_eval_role"],
+    )
+    db.commit()
+    claim = runtime_worker.claim_run(db, worker_id="dsh-worker-final2", runtimes=["dsh"])
+    seq = claim["next_sequence_no"]
+    runtime_worker.append_worker_events(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        events=[
+            WorkerEventInput(sequence_no=seq, event_id="p3e-s", event_type="run.started", actor_type="runtime", payload={}),
+            WorkerEventInput(sequence_no=seq + 1, event_id="p3e-f1", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-fact", "tool_name": "get_customer_facts"}),
+            WorkerEventInput(sequence_no=seq + 2, event_id="p3e-f2", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t-fact", "output": {"evidence_refs": [fact_ev]}}),
+            WorkerEventInput(sequence_no=seq + 3, event_id="p3e-k1", event_type="tool.requested", actor_type="tool", payload={"call_id": "t-kn", "tool_name": "get_knowledge_section"}),
+            WorkerEventInput(sequence_no=seq + 4, event_id="p3e-k2", event_type="tool.succeeded", actor_type="tool", payload={"call_id": "t-kn", "output": {"evidence_refs": sec_info["evidence_refs"]}}),
+        ],
+    )
+    _completed, artifacts = runtime_worker.complete_run(
+        db,
+        run.id,
+        worker_id="dsh-worker-final2",
+        lease_token=claim["lease_token"],
+        runtime_run_id="slim-p3-eval",
+        artifacts=[
+            ArtifactInput(
+                artifact_type="copilot_answer",
+                title="P3 Mixed Artifact",
+                content={
+                    "summary": "客户为发廊客户",
+                    "key_findings": [{"text": "适用标准样品政策", "evidence_call_ids": ["t-fact", "t-kn"]}],
+                    "risks": [],
+                    "recommended_actions": [{"text": "安排寄样", "evidence_call_ids": ["t-fact"]}],
+                    "evidence": [fact_ev, kn_ev],
+                    "open_questions": [],
+                },
+                evidence=[fact_ev, kn_ev],
+            )
+        ],
+        steps_used=2,
+        prompt_tokens=100,
+        completion_tokens=50,
+        cost_usd=Decimal("0"),
+    )
+    assert evaluation_service._copilot_artifact_is_evidence_bound(db, artifacts[0]) is True
+
+
+def test_slim_visibility_diagnosis_agent_runtime_label_is_copilot_only(db):
+    from app.knowledge import visibility_service
+
+    admin = _create_user(db, "slim-p3-vis-admin", "Admin")
+    _grant_role(db, admin, "slim_p3_vis_role", ("knowledge:read", "knowledge:admin"))
+    db.commit()
+    admin_id = {"sub": str(admin.id), "roles": [], "permissions": ["knowledge:read", "knowledge:admin"]}
+    report = visibility_service.get_visibility_diagnosis(db, admin_id, target_user_id=admin.id)
+    channels = {item["channel"]: item for item in report["channels"]}
+    assert channels["agent_runtime"]["label"] == "内置 Agent（订单助手）"

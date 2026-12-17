@@ -701,14 +701,14 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
     runtime_worker.fail_run(db, shadow_run.id, worker_id="dsh-worker-final", lease_token=shadow_claim["lease_token"], error_code="TEST_DONE", error_message="done", ambiguous=False)
     db.commit()
 
-    # 3. Per-profile limits_json.final_step_instruction override is honored verbatim
+    # 3. Any limits_json/policy_json final_step_instruction override is ignored; profile contract governs
     custom_instruction = "CUSTOM_OVERRIDE: emit only verified supplier URLs matching required_output_schema."
     shadow_prof.status = "inactive"
     custom_prof = runtime_models.AgentProfile(
         profile_key="sales_discovery_shadow",
         version=99,
         name="Custom Final Instruction",
-        description="override test",
+        description="override ignored test",
         runtime="dsh",
         mode="shadow",
         model_preset="agent_runtime_sales_shadow",
@@ -723,15 +723,22 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
             "max_total_tokens": 30000,
             "final_step_instruction": custom_instruction,
         },
-        policy_json={"read_only": True, "shadow_only": True, "evidence_required": True, "artifact_type": "sales_discovery_shadow_result"},
+        policy_json={
+            "read_only": True,
+            "shadow_only": True,
+            "evidence_required": True,
+            "artifact_type": "sales_discovery_shadow_result",
+            "final_step_instruction": custom_instruction,
+        },
         output_schema=shadow_prof.output_schema,
         status="active",
     )
     db.add(custom_prof)
     db.flush()
+    assert agent_service._final_step_instruction(custom_prof) == agent_service._WEB_EVIDENCE_FINAL_STEP_INSTRUCTION
     custom_sess = runtime_service.create_session(
         db,
-        {"profile_key": "sales_discovery_shadow", "title": "Custom Override", "context_type": "sales_shadow", "context_id": "custom-1"},
+        {"profile_key": "sales_discovery_shadow", "title": "Custom Override Ignored", "context_type": "sales_shadow", "context_id": "custom-1"},
         user_id=sales.id,
         system_initiated=True,
     )
@@ -770,5 +777,5 @@ def test_p3_item4_conclusion_instruction_is_profile_aware(db, monkeypatch):
         tool_choice="auto",
     )
     b"".join(stream)
-    assert captured["body"]["messages"][-1]["content"] == custom_instruction
+    assert captured["body"]["messages"][-1]["content"] == agent_service._WEB_EVIDENCE_FINAL_STEP_INSTRUCTION
     assert "tools" not in captured["body"]

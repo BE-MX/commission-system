@@ -159,7 +159,7 @@ def _channel_matrix(
         },
         {
             "channel": "agent_runtime",
-            "label": "内置 Agent（订单助手 / 复购风险）",
+            "label": "内置 Agent（订单助手）",
             "ready": has_read and len(accessible_libs) > 0 and agent_profiles_with_tools > 0,
             "summary": (
                 f"{agent_profiles_with_tools} 个启用 Agent 版本已配置段落级知识工具"

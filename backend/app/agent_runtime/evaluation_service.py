@@ -42,7 +42,7 @@ _KNOWLEDGE_EVIDENCE_RE = re.compile(r"^knowledge:([1-9][0-9]*):([1-9][0-9]*):(0|
 def validate_claim_evidence(
     citations: list[dict], *, returned_evidence: list[dict],
     customer_id: int, profile_version: int | None,
-    allow_knowledge: bool = True,
+    allow_knowledge: bool,
 ) -> list[str]:
     """Reject claims not backed by the exact current tool evidence envelope."""
     errors: list[str] = []
@@ -161,6 +161,7 @@ def _copilot_artifact_is_evidence_bound(db: Session, artifact: AgentArtifact) ->
     errors = validate_claim_evidence(
         evidence, returned_evidence=returned_evidence, customer_id=customer_id,
         profile_version=profile_version,
+        allow_knowledge=True,
     )
     if errors:
         return False
@@ -173,6 +174,7 @@ def _copilot_artifact_is_evidence_bound(db: Session, artifact: AgentArtifact) ->
         max_classification=policy.get("max_data_classification", "internal_business"),
         max_visibility=policy.get("max_visibility_scope", "customer_team"),
         delegated_identity=artifact_service.delegated_run_identity(db, run),
+        allow_knowledge=True,
     ):
         return False
     evidence_ids = {str(item["tool_call_id"]) for item in evidence}

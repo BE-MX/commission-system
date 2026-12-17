@@ -916,6 +916,7 @@ def test_ark_evidence_rejects_invalid_indirect_provenance(db, case):
         db, citations=[_ark_citation(fact, digest)], customer_id=1,
         profile_version=1, max_classification="restricted_internal",
         max_visibility="customer_team",
+        allow_knowledge=False,
     )
     assert errors, case
 
@@ -944,6 +945,7 @@ def test_ark_supporting_fact_graph_is_loaded_in_batches(db):
             db, citations=[_ark_citation(fact, digest)], customer_id=1,
             profile_version=1, max_classification="restricted_internal",
             max_visibility="customer_team",
+            allow_knowledge=False,
         )
     finally:
         event.remove(db.bind, "before_cursor_execute", capture)

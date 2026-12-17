@@ -899,6 +899,7 @@ def test_claim_envelopes_require_exact_current_same_customer_evidence():
     }
     assert evaluation_service.validate_claim_evidence(
         [valid], returned_evidence=[valid], customer_id=9, profile_version=3,
+        allow_knowledge=False,
     ) == []
     for changed in (
         {"customer_id": 10}, {"profile_version": 2}, {"freshness": "stale"},
@@ -907,4 +908,5 @@ def test_claim_envelopes_require_exact_current_same_customer_evidence():
         citation = {**valid, **changed}
         assert evaluation_service.validate_claim_evidence(
             [citation], returned_evidence=[valid], customer_id=9, profile_version=3,
+            allow_knowledge=False,
         )

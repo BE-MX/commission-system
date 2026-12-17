@@ -874,6 +874,7 @@ def test_kh3_agent_runtime_v6_knowledge_evidence_acl_and_fact_floor(db, monkeypa
         returned_evidence=[{**sec_info["evidence_refs"][0], "tool_call_id": "t-kn"}],
         customer_id=cust.id,
         profile_version=1,
+        allow_knowledge=True,
     )
     assert any("fact:*" in err for err in kn_only_errors)
 
@@ -913,6 +914,7 @@ def test_kh3_agent_runtime_v6_knowledge_evidence_acl_and_fact_floor(db, monkeypa
         max_classification="restricted_internal",
         max_visibility="customer_team",
         delegated_identity=artifact_service.delegated_run_identity(db, run),
+        allow_knowledge=True,
     )
     assert any("ACL" in err for err in acl_errs)
 
@@ -956,6 +958,7 @@ def test_kh3_agent_runtime_v6_knowledge_evidence_acl_and_fact_floor(db, monkeypa
         max_classification="restricted_internal",
         max_visibility="customer_team",
         delegated_identity=artifact_service.delegated_run_identity(db, run),
+        allow_knowledge=True,
     )
     assert any("withdrawn or tainted" in err for err in tainted_errs)
 
@@ -1923,6 +1926,7 @@ def test_b4_pending_draft_on_published_doc_keeps_knowledge_citation_valid(db, mo
         max_classification="restricted_internal",
         max_visibility="customer_team",
         delegated_identity=fx["reader_id"],
+        allow_knowledge=True,
     )
     assert errs == []
 

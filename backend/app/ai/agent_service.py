@@ -281,12 +281,7 @@ def _has_successful_tool_result(db: Session, run: AgentRun) -> bool:
 
 
 def _final_step_instruction(profile: AgentProfile) -> str:
-    limits = profile.limits_json if isinstance(profile.limits_json, dict) else {}
     policy = profile.policy_json if isinstance(profile.policy_json, dict) else {}
-    for source in (limits, policy):
-        override = source.get("final_step_instruction")
-        if isinstance(override, str) and override.strip():
-            return override
     schema = profile.output_schema if isinstance(profile.output_schema, dict) else {}
     props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
     ev_prop = props.get("evidence") if isinstance(props.get("evidence"), dict) else {}
@@ -433,6 +428,10 @@ def prepare_agent_chat(
             body["parallel_tool_calls"] = parallel_tool_calls
     body["stream_options"] = {"include_usage": True}
 
+    final_step_meta = {
+        "graceful_final_step": final_step_reason is not None,
+        **({"final_step_reason": final_step_reason} if final_step_reason is not None else {}),
+    }
     log = AiCallLog(
         task_id=f"agent-run-{run.id}-{int(time.time() * 1000)}",
         caller_module="agent_runtime",
@@ -447,13 +446,10 @@ def prepare_agent_chat(
         tokens_used=reserved_tokens,
         usage_detail={
             "accounting_stage": "reserved",
-            "run_id": run.id,
-            "profile_key": profile.profile_key,
-            "graceful_final_step": final_step_reason is not None,
-            **({"final_step_reason": final_step_reason} if final_step_reason is not None else {}),
             "reserved_tokens": reserved_tokens,
             "reserved_prompt_tokens": reserved_prompt_tokens,
             "reserved_completion_tokens": allowed_output,
+            **final_step_meta,
         },
     )
     db.add(log)
@@ -597,12 +593,12 @@ def prepare_agent_chat(
             if current_log is not None:
                 snap_log_id = current_log.id
                 snap_usage_detail = {
-                    **(current_log.usage_detail or {}),
                     **usage,
                     "finish_reason": finish_reason,
                     "accounting_stage": "finalized",
                     "accounting_source": accounting_source,
                     "reserved_tokens": reserved_tokens,
+                    **final_step_meta,
                 }
                 current_log.status = status
                 current_log.finished_at = finished_at
