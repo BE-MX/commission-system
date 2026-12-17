@@ -10,7 +10,11 @@ import pytest
 from ark_dsh_worker.adapter import AdapterResult, DshSdkAdapter, DshUnavailableError
 from ark_dsh_worker import adapter as adapter_module
 from ark_dsh_worker.config import ConfigError, WorkerConfig
-from ark_dsh_worker.events import EventNormalizer
+from ark_dsh_worker.events import (
+    EventNormalizer,
+    MAX_TOOL_EVIDENCE_REFS,
+    MAX_TOOL_SUCCESS_PAYLOAD_BYTES,
+)
 from ark_dsh_worker.runner import Worker
 from ark_dsh_worker.retention import prune_expired_session_logs
 
@@ -111,7 +115,9 @@ def test_worker_completes_structured_artifact_and_redacts_tool_arguments(tmp_pat
     assert "secret customer" not in serialized
     assert "private" not in serialized
     assert "arguments_sha256" in serialized
-    assert "result_sha256" in serialized
+    tool_succeeded = [row for row in client.event_rows if row["event_type"] == "tool.succeeded"]
+    assert len(tool_succeeded) == 1
+    assert tool_succeeded[0]["payload"] == {"call_id": "c1", "output": {"evidence_refs": []}}
 
 
 def test_event_normalizer_ignores_stream_chunks_and_keeps_usage_metadata():
@@ -167,8 +173,147 @@ def test_event_normalizer_reads_official_nested_result_and_call_id():
     })
     result = normalizer.normalize(notification)
     assert result["event_type"] == "tool.succeeded"
-    assert result["payload"]["call_id"] == "c-ok"
+    assert set(result["payload"]) == {"call_id", "output"}
+    assert result["payload"] == {"call_id": "c-ok", "output": {"evidence_refs": []}}
     assert "secret" not in json.dumps(result)
+
+
+def test_event_normalizer_extracts_customer_tool_evidence_refs_without_result_body():
+    normalizer = EventNormalizer(1, 1)
+    expected_refs = [{
+        "evidence_ref": "fact:1",
+        "evidence_content_hash": "a" * 64,
+        "customer_id": 12,
+        "profile_version": 3,
+        "freshness": "current",
+        "metadata_only": True,
+    }]
+    envelope = {
+        "ok": True,
+        "data": {
+            "schema_version": "customer_agent_tool_v1",
+            "profile_version": 3,
+            "items": [{"fact_id": 1, "value": "secret-customer-body"}],
+            "evidence_refs": expected_refs,
+        },
+    }
+    notification = SimpleNamespace(method="session.event", payload={
+        "sessionId": "s",
+        "event": {
+            "type": "tool/result",
+            "seq": 4,
+            "data": {
+                "turn": 1,
+                "step": 2,
+                "message": {
+                    "source": {"kind": "tool", "callId": "c-cust"},
+                    "content": [{
+                        "type": "tool-result",
+                        "toolCallId": "c-cust",
+                        "isError": False,
+                        "content": [{"type": "text", "text": json.dumps(envelope)}],
+                    }],
+                },
+            },
+        },
+    })
+    result = normalizer.normalize(notification)
+    assert result["event_type"] == "tool.succeeded"
+    assert set(result["payload"]) == {"call_id", "output"}
+    assert set(result["payload"]["output"]) == {"evidence_refs"}
+    assert result["payload"] == {
+        "call_id": "c-cust",
+        "output": {"evidence_refs": expected_refs},
+    }
+    assert "secret-customer-body" not in json.dumps(result, ensure_ascii=False)
+    for forbidden_key in ("dsh_event_type", "turn", "step", "result_length", "result_sha256", "error_code"):
+        assert forbidden_key not in result["payload"]
+
+
+def test_event_normalizer_supports_top_level_evidence_refs_and_filters_non_dict_entries():
+    normalizer = EventNormalizer(1, 1)
+    envelope = {
+        "ok": True,
+        "secret": "hidden-top-body",
+        "evidence_refs": [
+            {"evidence_ref": "fact:8", "evidence_content_hash": "b" * 64},
+            "not-a-dict",
+            123,
+            None,
+        ],
+    }
+    notification = SimpleNamespace(method="session.event", payload={
+        "sessionId": "s",
+        "event": {
+            "type": "tool/result",
+            "seq": 5,
+            "data": {
+                "message": {
+                    "source": {"kind": "tool", "callId": "c-top"},
+                    "content": [{"type": "text", "text": json.dumps(envelope)}],
+                },
+            },
+        },
+    })
+    result = normalizer.normalize(notification)
+    assert result["event_type"] == "tool.succeeded"
+    assert set(result["payload"]) == {"call_id", "output"}
+    assert result["payload"] == {
+        "call_id": "c-top",
+        "output": {"evidence_refs": [{"evidence_ref": "fact:8", "evidence_content_hash": "b" * 64}]},
+    }
+    assert "hidden-top-body" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_event_normalizer_downgrades_oversized_evidence_refs_to_tool_failed_without_truncation():
+    normalizer = EventNormalizer(1, 1)
+    too_many_refs = [{"evidence_ref": f"fact:{idx}"} for idx in range(MAX_TOOL_EVIDENCE_REFS + 1)]
+    many_notification = SimpleNamespace(method="session.event", payload={
+        "sessionId": "s",
+        "event": {
+            "type": "tool/result",
+            "seq": 6,
+            "data": {
+                "turn": 1,
+                "step": 1,
+                "message": {
+                    "source": {"kind": "tool", "callId": "c-many"},
+                    "content": json.dumps({"ok": True, "data": {"evidence_refs": too_many_refs}}),
+                },
+            },
+        },
+    })
+    many_result = normalizer.normalize(many_notification)
+    assert many_result["event_type"] == "tool.failed"
+    assert many_result["payload"]["call_id"] == "c-many"
+    assert many_result["payload"]["error_code"] == "EVIDENCE_PAYLOAD_TOO_LARGE"
+    assert "result_sha256" in many_result["payload"]
+    assert "result_length" in many_result["payload"]
+    assert "output" not in many_result["payload"]
+
+    huge_ref = {"evidence_ref": "fact:1", "blob": "x" * MAX_TOOL_SUCCESS_PAYLOAD_BYTES}
+    huge_notification = SimpleNamespace(method="session.event", payload={
+        "sessionId": "s",
+        "event": {
+            "type": "tool/result",
+            "seq": 7,
+            "data": {
+                "turn": 1,
+                "step": 2,
+                "message": {
+                    "source": {"kind": "tool", "callId": "c-huge"},
+                    "content": json.dumps({"ok": True, "data": {"evidence_refs": [huge_ref]}}),
+                },
+            },
+        },
+    })
+    huge_result = normalizer.normalize(huge_notification)
+    assert huge_result["event_type"] == "tool.failed"
+    assert huge_result["payload"]["call_id"] == "c-huge"
+    assert huge_result["payload"]["error_code"] == "EVIDENCE_PAYLOAD_TOO_LARGE"
+    assert "result_sha256" in huge_result["payload"]
+    assert "result_length" in huge_result["payload"]
+    assert "blob" not in json.dumps(huge_result, ensure_ascii=False)
 
 
 def test_config_rejects_cross_origin_mcp_token_forwarding(tmp_path):
