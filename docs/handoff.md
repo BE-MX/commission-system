@@ -1,3 +1,10 @@
+## 2026-12-18 客户下单门户配件族合并回 main（已合并，未推送，未部署，Claude）
+
+- 经亮哥批准（待办 252），`codex/accessory-families-6c`（`8e9cf006`）以合并提交 `84cf0ba5` 合入 main，基点 `445e6ee5`，无冲突。含迁移 `306_portal_accessory_families`（接在 `305_invoice_declarations` 后），合并后 Alembic 唯一 head 为 306；迁移随部署执行，默认族初始化、商品归类和绑图需另行操作，步骤见[上线步骤](requirements/2026-09-30-customer-order-portal/rollout.md)。
+- 经亮哥批准的 MySQL 测试支撑修改：`backend/tests/portal_mysql/mysql_schema.py` 的测试库建表补入迁移 298（族封面）和 306，新增 `test_mysql_accessory_families_migration.py`、`test_mysql_accessory_history_upgrade.py`。
+- 合并后复跑：约定检查（`--strict`，以 `445e6ee5` 为基点）无违规，diff --check、compileall 通过。门户后端测试在不含 `.env` 的导出里用内存 SQLite 跑，1135 通过、14 失败、2 跳过；同法跑基点为 1071 通过、14 失败，失败项完全相同，新增失败 0。两个新增 MySQL 测试在自建的一次性本地 mysqld 里各 1 项通过，测完无残留进程。主站门户与权限单测 76 项、客户门户单测 167 项全过，lint:design 0 错误，两站构建成功。没有连生产或小满，没有重跑浏览器用例和后端全量测试。
+- 推送：否。部署：否，线上行为不变；发布需另行授权。
+
 ## 2026-12-18 出库自动核对、公开资料查询工具、发票删除按员工范围合并回 main（已合并，随本次推送，未部署，Claude）
 
 - 经亮哥批准（待办 269「12-17 可合并清单」），三条分支依次以合并提交合入 main，基点 `01fc2a65`，无数据库迁移，无冲突：`codex/outbound-auto-verify`（`9e4292cb`，合并提交 `8d1d6e41`）让出库轮询器建单后自动核对；`codex/public-catalog-tool`（`27ef0b20`，合并提交 `c3c58d18`）新增公开资料查询脚本 `scripts/public_catalog/`；`codex/invoice-deletion-employee-scope`（`fcaeba6c`，合并提交 `cc22aa06`）让订单发票删除按员工数据范围判断。
