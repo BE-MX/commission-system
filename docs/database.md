@@ -851,6 +851,10 @@ T1 = 当前公海且有历史订单；T2 = 无历史订单但有企业邮箱、�
 - `ark_knowledge_disclosures`：对客知识口径授权单一真相源（`active`/`needs_review`/`retired`/`returned`/`blocked`），含 `is_mandatory`/`is_shareable`/`has_price_authority`、继承指针 `inherited_from_id` 与审批追溯列。
 - `ark_knowledge_revision_flags`：修订下架与污染标记（`(revision_id, flag)` 唯一，值为 withdrawn/tainted）。
 
+## 企业知识中枢 Batch 4（迁移 `307_knowledge_update_items`，前置 `306_knowledge_hub_batch1`）
+
+- `ark_knowledge_update_items`：KH-10 精简版待更新列表，来源为 announcement/minutes/staff，状态为 open/done/ignored。公告与纪要按 `(source_type, source_id)` 做来源级幂等；纪要多条决策分别占一行。业务员提交可选关联 `document_id`，因此表增加该可空外键列；`suggested_refs` 只保存检索返回的文档、修订、段号、标题和摘要，最多 5 条。忽略时 `handle_note` 必填，处理人与处理时间仅在已处理或已忽略时写入。所有业务时间均为北京时间。
+
 ## WhatsApp 实时翻译（迁移 136）与话术请求（迁移 141，2026-09-07）
 
 迁移 `143_whatsapp_reply_inquiries`（前置 142）新增 `ark_whatsapp_reply_inquiries`：`id/instance_id/user_id/device_id/label/revision/entries/last_commit_request/created_at/updated_at/expires_at`。这是用户授权的第一二阶段业务复盘持久化例外，不改变下述翻译/请求元数据表的无正文边界。每条记录最多 80 项，每项摘要/摘录各最多 240 字符，最多 3 条消息证据；只保存脱敏片段与人工修正，不存整段聊天、未发送草稿或真实 WhatsApp 标识。准确 user/device 归属、CAS、不可复用实例标识保护删除重建；默认固定 30 天后不可读并由既有清理任务物理删除。降级代码保留表，不自动 downgrade 删除业务资料。MySQL 外键保持 user INTEGER UNSIGNED/device BIGINT UNSIGNED；业务时间均为北京时间。上线前须经统一部署入口迁移。

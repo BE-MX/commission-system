@@ -580,3 +580,39 @@ class KnowledgeRevisionFlag(Base):
         UniqueConstraint("revision_id", "flag", name="uq_kn_rev_flag"),
         {"comment": "知识修订下架与污染标记表"},
     )
+
+
+class KnowledgeUpdateItem(Base):
+    __tablename__ = "ark_knowledge_update_items"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    source_type = Column(String(16), nullable=False, comment="来源类型：announcement/minutes/staff")
+    source_id = Column(BigInteger, nullable=True, comment="公告或纪要来源ID；业务员提交为空")
+    document_id = Column(
+        BigInteger,
+        ForeignKey("ark_knowledge_documents.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="业务员提交时可选关联的知识文档ID",
+    )
+    title = Column(String(256), nullable=False, comment="一句话标题或决策要点")
+    content = Column(_LONG_TEXT_TYPE, nullable=False, comment="待更新内容或业务员提交原文")
+    suggested_refs = Column(JSON, nullable=True, comment="可能受影响的知识段落引用JSON数组")
+    status = Column(
+        String(16),
+        nullable=False,
+        default="open",
+        server_default="open",
+        comment="处理状态：open/done/ignored",
+    )
+    handle_note = Column(String(512), nullable=True, comment="处理说明；忽略时必填")
+    created_by = Column(_USER_ID_TYPE, nullable=False, comment="提交人或触发人用户ID")
+    created_at = Column(DateTime, nullable=False, default=bj_now, comment="创建北京时间")
+    handled_by = Column(_USER_ID_TYPE, nullable=True, comment="处理人用户ID")
+    handled_at = Column(DateTime, nullable=True, comment="处理北京时间")
+
+    __table_args__ = (
+        Index("ix_kn_update_source", "source_type", "source_id"),
+        Index("ix_kn_update_status_created", "status", "created_at"),
+        Index("ix_kn_update_document", "document_id"),
+        {"comment": "企业知识中枢待更新列表"},
+    )
