@@ -203,6 +203,10 @@ export type ReplyCapabilities = {
   memory_retention_days?: number
 }
 export type ReplyStyle = 'default' | 'shorter' | 'softer' | 'alternative'
+export type MustAskProgress = {
+  items: { key: string; label: string; status: 'collected' | 'declined' | 'pending' }[]
+  next_key: string | null
+}
 export type ReplyRequest = {
   mode?: 'draft' | 'auto'
   request_id: string
@@ -234,6 +238,7 @@ export type ReplyResponse = Pick<ReplyRequest, 'request_id' | 'conversation_epoc
   claims: { text: string; source_index: number; quote: string }[]
   risk_flags: string[]
   missing_information: string[]
+  must_ask?: MustAskProgress | null
   action?: import('./replyMemory').ReplyAction | null
   memory_conversation_id?: string | null
   memory_revision?: number

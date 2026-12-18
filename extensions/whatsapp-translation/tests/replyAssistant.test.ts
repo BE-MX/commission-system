@@ -52,6 +52,13 @@ it('a reversed user edit permanently invalidates restore', async () => {
   s.edit('temporary'); s.edit('What size would you prefer?')
   expect(await s.assistant.restore()).toBe(false)
 })
+it('accepts an old backend response without checklist progress', async () => {
+  const s = setup(); const pending = s.assistant.generate(options)
+  await s.started(); s.resolve(); await pending
+  expect(s.assistant.getState().error).toBeUndefined()
+  expect(s.assistant.getState().result?.must_ask).toBeUndefined()
+})
+
 it('opens the knowledge target without capabilities, chat reads, or reply suggestions', async () => {
   const s = setup()
   await s.assistant.open('knowledge')

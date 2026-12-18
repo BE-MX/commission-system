@@ -1,6 +1,6 @@
 import { REPLY_PANEL_STYLES } from '@/content/replyViewStyles'
 import { LANGUAGE_LABELS, TARGET_LANGUAGES, languageLabel } from '@/shared/contracts'
-import type { ReplyStyle } from '@/shared/contracts'
+import type { MustAskProgress, ReplyStyle } from '@/shared/contracts'
 import type { ReplyOptions, ReplyState } from '@/content/replyAssistant'
 import { messageForCode } from '@/content/messages'
 import { REPLY_RISK_LABELS } from '@/shared/replyCodes'
@@ -130,13 +130,31 @@ export function createReplyView(shadow: ShadowRoot, handlers: {
   contextPane.append(el('h3', '本次聊天记录'), scopeLabel, snapshot, exportSlot, privacy)
   const memoryEmpty = el('p', '生成回复后可查看接管摘要；询盘记录需管理员启用。', 'reply-caption')
   const handoffSlot = el('div')
-  memoryPane.append(memoryEmpty, handoffSlot)
+  const mustAskSlot = el('div', '', 'must-ask')
+  memoryPane.append(memoryEmpty, mustAskSlot, handoffSlot)
   if (memoryView) { memoryView.root.open = true; memoryPane.append(memoryView.root) }
   else memoryPane.append(el('p', '当前未启用询盘记录。', 'reply-caption'))
   if (policyView) memoryPane.append(policyView.root)
   const knowledgeView = handlers.knowledge ? createKnowledgeView(doc, handlers.knowledge, disclosure.textContent) : undefined
   if (knowledgeView) knowledgePane.append(knowledgeView.root)
   else knowledgePane.append(el('p', '当前未启用知识查询。', 'reply-caption'))
+  function renderMustAsk(progress: MustAskProgress | null | undefined) {
+    mustAskSlot.replaceChildren()
+    if (!progress?.items.length) return
+    const labels = { collected: '已获取', declined: '已拒答', pending: '待问' }
+    const counts = { collected: 0, declined: 0, pending: 0 }
+    for (const item of progress.items) counts[item.status] += 1
+    mustAskSlot.append(el('p', `询盘必问项：已获取 ${counts.collected} · 已拒答 ${counts.declined} · 待问 ${counts.pending}`, 'reply-caption'))
+    const list = el('ul', '', 'must-ask-list')
+    for (const item of progress.items) {
+      const next = item.key === progress.next_key
+      const row = el('li', '', `must-ask-item ${item.status}${next ? ' next' : ''}`)
+      row.dataset.status = item.status
+      row.append(el('span', item.label, 'must-ask-label'), el('small', `${labels[item.status]}${next ? ' · 下一项' : ''}`, 'must-ask-status'))
+      list.append(row)
+    }
+    mustAskSlot.append(list)
+  }
   card.append(head, tabs, status, ...panels, actions)
   root.append(card); shadow.append(style, root)
   return {
@@ -161,7 +179,7 @@ export function createReplyView(shadow: ShadowRoot, handlers: {
       const context = state.context
       snapshot.textContent = context ? `已采集 ${context.messages.length} 条 · ${context.range}。${context.context_scope.truncated ? '超过容量，未发送。' : ''}${context.context_scope.omitted_media ? '媒体仅保留占位，内容未读取。' : ''}${context.skippedUnknown ? '存在无法识别的消息。' : ''}${context.context_scope.history_status === 'web_boundary_unverified' ? '已滚动至网页当前边界，不能保证包含手机全部历史。' : '仅代表已采集范围，完整性未确认。'}` : ''
 
-      output.replaceChildren(); exportSlot.replaceChildren(); fillSlot.replaceChildren(); handoffSlot.replaceChildren()
+      output.replaceChildren(); exportSlot.replaceChildren(); fillSlot.replaceChildren(); handoffSlot.replaceChildren(); renderMustAsk(state.result?.must_ask)
       if (context?.messages.length) exportSlot.append(button('下载聊天 JSON', () => {
         const blob = new Blob([JSON.stringify({ schema_version: 1, context_scope: context.context_scope, messages: context.messages }, null, 2)], { type: 'application/json' })
         const url = URL.createObjectURL(blob)

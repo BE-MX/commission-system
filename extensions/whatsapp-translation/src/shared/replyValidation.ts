@@ -1,5 +1,5 @@
 import { TARGET_LANGUAGES } from '@/shared/contracts'
-import type { AutoReplySchedule, ReplyCapabilities, ReplyRequest, ReplyResponse } from '@/shared/contracts'
+import type { AutoReplySchedule, MustAskProgress, ReplyCapabilities, ReplyRequest, ReplyResponse } from '@/shared/contracts'
 import { validAction, validEntries, validHandoff } from '@/shared/replyMemory'
 
 const SCHEDULE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -39,7 +39,22 @@ export function replyFitsCapabilities(p: ReplyRequest, caps: ReplyCapabilities):
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu
 const isText = (value: unknown, max: number) => typeof value === 'string' && value.length <= max
+const isDatabaseText = (value: unknown, max: number) => typeof value === 'string' && [...value].length <= max
 const language = (value: unknown) => (TARGET_LANGUAGES as readonly unknown[]).includes(value)
+export function validMustAskProgress(value: unknown): value is MustAskProgress | null | undefined {
+  if (value == null) return true
+  if (!value || typeof value !== 'object') return false
+  const p = value as MustAskProgress
+  if (!Array.isArray(p.items)) return false
+  const keys = new Set<string>()
+  for (const item of p.items) {
+    if (!item || typeof item !== 'object' || !isDatabaseText(item.key, 64) || !item.key.trim()
+      || !isDatabaseText(item.label, 128) || !item.label.trim() || keys.has(item.key)
+      || !['collected', 'declined', 'pending'].includes(item.status)) return false
+    keys.add(item.key)
+  }
+  return p.next_key === (p.items.find(item => item.status === 'pending')?.key ?? null)
+}
 export function validReplyRequest(value: unknown): value is ReplyRequest {
   if (!value || typeof value !== 'object') return false
   const p = value as ReplyRequest
@@ -76,6 +91,7 @@ export function validReplyResponse(value: unknown, request: ReplyRequest): value
     && Array.isArray(p.claims) && p.claims.length <= 50
     && p.claims.every(c => c && isText(c.text, 4000) && isText(c.quote, 4000) && Number.isInteger(c.source_index) && c.source_index >= 0 && c.source_index < p.sources.length)
     && [p.risk_flags, p.missing_information].every(items => Array.isArray(items) && items.length <= 50 && items.every(t => isText(t, 2000)))
+    && (p.must_ask === undefined || validMustAskProgress(p.must_ask))
     && (p.action == null || validAction(p.action))
     && (p.memory_update === undefined || validEntries(p.memory_update))
     && (p.handoff === undefined || validHandoff(p.handoff))
