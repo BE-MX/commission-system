@@ -7,6 +7,7 @@
     </template>
     <template v-for="item in group.items" :key="item.key || item.path">
       <NavigationMenuBranch v-if="item.items" nested :group="item" :collapsed="collapsed" :pending-reviews="pendingReviews"
+        :pending-knowledge-updates="pendingKnowledgeUpdates"
         :document-anomalies="documentAnomalies" :document-badge-title="documentBadgeTitle"
         @quick-add="(event, entry) => emit('quick-add', event, entry)" @outbound-problems="emit('outbound-problems')" />
       <a v-else-if="item.external" class="el-menu-item external-item" :data-nav-group="group.key" :href="item.path" target="_blank" rel="noopener noreferrer" :aria-label="item.title">
@@ -18,6 +19,7 @@
         <template #title>
           <span class="navigation-label-with-badge">
             <el-badge v-if="item.badge === 'domesticReviews'" :value="pendingReviews ?? 0" :max="Number.MAX_SAFE_INTEGER" :hidden="pendingReviews == null || pendingReviews === 0" class="nav-review-badge" :aria-label="pendingReviews == null ? `${item.title}，待审核数量暂未获取` : `${item.title}，${pendingReviews}笔待审核`"><span class="nav-title" :title="item.title">{{ item.title }}</span></el-badge>
+            <el-badge v-else-if="item.badge === 'knowledgeUpdates'" :value="pendingKnowledgeUpdates ?? 0" :max="Number.MAX_SAFE_INTEGER" :hidden="pendingKnowledgeUpdates == null || pendingKnowledgeUpdates === 0" class="nav-review-badge" :aria-label="pendingKnowledgeUpdates == null ? `${item.title}，待处理数量暂未获取` : `${item.title}，${pendingKnowledgeUpdates}项待处理`"><span class="nav-title" :title="item.title">{{ item.title }}</span></el-badge>
             <span v-else class="nav-document-label" :title="documentBadgeTitle(item)"><span class="nav-title" :title="item.title">{{ item.title }}</span><template v-if="documentAnomalies[item.anomalyDomain]?.has_anomaly"><button v-if="item.anomalyDomain === 'outbound'" type="button" class="nav-document-anomaly" :aria-label="documentBadgeTitle(item)" @click.stop.prevent="emit('outbound-problems')" @keydown.enter.stop @keydown.space.stop>!</button><span v-else class="nav-document-anomaly" :aria-label="documentBadgeTitle(item)">!</span></template></span>
             <NavigationTextBadge :item="item" :suppressed="hasBusinessBadge(item)" />
           </span>
@@ -33,7 +35,7 @@ import { TopRight } from '@element-plus/icons-vue'
 import NavigationTextBadge from './NavigationTextBadge.vue'
 import KubaiIcon from '@/components/kubai/KubaiIcon.vue'
 import { kubaiGroupIcon } from './kubaiNavIcons'
-const props = defineProps({ group: { type: Object, required: true }, collapsed: Boolean, nested: Boolean, pendingReviews: { default: null }, documentAnomalies: { type: Object, default: () => ({}) }, documentBadgeTitle: { type: Function, required: true } })
+const props = defineProps({ group: { type: Object, required: true }, collapsed: Boolean, nested: Boolean, pendingReviews: { default: null }, pendingKnowledgeUpdates: { default: null }, documentAnomalies: { type: Object, default: () => ({}) }, documentBadgeTitle: { type: Function, required: true } })
 // Kubai drawings mark first-level groups only; a group moved under another stays a line icon.
 const groupKubai = computed(() => (props.nested ? null : kubaiGroupIcon(props.group.key, props.group.icon)))
 const branch = ref(null)
@@ -44,7 +46,7 @@ function closeGroup(event) {
   element?.focus()
 }
 const emit = defineEmits(['quick-add', 'outbound-problems'])
-function hasBusinessBadge(item) { return (item.badge === 'domesticReviews' && props.pendingReviews > 0) || props.documentAnomalies[item.anomalyDomain]?.has_anomaly }
+function hasBusinessBadge(item) { return (item.badge === 'domesticReviews' && props.pendingReviews > 0) || (item.badge === 'knowledgeUpdates' && props.pendingKnowledgeUpdates > 0) || props.documentAnomalies[item.anomalyDomain]?.has_anomaly }
 function activateItem(event) { if (!event.repeat && event.target === event.currentTarget) event.currentTarget.click() }
 async function activateGroup(event) {
   if (event.repeat || event.target !== event.currentTarget) return

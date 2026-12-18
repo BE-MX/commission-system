@@ -1,5 +1,5 @@
 {
-  "source_sha256": "10d5d7d6558440a01fb96992810aa73a1f7983cece71e554c944d157b922dbf0",
+  "source_sha256": "d8f8f38a8752e2909bb51874de1c6f98d22e1437ee06c4fc430174222e813a84",
   "nodes": [
     {
       "id": "customerPortal",
@@ -844,6 +844,26 @@
       "external": false,
       "rule": "knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
       "business": "",
+      "phase": false
+    },
+    {
+      "id": "KnowledgeUpdateItems",
+      "kind": "page",
+      "label": "待更新",
+      "icon": "Refresh",
+      "parent": "knowledge",
+      "order": 12,
+      "visible": true,
+      "builtin": true,
+      "protected": false,
+      "badge": "",
+      "badgePlace": "text",
+      "badgeTone": "gold",
+      "titleSync": false,
+      "path": "/knowledge/manage/updates",
+      "external": false,
+      "rule": "knowledge:admin / knowledge:admin / knowledge:read / knowledge:write / knowledge:review / knowledge:admin / knowledge_ai:write / knowledge_ai:admin / knowledge_disclosure:review",
+      "business": "knowledgeUpdates",
       "phase": false
     },
     {

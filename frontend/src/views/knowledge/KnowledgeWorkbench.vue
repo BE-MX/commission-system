@@ -40,6 +40,7 @@
         :document="document"
         :role="selectedLibrary?.managed_by ? 'viewer' : (selectedLibrary?.role || 'viewer')"
         :saving="saving"
+        :update-reference="updateReference"
         @save="saveDocument"
         @submit="submitDocument"
         @delete="deleteNode"
@@ -47,6 +48,8 @@
         @open-lifecycle="lifecycleDrawer = true"
         @meta-saved="handleMetaSaved"
         @dirty-change="dirty = $event"
+        @submit-update="updateSubmitDialog = true"
+        @close-update-reference="closeUpdateReference"
       />
     </div>
 
@@ -121,24 +124,26 @@
 
     <ApprovalQueue v-model="approvalDrawer" :items="approvals" :read-error="approvalsResource.errorMessage.value" :read-loading="approvalsResource.loading.value" :read-loaded="approvalsResource.hasLoaded.value" @retry="approvalsResource.load()" @inspect="inspectApproval" />
     <KnowledgeLifecycleDrawer v-model="lifecycleDrawer" :document="document" @changed="handleAiApplied" />
+    <KnowledgeUpdateSubmitDialog v-model="updateSubmitDialog" :document-id="document?.id" />
   </div>
 </template>
 
 <script setup>import { confirmAction, promptAction, msgError, msgSuccess } from '@/utils/feedback'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
-
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useAsyncResource } from '@/composables/useAsyncResource'
 import { knowledgeClient } from '@/api/clients'
 import { useAuthStore } from '@/stores/auth'
 import { capabilitiesFor } from './knowledgeState.js'
 import { LIBRARY_CATEGORIES, isDuplicateMember, readSidebarCollapsed, writeSidebarCollapsed } from './knowledgeUi.js'
 import { useKnowledgeMembers } from './composables/useKnowledgeMembers.js'
+import { useKnowledgeUpdateReference } from './composables/useKnowledgeUpdateReference.js'
 import KnowledgeSidebar from './components/KnowledgeSidebar.vue'
 import KnowledgeEditor from './components/KnowledgeEditor.vue'
 import KnowledgeApprovalDialog from './components/KnowledgeApprovalDialog.vue'
 import KnowledgeMemberDialog from './components/KnowledgeMemberDialog.vue'
 import KnowledgeLifecycleDrawer from './components/KnowledgeLifecycleDrawer.vue'
+import KnowledgeUpdateSubmitDialog from './components/KnowledgeUpdateSubmitDialog.vue'
 import ApprovalQueue from './components/ApprovalQueue.vue'
 
 const auth = useAuthStore()
@@ -159,6 +164,7 @@ const approvalDrawer = ref(false)
 const lifecycleDrawer = ref(false)
 const searchDialog = ref(false)
 const reviewDialog = ref(false)
+const updateSubmitDialog = ref(false)
 const reviewDetail = reviewResource.data
 const approvals = approvalsResource.data
 const {
@@ -227,6 +233,11 @@ async function selectDocument(id) {
   documentResource.clear()
   await reloadDocument(id)
 }
+
+const { updateReference, openRouteSelection, closeUpdateReference } = useKnowledgeUpdateReference({
+  route: useRoute(), router: useRouter(), knowledgeClient, readOptions,
+  ready: librariesResource.hasLoaded, selectedLibraryId, loadTree, selectDocument, msgError,
+})
 
 async function createLibrary() {
   if (!libraryForm.name.trim()) return msgError('请填写知识库名称')
@@ -418,7 +429,7 @@ function beforeUnload(event) {
   event.returnValue = ''
 }
 onBeforeRouteLeave(() => allowDiscard())
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); loadLibraries() })
+onMounted(async () => { window.addEventListener('beforeunload', beforeUnload); await loadLibraries(); await openRouteSelection() })
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 </script>
 <style scoped>

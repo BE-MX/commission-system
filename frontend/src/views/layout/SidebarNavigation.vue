@@ -65,7 +65,7 @@
       </el-menu-item>
 
       <NavigationMenuBranch v-for="group in visibleGroups" :key="group.key" :group="group" :collapsed="collapsed"
-        :pending-reviews="pendingReviews" :document-anomalies="documentAnomalies" :document-badge-title="documentBadgeTitle"
+        :pending-reviews="pendingReviews" :pending-knowledge-updates="pendingKnowledgeUpdates" :document-anomalies="documentAnomalies" :document-badge-title="documentBadgeTitle"
         @quick-add="quickAdd" @outbound-problems="outboundProblemsVisible = true" />
 
       <div v-if="hasNoMatches" class="nav-empty">
@@ -83,6 +83,7 @@
 
 <script setup>
 import { useDomesticReviewBadge } from './useDomesticReviewBadge'
+import { useKnowledgeUpdateBadge } from './useKnowledgeUpdateBadge'
 import { useDocumentAnomalyBadge } from './useDocumentAnomalyBadge'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
@@ -105,6 +106,7 @@ const props = defineProps({
 })
 
 const pendingReviews = useDomesticReviewBadge()
+const pendingKnowledgeUpdates = useKnowledgeUpdateBadge()
 const documentAnomalies = useDocumentAnomalyBadge()
 const OutboundProblemsDrawer = defineAsyncComponent(() => import('@/views/shipping/OutboundProblemsDrawer.vue'))
 const outboundProblemsVisible = ref(false)

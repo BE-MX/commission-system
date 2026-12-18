@@ -180,6 +180,14 @@ export function getMinutesDetail(id, config = {}) {
   return insightApi.get(`/minutes/${id}`, { ...config, showLoading: false })
 }
 
+export function generateMinutesKnowledgeUpdates(id, config = {}) {
+  return insightApi.post(`/minutes/${id}/knowledge-update-items`, {}, {
+    loadingText: '正在提炼知识待更新…',
+    timeout: 120000,
+    ...config,
+  })
+}
+
 export function updateTask(taskId, data) {
   return insightApi.patch(`/tasks/${taskId}`, data, { showLoading: false })
 }

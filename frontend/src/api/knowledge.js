@@ -175,3 +175,23 @@ export function replaceKnowledgeLibraryMembers(libraryId, members) {
 export function addKnowledgeLibraryMember(libraryId, data) {
   return knowledgeClient.post(`/libraries/${libraryId}/members`, data)
 }
+
+export function listKnowledgeUpdateItems(params = {}, config = {}) {
+  return knowledgeClient.get('/update-items', { params, showLoading: false, suppressToast: true, ...config })
+}
+
+export function getKnowledgeUpdateItem(itemId, config = {}) {
+  return knowledgeClient.get(`/update-items/${itemId}`, { showLoading: false, suppressToast: true, ...config })
+}
+
+export function submitKnowledgeUpdateItem(data) {
+  return knowledgeClient.post('/update-items', data)
+}
+
+export function markKnowledgeUpdateItemDone(itemId, handleNote = '') {
+  return knowledgeClient.post(`/update-items/${itemId}/done`, { handle_note: handleNote || null })
+}
+
+export function ignoreKnowledgeUpdateItem(itemId, handleNote) {
+  return knowledgeClient.post(`/update-items/${itemId}/ignore`, { handle_note: handleNote })
+}

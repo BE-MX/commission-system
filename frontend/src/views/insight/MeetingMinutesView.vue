@@ -72,6 +72,8 @@
                 <el-icon><Link /></el-icon> 原文链接
               </a>
               <GlassButton variant="link" left-icon="Download" @click="exportTasks">导出任务 CSV</GlassButton>
+              <GlassButton v-if="canGenerate && isUploader" variant="link" left-icon="MagicStick" :loading="generating" @click="generate">生成知识待更新</GlassButton>
+              <GlassButton v-else-if="canGenerate" v-any-permission="['insight_minutes:write', 'insight:admin', 'knowledge:admin']" variant="link" left-icon="MagicStick" :loading="generating" @click="generate">生成知识待更新</GlassButton>
             </div>
           </header>
 
@@ -201,7 +203,7 @@ import { ref, computed, onMounted } from 'vue'
 
 import {
   Calendar, Loading, Plus, Link, Download, ChatLineRound, Aim,
-  CircleCheckFilled, List,
+  CircleCheckFilled, List, MagicStick,
 } from '@element-plus/icons-vue'
 import GlassButton from '@/components/GlassButton.vue'
 import {
@@ -210,6 +212,7 @@ import {
 import { downloadBlob } from '@/utils/download'
 import { useAuthStore } from '@/stores/auth'
 import { currentBeijingDate, currentBeijingDateTime } from '@/utils/datetime'
+import { useMinutesKnowledgeUpdates } from './composables/useMinutesKnowledgeUpdates'
 const authStore = useAuthStore()
 const canWrite = computed(() => authStore.hasAnyPermission(['insight_minutes:write', 'insight:admin']))
 
@@ -220,6 +223,7 @@ const selectedId = ref(null)
 const detailResource = useAsyncResource(async (id, { signal }) => id ? (await getMinutesDetail(id, { signal, suppressToast: true })).data : null)
 const current = detailResource.data
 const loadingDetail = detailResource.loading
+const { generating, isUploader, canGenerate, generate } = useMinutesKnowledgeUpdates(current, authStore)
 
 const uploadVisible = ref(false)
 const uploading = ref(false)

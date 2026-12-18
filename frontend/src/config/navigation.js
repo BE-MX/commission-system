@@ -353,6 +353,17 @@ export const NAV_ENTRIES = [
     },
   },
   {
+    path: '/knowledge/manage/updates',
+    name: 'KnowledgeUpdateItems',
+    component: () => import('@/views/knowledge/KnowledgeUpdateItems.vue'),
+    title: '知识待更新',
+    permission: 'knowledge:admin',
+    menu: {
+      group: 'knowledge', title: '待更新', icon: Refresh, order: 12,
+      permission: 'knowledge:admin', badge: 'knowledgeUpdates',
+    },
+  },
+  {
     path: '/knowledge/disclosures',
     name: 'KnowledgeDisclosureReview',
     component: () => import('@/views/knowledge/DisclosureReview.vue'),
