@@ -31,7 +31,9 @@ namespace ArkPrint
 
         bool Ready { get { return (!saved.Server || saved.HasServerKey) && (!saved.Local || (saved.Bindings.Count > 0 && saved.Bindings.All(b => b.HasKey))); } }
 
-        public ConsoleWindow()
+        public ConsoleWindow() : this(new LoginTask()) { }
+
+        internal ConsoleWindow(ILoginTask login)
         {
             using (var stream = typeof(ConsoleWindow).Assembly.GetManifestResourceStream("ArkPrint.Console.xaml"))
                 Window = (Window)XamlReader.Load(stream);
@@ -60,10 +62,16 @@ namespace ArkPrint
             menu.SelectedIndex = Ready ? 0 : 3;
             Render();
             timer.Tick += (s, e) => Refresh(false);
-            Window.Loaded += (s, e) => { if (menu.SelectedIndex == 3) Scan(); Refresh(false); timer.Start(); };
+            WireLogin(login);
+            Window.Loaded += (s, e) => { if (menu.SelectedIndex == 3) Scan(); };
+            Window.IsVisibleChanged += (s, e) => {
+                if (Window.IsVisible) { Refresh(false); timer.Start(); }
+                else timer.Stop();
+            };
             Window.Closing += (s, e) => {
-                e.Cancel = busy || (editing && !Confirm("设置尚未保存，确定放弃修改并关闭窗口吗？"));
-                if (busy) Message("操作尚未结束，请稍后再关闭窗口。", "Warn");
+                if (exiting) return;
+                e.Cancel = true;
+                Window.Dispatcher.BeginInvoke(new Action(() => { if (!closed) Window.Hide(); }));
             };
             Window.Closed += (s, e) => { closed = true; timer.Stop(); };
         }
@@ -165,7 +173,7 @@ namespace ArkPrint
                     Render();
                 }
                 Message(status, "OK");
-                if (completed != null) completed();
+                if (completed != null) { Restore(); completed(); }
             }
             catch (Exception ex) { Message(Reason(ex), "Bad"); }
             finally
