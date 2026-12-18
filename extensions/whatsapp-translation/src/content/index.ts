@@ -236,6 +236,7 @@ function startContentScript(): void {
           replyView.selectTab(3)
           return
         }
+        replyView.selectTab(0)
         const revision = current?.getRevision()
         void send({ type: 'reply/disclosure' }).then(response => {
           if (current !== reply || !current?.getState().open || current.getRevision() !== revision) return

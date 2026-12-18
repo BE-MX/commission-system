@@ -125,4 +125,11 @@ it('opens knowledge directly without reply requests or chat context reads', asyn
   expect(sendMessage.mock.calls.some(([request]) => request.type === 'reply/suggest')).toBe(false)
   expect(sendMessage.mock.calls.some(([request]) => request.type === 'reply/capabilities')).toBe(false)
   expect(sendMessage.mock.calls.some(([request]) => request.type === 'reply/disclosure')).toBe(true)
+
+  const replyButton = [...toolbarShadow!.querySelectorAll('button')].find(button => button.textContent === '话术')!
+  replyButton.click()
+  await vi.waitFor(() => {
+    const selected = toolbarShadow!.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!
+    expect(selected.textContent).toBe('建议回复')
+  })
 })
