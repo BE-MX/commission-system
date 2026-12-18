@@ -147,7 +147,7 @@ _KNOWLEDGE_UPDATE_EXTRACT_SYSTEM_PROMPT = """你是莱莎发制品内部知识�
 只输出一个合法 JSON 对象，不要 Markdown 围栏或解释文字：
 {"items":[{"title":"一句话标题","content":"需要管理员核对并更新到知识库的事实要点"}]}
 
-按 task 的要求决定输出一项还是多项；没有明确依据时返回空 items，不要编造。"""
+按 task 的要求决定输出一项还是多项；公告没有知识要点时返回空 items，不要为了凑数生成，也不要编造。"""
 
 
 _TEAMROUTER_CHAT_PROVIDER = "TeamRouter-Chat"

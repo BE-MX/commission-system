@@ -178,7 +178,8 @@ def review(db, identity, document_id, *, approve, remark=''):
             if not meta:
                 raise knowledge.ConflictError('公告修订缺少类别和有效期信息')
             update_source = {
-                'source_id': document.id,
+                'source_id': revision.id,
+                'document_id': document.id,
                 'title': revision.title,
                 'text': revision.content_text,
                 'identity': identity,

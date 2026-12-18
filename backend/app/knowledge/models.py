@@ -587,7 +587,7 @@ class KnowledgeUpdateItem(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
     source_type = Column(String(16), nullable=False, comment="来源类型：announcement/minutes/staff")
-    source_id = Column(BigInteger, nullable=True, comment="公告或纪要来源ID；业务员提交为空")
+    source_id = Column(BigInteger, nullable=True, comment="公告发布修订ID或纪要ID；业务员提交为空")
     document_id = Column(
         BigInteger,
         ForeignKey("ark_knowledge_documents.id", ondelete="SET NULL"),

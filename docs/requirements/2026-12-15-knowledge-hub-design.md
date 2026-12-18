@@ -162,7 +162,7 @@ backend/app/knowledge/
 | 列 | 说明 |
 |---|---|
 | source_type | announcement / minutes / staff |
-| source_id | 公告或纪要的 id；业务员提交为空 |
+| source_id | 公告发布修订 ID 或纪要 ID；业务员提交为空 |
 | title / content | 一句话标题；公告、纪要为 AI 提取的要点，业务员提交为提交人原文 |
 | suggested_refs JSON | retrieval 给出的可能受影响段落（document_id、section_index、title），最多 5 条，仅供参考 |
 | status | open / done / ignored |
@@ -355,7 +355,7 @@ v2 设计的候选、证据、问题簇、水位四张表取消。
 
 | 来源 | 触发 | 入列内容 |
 |---|---|---|
-| 公告 | `announcement.review` 提交成功后**异步**触发（不进审批事务） | 用 preset `knowledge_update_extract` 从公告正文提取要点（一条公告一项），retrieval 给出最多 5 个可能受影响的段落 |
+| 公告 | `announcement.review` 提交成功后**异步**触发（不进审批事务） | 用 preset `knowledge_update_extract` 从公告正文提取要点（有要点时一项，无要点时不入列），retrieval 给出最多 5 个可能受影响的段落 |
 | 周会纪要 | 纪要发布后，管理员或上传人在纪要详情点「生成知识待更新」（按需触发，失败当场提示，可重试） | 同上，一条决策一项。纪要表和现有上传流程不改 |
 | 业务员提交 | 扩展「知识」页签和现有知识工作台的「提交给管理员」按钮 | 提交人自己填写的问题与建议答复（可选关联文档）。不自动读取聊天记录；输入框提示不要粘贴客户联系方式 |
 

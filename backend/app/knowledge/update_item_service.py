@@ -12,7 +12,7 @@ from app.core.database import SessionLocal
 from app.core.list_sort import apply_list_sort
 from app.core.time import beijing_now
 from app.knowledge import access, retrieval
-from app.knowledge.models import KnowledgeUpdateItem
+from app.knowledge.models import KnowledgeDocument, KnowledgeLibrary, KnowledgeUpdateItem
 from app.knowledge.service import (
     ConflictError,
     ForbiddenError,
@@ -49,15 +49,61 @@ def _require_admin(identity: dict) -> None:
         raise ForbiddenError("missing permission: knowledge:admin")
 
 
-def _serialize(item: KnowledgeUpdateItem) -> dict:
+def _readable_document_ids(db: Session, identity: dict, items: list[KnowledgeUpdateItem]) -> set[int]:
+    document_ids: set[int] = set()
+    for item in items:
+        if item.document_id is not None:
+            document_ids.add(int(item.document_id))
+        for ref in item.suggested_refs or []:
+            if not isinstance(ref, dict) or ref.get("document_id") is None:
+                continue
+            try:
+                document_ids.add(int(ref["document_id"]))
+            except (TypeError, ValueError):
+                continue
+    if not document_ids:
+        return set()
+    rows = db.query(KnowledgeDocument.id, KnowledgeDocument.library_id).join(
+        KnowledgeLibrary,
+        KnowledgeLibrary.id == KnowledgeDocument.library_id,
+    ).filter(
+        KnowledgeDocument.id.in_(document_ids),
+        KnowledgeDocument.deleted_at.is_(None),
+        KnowledgeLibrary.deleted_at.is_(None),
+        KnowledgeLibrary.status == "active",
+    ).all()
+    library_ids = {library_id for _, library_id in rows}
+    readable_libraries = {
+        library_id for library_id in library_ids
+        if access.can(db, identity, library_id, "read")
+    }
+    return {document_id for document_id, library_id in rows if library_id in readable_libraries}
+
+
+def _serialize(item: KnowledgeUpdateItem, readable_document_ids: set[int]) -> dict:
+    suggested_refs = []
+    for ref in item.suggested_refs or []:
+        if not isinstance(ref, dict) or ref.get("document_id") is None:
+            continue
+        try:
+            document_id = int(ref["document_id"])
+        except (TypeError, ValueError):
+            continue
+        if document_id not in readable_document_ids:
+            continue
+        suggested_refs.append({
+            "document_id": document_id,
+            "section_index": ref.get("section_index"),
+            "title": ref.get("title") or "",
+        })
     return {
         "id": item.id,
         "source_type": item.source_type,
         "source_id": item.source_id,
-        "document_id": item.document_id,
+        "document_id": item.document_id if item.document_id in readable_document_ids else None,
         "title": item.title,
         "content": item.content,
-        "suggested_refs": item.suggested_refs or [],
+        "suggested_refs": suggested_refs,
         "status": item.status,
         "handle_note": item.handle_note,
         "created_by": item.created_by,
@@ -65,6 +111,15 @@ def _serialize(item: KnowledgeUpdateItem) -> dict:
         "handled_by": item.handled_by,
         "handled_at": item.handled_at,
     }
+
+
+def _serialize_one(db: Session, identity: dict, item: KnowledgeUpdateItem) -> dict:
+    return _serialize(item, _readable_document_ids(db, identity, [item]))
+
+
+def _serialize_many(db: Session, identity: dict, items: list[KnowledgeUpdateItem]) -> list[dict]:
+    readable_document_ids = _readable_document_ids(db, identity, items)
+    return [_serialize(item, readable_document_ids) for item in items]
 
 
 def list_items(
@@ -106,7 +161,7 @@ def list_items(
         default=(KnowledgeUpdateItem.created_at.desc(),),
         tie_breakers=(KnowledgeUpdateItem.id.desc(),),
     ).offset((page - 1) * page_size).limit(page_size).all()
-    return {"items": [_serialize(item) for item in rows], "total": total, "open_count": open_count}
+    return {"items": _serialize_many(db, identity, rows), "total": total, "open_count": open_count}
 
 
 def get_item(db: Session, identity: dict, item_id: int) -> dict:
@@ -114,7 +169,7 @@ def get_item(db: Session, identity: dict, item_id: int) -> dict:
     item = db.get(KnowledgeUpdateItem, item_id)
     if item is None:
         raise NotFoundError("待更新事项不存在")
-    return _serialize(item)
+    return _serialize_one(db, identity, item)
 
 
 def submit_staff(
@@ -149,7 +204,7 @@ def submit_staff(
     db.add(item)
     _commit(db)
     db.refresh(item)
-    return _serialize(item)
+    return _serialize_one(db, identity, item)
 
 
 def mark_done(db: Session, identity: dict, item_id: int, *, handle_note: str | None = None) -> dict:
@@ -167,7 +222,7 @@ def mark_done(db: Session, identity: dict, item_id: int, *, handle_note: str | N
     item.handled_at = beijing_now()
     _commit(db)
     db.refresh(item)
-    return _serialize(item)
+    return _serialize_one(db, identity, item)
 
 
 def ignore_item(db: Session, identity: dict, item_id: int, *, handle_note: str) -> dict:
@@ -186,7 +241,7 @@ def ignore_item(db: Session, identity: dict, item_id: int, *, handle_note: str) 
     item.handled_at = beijing_now()
     _commit(db)
     db.refresh(item)
-    return _serialize(item)
+    return _serialize_one(db, identity, item)
 
 
 def _suggested_refs(db: Session, identity: dict, query: str) -> list[dict]:
@@ -215,10 +270,8 @@ def _suggested_refs(db: Session, identity: dict, query: str) -> list[dict]:
         seen.add(key)
         refs.append({
             "document_id": key[0],
-            "revision_id": int(hit["revision_id"]),
             "section_index": key[1],
             "title": hit.get("title") or "",
-            "snippet": hit.get("snippet") or "",
         })
         if len(refs) >= MAX_SUGGESTED_REFS:
             break
@@ -256,7 +309,7 @@ def _extract(db: Session, identity: dict, *, source_type: str, title: str, text:
     from app.ai.service import chat
 
     task = (
-        "请将公告正文提炼为一条知识更新要点。"
+        "请将公告正文中需要知识库更新的要点提炼为一条；没有知识要点时返回空 items。"
         if source_type == "announcement"
         else "请将周会原文中的每条明确决策分别提炼为一项知识更新。"
     )
@@ -280,17 +333,27 @@ def _extract(db: Session, identity: dict, *, source_type: str, title: str, text:
         logger.warning("Knowledge update extraction failed (%s): %s", source_type, type(exc).__name__)
         print(f"[knowledge.update-items] extraction failed ({source_type}): {type(exc).__name__}", flush=True)
         raise UpdateGenerationError("知识待更新提取失败，请稍后重试") from exc
-    if source_type == "announcement" and len(items) != 1:
-        raise UpdateGenerationError("公告知识更新提取结果应为一条")
+    if source_type == "announcement" and len(items) > 1:
+        raise UpdateGenerationError("公告知识更新提取结果应为空或一条")
     if source_type == "minutes" and not items:
         raise UpdateGenerationError("未从纪要中提取到明确决策，请确认纪要内容后重试")
     return items
 
 
-def _existing(db: Session, source_type: str, source_id: int) -> list[KnowledgeUpdateItem]:
-    return db.query(KnowledgeUpdateItem).filter_by(source_type=source_type, source_id=source_id).order_by(
+def _existing(
+    db: Session,
+    source_type: str,
+    source_id: int,
+    *,
+    for_update: bool = False,
+) -> list[KnowledgeUpdateItem]:
+    query = db.query(KnowledgeUpdateItem).filter_by(source_type=source_type, source_id=source_id).order_by(
         KnowledgeUpdateItem.id
-    ).all()
+    )
+    if for_update:
+        # MySQL REPEATABLE READ 的普通读可能沿用提取前快照；锁定读必须看到最新已提交行。
+        query = query.with_for_update()
+    return query.all()
 
 
 def _prepare_extracted(db: Session, identity: dict, items: list[dict]) -> list[dict]:
@@ -333,6 +396,7 @@ def generate_from_announcement(
     identity: dict,
     *,
     source_id: int,
+    document_id: int,
     title: str,
     text: str,
 ) -> list[dict]:
@@ -341,30 +405,44 @@ def generate_from_announcement(
     existing = _existing(db, "announcement", source_id)
     if existing:
         _commit(db)
-        return [_serialize(item) for item in existing]
+        return _serialize_many(db, identity, existing)
     items = _extract(db, identity, source_type="announcement", title=title, text=text)
     items = _prepare_extracted(db, identity, items)
-    announcement = db.query(Announcement).filter_by(document_id=source_id).with_for_update().one_or_none()
+    announcement = db.query(Announcement).filter_by(document_id=document_id).with_for_update().one_or_none()
     if announcement is None or announcement.withdrawn_at is not None:
         _commit(db)
         return []
-    existing = _existing(db, "announcement", source_id)
+    existing = _existing(db, "announcement", source_id, for_update=True)
     if existing:
         _commit(db)
-        return [_serialize(item) for item in existing]
-    return [_serialize(item) for item in _insert_extracted(
+        return _serialize_many(db, identity, existing)
+    return _serialize_many(db, identity, _insert_extracted(
         db, identity, source_type="announcement", source_id=source_id, items=items,
-    )]
+    ))
 
 
-def generate_from_announcement_background(*, source_id: int, title: str, text: str, identity: dict) -> None:
+def generate_from_announcement_background(
+    *,
+    source_id: int,
+    document_id: int,
+    title: str,
+    text: str,
+    identity: dict,
+) -> None:
     """Run after the announcement transaction commits; never affect publication."""
     try:
         with SessionLocal() as db:
-            generate_from_announcement(db, identity, source_id=source_id, title=title, text=text)
+            generate_from_announcement(
+                db,
+                identity,
+                source_id=source_id,
+                document_id=document_id,
+                title=title,
+                text=text,
+            )
     except Exception as exc:
-        logger.warning("Announcement knowledge update task failed (%s): %s", source_id, type(exc).__name__)
-        print(f"[knowledge.update-items] announcement task failed ({source_id}): {type(exc).__name__}", flush=True)
+        logger.warning("Announcement knowledge update task failed (%s/%s): %s", document_id, source_id, type(exc).__name__)
+        print(f"[knowledge.update-items] announcement task failed ({document_id}/{source_id}): {type(exc).__name__}", flush=True)
 
 
 def generate_from_minutes(db: Session, identity: dict, minutes_id: int) -> dict:
@@ -383,16 +461,16 @@ def generate_from_minutes(db: Session, identity: dict, minutes_id: int) -> dict:
     existing = _existing(db, "minutes", minutes_id)
     if existing:
         _commit(db)
-        return {"created": 0, "items": [_serialize(item) for item in existing]}
+        return {"created": 0, "items": _serialize_many(db, identity, existing)}
     items = _extract(db, identity, source_type="minutes", title=minutes.title, text=minutes.original_text)
     items = _prepare_extracted(db, identity, items)
     minutes = db.query(MeetingMinutes).filter_by(id=minutes_id).with_for_update().one_or_none()
     if minutes is None or minutes.status != "published":
         _commit(db)
         return {"created": 0, "items": []}
-    existing = _existing(db, "minutes", minutes_id)
+    existing = _existing(db, "minutes", minutes_id, for_update=True)
     if existing:
         _commit(db)
-        return {"created": 0, "items": [_serialize(item) for item in existing]}
+        return {"created": 0, "items": _serialize_many(db, identity, existing)}
     created = _insert_extracted(db, identity, source_type="minutes", source_id=minutes_id, items=items)
-    return {"created": len(created), "items": [_serialize(item) for item in created]}
+    return {"created": len(created), "items": _serialize_many(db, identity, created)}

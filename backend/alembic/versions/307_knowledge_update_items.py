@@ -19,7 +19,7 @@ def upgrade():
         "ark_knowledge_update_items",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False, comment="主键"),
         sa.Column("source_type", sa.String(length=16), nullable=False, comment="来源类型：announcement/minutes/staff"),
-        sa.Column("source_id", sa.BigInteger(), nullable=True, comment="公告或纪要来源ID；业务员提交为空"),
+        sa.Column("source_id", sa.BigInteger(), nullable=True, comment="公告发布修订ID或纪要ID；业务员提交为空"),
         sa.Column("document_id", sa.BigInteger(), nullable=True, comment="业务员提交时可选关联的知识文档ID"),
         sa.Column("title", sa.String(length=256), nullable=False, comment="一句话标题或决策要点"),
         sa.Column("content", LONG_BODY, nullable=False, comment="待更新内容或业务员提交原文"),

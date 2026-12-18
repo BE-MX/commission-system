@@ -2053,7 +2053,7 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 | GET | `/revision-flags` | `knowledge:admin` | 列出当前管理员有管理权限的库下全部 `withdrawn`/`tainted` 标记 |
 | GET | `/revisions/{id}/impact` | `knowledge:admin` + 库 admin | 只读汇总邮件触达、销售研究、WhatsApp 助手及回复口径对指定修订的下游影响与待通知负责人 |
 
-知识待更新由 `app/knowledge/update_item_service.py` 统一处理：公告审批通过后由 FastAPI `BackgroundTasks` 在事务提交后调用 `knowledge_update_extract` Preset（`snapshot_mode="metadata"`），一条公告生成一项；提取失败只记录 warning 和 stdout，不影响公告发布。周会由上传人或 `insight_minutes:write`/`insight:admin`/`knowledge:admin` 在已发布纪要详情按需生成，一条明确决策一项，失败返回 502 可重试。公告和纪要均按 `(source_type, source_id)` 做来源级幂等：已有任一记录即视为该来源已生成，重复触发不重复入列；并发触发在提取后锁定来源行并二次检查。业务员提交永不调用 AI facade，`suggested_refs` 只通过提交人身份的纯读检索生成。所有时间字段使用 `beijing_now()`。
+知识待更新由 `app/knowledge/update_item_service.py` 统一处理：公告审批通过后由 FastAPI `BackgroundTasks` 在事务提交后调用 `knowledge_update_extract` Preset（`snapshot_mode="metadata"`），有知识要点时生成一项，无要点时返回空结果且不记 warning；提取失败只记录 warning 和 stdout，不影响公告发布。公告以发布修订 ID、纪要以纪要 ID 作为 `source_id`，因此公告每次重新发布都可生成一项。周会由上传人或 `insight_minutes:write`/`insight:admin`/`knowledge:admin` 在已发布纪要详情按需生成，一条明确决策一项，失败返回 502 可重试。公告和纪要均按 `(source_type, source_id)` 做来源级幂等：已有任一记录即视为该来源已生成，重复触发不重复入列；并发触发在提取后锁定来源行，再用锁定读二次检查。业务员提交永不调用 AI facade，`suggested_refs` 只通过提交人身份的纯读检索生成，序列化时按当前查看人 ACL 过滤。所有时间字段使用 `beijing_now()`。
 
 两个 DELETE 接口的 `data` 均返回 `id`、`folder_count`、`document_count` 和 `cancelled_approval_count`。删除是原子软删除；删除后内容立即从知识库列表、目录树、直接读取、搜索、MCP 查询和审批队列中消失。
 

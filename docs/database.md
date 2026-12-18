@@ -853,7 +853,7 @@ T1 = 当前公海且有历史订单；T2 = 无历史订单但有企业邮箱、�
 
 ## 企业知识中枢 Batch 4（迁移 `307_knowledge_update_items`，前置 `306_knowledge_hub_batch1`）
 
-- `ark_knowledge_update_items`：KH-10 精简版待更新列表，来源为 announcement/minutes/staff，状态为 open/done/ignored。公告与纪要按 `(source_type, source_id)` 做来源级幂等；纪要多条决策分别占一行。业务员提交可选关联 `document_id`，因此表增加该可空外键列；`suggested_refs` 只保存检索返回的文档、修订、段号、标题和摘要，最多 5 条。忽略时 `handle_note` 必填，处理人与处理时间仅在已处理或已忽略时写入。所有业务时间均为北京时间。
+- `ark_knowledge_update_items`：KH-10 精简版待更新列表，来源为 announcement/minutes/staff，状态为 open/done/ignored。公告以发布修订 ID、纪要以纪要 ID 作为 `source_id`，按 `(source_type, source_id)` 做来源级幂等，因此公告每次重新发布都可生成一项；纪要多条决策分别占一行。业务员提交可选关联 `document_id`，因此表增加该可空外键列；`suggested_refs` 只保存检索返回的 `document_id`、`section_index`、`title`，最多 5 条。忽略时 `handle_note` 必填，处理人与处理时间仅在已处理或已忽略时写入。所有业务时间均为北京时间。
 
 ## WhatsApp 实时翻译（迁移 136）与话术请求（迁移 141，2026-09-07）
 

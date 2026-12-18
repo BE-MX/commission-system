@@ -21,7 +21,7 @@ from app.insight.models import MeetingMinutes
 from app.knowledge import service as knowledge_service
 from app.knowledge import update_item_service
 from app.knowledge.update_item_service import UpdateGenerationError
-from app.knowledge.models import KnowledgeLibraryMember, KnowledgeUpdateItem
+from app.knowledge.models import KnowledgeDocument, KnowledgeLibraryMember, KnowledgeUpdateItem
 from app.knowledge.router import router as knowledge_router
 from app.knowledge.service import ForbiddenError, KnowledgeError
 
@@ -99,6 +99,45 @@ def test_staff_submission_never_calls_ai_and_suggested_refs_follow_submitter_acl
     assert item["document_id"] == public_doc.id
     assert 1 <= len(item["suggested_refs"]) <= 5
     assert {ref["document_id"] for ref in item["suggested_refs"]} == {public_doc.id}
+    assert all(set(ref) == {"document_id", "section_index", "title"} for ref in item["suggested_refs"])
+    stored = db.get(KnowledgeUpdateItem, item["id"])
+    assert all(set(ref) == {"document_id", "section_index", "title"} for ref in stored.suggested_refs)
+
+
+def test_update_item_serialization_filters_document_refs_by_viewer_acl(db, actors):
+    public = knowledge_service.create_library(db, ADMIN, name="Public", category="company", visibility="all_readers")
+    private = knowledge_service.create_library(db, ADMIN, name="Private", category="company", visibility="members")
+    public_doc = _publish(db, public.id, "Public needle", "SyntheticNeedle public sample policy")
+    private_doc = _publish(db, private.id, "Private needle", "SyntheticNeedle private sample policy")
+    knowledge_service.replace_members(
+        db,
+        {"sub": "1", "roles": ["super_admin"], "permissions": []},
+        private.id,
+        [{"user_id": 3, "role": "viewer"}],
+    )
+
+    submitted = update_item_service.submit_staff(
+        db,
+        READER,
+        title="SyntheticNeedle question",
+        content="Please clarify the SyntheticNeedle policy.",
+        document_id=private_doc.id,
+    )
+    assert private_doc.id in {ref["document_id"] for ref in submitted["suggested_refs"]}
+
+    listed = update_item_service.list_items(db, ADMIN)
+    assert listed["total"] == 1
+    admin_item = listed["items"][0]
+    assert admin_item["document_id"] is None
+    assert public_doc.id in {ref["document_id"] for ref in admin_item["suggested_refs"]}
+    assert private_doc.id not in {ref["document_id"] for ref in admin_item["suggested_refs"]}
+    assert "Private needle" not in json.dumps(listed, ensure_ascii=False, default=str)
+    assert "SyntheticNeedle private sample policy" not in json.dumps(listed, ensure_ascii=False, default=str)
+
+    detail = update_item_service.get_item(db, ADMIN, submitted["id"])
+    assert detail["document_id"] is None
+    assert detail["suggested_refs"] == admin_item["suggested_refs"]
+    assert "Private needle" not in json.dumps(detail, ensure_ascii=False, default=str)
 
 
 def test_only_knowledge_admin_can_list_and_handle_update_items(db, actors):
@@ -134,6 +173,19 @@ def test_ignore_requires_reason_at_service_boundary(db, actors):
     assert error.value.status_code == 422
 
 
+def test_existing_locking_read_adds_for_update():
+    query = Mock()
+    query.filter_by.return_value = query
+    query.order_by.return_value = query
+    query.with_for_update.return_value = query
+    query.all.return_value = []
+    db = Mock()
+    db.query.return_value = query
+
+    assert update_item_service._existing(db, "announcement", 42, for_update=True) == []
+    query.with_for_update.assert_called_once_with()
+
+
 def test_minutes_generation_is_retryable_and_source_idempotent(db, actors, monkeypatch):
     minutes = MeetingMinutes(
         meeting_date=datetime(2026, 12, 18).date(),
@@ -149,6 +201,14 @@ def test_minutes_generation_is_retryable_and_source_idempotent(db, actors, monke
     ]}
     chat = Mock(side_effect=[RuntimeError("synthetic failure"), {"content": json.dumps(payload)}])
     monkeypatch.setattr("app.ai.service.chat", chat)
+    existing_checks = []
+    real_existing = update_item_service._existing
+
+    def record_existing(db, source_type, source_id, *, for_update=False):
+        existing_checks.append(for_update)
+        return real_existing(db, source_type, source_id, for_update=for_update)
+
+    monkeypatch.setattr(update_item_service, "_existing", record_existing)
 
     with pytest.raises(UpdateGenerationError):
         update_item_service.generate_from_minutes(db, MINUTES_ADMIN, minutes.id)
@@ -163,6 +223,7 @@ def test_minutes_generation_is_retryable_and_source_idempotent(db, actors, monke
     repeated = update_item_service.generate_from_minutes(db, MINUTES_ADMIN, minutes.id)
     assert repeated["created"] == 0
     assert len(repeated["items"]) == 2
+    assert existing_checks == [False, False, True, False]
     chat.assert_not_called()
 
 
@@ -214,13 +275,88 @@ def test_announcement_review_queues_update_after_commit(db, actors, monkeypatch,
         assert response.status_code == 200, response.text
         assert "_knowledge_update_source" not in response.json()["data"]
         db.expire_all()
-        items = db.query(KnowledgeUpdateItem).filter_by(source_type="announcement", source_id=row.document_id).all()
+        document = db.get(KnowledgeDocument, row.document_id)
+        items = db.query(KnowledgeUpdateItem).filter_by(source_type="announcement", source_id=document.published_revision_id).all()
         assert len(items) == 1
+        assert items[0].source_id == document.published_revision_id
         assert items[0].title == "Announcement point"
         assert chat.call_args.args[1] == "knowledge_update_extract"
         assert chat.call_args.kwargs["snapshot_mode"] == "metadata"
     finally:
         client.close()
+
+
+def test_announcement_republication_uses_revision_id_and_stays_idempotent(db, actors, monkeypatch):
+    row = _announcement_draft(db)
+    chat = Mock(return_value={"content": json.dumps({"items": [
+        {"title": "Announcement point", "content": "Synthetic announcement point"},
+    ]})})
+    monkeypatch.setattr("app.ai.service.chat", chat)
+    existing_checks = []
+    real_existing = update_item_service._existing
+
+    def record_existing(db, source_type, source_id, *, for_update=False):
+        existing_checks.append(for_update)
+        return real_existing(db, source_type, source_id, for_update=for_update)
+
+    monkeypatch.setattr(update_item_service, "_existing", record_existing)
+
+    first_review = announcement_service.review(db, ADMIN, row.document_id, approve=True)
+    first_source = first_review["_knowledge_update_source"]
+    first_source.pop("identity")
+    document = db.get(KnowledgeDocument, row.document_id)
+    assert first_source["source_id"] == document.published_revision_id
+    assert first_source["document_id"] == row.document_id
+    assert len(update_item_service.generate_from_announcement(db, ADMIN, **first_source)) == 1
+    assert len(update_item_service.generate_from_announcement(db, ADMIN, **first_source)) == 1
+    assert db.query(KnowledgeUpdateItem).count() == 1
+
+    current = announcement_service.detail(db, EDITOR, row.document_id, edit=True)
+    announcement_service.save_announcement(
+        db,
+        EDITOR,
+        document_id=row.document_id,
+        base_revision_id=current["revision_id"],
+        title="Synthetic announcement v2",
+        content=_doc("Synthetic announcement body v2"),
+        category_id=current["category_id"],
+        push_dingtalk=False,
+    )
+    announcement_service.submit(db, EDITOR, row.document_id)
+    second_review = announcement_service.review(db, ADMIN, row.document_id, approve=True)
+    second_source = second_review["_knowledge_update_source"]
+    second_source.pop("identity")
+    db.refresh(document)
+    assert second_source["source_id"] == document.published_revision_id
+    assert second_source["source_id"] != first_source["source_id"]
+    assert len(update_item_service.generate_from_announcement(db, ADMIN, **second_source)) == 1
+    assert len(update_item_service.generate_from_announcement(db, ADMIN, **second_source)) == 1
+    assert db.query(KnowledgeUpdateItem).count() == 2
+    assert existing_checks == [False, True, False, False, True, False]
+    assert chat.call_count == 2
+
+
+def test_announcement_without_knowledge_points_creates_nothing_without_warning(db, actors, monkeypatch, caplog):
+    row = _announcement_draft(db)
+    document = db.get(KnowledgeDocument, row.document_id)
+    chat = Mock(return_value={"content": json.dumps({"items": []})})
+    monkeypatch.setattr("app.ai.service.chat", chat)
+    caplog.clear()
+
+    with caplog.at_level("WARNING"):
+        created = update_item_service.generate_from_announcement(
+            db,
+            ADMIN,
+            source_id=document.draft_revision_id,
+            document_id=row.document_id,
+            title="Synthetic holiday notice",
+            text="Synthetic holiday schedule",
+        )
+
+    assert created == []
+    assert db.query(KnowledgeUpdateItem).count() == 0
+    assert not [record for record in caplog.records if record.levelname == "WARNING"]
+    chat.assert_called_once()
 
 
 def test_announcement_extraction_failure_does_not_block_publication_or_leave_rows(db, actors, monkeypatch, caplog, capsys):

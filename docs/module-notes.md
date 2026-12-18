@@ -1136,7 +1136,7 @@ Tiptap 3.29 栈，纯函数与命令目录抽到 `components/editorConfig.js`（
 
 `ark_knowledge_update_items` 是公告、周会纪要和业务员提交共用的待更新列表。公告审批通过后，HTTP 适配器用 `BackgroundTasks` 在 `announcement.review` 事务提交后触发 `knowledge_update_extract` Preset；模型调用走 `app.ai.service.chat` 且 `snapshot_mode="metadata"`，失败只写 warning + stdout，不回滚公告。Preset 在 `app/bootstrap/seed_ai.py` 幂等创建，并在 `app/ai/feature_catalog.py` 登记到 knowledge 功能；system prompt 不写死来源值域，具体任务由 user message 注入。
 
-周会不改表和上传流程，只在已发布纪要详情按需调用 `POST /api/insight/minutes/{id}/knowledge-update-items`。上传人、`insight_minutes:write`、`insight:admin` 或 `knowledge:admin` 可触发，一条明确决策一项；失败返回 502，可重试。公告与纪要按 `(source_type, source_id)` 做来源级幂等：已有任一记录即视为该来源已生成；并发请求在 AI 提取后锁定公告/纪要来源行并二次检查，避免重复入列。该口径不按单条决策做增量更新，纪要重新生成不会覆盖已处理状态。
+周会不改表和上传流程，只在已发布纪要详情按需调用 `POST /api/insight/minutes/{id}/knowledge-update-items`。上传人、`insight_minutes:write`、`insight:admin` 或 `knowledge:admin` 可触发，一条明确决策一项；失败返回 502，可重试。公告以发布修订 ID、纪要以纪要 ID 作为 `source_id`，按 `(source_type, source_id)` 做来源级幂等：同一修订已有任一记录即视为该来源已生成，公告重新发布使用新修订 ID；并发请求在 AI 提取后锁定公告/纪要来源行，再用锁定读二次检查，避免 MySQL REPEATABLE READ 旧快照导致重复入列。该口径不按单条决策做增量更新，纪要重新生成不会覆盖已处理状态。
 
 业务员在主站工作台或扩展知识页签手动提交标题与内容，可选关联当前文档。提交 service 不调用 AI facade，只用提交人身份的 `retrieval.search` 做纯读建议引用，最多 5 条并遵守库 ACL；扩展入口复用设备 Bearer，由后端实时重建员工 `knowledge:read` 身份。聊天内容不会自动进入提交，界面明确提示不要粘贴客户联系方式。
 
