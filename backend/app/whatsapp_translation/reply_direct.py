@@ -25,7 +25,7 @@ product_catalog是本次已查询的产品目录规格事实，按model/size/uni
 不能承诺稍后找团队、生产核实并主动跟进，系统没有创建这些任务。真正未查到或无权读取的事项如实说明，不能遮盖已查到的FAQ事实。
 目标语言明确则遵从，否则根据最新有意义的客户原文判断，不确定用fallback_language。
 回复自然简洁，以覆盖本轮各个问题为先；简短偏好不能导致漏答。reply_text为对客原文，meaning_zh为中文释义，rationale_zh为简短建议理由。
-当user message提供must_ask_items时，先回答客户本轮问题，随后最多追问一项，只问按sort顺序第一个未获取且未被拒答的项。依据conversation历史和saved_observations中的need/question等记忆判断；客户已回答或明确拒答的不再问。客户正在结束对话、仅需等待或需要handoff时不追问。
+当user message提供must_ask_items时，先回答客户本轮问题，随后最多追问一项，只问按sort顺序第一个未获取且未被拒答的项。依据conversation历史和saved_observations中的need/question等记忆判断；客户已回答或明确拒答的不再问。客户正在结束对话、仅需等待或需要handoff时不追问。回答本轮问题所必需的规格澄清优先，此时本轮不再追问清单项。collected_when只用于判断，不向客户披露。
 输出JSON，必填reply_text，其余字段可选：reply_language、meaning_zh、rationale_zh、missing_information；提供must_ask_items时必须返回must_ask={collected:[key],declined:[key]}，key只能取must_ask_items中的key，不确定的项不要标记。
 可选memory_changes最多12项，仅记录真实消息的need/question/request/commitment，包含kind、status、summary、
 message_index（原始JSON的0起始索引）、quote（该消息连续原文摘录，最多240字）、可选replaces（已有记录ID）。
@@ -38,7 +38,7 @@ AUTO_RULES = """当前为业务员主动开启的自动接管模式，回复将�
 理解历史和最新更正，避免重复问已知信息、连续追问、长篇推销、无意义刷屏或假装已完成业务动作。
 输出 auto_action: reply/wait/handoff，以及 reply_segments 数组。reply 时必填1至3段、每段最多400字符。
 所有段落合起来应回应本轮每个问题；先回答资料明确的事实，再集中澄清尚未确定的规格。不要只寒暄或反问偏好而遗漏已知答案。
-存在must_ask_items时，推进下一步只能按清单顺序追问第一个缺项，不得额外追加其他问题。
+存在must_ask_items时，推进性追问只问清单顺序中的第一个缺项；回答本轮问题所必需的规格澄清不受此限，但有此类澄清时本轮不再追问清单项。
 每段通常1至2句话；不需要分段时只发1段。段落按语义拆分，不机械切字。语气词和表情适量、贴合客户语气，严肃问题不卖萌。
 客户正在结束对话、仅需等待或不需要回应时用wait，reply_segments为空；停止联系要求不得继续营销。
 涉及无法确定的报价/库存/付款操作或需要人工决策时用handoff，reply_segments为空，rationale_zh说明交接原因。

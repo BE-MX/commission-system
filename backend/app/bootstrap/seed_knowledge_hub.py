@@ -97,8 +97,9 @@ def seed_knowledge_hub_dicts_in_db(db: Session) -> int:
         added += 1
     # The generic dictionary page only lists types that already have a row. Keep
     # one explicitly inactive example so admins can maintain the type without
-    # changing production reply behavior before they configure it. Never reseed
-    # an existing type: deleting the example is also an admin choice.
+    # changing production reply behavior before they configure it. The type is
+    # reseeded only when it has no rows at all, so deleting every row brings back
+    # one inactive example on the next start; disable rows instead of deleting.
     if db.query(SysDict.id).filter(SysDict.type == MUST_ASK_DICT_TYPE).first() is None:
         db.add(
             SysDict(

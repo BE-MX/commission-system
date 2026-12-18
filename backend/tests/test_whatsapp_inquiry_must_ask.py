@@ -75,7 +75,7 @@ _MISSING = object()
     (None, ["pending", "pending"], "alpha"),
     ([], ["pending", "pending"], "alpha"),
     ({"collected": "alpha", "declined": []}, ["pending", "pending"], "alpha"),
-    ({"collected": ["alpha"]}, ["pending", "pending"], "alpha"),
+    ({"collected": ["alpha"]}, ["collected", "pending"], "beta"),
     ({"collected": [1], "declined": []}, ["pending", "pending"], "alpha"),
 ])
 def test_model_progress_is_tolerant_and_unknown_keys_are_discarded(
@@ -177,3 +177,28 @@ def test_seed_does_not_add_example_to_an_existing_admin_type(db):
     db.commit()
     rows = db.query(SysDict).filter_by(type=MUST_ASK_DICT_TYPE).all()
     assert [(row.code, row.label) for row in rows] == [("custom", "管理员必问项")]
+
+
+@pytest.mark.parametrize("label", ["   ", "\ufeff", ""])
+def test_blank_admin_label_is_skipped_instead_of_failing_every_reply(db, setup_reply, monkeypatch, label):
+    _add_item(db, "blank", label, 5)
+    _add_item(db, "alpha", "Alpha", 10)
+    db.commit()
+    mock_model(monkeypatch, generator=output(must_ask={"collected": [], "declined": []}))
+    result = reply_service.suggest_reply(db, setup_reply[0], request())
+    assert result.status == "ready"
+    assert [item.key for item in result.must_ask.items] == ["alpha"]
+
+
+def test_checklist_edits_change_the_reply_configuration_signature(db, setup_reply):
+    settings = reply_service.get_settings()
+    _add_item(db, "alpha", "Alpha", 10)
+    db.commit()
+    before = reply_service._configuration_signature(settings, "v", db=db)
+    row = db.query(SysDict).filter(SysDict.type == MUST_ASK_DICT_TYPE, SysDict.code == "alpha").one()
+    row.remark = "Changed criterion"
+    db.commit()
+    assert reply_service._configuration_signature(settings, "v", db=db) != before
+    row.is_active = False
+    db.commit()
+    assert reply_service._configuration_signature(settings, "v", db=db) != before

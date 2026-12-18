@@ -9,8 +9,17 @@ from app.whatsapp_translation.reply_schemas import MustAskProgress, MustAskProgr
 MUST_ASK_DICT_TYPE = "whatsapp_inquiry_must_ask"
 
 
+def _clean(value) -> str:
+    # Python's strip() keeps U+FEFF while the extension's trim() drops it.
+    return str(value or "").replace("\ufeff", "").strip()
+
+
 def active_items(db: Session) -> list[dict]:
-    """Return the global ordered checklist; inactive rows never reach the model."""
+    """Return the global ordered checklist; inactive or blank rows never reach the model.
+
+    A blank key or label would fail the response schema and take every reply
+    down, so such admin rows are skipped instead.
+    """
     rows = (
         db.query(SysDict)
         .filter(SysDict.type == MUST_ASK_DICT_TYPE, SysDict.is_active.is_(True))
@@ -19,19 +28,20 @@ def active_items(db: Session) -> list[dict]:
     )
     return [
         {
-            "key": row.code,
-            "label": row.label,
+            "key": _clean(row.code),
+            "label": _clean(row.label),
             "sort": row.sort,
             "collected_when": row.remark or "",
         }
         for row in rows
+        if _clean(row.code) and _clean(row.label)
     ]
 
 
 def _reported_keys(value, field: str) -> set[str] | None:
     if not isinstance(value, dict):
         return None
-    items = value.get(field)
+    items = value.get(field, [])
     if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
         return None
     return set(items)
@@ -40,9 +50,9 @@ def _reported_keys(value, field: str) -> set[str] | None:
 def build_progress(items: list[dict], reported) -> MustAskProgress | None:
     """Parse optional model bookkeeping without ever suppressing a usable reply.
 
-    Missing or malformed fields mean every active item is still pending. Unknown
-    keys are discarded, and the next question is always the first pending row in
-    administrator order.
+    An omitted list counts as empty; a malformed value means every active item is
+    still pending. Unknown keys are ignored, and the next question is always the
+    first pending row in administrator order.
     """
     if not items:
         return None
@@ -50,9 +60,6 @@ def build_progress(items: list[dict], reported) -> MustAskProgress | None:
     declined = _reported_keys(reported, "declined")
     if collected is None or declined is None:
         collected, declined = set(), set()
-    allowed = {item["key"] for item in items}
-    collected &= allowed
-    declined &= allowed
 
     progress = []
     next_key = None
