@@ -142,7 +142,7 @@ def family_detail(db, principal, code):
                 "color_type": None, "swatch_url": _swatch_url(swatch), "unit_weight_grams": None})
             continue
         swatch = swatches.get(key)
-        video_url, video_poster_url = videos.get((row.grade, key), (None, None))
+        video_url, video_poster_url, video_key = videos.get((row.grade, key), (None, None, None))
         if key not in color_types:
             resolved = browse.color_type(color or "")
             color_types[key] = resolved if resolved in COLOR_TYPES else None
@@ -151,7 +151,7 @@ def family_detail(db, principal, code):
             "color_code": swatch.color_code if swatch else item["color_name"],
             "color_label": (swatch.display_name if swatch and swatch.display_name else item["color_name"]),
             "color_type": color_types[key], "swatch_url": _swatch_url(swatch),
-            "video_url": video_url, "video_poster_url": video_poster_url,
+            "video_url": video_url, "video_poster_url": video_poster_url, "video_key": video_key,
             "unit_weight_grams": head["unit_weight_grams"]})
     if not accessory:
         variants.sort(key=lambda value: (GRADE_ORDER[value["grade"]], _length_key(value["length"]),

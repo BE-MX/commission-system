@@ -1,5 +1,6 @@
 <script setup>
 import ProductImage from './ProductImage.vue'
+import ProductMedia from './ProductMedia.vue'
 import SelectionPanel from './SelectionPanel.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { unitPrice as price, beijingTime } from '../presentation.mjs'
@@ -89,10 +90,8 @@ function displayedOptions() {
 function choose(patch, event, changedValue) {
   const before = variant.value
   wanted.value = { ...(accessory.value ? displayedOptions() : wanted.value), ...patch }
-  if (accessory.value) {
-    fadePhoto.value = event.detail > 0
-    notice.value = switchNotice(before, variant.value, changedValue)
-  }
+  fadePhoto.value = !('length' in patch) && event?.detail > 0
+  if (accessory.value) notice.value = switchNotice(before, variant.value, changedValue)
   addError.value = null; added.value = ''
   quantity.value = minimumQuantity(selection.value.variant || {}) ?? 1
 }
@@ -133,10 +132,11 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer); document.removeEv
     <div v-else-if="busy" class="family-layout" aria-hidden="true"><div class="family-gallery product-skeleton"><div></div></div><div class="product-skeleton"><span></span><span></span></div></div>
     <div v-else-if="family && variant" ref="layout" class="family-layout">
       <div class="family-gallery">
-        <div class="family-image" :class="{ 'fade-photo': fadePhoto }">
-          <ProductImage :url="variant.image_url" v-bind="accessory ? {} : { fallbackUrl: variant.swatch_url }"
+        <div v-if="accessory" class="family-image" :class="{ 'fade-photo': fadePhoto }">
+          <ProductImage :url="variant.image_url"
             size="full" eager :alt="`${family.display_name}, ${variant.color_code}`" />
         </div>
+        <ProductMedia v-else v-model:fade-photo="fadePhoto" :variant="variant" :variants="variants" :name="family.display_name" />
         <p class="family-caption">
           <strong>{{ variant.color_code }}</strong>
           <template v-if="accessory">
@@ -164,7 +164,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(timer); document.removeEv
           <p class="option-notice" role="status">{{ notice }}</p>
         </template>
         <template v-else>
-          <fieldset class="option-row"><legend>Ratio</legend><button v-for="option in gradeOptions(variants)" :key="option.value" type="button" :class="['option-chip', { muted: !option.available }]" :aria-pressed="option.value === selection.grade" @click="choose({ grade: option.value })">{{ option.label }}</button></fieldset>
+          <fieldset class="option-row"><legend>Ratio</legend><button v-for="option in gradeOptions(variants)" :key="option.value" type="button" :class="['option-chip', { muted: !option.available }]" :aria-pressed="option.value === selection.grade" @click="choose({ grade: option.value }, $event)">{{ option.label }}</button></fieldset>
           <fieldset class="option-row"><legend>Length</legend><button v-for="option in lengthOptions(variants, selection.grade)" :key="option.value" type="button" :class="['option-chip', { muted: !option.available }]" :aria-pressed="option.value === selection.length" @click="choose({ length: option.value })">{{ option.value }}"</button></fieldset>
         </template>
         <fieldset class="option-row colors"><legend>Color <span class="muted">· {{ variant.color_code }}</span></legend>

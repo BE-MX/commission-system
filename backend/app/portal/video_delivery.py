@@ -1,4 +1,5 @@
 """Customer-only delivery of approved hair color videos and their posters."""
+import hashlib
 import logging
 
 from fastapi import HTTPException
@@ -114,7 +115,10 @@ def family_urls(db, principal, family, items):
     for key, ticket in _tickets(db, principal, family, items, rows, detail=True).items():
         base = f"/api/portal/v1/catalog/videos/{ticket['public_id']}"
         version = ticket["version"]
-        urls[key] = (f"{base}?version={version}", f"{base}/poster?version={version}")
+        # Borrowed videos share the approved reference, but each URL still checks its own grant.
+        identity = f"portal-color-video:{principal.site.id}:{ticket['video']['reference']}"
+        video_key = hashlib.sha256(identity.encode()).hexdigest()[:24]
+        urls[key] = (f"{base}?version={version}", f"{base}/poster?version={version}", video_key)
     return urls
 
 
