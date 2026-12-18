@@ -1,5 +1,11 @@
 # 莱莎方舟 数据库表参考
 
+## 客户下单门户色号视频（307_portal_color_videos）
+
+迁移继承 `306_portal_accessory_families`，新增 `ark_order_portal_color_videos`。每行绑定一个头发产品族的一个展示档次和色号，唯一键为 `(site_id, family_id, grade, color_key)`。站点、产品族分别引用门户站点表和产品族表。`color_code` 保存展示色号，`color_key` 用于规范化匹配，长度不参与绑定。
+
+`grade` 和 `shot_grade` 分别是展示档次和拍摄档次，均限 standard、super、ultra。两者不同时表示借用。`video_asset_id`、`cover_asset_id` 各保存素材编号及获批版本指纹。`status` 为 enabled 或 disabled。对外使用唯一的 `public_id` 和 `row_version`，替换时递增版本，解绑后重建使用新编号。
+
 ## 客户下单门户配件产品族（306_portal_accessory_families）
 
 父迁移为 `305_invoice_declarations`。只改表结构，不建默认族，不回填商品，不改小满快照。原有头发族和商品的两个新增字段均为 SQL NULL。

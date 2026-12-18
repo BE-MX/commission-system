@@ -98,6 +98,32 @@ export const portalAdminApi = {
     const response = await portalAdminClient.post('/catalog-families/assign', body, { showLoading: false, suppressToast: true })
     return response.data
   },
+  async colorVideos({ family_code, grade, missing_only }, signal) {
+    const params = { family_code: family_code || undefined, grade: grade || undefined, missing_only: missing_only || undefined }
+    const response = await portalAdminClient.get('/color-videos', { params, signal, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async previewColorVideos(body, signal) {
+    const response = await portalAdminClient.post('/color-videos/batch-preview', body, { signal, showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async bindColorVideos(body) {
+    const response = await portalAdminClient.post('/color-videos/batch-bind', body, { showLoading: false, suppressToast: true })
+    return response.data
+  },
+  async unbindColorVideo(id, reason, version) {
+    if (!Number.isSafeInteger(version) || version < 1) throw new Error('无效的绑定版本，请刷新列表。')
+    const response = await portalAdminClient.delete(`/color-videos/${encodeURIComponent(id)}`, {
+      data: { reason }, headers: { 'If-Match': `"${version}"` }, showLoading: false, suppressToast: true,
+    })
+    return response.data
+  },
+  async previewVideo(id, signal) {
+    const response = await portalAdminClient.get(`/video-assets/${encodeURIComponent(id)}/preview`, {
+      signal, responseType: 'blob', showLoading: false, suppressToast: true,
+    })
+    return response.data
+  },
   async colorSwatches(params, signal) {
     const response = await portalAdminClient.get('/color-swatches', { params: { keyword: params.keyword || undefined, missing_image: params.missing_image || undefined, family: params.family || undefined }, signal, showLoading: false, suppressToast: true })
     return response.data

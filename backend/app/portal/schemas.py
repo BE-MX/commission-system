@@ -646,3 +646,29 @@ class CustomerPricesInput(PortalInput):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     risk_confirmed: Annotated[bool, Field(strict=True)] = False
     confirmed_requests: Annotated[list[PriceBasisHash], Field(max_length=5000)] = Field(default_factory=list)
+
+
+AssetReference = Annotated[str, StringConstraints(strict=True, max_length=64,
+    pattern=r"^[1-9][0-9]{0,19}:[A-Za-z0-9_-]{43}$")]
+
+
+class ColorVideoBindItem(PortalInput):
+    public_id: UUID | None = None
+    family_public_id: UUID
+    grade: Grade
+    color_key: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=64)]
+    video_asset_id: StableId
+    video_reference: AssetReference
+    cover_asset_id: StableId
+    cover_reference: AssetReference
+    shot_grade: Grade
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None
+
+
+class ColorVideoBatchBind(ReasonInput):
+    items: Annotated[list[ColorVideoBindItem], Field(min_length=1, max_length=500)]
+
+
+class ColorVideoBatchPreview(ReasonInput):
+    product_code: Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z0-9_]{1,32}$")] | None = None
+    reason: Annotated[str, StringConstraints(strict=True, max_length=500)] = ""

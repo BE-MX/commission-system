@@ -11,6 +11,7 @@ import ImageBindingDialog from './ImageBindingDialog.vue'
 import AssignFamilyDialog from './AssignFamilyDialog.vue'
 import FamilyPanel from './FamilyPanel.vue'
 import SwatchPanel from './SwatchPanel.vue'
+import VideoPanel from './VideoPanel.vue'
 import { gradeLabels, specText } from './familyConfiguration.mjs'
 import { CATALOG_STATUS } from './portalStatus'
 
@@ -34,7 +35,10 @@ async function loadFamilies() {
 }
 const familyName = code => families.value.find(family => family.code === code)?.display_name || code
 function clear() { sequence++; controller?.abort(); familyController?.abort(); list.value = []; total.value = 0; editor.value = null; imageItem.value = null; assigning.value = false; selected.value = []; error.value = ''; notice.value = '' }
-watch(() => [auth.accessToken, auth.user], clear)
+watch(() => [auth.accessToken, auth.user], () => {
+  clear()
+  if (tab.value === 'videos') tab.value = 'items'
+})
 onMounted(loadFamilies)
 onBeforeUnmount(() => { disposed = true; clear() })
 function changed(text) { notice.value = text; fetchList() }
@@ -50,6 +54,7 @@ function familiesChanged() { loadFamilies(); fetchList() }
         <el-tab-pane label="商品 SKU" name="items" />
         <el-tab-pane label="产品族" name="families" />
         <el-tab-pane label="色块库" name="swatches" />
+        <el-tab-pane label="商品视频" name="videos" />
       </el-tabs>
       <template v-if="tab === 'items'">
         <FilterBar label="门户商品筛选" :loading="loading" :pending="hasPendingSearch" @search="handleSearch" @reset="handleReset">
@@ -83,7 +88,8 @@ function familiesChanged() { loadFamilies(); fetchList() }
         <el-pagination class="pager" :current-page="page" :page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="handlePageChange" @size-change="handleSizeChange" />
       </template>
       <FamilyPanel v-else-if="tab === 'families'" @changed="familiesChanged" />
-      <SwatchPanel v-else />
+      <SwatchPanel v-else-if="tab === 'swatches'" />
+      <VideoPanel v-else :families="families" :fullscreen="isFullscreen" @fullscreen="toggleFullscreen" />
     </div>
     <ImageBindingDialog v-if="imageItem" :key="imageItem" :item-id="imageItem" @close="imageItem = null" @changed="changed" />
     <CatalogItemDialog v-if="editor" :item-id="editor.id" @close="editor = null" @changed="changed" />

@@ -10,6 +10,7 @@ from app.portal.order_models import (CommandReceipt, Conversion, OrderRequest,
 from app.portal.event_models import AuditEvent, OutboxEvent
 from app.portal.contact_models import ContactImage
 from app.portal.note_models import CustomerNote, CustomerNoteRevision
+from app.portal.video_models import OrderPortalColorVideo
 from app.portal.immutability import install_guards
 
 install_guards()
@@ -22,5 +23,5 @@ __all__ = ["Account", "AuthChallenge", "AuthorityBarrier", "CustomerAccess",
     "ProductFamily", "CatalogPriceChange",
     "CommandReceipt", "Conversion", "OrderRequest", "PiAmendment", "Publication",
     "Quote", "RequestLine", "Revision", "AuditEvent", "OutboxEvent", "ContactImage",
-    "CustomerNote", "CustomerNoteRevision"]
+    "CustomerNote", "CustomerNoteRevision", "OrderPortalColorVideo"]
 
