@@ -13,6 +13,7 @@ function validCard(value: unknown): value is KnowledgeCard {
   if (!value || typeof value !== 'object') return false
   const card = value as KnowledgeCard
   return text(card.title, 500) && text(card.text, MAX_TEXT_CHARS) && !!card.text.trim()
+    && text(card.applicability, 240)
     && (card.en_text === undefined || (text(card.en_text, MAX_TEXT_CHARS) && !!card.en_text.trim()))
     && text(card.evidence_ref, 200) && text(card.content_hash, 64) && HASH.test(card.content_hash)
 }

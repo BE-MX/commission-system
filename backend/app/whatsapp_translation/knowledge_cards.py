@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.models import ArkUser
 from app.auth.service import get_live_user_authorization
-from app.core.time import beijing_now
+from app.core.time import beijing_now, beijing_today
 from app.knowledge import access, retrieval
 from app.knowledge.models import (
     KnowledgeAuditLog,
@@ -22,6 +25,12 @@ from app.whatsapp_translation.models import TranslationDevice
 MAX_QUERY_CHARS = 200
 MAX_CARDS = 10
 MAX_REDLINES = 3
+
+
+class KnowledgeCardsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    q: str = Field(default="", max_length=MAX_QUERY_CHARS)
 
 
 def _error(code: str, status: int = 403) -> WhatsAppTranslationError:
@@ -58,17 +67,29 @@ def _approved_disclosures(db, hits: list[dict]) -> dict[tuple[int, int, int, str
     }
     if not candidate_keys:
         return {}
+    candidate_pairs = {key[:3] for key in candidate_keys}
     revision_ids = sorted({key[1] for key in candidate_keys})
     rows = db.query(KnowledgeDisclosure).filter(
         KnowledgeDisclosure.revision_id.in_(revision_ids),
-        KnowledgeDisclosure.status == "active",
-        KnowledgeDisclosure.purpose == "public_fact",
     ).all()
-    return {
-        (int(row.document_id), int(row.revision_id), int(row.section_index), str(row.content_hash)): row
+    pair_counts = Counter(
+        (int(row.document_id), int(row.revision_id), int(row.section_index))
         for row in rows
-        if (int(row.document_id), int(row.revision_id), int(row.section_index), str(row.content_hash)) in candidate_keys
-    }
+        if (int(row.document_id), int(row.revision_id), int(row.section_index)) in candidate_pairs
+    )
+    today = beijing_today()
+    approved: dict[tuple[int, int, int, str], KnowledgeDisclosure] = {}
+    for row in rows:
+        pair = (int(row.document_id), int(row.revision_id), int(row.section_index))
+        key = (*pair, str(row.content_hash))
+        if pair_counts[pair] != 1 or key not in candidate_keys:
+            continue
+        if row.status != "active" or row.purpose != "public_fact" or not row.is_shareable:
+            continue
+        if row.valid_until is not None and row.valid_until < today:
+            continue
+        approved[key] = row
+    return approved
 
 
 def _card_payloads(db, hits: list[dict], approved: dict[tuple[int, int, int, str], KnowledgeDisclosure]) -> list[dict]:
@@ -112,7 +133,7 @@ def _card_payloads(db, hits: list[dict], approved: dict[tuple[int, int, int, str
         section = sections_by_key.get(section_key)
         if section is None or str(section.content_hash) != str(disclosure.content_hash):
             continue
-        text = (section.section_text or "").strip()
+        text = (section.body_text or "").strip()
         if not text:
             continue
         meta = meta_by_key.get((int(hit["revision_id"]), int(hit["section_index"])))
@@ -128,6 +149,7 @@ def _card_payloads(db, hits: list[dict], approved: dict[tuple[int, int, int, str
         cards.append({
             "title": (section.title or hit.get("section_title") or hit.get("title") or "").strip(),
             "text": text,
+            "applicability": disclosure.applicability or "",
             **({"en_text": en_text} if en_text else {}),
             "evidence_ref": f"knowledge:{document_id}:{revision_id}:{section_index}",
             "content_hash": disclosure.content_hash,
@@ -158,6 +180,20 @@ def _redline_payloads(hits: list[dict]) -> list[dict]:
     return redlines
 
 
+def _audit_search(db, actor: dict, query: str) -> None:
+    db.add(KnowledgeAuditLog(
+        # Search can span libraries; zero is the explicit no-single-library sentinel.
+        library_id=0,
+        actor_user_id=int(actor["sub"]),
+        action="whatsapp_knowledge_search",
+        object_type="search",
+        detail={
+            "query_length": len(query),
+            "query_hash": hashlib.sha256(query.encode("utf-8")).hexdigest(),
+        },
+    ))
+
+
 def search_cards(db, identity, query: str) -> dict:
     require_supported_extension(identity)
     actor = _live_knowledge_actor(db, identity)
@@ -165,6 +201,8 @@ def search_cards(db, identity, query: str) -> dict:
     if len(clean_query) > MAX_QUERY_CHARS:
         raise _error("knowledge_query_too_long", 422)
     if not clean_query:
+        _audit_search(db, actor, clean_query)
+        db.commit()
         return {"cards": [], "redlines": []}
 
     hits = retrieval.search(
@@ -177,21 +215,12 @@ def search_cards(db, identity, query: str) -> dict:
         include_redline_section_text=True,
         include_managed=False,
     )
-    if not hits:
-        return {"cards": [], "redlines": []}
-
-    approved = _approved_disclosures(db, hits)
-    cards = _card_payloads(db, hits, approved)
-    redlines = _redline_payloads(hits)
-    db.add(KnowledgeAuditLog(
-        library_id=int(hits[0]["library_id"]),
-        actor_user_id=int(actor["sub"]),
-        action="whatsapp_knowledge_search",
-        object_type="search",
-        detail={
-            "query_length": len(clean_query),
-            "query_hash": hashlib.sha256(clean_query.encode("utf-8")).hexdigest(),
-        },
-    ))
+    if hits:
+        approved = _approved_disclosures(db, hits)
+        cards = _card_payloads(db, hits, approved)
+        redlines = _redline_payloads(hits)
+    else:
+        cards, redlines = [], []
+    _audit_search(db, actor, clean_query)
     db.commit()
     return {"cards": cards, "redlines": redlines}

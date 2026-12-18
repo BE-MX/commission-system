@@ -30,7 +30,7 @@ export type ToolbarModel = {
 
 export type ToolbarHandlers = {
   onAutoReply?: () => void
-  onReply?: () => void
+  onReply?: (target: 'reply' | 'knowledge') => void
   onCancelPreview: () => void
   onLanguageChange: (language: string) => void
   onReplace: () => void
@@ -237,8 +237,12 @@ export function createToolbarView(shadow: ShadowRoot, handlers: ToolbarHandlers)
     if (handlers.onReply) {
       const reply = el('button', 'btn', '话术')
       reply.type = 'button'
-      reply.addEventListener('click', handlers.onReply)
+      reply.addEventListener('click', () => handlers.onReply?.('reply'))
       bar.append(reply)
+      const knowledge = el('button', 'btn', '知识')
+      knowledge.type = 'button'
+      knowledge.addEventListener('click', () => handlers.onReply?.('knowledge'))
+      bar.append(knowledge)
     }
 
     if (handlers.onAutoReply) {

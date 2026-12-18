@@ -52,6 +52,15 @@ it('a reversed user edit permanently invalidates restore', async () => {
   s.edit('temporary'); s.edit('What size would you prefer?')
   expect(await s.assistant.restore()).toBe(false)
 })
+it('opens the knowledge target without capabilities, chat reads, or reply suggestions', async () => {
+  const s = setup()
+  await s.assistant.open('knowledge')
+  expect(s.assistant.getState().open).toBe(true)
+  expect(s.bridge.capabilities).not.toHaveBeenCalled()
+  expect(s.adapter.collectReplyContext).not.toHaveBeenCalled()
+  expect(s.bridge.suggest).not.toHaveBeenCalled()
+})
+
 it('freezes language, versions, draft intent and explicit style per request without automatic requests', async () => {
   const s = setup(); s.assistant.open(); expect(s.bridge.suggest).not.toHaveBeenCalled()
   const pending = s.assistant.generate({ ...options, includeDraft: false, language: 'fr', goal: 'Ask size' }, 'softer')

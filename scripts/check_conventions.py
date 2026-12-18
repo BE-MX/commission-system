@@ -41,7 +41,6 @@ AUTH_PATTERNS = re.compile(
     r"|require_mail_worker"  # 邮件执行器：独立 token SHA-256 白名单 + 邮箱 worker 绑定
     r"|require_app_key"  # AI 网关：站点密钥哈希，准入事务回查启用状态与 Preset 授权
     r"|verify_runtime_heartbeat_token"  # 云实例：service+instance claim 机器 token SHA-256 白名单
-    r"|device_identity"  # WhatsApp 扩展：设备 Bearer + 实时用户/权限回查
 )
 # 无鉴权豁免的 router 文件（机器对机器/公开入口，均有刻意决策记录）
 AUTH_EXEMPT_FILES = ("mini/router.py", "auth/router.py", "api/short_link.py", "stock/public_router.py",

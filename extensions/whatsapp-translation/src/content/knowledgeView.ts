@@ -61,6 +61,8 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
   const results = el('div', '', 'knowledge-results')
   const languages = new Map<string, 'zh' | 'en'>()
   let lastQuery = ''
+  let renderedResult: KnowledgeCardsResponse | undefined
+  let resultRendered = false
 
   function renderRedline(item: KnowledgeCardsResponse['redlines'][number]) {
     const card = el('article', '', 'knowledge-card knowledge-redline')
@@ -73,6 +75,7 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
     const language = card.en_text && languages.get(card.evidence_ref) === 'en' ? 'en' : 'zh'
     const body = language === 'en' ? card.en_text! : card.text
     node.append(el('strong', '已核准对客'), el('h3', card.title))
+    node.append(el('p', `适用条件：${card.applicability || '未标注，请核对后使用'}`, 'text back'))
     if (card.en_text) {
       const select = el('select'); select.setAttribute('aria-label', `${card.title}语言`)
       for (const [value, label] of [['zh', '中文'], ['en', '英文（已核验）']] as const) {
@@ -98,6 +101,7 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
   }
 
   function render(result: KnowledgeCardsResponse) {
+    renderedResult = result
     results.replaceChildren()
     for (const redline of result.redlines) results.append(renderRedline(redline))
     for (const card of result.cards) results.append(renderCard(card, result))
@@ -118,8 +122,14 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
       status.hidden = !status.textContent
       restore.replaceChildren()
       if (canRestore) restore.append(button('恢复原草稿', handlers.restore))
-      if (state.result) render(state.result)
-      else results.replaceChildren(el('p', '输入关键词搜索已核准对客口径。', 'reply-empty'))
+      if (!resultRendered || state.result !== renderedResult) {
+        resultRendered = true
+        if (state.result) render(state.result)
+        else {
+          renderedResult = undefined
+          results.replaceChildren(el('p', '输入关键词搜索已核准对客口径。', 'reply-empty'))
+        }
+      }
     },
   }
 }

@@ -2092,7 +2092,7 @@ MCP `/mcp` 新增 `search_knowledge` 与 `get_knowledge_document`。二者使用
 | POST | `/translate` | 设备 Bearer | body `request_id`(UUID)、`direction`、`source_language`、`target_language`、`text`；返回译文、检测语言、`model_log_id`，发出方向额外返回 `back_translation`（中文回译）。服务端只记录长度、方向、语言、token 用量、耗时和错误码。 |
 | POST | `/reply-suggestions` | 设备 Bearer + 员工实时 `whatsapp_reply:write` | 1.3.0 话术建议；双方有序文字、快照版本、可选草稿意图/目标/风格换取一条可预览回复。来源仍受员工知识库 ACL 约束；不会发送消息。 |
 | POST | `/reply-memory` | 同上，并限定准确 user/device 归属 | `operation=list/create/read/commit/correct/delete` 管理询盘复盘；统一 no-store，不接收客户端自造的模型记忆。 |
-| GET | `/knowledge/cards` | 设备 Bearer + 员工实时 `knowledge:read` + 库级 ACL | `q` 最多 200 字符；返回最多 10 张 active `public_fact` 已核准卡片和最多 3 条同主题红线。英文仅在段级 `is_en_verified=true` 时返回；审计只记查询长度与哈希，不记查询原文。 |
+| POST | `/knowledge/cards` | 设备 Bearer + 员工实时 `knowledge:read` + 库级 ACL | JSON body `{"q":"..."}`，`q` 最多 200 字符且不进入 URL；返回最多 10 张 active、`is_shareable=true`、未过期且授权唯一的 `public_fact` 卡片和最多 3 条同主题红线。卡片正文不含标题，并返回 `applicability`；英文仅在段级 `is_en_verified=true` 时返回。零命中也写审计，只记查询长度与哈希，不记查询原文或单一知识库。 |
 | GET/DELETE | `/admin/devices`, `/admin/devices/{device_id}` | Ark JWT + `whatsapp_translation:admin` | 管理设备与撤销。 |
 | GET | `/admin/usage`, `/admin/health` | Ark JWT + `whatsapp_translation:admin` | 聚合用量、健康、成功率与窗口。 |
 

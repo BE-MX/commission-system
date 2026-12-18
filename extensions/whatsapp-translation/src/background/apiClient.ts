@@ -121,8 +121,8 @@ export async function translate(
 
 export const apiClient = {
   knowledgeCards: async (token: string, extensionVersion: string, query: string): Promise<KnowledgeCardsResponse> => {
-    return await request(`/knowledge/cards?q=${encodeURIComponent(query)}`, {
-      headers: headers(token, extensionVersion), cache: 'no-store', method: 'GET',
+    return await request('/knowledge/cards', {
+      body: JSON.stringify({ q: query }), headers: headers(token, extensionVersion), cache: 'no-store', method: 'POST',
     })
   },
   memory: async (token: string, extensionVersion: string, payload: import('@/shared/replyMemory').MemoryCommand): Promise<import('@/shared/replyMemory').MemoryResult> => {

@@ -141,6 +141,7 @@ export function createReplyView(shadow: ShadowRoot, handlers: {
   root.append(card); shadow.append(style, root)
   return {
     options,
+    selectTab,
     render(state: ReplyState, knowledgeState: KnowledgeState = { query: '', loading: false, recommending: false, acknowledged: false }, knowledgeCanRestore = false) {
       root.hidden = !state.open
       knowledgeView?.render(knowledgeState, knowledgeCanRestore)

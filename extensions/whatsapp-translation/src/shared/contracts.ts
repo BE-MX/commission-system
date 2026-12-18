@@ -172,6 +172,7 @@ export function mapStartPairing(response: StartPairingResponse): PairingState {
 export type KnowledgeCard = {
   title: string
   text: string
+  applicability: string
   en_text?: string
   evidence_ref: string
   content_hash: string

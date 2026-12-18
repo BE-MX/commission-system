@@ -335,7 +335,7 @@ v2 设计的候选、证据、问题簇、水位四张表取消。
 - 在现有回复面板（输入框上方的展开面板：建议回复 / 聊天上下文 / 询盘与接管）新增「知识」页签，沿用 closed shadow root、纯 DOM 构建（不用 innerHTML）和深浅主题。
 - 默认只有手动搜索框和快捷词；**用户主动点「按当前对话推荐」**且已同意数据说明后，才读取最近消息的关键词。
 - 已核准卡片的主操作是「填入输入框」（复用 `composerController.ts` 的写锁与恢复原草稿），次操作是复制。
-- 后端 `GET /api/whatsapp-translation/knowledge/cards?q=`：与 `reply_service._resolve_live_actor` 一样实时构造用户身份，校验 `knowledge:read` 与库级 ACL；**只返回 active 的 public_fact disclosures**，以及同主题的红线提醒文本。
+- 后端 `POST /api/whatsapp-translation/knowledge/cards`（JSON body `q`，最多 200 字符）：与 `reply_service._resolve_live_actor` 一样实时构造用户身份，校验 `knowledge:read` 与库级 ACL；**只返回 active、`is_shareable=true`、未过期且授权唯一的 public_fact disclosures**，以及同主题的红线提醒文本。
 
 ### 3.10 权限（红线 8）
 

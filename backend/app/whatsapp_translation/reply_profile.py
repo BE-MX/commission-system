@@ -256,8 +256,19 @@ def is_section_blocked_by_env(
         return False
     try:
         overrides = parse_bindings(list(raw))
-    except (ValueError, TypeError):
-        return False
+    except (ValueError, TypeError) as error:
+        logger.warning(
+            "Invalid WHATSAPP_REPLY_SOURCE_BINDINGS; failing closed for document_id=%s section_index=%s error=%s",
+            document_id,
+            section_index,
+            type(error).__name__,
+        )
+        print(
+            f"[reply_profile] invalid WHATSAPP_REPLY_SOURCE_BINDINGS; failing closed "
+            f"document_id={document_id} section_index={section_index} error={type(error).__name__}",
+            flush=True,
+        )
+        return True
     for ov in overrides:
         if ov.document_id != document_id:
             continue

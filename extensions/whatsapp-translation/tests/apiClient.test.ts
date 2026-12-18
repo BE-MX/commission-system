@@ -209,14 +209,14 @@ describe('Ark API client', () => {
     vi.useRealTimers()
   })
 
-  it('sends knowledge search as an authenticated no-store GET with an encoded query', async () => {
+  it('sends knowledge search as an authenticated no-store POST with the query only in JSON', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 200, message: 'ok', data: { cards: [], redlines: [] } }), { status: 200 }))
-    await expect(apiClient.knowledgeCards('synthetic-token', '1.6.7', 'sample #613')).resolves.toEqual({ cards: [], redlines: [] })
+    await expect(apiClient.knowledgeCards('synthetic-token', '1.7.0', 'sample #613')).resolves.toEqual({ cards: [], redlines: [] })
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('https://leshine.cloud/api/whatsapp-translation/knowledge/cards?q=sample%20%23613')
-    expect(init).toMatchObject({ cache: 'no-store', method: 'GET' })
+    expect(url).toBe('https://leshine.cloud/api/whatsapp-translation/knowledge/cards')
+    expect(init).toMatchObject({ cache: 'no-store', method: 'POST', body: JSON.stringify({ q: 'sample #613' }) })
     expect(init.headers.Authorization).toBe('Bearer synthetic-token')
-    expect(init.headers['X-Ark-Extension-Version']).toBe('1.6.7')
+    expect(init.headers['X-Ark-Extension-Version']).toBe('1.7.0')
   })
 
   it.each(['incoming', 'outgoing'] as const)('waits for a 41-second %s translation response', async direction => {

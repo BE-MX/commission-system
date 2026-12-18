@@ -78,6 +78,28 @@ describe('composer controller + toolbar', () => {
     host.remove()
   })
 
+  it('routes the direct knowledge toolbar entry separately from reply generation', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const shadow = host.attachShadow({ mode: 'closed' })
+    const onReply = vi.fn()
+    const view = createToolbarView(shadow, {
+      onReply,
+      onCancelPreview: vi.fn(),
+      onLanguageChange: vi.fn(),
+      onReplace: vi.fn(),
+      onRestore: vi.fn(),
+      onRetry: vi.fn(),
+      onTranslate: vi.fn(),
+    })
+    view.render({ canRestore: false, status: { kind: 'idle' }, targetLanguage: 'en' })
+    const knowledge = [...shadow.querySelectorAll('button')].find(button => button.textContent === '知识')!
+    knowledge.click()
+    expect(onReply).toHaveBeenCalledOnce()
+    expect(onReply).toHaveBeenCalledWith('knowledge')
+    host.remove()
+  })
+
   it('shows a busy state then a preview card with back-translation', async () => {
     const { controller, shadow } = makeController()
     controller.reset()

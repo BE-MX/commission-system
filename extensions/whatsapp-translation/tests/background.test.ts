@@ -74,7 +74,9 @@ describe('background message dispatcher', () => {
     await import('@/background/index')
     expect(await dispatch({ type: 'knowledge/search', query: 'sample #613', source: 'manual' })).toEqual({ type: 'knowledge/search', result: { cards: [], redlines: [] } })
     expect(fetch).toHaveBeenCalledOnce()
-    expect(fetch.mock.calls[0][0]).toContain('/knowledge/cards?q=sample%20%23613')
+    expect(fetch.mock.calls[0][0]).toBe('https://leshine.cloud/api/whatsapp-translation/knowledge/cards')
+    expect(fetch.mock.calls[0]![1].method).toBe('POST')
+    expect(JSON.parse(fetch.mock.calls[0]![1].body as string)).toEqual({ q: 'sample #613' })
     const headers = fetch.mock.calls[0]![1].headers as Record<string, string>
     expect(headers.Authorization).toBe('Bearer synthetic-token')
     expect(await dispatch({ type: 'knowledge/search', query: 'sample', source: 'conversation' })).toEqual({ type: 'error', message: 'reply_disclosure_required' })

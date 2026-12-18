@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+from datetime import date, timedelta
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -9,6 +11,7 @@ import pytest
 
 from app.auth.models import ArkPermission, ArkRolePermission, ArkUser
 from app.core.database import get_db
+from app.core.time import beijing_today
 from app.knowledge import sections, service
 from app.knowledge.models import (
     KnowledgeAuditLog,
@@ -21,6 +24,7 @@ from app.knowledge.models import (
     KnowledgeSection,
     KnowledgeSectionMeta,
 )
+from app.whatsapp_translation import knowledge_cards
 from app.whatsapp_translation.errors import register_whatsapp_translation_error_handler
 from app.whatsapp_translation.router import router
 from tests.test_whatsapp_translation_auth import make_device
@@ -61,27 +65,35 @@ def _disclose(
     status: str = "active",
     purpose: str = "public_fact",
     audience: str = "customer_request",
+    is_shareable: bool = False,
+    applicability: str = "",
+    valid_until: date | None = None,
+    content_hash: str | None = None,
     en_text: str | None = None,
     verified: bool = False,
     meta_hash: str | None = None,
+    create_meta: bool = True,
 ) -> KnowledgeDisclosure:
     section = _section(db, revision_id, index)
-    db.add(KnowledgeSectionMeta(
-        revision_id=revision_id,
-        section_index=index,
-        content_hash=meta_hash or section.content_hash,
-        audience=audience,
-        en_text=en_text,
-        is_en_verified=verified,
-    ))
+    if create_meta:
+        db.add(KnowledgeSectionMeta(
+            revision_id=revision_id,
+            section_index=index,
+            content_hash=meta_hash or section.content_hash,
+            audience=audience,
+            en_text=en_text,
+            is_en_verified=verified,
+        ))
     row = KnowledgeDisclosure(
         document_id=document_id,
         revision_id=revision_id,
         section_index=index,
-        content_hash=section.content_hash,
+        content_hash=content_hash or section.content_hash,
         purpose=purpose,
         status=status,
-        is_shareable=purpose == "public_fact",
+        is_shareable=is_shareable,
+        applicability=applicability or None,
+        valid_until=valid_until,
         approved_by=1 if status == "active" else None,
     )
     db.add(row)
@@ -111,7 +123,7 @@ def paired_client(db):
 
 
 def _get(client, headers, query: str):
-    return client.get("/api/whatsapp-translation/knowledge/cards", params={"q": query}, headers=headers)
+    return client.post("/api/whatsapp-translation/knowledge/cards", json={"q": query}, headers=headers)
 
 
 def test_unpaired_device_and_missing_knowledge_grant_are_rejected(paired_client):
@@ -132,7 +144,7 @@ def test_library_acl_hides_cards_and_redlines_for_non_members(paired_client):
         ("Private sample", "SyntheticPrivateNeedle sample terms"),
         ("Private redline", "SyntheticPrivateNeedle never promise refunds"),
     ])
-    _disclose(db, document.id, revision_id, 0)
+    _disclose(db, document.id, revision_id, 0, is_shareable=True)
     _disclose(db, document.id, revision_id, 1, audience="redline", purpose="constraint")
     db.commit()
 
@@ -155,11 +167,11 @@ def test_only_active_public_facts_become_cards_and_redlines_are_attached(paired_
         ("Internal", "SyntheticAuditNeedle INTERNAL_ONLY"),
         ("Redline", "SyntheticAuditNeedle REDLINE_ONLY never promise refunds"),
     ])
-    _disclose(db, document.id, revision_id, 0, en_text="Approved synthetic English.", verified=True)
-    _disclose(db, document.id, revision_id, 1, en_text="Unverified synthetic English.", verified=False)
-    _disclose(db, document.id, revision_id, 2, status="needs_review")
-    _disclose(db, document.id, revision_id, 3, status="retired")
-    _disclose(db, document.id, revision_id, 4, status="blocked")
+    _disclose(db, document.id, revision_id, 0, is_shareable=True, applicability="仅限已确认订单", en_text="Approved synthetic English.", verified=True)
+    _disclose(db, document.id, revision_id, 1, is_shareable=True, en_text="Unverified synthetic English.", verified=False)
+    _disclose(db, document.id, revision_id, 2, status="needs_review", is_shareable=True)
+    _disclose(db, document.id, revision_id, 3, status="retired", is_shareable=True)
+    _disclose(db, document.id, revision_id, 4, status="blocked", is_shareable=True)
     _disclose(db, document.id, revision_id, 5, purpose="constraint")
     _disclose(db, document.id, revision_id, 6, purpose="method")
     _disclose(db, document.id, revision_id, 8, audience="redline", purpose="constraint")
@@ -173,6 +185,9 @@ def test_only_active_public_facts_become_cards_and_redlines_are_attached(paired_
     cards = {card["title"]: card for card in data["cards"]}
     assert set(cards) == {"Approved sample", "Unverified English"}
     assert cards["Approved sample"]["en_text"] == "Approved synthetic English."
+    assert cards["Approved sample"]["applicability"] == "仅限已确认订单"
+    assert cards["Approved sample"]["text"] == "SyntheticAuditNeedle approved sample fee text"
+    assert "Approved sample" not in cards["Approved sample"]["text"]
     assert "en_text" not in cards["Unverified English"]
     assert cards["Approved sample"]["evidence_ref"].startswith(f"knowledge:{document.id}:{revision_id}:")
     assert len(cards["Approved sample"]["content_hash"]) == 64
@@ -183,17 +198,114 @@ def test_only_active_public_facts_become_cards_and_redlines_are_attached(paired_
         assert forbidden not in serialized
 
     audit = db.query(KnowledgeAuditLog).filter_by(action="whatsapp_knowledge_search").one()
+    assert audit.library_id == 0
     assert set(audit.detail) == {"query_length", "query_hash"}
     assert audit.detail["query_length"] == len("SyntheticAuditNeedle")
     assert audit.detail["query_hash"] == hashlib.sha256(b"SyntheticAuditNeedle").hexdigest()
     assert "SyntheticAuditNeedle" not in json.dumps(audit.detail)
 
 
+def test_active_public_fact_must_explicitly_allow_customer_copy(paired_client):
+    client, headers, _, _, _, db = paired_client
+    library = service.create_library(db, ADMIN, name="Synthetic shareable", category="company", visibility="all_readers")
+    document, revision_id = _publish(db, library.id, "Synthetic shareable facts", [
+        ("Shareable", "SyntheticShareNeedle copyable"),
+        ("Internal wording", "SyntheticShareNeedle internal only"),
+    ])
+    _disclose(db, document.id, revision_id, 0, is_shareable=True)
+    _disclose(db, document.id, revision_id, 1, is_shareable=False)
+    db.commit()
+
+    data = _get(client, headers, "SyntheticShareNeedle").json()["data"]
+    assert [card["title"] for card in data["cards"]] == ["Shareable"]
+
+
+def test_duplicate_disclosures_block_the_whole_section(paired_client):
+    client, headers, _, _, _, db = paired_client
+    library = service.create_library(db, ADMIN, name="Synthetic duplicate", category="company", visibility="all_readers")
+    document, revision_id = _publish(db, library.id, "Synthetic duplicate", [("Duplicate", "SyntheticDuplicateNeedle fact")])
+    _disclose(db, document.id, revision_id, 0, is_shareable=True, applicability="first")
+    _disclose(db, document.id, revision_id, 0, is_shareable=True, applicability="second", create_meta=False)
+    db.commit()
+
+    assert _get(client, headers, "SyntheticDuplicateNeedle").json()["data"] == {"cards": [], "redlines": []}
+
+
+def test_expired_public_fact_and_valid_method_never_become_cards(paired_client):
+    client, headers, _, _, _, db = paired_client
+    library = service.create_library(db, ADMIN, name="Synthetic expiry", category="company", visibility="all_readers")
+    document, revision_id = _publish(db, library.id, "Synthetic expiry", [
+        ("Expired fact", "SyntheticExpiryNeedle expired"),
+        ("Current method", "SyntheticExpiryNeedle method"),
+    ])
+    _disclose(db, document.id, revision_id, 0, is_shareable=True, valid_until=beijing_today() - timedelta(days=1))
+    _disclose(db, document.id, revision_id, 1, purpose="method", is_shareable=True)
+    db.commit()
+
+    assert _get(client, headers, "SyntheticExpiryNeedle").json()["data"] == {"cards": [], "redlines": []}
+
+
+def test_active_disclosure_with_stale_content_hash_never_becomes_a_card(paired_client, monkeypatch):
+    client, headers, _, _, _, db = paired_client
+    library = service.create_library(db, ADMIN, name="Synthetic stale hash", category="company", visibility="all_readers")
+    document, revision_id = _publish(db, library.id, "Synthetic stale hash", [("Stale hash", "SyntheticStaleHashNeedle fact")])
+    section = _section(db, revision_id, 0)
+    _disclose(db, document.id, revision_id, 0, is_shareable=True, content_hash="0" * 64)
+    db.commit()
+
+    assert _get(client, headers, "SyntheticStaleHashNeedle").json()["data"] == {"cards": [], "redlines": []}
+    # Card assembly must independently enforce the hash even if retrieval regresses.
+    monkeypatch.setattr(knowledge_cards.retrieval, "search", lambda *args, **kwargs: [{
+        "document_id": document.id,
+        "revision_id": revision_id,
+        "section_index": 0,
+        "content_hash": section.content_hash,
+        "audience": "customer_request",
+        "customer_status": "approved",
+        "section_title": "Stale hash",
+    }])
+    assert _get(client, headers, "SyntheticStaleHashNeedle").json()["data"] == {"cards": [], "redlines": []}
+
+
+def test_invalid_env_bindings_fail_closed_for_cards(paired_client, monkeypatch, caplog, capsys):
+    client, headers, _, _, _, db = paired_client
+    library = service.create_library(db, ADMIN, name="Synthetic env fail closed", category="company", visibility="all_readers")
+    document, revision_id = _publish(db, library.id, "Synthetic env fail closed", [("Blocked by config", "SyntheticEnvNeedle fact")])
+    section = _section(db, revision_id, 0)
+    _disclose(db, document.id, revision_id, 0, is_shareable=True)
+    db.commit()
+    settings = SimpleNamespace(WHATSAPP_REPLY_SOURCE_BINDINGS=[{
+        "document_id": document.id,
+        "revision_id": revision_id,
+        "section_index": 0,
+        "content_hash": section.content_hash,
+        "policy_version": "synthetic",
+        "purpose": "blocked",
+    }, {}])
+    monkeypatch.setattr("app.knowledge.retrieval.get_settings", lambda: settings)
+
+    assert _get(client, headers, "SyntheticEnvNeedle").json()["data"] == {"cards": [], "redlines": []}
+    assert "failing closed" in caplog.text
+    assert "invalid WHATSAPP_REPLY_SOURCE_BINDINGS" in capsys.readouterr().out
+
+
+def test_zero_hits_still_write_metadata_only_audit(paired_client):
+    client, headers, _, _, _, db = paired_client
+    query = "SyntheticNoHitNeedle"
+    assert _get(client, headers, query).json()["data"] == {"cards": [], "redlines": []}
+    audit = db.query(KnowledgeAuditLog).filter_by(action="whatsapp_knowledge_search").one()
+    assert audit.library_id == 0
+    assert audit.detail == {
+        "query_length": len(query),
+        "query_hash": hashlib.sha256(query.encode("utf-8")).hexdigest(),
+    }
+
+
 def test_verified_english_is_withheld_when_metadata_hash_is_stale(paired_client):
     client, headers, _, _, _, db = paired_client
     library = service.create_library(db, ADMIN, name="Synthetic stale English", category="company", visibility="all_readers")
     document, revision_id = _publish(db, library.id, "Synthetic stale", [("Stale English", "SyntheticStaleNeedle approved text")])
-    _disclose(db, document.id, revision_id, 0, en_text="Stale English must not leak.", verified=True, meta_hash="0" * 64)
+    _disclose(db, document.id, revision_id, 0, is_shareable=True, en_text="Stale English must not leak.", verified=True, meta_hash="0" * 64)
     db.commit()
 
     data = _get(client, headers, "SyntheticStaleNeedle").json()["data"]
@@ -223,14 +335,14 @@ def test_managed_withdrawn_and_tainted_sources_never_appear(paired_client):
     db.flush()
     managed_doc.published_revision_id = managed_revision.id
     sections.rebuild_revision_sections(db, managed_doc, managed_revision)
-    _disclose(db, managed_doc.id, managed_revision.id, 0)
+    _disclose(db, managed_doc.id, managed_revision.id, 0, is_shareable=True)
 
     library = service.create_library(db, ADMIN, name="Synthetic lifecycle", category="company", visibility="all_readers")
     withdrawn_doc, withdrawn_rev = _publish(db, library.id, "Synthetic withdrawn", [("Withdrawn", "SyntheticHiddenNeedle withdrawn")])
-    _disclose(db, withdrawn_doc.id, withdrawn_rev, 0)
+    _disclose(db, withdrawn_doc.id, withdrawn_rev, 0, is_shareable=True)
     db.add(KnowledgeRevisionFlag(revision_id=withdrawn_rev, flag="withdrawn", reason="synthetic", created_by=1))
     tainted_doc, tainted_rev = _publish(db, library.id, "Synthetic tainted", [("Tainted", "SyntheticHiddenNeedle tainted")])
-    _disclose(db, tainted_doc.id, tainted_rev, 0)
+    _disclose(db, tainted_doc.id, tainted_rev, 0, is_shareable=True)
     db.add(KnowledgeRevisionFlag(revision_id=tainted_rev, flag="tainted", reason="synthetic", created_by=1))
     db.commit()
 
@@ -253,7 +365,7 @@ def test_cards_and_redlines_have_fixed_result_caps(paired_client):
     sections += [(f"Redline {index}", f"SyntheticCapNeedle redline {index}") for index in range(4)]
     document, revision_id = _publish(db, library.id, "Synthetic caps", sections)
     for index in range(12):
-        _disclose(db, document.id, revision_id, index)
+        _disclose(db, document.id, revision_id, index, is_shareable=True)
     for index in range(12, 16):
         _disclose(db, document.id, revision_id, index, audience="redline", purpose="constraint")
     db.commit()

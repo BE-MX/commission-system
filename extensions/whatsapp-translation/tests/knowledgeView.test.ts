@@ -7,8 +7,8 @@ import type { KnowledgeCardsResponse } from '@/shared/contracts'
 const result: KnowledgeCardsResponse = {
   redlines: [{ title: 'Refund redline', text: '<img src=x onerror=alert(1)> never promise refunds', evidence_ref: 'knowledge:1:1:0', content_hash: 'a'.repeat(64) }],
   cards: [
-    { title: 'Sample fee', text: '样品费可在首单抵扣。', evidence_ref: 'knowledge:1:1:1', content_hash: 'b'.repeat(64) },
-    { title: 'MOQ', text: '起订量为 500。', en_text: 'The minimum order quantity is 500.', evidence_ref: 'knowledge:1:1:2', content_hash: 'c'.repeat(64) },
+    { title: 'Sample fee', text: '样品费可在首单抵扣。', applicability: '<img src=x onerror=alert(1)> 仅限首单', evidence_ref: 'knowledge:1:1:1', content_hash: 'b'.repeat(64) },
+    { title: 'MOQ', text: '起订量为 500。', applicability: '500 件起订', en_text: 'The minimum order quantity is 500.', evidence_ref: 'knowledge:1:1:2', content_hash: 'c'.repeat(64) },
   ],
 }
 
@@ -24,6 +24,7 @@ it('keeps recommendation disabled until the existing disclosure is acknowledged'
   const recommend = [...view.root.querySelectorAll('button')].find(button => button.textContent === '按当前对话推荐')!
   expect(recommend.disabled).toBe(true)
   expect(view.root.textContent).toContain('Synthetic data notice')
+  expect(view.root.textContent).toContain('输入关键词搜索已核准对客口径')
 })
 
 it('renders redlines first with no actions and approved cards with fill/copy only', () => {
@@ -36,6 +37,7 @@ it('renders redlines first with no actions and approved cards with fill/copy onl
   expect(view.root.textContent).toContain('<img src=x onerror=alert(1)>')
 
   const sample = articles.find(article => article.querySelector('h3')?.textContent === 'Sample fee')!
+  expect(sample.textContent).toContain('适用条件：<img src=x onerror=alert(1)> 仅限首单')
   expect(sample.querySelector('select')).toBeNull()
   expect([...sample.querySelectorAll('button')].map(button => button.textContent)).toEqual(['填入输入框', '复制中文'])
   const moq = articles.find(article => article.querySelector('h3')?.textContent === 'MOQ')!
@@ -46,6 +48,24 @@ it('renders redlines first with no actions and approved cards with fill/copy onl
   ;[...updatedMoq.querySelectorAll('button')].find(button => button.textContent === '填入输入框')!.click()
   expect(handlers.fill).toHaveBeenCalledWith(result.cards[1], 'The minimum order quantity is 500.', result)
   expect([...view.root.querySelectorAll('button')].some(button => button.textContent === '恢复原草稿')).toBe(true)
+})
+
+it('keeps result nodes and focus until the result data changes', () => {
+  const { view } = setup()
+  document.body.append(view.root)
+  const state = { query: 'sample', loading: false, recommending: false, acknowledged: true, result }
+  view.render(state, false)
+  const initial = view.root.querySelector('.knowledge-results')!.firstElementChild
+  const fill = [...view.root.querySelectorAll('button')].find(button => button.textContent === '填入输入框')!
+  fill.focus()
+
+  view.render({ ...state, query: 'sample fee', loading: true }, false)
+  expect(view.root.querySelector('.knowledge-results')!.firstElementChild).toBe(initial)
+  expect(document.activeElement).toBe(fill)
+
+  view.render({ ...state, result: { ...result, cards: [...result.cards] } }, false)
+  expect(view.root.querySelector('.knowledge-results')!.firstElementChild).not.toBe(initial)
+  view.root.remove()
 })
 
 it('submits a manual search once and never recommends automatically', () => {

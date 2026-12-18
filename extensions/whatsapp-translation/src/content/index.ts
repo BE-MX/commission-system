@@ -227,11 +227,15 @@ function startContentScript(): void {
           }).catch(() => { if (activation === autoActivation) { autoEnabling = false; target?.stop('无法锁定接管实例，已停止') } })
         }).catch(() => { if (activation === autoActivation) { autoEnabling = false; target?.stop('授权检查失败，请重试') } })
       },
-      onReply: () => {
-        stopAuto('已切换到手动话术')
+      onReply: (target = 'reply') => {
+        stopAuto(target === 'knowledge' ? '已切换到知识查询' : '已切换到手动话术')
         const current = reply
-        current?.open()
+        current?.open(target)
         void knowledge?.open()
+        if (target === 'knowledge') {
+          replyView.selectTab(3)
+          return
+        }
         const revision = current?.getRevision()
         void send({ type: 'reply/disclosure' }).then(response => {
           if (current !== reply || !current?.getState().open || current.getRevision() !== revision) return

@@ -10,6 +10,7 @@ afterEach(() => {
   page?.window.close()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+  vi.doUnmock('@/whatsapp/adapter')
   vi.resetModules()
 })
 
@@ -59,4 +60,69 @@ it.each([
     expect(incomingRequests).toHaveLength(2)
     expect(page!.window.document.querySelector('[data-ark-outgoing-control="1"]')).not.toBeNull()
   })
+})
+
+it('opens knowledge directly without reply requests or chat context reads', async () => {
+  page = new JSDOM(readFileSync(new URL('./fixtures/direct.html', import.meta.url), 'utf8'), {
+    url: 'https://web.whatsapp.com/',
+  })
+  Object.defineProperty(page.window.document, 'readyState', { value: 'complete' })
+  vi.stubGlobal('document', page.window.document)
+  vi.stubGlobal('window', page.window)
+  const NativeObserver = page.window.MutationObserver
+  vi.stubGlobal('MutationObserver', class extends NativeObserver {
+    constructor(callback: MutationCallback) {
+      super(callback)
+      observers.push(this)
+    }
+  })
+  let toolbarShadow: ShadowRoot | undefined
+  const attachShadow = page.window.Element.prototype.attachShadow
+  vi.spyOn(page.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element, init: ShadowRootInit) {
+    const root = attachShadow.call(this, init)
+    if (this.getAttribute('data-ark-outgoing-control') === '1') toolbarShadow = root
+    return root
+  })
+  let collectReplyContext: ReturnType<typeof vi.fn> | undefined
+  vi.doMock('@/whatsapp/adapter', async importOriginal => {
+    const actual = await importOriginal<typeof import('@/whatsapp/adapter')>()
+    return {
+      ...actual,
+      adapterFor: (root: Document) => {
+        const adapter = actual.adapterFor(root)
+        const collect = adapter.collectReplyContext.bind(adapter)
+        collectReplyContext = vi.fn(collect)
+        adapter.collectReplyContext = collectReplyContext
+        return adapter
+      },
+    }
+  })
+  const sendMessage = vi.fn(async (request: { type: string }) => {
+    if (request.type === 'chat-language/get') return { type: request.type, targetLanguage: 'en' }
+    if (request.type === 'reply/disclosure') return { type: request.type, acknowledged: true }
+    if (request.type === 'translation/incoming') return { type: request.type, sourceLanguage: 'en', translation: 'Synthetic translation' }
+    return { type: request.type }
+  })
+  vi.stubGlobal('chrome', { runtime: { sendMessage } })
+
+  await import('@/content/index')
+  await vi.waitFor(() => {
+    const knowledge = [...(toolbarShadow?.querySelectorAll('button') ?? [])].find(button => button.textContent === '知识')
+    expect(knowledge).toBeDefined()
+  })
+  sendMessage.mockClear()
+  const knowledge = [...toolbarShadow!.querySelectorAll('button')].find(button => button.textContent === '知识')!
+  knowledge.click()
+  await vi.waitFor(() => {
+    const panel = toolbarShadow!.querySelector<HTMLElement>('.reply-panel')!
+    const selected = toolbarShadow!.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!
+    expect(panel.hidden).toBe(false)
+    expect(selected.textContent).toBe('知识')
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  expect(collectReplyContext).not.toHaveBeenCalled()
+  expect(sendMessage.mock.calls.some(([request]) => request.type === 'reply/suggest')).toBe(false)
+  expect(sendMessage.mock.calls.some(([request]) => request.type === 'reply/capabilities')).toBe(false)
+  expect(sendMessage.mock.calls.some(([request]) => request.type === 'reply/disclosure')).toBe(true)
 })

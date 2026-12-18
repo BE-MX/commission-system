@@ -1,6 +1,6 @@
 """Thin HTTP routes for the WhatsApp translation domain."""
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.security import HTTPBearer
 
 from app.auth.dependencies import get_current_user
@@ -145,11 +145,13 @@ def reply_suggestions_route(payload: ReplyRequest, identity=Depends(device_ident
     return ok(reply_service.suggest_reply(db, identity, payload).model_dump(mode="json"))
 
 
-@router.get("/knowledge/cards", dependencies=[Depends(no_store)])
-def knowledge_cards_route(q: str = Query(default=""), identity=Depends(device_identity), db=Depends(get_db)):
+@router.post("/knowledge/cards", dependencies=[Depends(no_store)])
+def knowledge_cards_route(payload: knowledge_cards.KnowledgeCardsRequest, identity=Depends(device_identity), db=Depends(get_db)):
+    # 鉴权豁免说明：设备 Bearer 属机器端入口；service 实时重建员工身份与
+    # knowledge:read 权限，并由 retrieval 执行库级 ACL 与有效性检查。
     # Machine-to-machine device auth maps to a human; service rebuilds the live
     # knowledge grant and delegates all library ACL/liveness checks to retrieval.
-    return ok(knowledge_cards.search_cards(db, identity, q))
+    return ok(knowledge_cards.search_cards(db, identity, payload.q))
 
 
 @router.get("/admin/devices")

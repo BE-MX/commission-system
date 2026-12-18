@@ -5,6 +5,7 @@ import { boundedReplyCapabilities, replyFitsCapabilities, validReplyResponse } f
 import { validMemoryResult } from '@/shared/replyMemory'
 import type { MemoryCommand, MemoryResult, ReplyInquiry } from '@/shared/replyMemory'
 
+export type ReplyOpenTarget = 'reply' | 'knowledge'
 export type ReplyOptions = { limit: 'default' | 'loaded' | 20 | 40; includeDraft: boolean; language: 'auto' | TargetLanguage; goal: string }
 export type ReplyState = {
   open: boolean; busy: boolean; context?: ReplyContext; capabilities?: ReplyCapabilities; result?: ReplyResponse; error?: string; canRestore: boolean
@@ -85,10 +86,13 @@ fallback: () => TargetLanguage, changed: (state: ReplyState) => void, detectedLa
   return {
     getState: () => state,
     getRevision: () => operation,
-    async open() {
+    async open(target: ReplyOpenTarget = 'reply') {
       const current = operation
       state.open = true
       paint()
+      // The knowledge tab is an independent lookup surface: opening it directly
+      // must not read chat context or call the reply model.
+      if (target === 'knowledge') return
       try {
         const caps = boundedReplyCapabilities(await bridge.capabilities())
         if (current !== operation || !state.open) return

@@ -64,7 +64,7 @@ it('drops a late recommendation after the chat changes', async () => {
   const pending = s.assistant.recommend()
   await vi.waitFor(() => expect(s.bridge.search).toHaveBeenCalledOnce())
   s.assistant.chatChanged()
-  resolve({ cards: [{ title: 'Late', text: 'Late', evidence_ref: 'knowledge:1:1:0', content_hash: 'a'.repeat(64) }], redlines: [] })
+  resolve({ cards: [{ title: 'Late', text: 'Late', applicability: '', evidence_ref: 'knowledge:1:1:0', content_hash: 'a'.repeat(64) }], redlines: [] })
   await pending
   expect(s.assistant.getState().result).toBeUndefined()
   expect(s.assistant.getState().query).toBe('')

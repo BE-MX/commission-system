@@ -1,3 +1,9 @@
+## 2026-12-18 知识中枢 KH-8b 扩展知识页签复审修正（本地候选，未推送、未部署）
+
+- `opencode/knowledge-ext-tab-fix` 从 `a14ea870` 切出：对客卡片收紧为 active、`is_shareable=true`、未过期且授权唯一的 `public_fact`，正文与适用条件分开返回；环境绑定解析失败改为熔断，零命中也写元数据审计。
+- 卡片查询改为 `POST /api/whatsapp-translation/knowledge/cards`，查询只放 JSON body；扩展升至 1.7.0，工具栏「知识」可直接打开页签而不读取聊天上下文或生成话术。
+- 无数据库迁移，未改自动回复逻辑；验证与提交清单见任务报告。
+
 ## 2026-12-18 知识中枢 KH-8b 扩展知识页签与卡片接口（本地候选，未推送、未部署）
 
 - `opencode/knowledge-ext-tab` 从 `1eac5eb8` 切出：新增设备鉴权的 `GET /api/whatsapp-translation/knowledge/cards`，复用统一检索的实时 `knowledge:read` 与库级 ACL，只返回 active `public_fact` 已核准卡片和同主题红线；审计不落查询原文。

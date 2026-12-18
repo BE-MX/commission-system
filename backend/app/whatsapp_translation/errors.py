@@ -29,6 +29,16 @@ def register_whatsapp_translation_error_handler(app: FastAPI) -> None:
             return JSONResponse(status_code=422, headers={"Cache-Control": "no-store"}, content={
                 "code": 422, "message": "Invalid reply request", "data": {"error_code": "reply_invalid_request"},
             })
+        if request.url.path == "/api/whatsapp-translation/knowledge/cards":
+            # Validation errors can echo the query; keep the response privacy-safe.
+            too_long = any(
+                error.get("type") == "string_too_long" and error.get("loc", [None])[-1] == "q"
+                for error in exc.errors()
+            )
+            return JSONResponse(status_code=422, headers={"Cache-Control": "no-store"}, content={
+                "code": 422, "message": "Invalid knowledge request",
+                "data": {"error_code": "knowledge_query_too_long" if too_long else "knowledge_invalid_request"},
+            })
         return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(WhatsAppTranslationError)
