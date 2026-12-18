@@ -1,14 +1,23 @@
-## 2026-12-18 知识中枢 KH-8b 扩展知识页签复审修正（本地候选，未推送、未部署）
+## 2026-12-18 知识中枢 KH-8b、KH-13、KH-10 精简版与 OpenCode 门禁识别合并回 main（已合并，未推送，未部署，Claude）
 
-- `opencode/knowledge-ext-tab-fix` 从 `a14ea870` 切出：对客卡片收紧为 active、`is_shareable=true`、未过期且授权唯一的 `public_fact`，正文与适用条件分开返回；环境绑定解析失败改为熔断，零命中也写元数据审计。
-- 卡片查询改为 `POST /api/whatsapp-translation/knowledge/cards`，查询只放 JSON body；扩展升至 1.7.0，工具栏「知识」可直接打开页签而不读取聊天上下文或生成话术。
-- 无数据库迁移，未改自动回复逻辑；验证与提交清单见任务报告。
-
-## 2026-12-18 知识中枢 KH-8b 扩展知识页签与卡片接口（本地候选，未推送、未部署）
-
-- `opencode/knowledge-ext-tab` 从 `1eac5eb8` 切出：新增设备鉴权的 `GET /api/whatsapp-translation/knowledge/cards`，复用统一检索的实时 `knowledge:read` 与库级 ACL，只返回 active `public_fact` 已核准卡片和同主题红线；审计不落查询原文。
-- Chrome 扩展回复面板新增「知识」页签：手动搜索/快捷词默认可用，当前对话推荐复用现有数据说明同意状态且只在主动点击后读取最近消息关键词；卡片填入复用现有 composer 写锁与恢复点，红线只读，已核验英文才可切换。
-- 无数据库迁移，未改自动回复逻辑；验证与提交清单见任务报告。
+- 经亮哥授权，`claude/knowledge-update-items-integration` 快进合入本地 main，基点 `1eac5eb8`。实现由 Step 5（OpenCode，`opencode/*` 分支）完成，Claude 收尾修正。
+  - KH-8b：WhatsApp 扩展「知识」页签和 `POST /api/whatsapp-translation/knowledge/cards`。只出 active、`is_shareable=true`、未过期、授权唯一且哈希匹配的 `public_fact` 段，正文不带标题，附适用条件与同主题红线；查询词只在请求体，审计只记长度和哈希。工具栏「知识」直接打开页签，不读聊天、不生成话术；「按当前对话推荐」须主动点击并已同意数据说明。
+  - KH-13：询盘必问项。管理员在字典管理维护 `whatsapp_inquiry_must_ask`（code、label、sort、is_active、remark=判定说明），运行时注入；种子只有一条停用示例，未启用前回复行为不变。回复返回 `must_ask` 进度，扩展「询盘与接管」页签显示。KH-00 转人工与价格护栏不受影响。
+  - KH-10 精简版：迁移 `307_knowledge_update_items`（接 306，单 head）。公告审批提交后异步提取要点入列（按发布修订幂等，失败不影响发布），纪要详情按需生成（可重试、不重复），业务员在工作台和扩展「提交给管理员」（文字不发 AI）。`/knowledge/manage/updates` 由 `knowledge:admin` 处理；引用按查看人权限过滤，不存正文摘要。
+  - git 门禁：`opencode` 身份与 `OPENCODE_SESSION_ID` 运行时特征。
+  - 扩展版本 1.9.0。
+- **验证**：使用隔离 SQLite，未连生产。
+  - 后端相关测试 700 项中，只有 2 项 `test_agent_runtime` 既有失败；询盘必问项、WhatsApp 回复及卡片测试 173 项全过。
+  - 扩展 342 项通过；前端构建、权限矩阵、`test:knowledge-updates` 通过。
+  - 门禁测试 76 项通过（2 跳过）；约定检查红 0，黄项为两个设备鉴权端点，均有豁免注释。
+  - `scripts/knowledge_eval.py` 四项门禁达标：召回 0.9825、红线伴随 1.0、无答案识别 0.9667、污染 0。
+  - 审查：KH-8b 两轮、KH-13 一轮、KH-10 两轮 Claude 独立复审；Claude 写的修正由 Codex（gpt-6.2-sol）审查，其 P2（清洗后同名 code 合并进度）已修。
+- **部署前须知**（部署另行授权；批 1、2 的须知见下一条）：
+  1. 迁移 307 随部署执行。
+  2. 扩展 1.9.0 需重新分发；旧扩展可兼容新后端，无顺序约束。
+  3. 上线后在字典管理填写并启用实际必问清单。
+  4. 部署前建议在真实 WhatsApp 页面验收扩展知识页签与提交入口。
+- 已知未修小项：熔断配置写错时每次检索重复告警；卡片填入合并换行；管理员无权看关联文档时提示文案易误导；扩展依赖 8 个已知漏洞（3 严重，非本次引入）。
 
 ## 2026-12-17 知识中枢 KH-00、批 1、批 2 与 DSH 证据上报修复合并回 main（已合并，未推送，未部署，Claude）
 
