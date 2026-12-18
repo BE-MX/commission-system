@@ -32,6 +32,9 @@ test('update list uses the standard list-page infrastructure and token-only colo
   assert.match(page, /v-permission="'knowledge:admin'"/)
   assert.match(composable, /useListPage/)
   assert.match(composable, /listKnowledgeUpdateItems/)
+  const listFetch = composable.slice(composable.indexOf('const listPageState'), composable.indexOf('}, { searchForm'))
+  assert.match(listFetch, /openCount\.value = Number\(result\.open_count\)/)
+  assert.doesNotMatch(listFetch, /notifyKnowledgeUpdatesChanged/)
   assert.doesNotMatch(page, /#[0-9a-f]{3,8}\b/i)
   assert.doesNotMatch(page, /align="center"|<el-button[^>]*size="small"/)
 })
@@ -42,7 +45,9 @@ test('update actions preserve ignore reasons and open the documented editor refe
   assert.match(composable, /ignoreKnowledgeUpdateItem\(row\.id, note\)/)
   assert.match(composable, /query: \{ document_id: documentId, update_item_id: row\.id \}/)
   assert.match(read('../src/views/knowledge/KnowledgeWorkbench.vue'), /updateReference/)
-  assert.match(read('../src/views/knowledge/components/KnowledgeUpdateReference.vue'), /仅供核对，不会自动改写正文/)
+  const reference = read('../src/views/knowledge/components/KnowledgeUpdateReference.vue')
+  assert.match(reference, /仅供核对，不会自动改写正文/)
+  assert.doesNotMatch(reference, /ref\.snippet/)
 })
 
 test('staff submission dialog warns against contact details and external model use', () => {
@@ -50,7 +55,10 @@ test('staff submission dialog warns against contact details and external model u
   assert.match(dialog, /请勿粘贴客户联系方式/)
   assert.match(dialog, /不会发送给外部模型/)
   assert.match(dialog, /submitKnowledgeUpdateItem/)
-  assert.match(dialog, /v-permission="'knowledge:read'"/)
+  assert.match(dialog, /v-any-permission="\['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin'\]"/)
+  const editor = read('../src/views/knowledge/components/KnowledgeEditor.vue')
+  assert.equal((editor.match(/提交给管理员/g) || []).length, 2)
+  assert.equal((editor.match(/v-any-permission="\['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin'\]"/g) || []).length, 2)
 })
 
 test('minutes generation button follows uploader or existing permission semantics', () => {

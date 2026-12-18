@@ -12,7 +12,7 @@
     </el-form>
     <template #footer>
       <GlassButton variant="ghost" @click="visible = false">取消</GlassButton>
-      <GlassButton v-permission="'knowledge:read'" variant="primary" :loading="saving" @click="submit">提交给管理员</GlassButton>
+      <GlassButton v-any-permission="['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin']" variant="primary" :loading="saving" @click="submit">提交给管理员</GlassButton>
     </template>
   </el-dialog>
 </template>

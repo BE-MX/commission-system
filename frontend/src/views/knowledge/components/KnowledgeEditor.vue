@@ -14,7 +14,7 @@
       <div v-if="!externalControls" class="header-actions">
         <GlassButton v-if="showMetaPanel" class="meta-drawer-trigger" variant="ghost" left-icon="Setting" @click="metaDrawer = true">知识属性</GlassButton>
         <GlassButton v-if="canManageLifecycle" v-permission="'knowledge:admin'" variant="ghost" left-icon="Warning" @click="$emit('open-lifecycle', document)">版本治理</GlassButton>
-        <GlassButton v-permission="'knowledge:read'" variant="ghost" left-icon="EditPen" @click="$emit('submit-update')">提交给管理员</GlassButton>
+        <GlassButton v-any-permission="['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin']" variant="ghost" left-icon="EditPen" @click="$emit('submit-update')">提交给管理员</GlassButton>
         <GlassButton v-if="actions.canSave && canUseAi" variant="secondary" left-icon="MagicStick" @click="aiDrawer = true">AI 优化</GlassButton>
         <GlassButton v-if="actions.canDelete" class="delete-action" variant="ghost" left-icon="Delete" @click="$emit('delete', document)">删除</GlassButton>
         <GlassButton v-if="actions.canSave" variant="ghost" :loading="saving" :disabled="!dirty || saving || pendingUploads" @click="save">保存草稿</GlassButton>
@@ -94,7 +94,7 @@
 
   <section v-else class="empty-editor">
     <el-empty description="从左侧选择文档开始阅读" :image-size="120">
-      <GlassButton v-permission="'knowledge:read'" variant="secondary" left-icon="EditPen" @click="$emit('submit-update')">提交给管理员</GlassButton>
+      <GlassButton v-any-permission="['knowledge:read', 'knowledge:write', 'knowledge:review', 'knowledge:admin']" variant="secondary" left-icon="EditPen" @click="$emit('submit-update')">提交给管理员</GlassButton>
     </el-empty>
   </section>
 </template>

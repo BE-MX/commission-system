@@ -23,7 +23,6 @@ export function useKnowledgeUpdateItems() {
     const result = response.data || {}
     if (isCurrent()) {
       openCount.value = Number(result.open_count) || 0
-      notifyKnowledgeUpdatesChanged()
     }
     return result
   }, { searchForm: { q: '', status: 'open' } })

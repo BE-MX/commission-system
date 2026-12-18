@@ -14,7 +14,6 @@
       <article v-for="ref in item.suggested_refs" :key="`${ref.document_id}-${ref.section_index}`">
         <strong>{{ ref.title || `文档 #${ref.document_id}` }}</strong>
         <span>第 {{ ref.section_index }} 段</span>
-        <p v-if="ref.snippet">{{ ref.snippet }}</p>
       </article>
     </section>
   </aside>
@@ -37,5 +36,5 @@ defineEmits(['close'])
 .reference-refs h4 { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; }
 .reference-refs article { display: grid; gap: 4px; margin-bottom: 10px; padding: 10px; border: 1px solid var(--border-color); border-radius: var(--radius-md, 8px); background: var(--card-bg); }
 .reference-refs strong { color: var(--text-primary); font-size: 13px; }
-.reference-refs span, .reference-refs p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.reference-refs span { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
 </style>
