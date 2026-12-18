@@ -28,6 +28,7 @@ DEVICE = {
     ("POST", "/api/whatsapp-translation/reply-suggestions"),
     ("POST", "/api/whatsapp-translation/reply-memory"),
     ("POST", "/api/whatsapp-translation/knowledge/cards"),
+    ("POST", "/api/whatsapp-translation/knowledge/update-items"),
 }
 ADMIN = {
     ("GET", "/api/whatsapp-translation/admin/devices"),

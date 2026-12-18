@@ -175,6 +175,7 @@ def get_minutes_detail(db: Session, minutes_id: int) -> dict:
         "summary_md": m.summary_md,
         "structured_summary": m.structured_summary,
         "status": m.status,
+        "uploaded_by": m.uploaded_by,
         "has_attachment": m.has_attachment,
         "source_url": m.source_url,
         "pending_tasks": pending,

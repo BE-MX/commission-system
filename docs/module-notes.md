@@ -1089,7 +1089,7 @@ AI 经营简报为数据库持久化后台任务，页面轮询 `queued/running/
 
 **历史核验**：2026-08-10 曾测得线上 `/api/knowledge/libraries` 404；该记录不代表当前发布状态。当前源码注册与后续发布分别见 `backend/app/routers.py` 和[交接文档](handoff.md)。
 
-代码边界：后端 `app/knowledge/`（`router.py` / `models.py` / `schemas.py` / `service.py` + `access.py` ACL + `content.py` Tiptap JSON 白名单），前端 `views/knowledge/`（`KnowledgeWorkbench.vue` 薄壳 + `knowledgeState.js` + `components/`），MCP 适配器 `app/mcp/knowledge_tools.py`。HTTP 与 MCP 不各自实现权限，而是共同调用 knowledge service。
+代码边界：后端 `app/knowledge/`（`router.py` / `models.py` / `schemas.py` / `service.py` + `access.py` ACL + `content.py` Tiptap JSON 白名单 + `update_item_service.py` 待更新队列），前端 `views/knowledge/`（`KnowledgeWorkbench.vue` 薄壳 + `knowledgeState.js` + `components/`），MCP 适配器 `app/mcp/knowledge_tools.py`。HTTP 与 MCP 不各自实现权限，而是共同调用 knowledge service。
 
 **文档编辑**：新建后的空白草稿与已有文档共用编辑器。工具栏支持受控字号、下划线、语义背景高亮、清除文字格式和段落对齐。工具栏的「插入」和段首 `/` 或 `／` 共用图片、表格、高亮块和折叠块等命令，表格内可合并或拆分单元格。编辑、审批及 AI 预览共用 Tiptap 格式注册，后端仍校验 JSON 后保存版本。折叠仅影响显示，检索包含折叠正文，AI 排版保护完整高亮块及折叠块。变更无需数据库迁移。
 
@@ -1131,6 +1131,16 @@ Tiptap 3.29 栈，纯函数与命令目录抽到 `components/editorConfig.js`（
 图片展示（2026-10-14 实现约定）：公告编辑器和知识库复用 `KnowledgeImageView`，已加载图片去掉 figure 内边距/边框与灰底，不设 640px 高度上限；图片宽高自动、只在超过正文宽度时等比缩小，小图不放大，长图通过正文滚动完整查看。编辑态选中时仅在图片本身显示不占布局的 outline；加载/上传/失败状态仍有状态占位，说明和删除控件保留。此变更只控制显示，不改变上传规范化、私有资产与保存内容。
 
 图片读取永远走 `/api/knowledge/assets/{id}/content`：临时图仅上传者，已附着草稿图仅编辑者，待审修订图对 reviewer，已发布修订图对库内 reader。无权统一 404。修订保存会冻结图片引用；每日 03:45 清除超过 `KNOWLEDGE_IMAGE_DRAFT_TTL_HOURS` 且从未附着的临时图。MCP 仍不返回文件，只把 caption/alt 写入派生纯文本。
+
+### 知识待更新（KH-10 精简版，迁移 307）
+
+`ark_knowledge_update_items` 是公告、周会纪要和业务员提交共用的待更新列表。公告审批通过后，HTTP 适配器用 `BackgroundTasks` 在 `announcement.review` 事务提交后触发 `knowledge_update_extract` Preset；模型调用走 `app.ai.service.chat` 且 `snapshot_mode="metadata"`，失败只写 warning + stdout，不回滚公告。Preset 在 `app/bootstrap/seed_ai.py` 幂等创建，并在 `app/ai/feature_catalog.py` 登记到 knowledge 功能；system prompt 不写死来源值域，具体任务由 user message 注入。
+
+周会不改表和上传流程，只在已发布纪要详情按需调用 `POST /api/insight/minutes/{id}/knowledge-update-items`。上传人、`insight_minutes:write`、`insight:admin` 或 `knowledge:admin` 可触发，一条明确决策一项；失败返回 502，可重试。公告与纪要按 `(source_type, source_id)` 做来源级幂等：已有任一记录即视为该来源已生成；并发请求在 AI 提取后锁定公告/纪要来源行并二次检查，避免重复入列。该口径不按单条决策做增量更新，纪要重新生成不会覆盖已处理状态。
+
+业务员在主站工作台或扩展知识页签手动提交标题与内容，可选关联当前文档。提交 service 不调用 AI facade，只用提交人身份的 `retrieval.search` 做纯读建议引用，最多 5 条并遵守库 ACL；扩展入口复用设备 Bearer，由后端实时重建员工 `knowledge:read` 身份。聊天内容不会自动进入提交，界面明确提示不要粘贴客户联系方式。
+
+管理员在 `/knowledge/manage/updates` 查看来源、标题、可能受影响文档和时间，可去编辑器、标记已处理或填写原因后忽略。去编辑器通过 `document_id + update_item_id` 深链打开工作台，右侧 `KnowledgeUpdateReference.vue` 只读展示待更新内容，服务端不会自动改写正文。侧栏「待更新」标签显示未处理数量，采用事件与页面Visibility刷新，不新增轮询或定时任务；没有钉钉通知、超时升级、聊天扫描或案例库触发。
 
 ### AI 优化（2026-08-13，迁移 112）
 

@@ -23,6 +23,7 @@ from app.knowledge.models import (
     KnowledgeRevisionFlag,
     KnowledgeSection,
     KnowledgeSectionMeta,
+    KnowledgeUpdateItem,
 )
 from app.whatsapp_translation import knowledge_cards
 from app.whatsapp_translation.errors import register_whatsapp_translation_error_handler
@@ -373,3 +374,47 @@ def test_cards_and_redlines_have_fixed_result_caps(paired_client):
     data = _get(client, headers, "SyntheticCapNeedle").json()["data"]
     assert len(data["cards"]) == 10
     assert len(data["redlines"]) == 3
+
+
+def test_paired_extension_can_submit_manual_knowledge_update(paired_client):
+    client, headers, user, _, _, db = paired_client
+    response = client.post(
+        "/api/whatsapp-translation/knowledge/update-items",
+        json={"title": "Synthetic manual title", "content": "Synthetic manual content"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    item = db.query(KnowledgeUpdateItem).one()
+    assert item.source_type == "staff"
+    assert item.created_by == user.id
+    assert item.title == "Synthetic manual title"
+    assert item.content == "Synthetic manual content"
+
+
+def test_paired_extension_update_requires_live_knowledge_grant(paired_client):
+    client, headers, _, _, permission, db = paired_client
+    db.query(ArkRolePermission).filter_by(permission_id=permission.id).delete()
+    db.commit()
+    response = client.post(
+        "/api/whatsapp-translation/knowledge/update-items",
+        json={"title": "Synthetic manual title", "content": "Synthetic manual content"},
+        headers=headers,
+    )
+    assert response.status_code == 403
+    assert response.json()["data"]["error_code"] == "knowledge_permission_denied"
+    assert db.query(KnowledgeUpdateItem).count() == 0
+
+
+def test_paired_extension_cannot_reference_an_unreadable_document(paired_client):
+    client, headers, _, _, _, db = paired_client
+    library = service.create_library(db, ADMIN, name="Synthetic update private", category="company", visibility="members")
+    document, _ = _publish(db, library.id, "Synthetic update private", [("Private", "Synthetic private update")])
+    db.commit()
+    response = client.post(
+        "/api/whatsapp-translation/knowledge/update-items",
+        json={"title": "Synthetic manual title", "content": "Synthetic manual content", "document_id": document.id},
+        headers=headers,
+    )
+    assert response.status_code == 404
+    assert response.json()["data"]["error_code"] == "knowledge_document_not_found"
+    assert db.query(KnowledgeUpdateItem).count() == 0

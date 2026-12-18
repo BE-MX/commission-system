@@ -818,6 +818,26 @@ def get_minutes_detail(
     return _ok(service.get_minutes_detail(db, minutes_id))
 
 
+@router.post("/minutes/{minutes_id}/knowledge-update-items")
+def generate_minutes_knowledge_updates(
+    minutes_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(_require_minutes_view),
+):
+    from app.knowledge import update_item_service
+    from app.knowledge.service import KnowledgeError
+
+    try:
+        result = update_item_service.generate_from_minutes(db, user, minutes_id)
+    except KnowledgeError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Generate minutes knowledge updates failed: %s", type(exc).__name__)
+        print(f"[insight.minutes] knowledge update generation failed: {type(exc).__name__}", flush=True)
+        raise HTTPException(502, "知识待更新生成失败，请重试") from exc
+    return _ok(result, "知识待更新已生成" if result["created"] else "该纪要已生成过知识待更新")
+
+
 @router.patch("/tasks/{task_id}")
 def update_task(
     task_id: int,

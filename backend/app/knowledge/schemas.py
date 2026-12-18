@@ -128,3 +128,15 @@ class TaintInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     reason: str = Field(min_length=1, max_length=512)
 
+
+class UpdateItemCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    title: str = Field(min_length=1, max_length=256)
+    content: str = Field(min_length=1, max_length=20000)
+    document_id: int | None = Field(default=None, gt=0)
+
+
+class UpdateItemHandle(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    handle_note: str | None = Field(default=None, max_length=512)
+

@@ -22,7 +22,8 @@ from app.whatsapp_translation.pairing_service import (
 from app.whatsapp_translation.quota_service import BoundedSlidingWindowLimiter, client_ip
 from app.whatsapp_translation.schemas import PairingCodeRequest, PairingCreate
 from app.whatsapp_translation import service, translation_service
-from app.whatsapp_translation import knowledge_cards, reply_service
+from app.whatsapp_translation import knowledge_cards, knowledge_updates, reply_service
+from app.knowledge.schemas import UpdateItemCreate
 from app.whatsapp_translation.reply_schemas import ReplyRequest
 from app.whatsapp_translation.reply_memory_schemas import MemoryCommand
 from app.whatsapp_translation.reply_memory import handle_memory
@@ -152,6 +153,15 @@ def knowledge_cards_route(payload: knowledge_cards.KnowledgeCardsRequest, identi
     # Machine-to-machine device auth maps to a human; service rebuilds the live
     # knowledge grant and delegates all library ACL/liveness checks to retrieval.
     return ok(knowledge_cards.search_cards(db, identity, payload.q))
+
+
+@router.post("/knowledge/update-items", dependencies=[Depends(no_store)])
+def knowledge_update_item_route(payload: UpdateItemCreate, identity=Depends(device_identity), db=Depends(get_db)):
+    # 鉴权豁免说明：设备 Bearer 属机器端入口；service 实时重建员工身份与
+    # knowledge:read 权限，并复用知识提交 service 的文档 ACL 检查。
+    # Machine-to-machine device auth maps to a human; the shared service
+    # rechecks the live knowledge grant and referenced-document ACL.
+    return ok(knowledge_updates.submit_update(db, identity, payload))
 
 
 @router.get("/admin/devices")

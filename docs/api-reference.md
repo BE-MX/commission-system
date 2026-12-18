@@ -1093,6 +1093,7 @@ Worker 路由在 `/api/agent-runtime/worker` 下提供 `claim`、`heartbeat`、`
   - `POST /cases/{id}/like` — 点赞/取消点赞
   - `POST /minutes/upload` — 上传周会纪要 AI 整理（需 `insight:write`）
   - `GET /minutes` / `GET /minutes/{id}` — 周会纪要列表与详情
+  - `POST /minutes/{id}/knowledge-update-items` — 已发布纪要按需生成知识待更新；需纪要阅读权限，且调用者为上传人或具备 `insight_minutes:write`/`insight:admin`/`knowledge:admin`。一条决策一项，重复触发按来源幂等，失败可重试。
   - `PATCH /tasks/{task_id}` — 更新任务状态
   - `GET /minutes/{id}/tasks/export` — 导出任务 CSV
   - `GET /dashboard/summary` — 工作台首页摘要
@@ -2037,6 +2038,11 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 | GET | `/documents/{id}/sections/{index}?revision_id=` | 任一 `knowledge:*` | 读取单段结构化信息；若指定 `revision_id` 已非当前发布修订则返回 409 `revision_superseded` |
 | GET/PUT | `/revisions/{id}/meta` | `knowledge:write` | 读取或更新修订与段落元数据；已发布修订写入会自动 fork 新草稿，待审修订写入返回 409 |
 | GET | `/disclosures?status=&document_id=&include_retired=&page=&page_size=` | `knowledge_disclosure:review` | 分页查询有权限知识库下的对客授权列表（默认隐藏 `retired`，支持检索与服务端排序） |
+| GET | `/update-items?status=&q=&page=&page_size=&sort_field=&sort_order=` | `knowledge:admin` | 知识待更新列表，返回 `items/total/open_count`；状态为 open/done/ignored，支持标题或内容检索与服务端排序 |
+| GET | `/update-items/{id}` | `knowledge:admin` | 读取单条待更新，供编辑器只读参考侧栏使用 |
+| POST | `/update-items` | 任一 `knowledge:*` 阅读权限 | 业务员手动提交标题、内容和可选 `document_id`；只做本地检索给出最多 5 条 `suggested_refs`，不调用外部模型 |
+| POST | `/update-items/{id}/done` | `knowledge:admin` | 标记已处理，可附 `handle_note` |
+| POST | `/update-items/{id}/ignore` | `knowledge:admin` | 忽略，`handle_note` 必填 |
 | POST | `/disclosures/import` | `knowledge_disclosure:review` | 仅从服务端 `WHATSAPP_REPLY_SOURCE_PROFILE` 按 `content_hash` 导入配置条目；任一必带红线被跳过或配置为空时拒绝置入完成标记并保持失败关闭 |
 | POST | `/disclosures/{id}/approve` | `knowledge_disclosure:review` | 核准对客口径（`is_shareable`、`has_price_authority`、`aliases`、`valid_until`、`applicability`） |
 | POST | `/disclosures/{id}/return` · `/block` | `knowledge_disclosure:review` | 带意见退回修改，或熔断禁止外发 |
@@ -2046,6 +2052,8 @@ OpenClaw 候选工具提交 `name/website/source_url/captured_at/score/score_rea
 | POST/DELETE | `/revisions/{id}/taint` | `knowledge:admin` + 库 admin | 标记或解除修订污染标记并递增检索代次 |
 | GET | `/revision-flags` | `knowledge:admin` | 列出当前管理员有管理权限的库下全部 `withdrawn`/`tainted` 标记 |
 | GET | `/revisions/{id}/impact` | `knowledge:admin` + 库 admin | 只读汇总邮件触达、销售研究、WhatsApp 助手及回复口径对指定修订的下游影响与待通知负责人 |
+
+知识待更新由 `app/knowledge/update_item_service.py` 统一处理：公告审批通过后由 FastAPI `BackgroundTasks` 在事务提交后调用 `knowledge_update_extract` Preset（`snapshot_mode="metadata"`），一条公告生成一项；提取失败只记录 warning 和 stdout，不影响公告发布。周会由上传人或 `insight_minutes:write`/`insight:admin`/`knowledge:admin` 在已发布纪要详情按需生成，一条明确决策一项，失败返回 502 可重试。公告和纪要均按 `(source_type, source_id)` 做来源级幂等：已有任一记录即视为该来源已生成，重复触发不重复入列；并发触发在提取后锁定来源行并二次检查。业务员提交永不调用 AI facade，`suggested_refs` 只通过提交人身份的纯读检索生成。所有时间字段使用 `beijing_now()`。
 
 两个 DELETE 接口的 `data` 均返回 `id`、`folder_count`、`document_count` 和 `cancelled_approval_count`。删除是原子软删除；删除后内容立即从知识库列表、目录树、直接读取、搜索、MCP 查询和审批队列中消失。
 
@@ -2093,6 +2101,7 @@ MCP `/mcp` 新增 `search_knowledge` 与 `get_knowledge_document`。二者使用
 | POST | `/reply-suggestions` | 设备 Bearer + 员工实时 `whatsapp_reply:write` | 1.3.0 话术建议；双方有序文字、快照版本、可选草稿意图/目标/风格换取一条可预览回复。来源仍受员工知识库 ACL 约束；不会发送消息。 |
 | POST | `/reply-memory` | 同上，并限定准确 user/device 归属 | `operation=list/create/read/commit/correct/delete` 管理询盘复盘；统一 no-store，不接收客户端自造的模型记忆。 |
 | POST | `/knowledge/cards` | 设备 Bearer + 员工实时 `knowledge:read` + 库级 ACL | JSON body `{"q":"..."}`，`q` 最多 200 字符且不进入 URL；返回最多 10 张 active、`is_shareable=true`、未过期且授权唯一的 `public_fact` 卡片和最多 3 条同主题红线。卡片正文不含标题，并返回 `applicability`；英文仅在段级 `is_en_verified=true` 时返回。零命中也写审计，只记查询长度与哈希，不记查询原文或单一知识库。 |
+| POST | `/knowledge/update-items` | 设备 Bearer + 员工实时 `knowledge:read` + 可选文档 ACL | 业务员手动提交 `title/content/document_id?`；标题最多 256、内容最多 20,000 字符。只保存提交原文并做本地检索，不调用外部模型，不接收聊天内容。 |
 | GET/DELETE | `/admin/devices`, `/admin/devices/{device_id}` | Ark JWT + `whatsapp_translation:admin` | 管理设备与撤销。 |
 | GET | `/admin/usage`, `/admin/health` | Ark JWT + `whatsapp_translation:admin` | 聚合用量、健康、成功率与窗口。 |
 
@@ -2114,7 +2123,9 @@ v1.8.0 询盘必问项：管理员在 `sys_dict` 的 `whatsapp_inquiry_must_ask`
 
 话术错误码包括 `reply_not_enabled/reply_not_configured/reply_permission_denied`、`reply_context_too_large`、`reply_busy/reply_rate_limited/reply_daily_quota_exceeded`、`reply_request_conflict/reply_in_progress/reply_result_unavailable`、`reply_configuration_changed/reply_sources_changed`、`reply_timeout/reply_invalid_response/reply_unavailable`。响应和校验错误均 no-store，不回显请求正文。相同设备/请求 ID 的共享占位不自动重跑；结果仅在原进程内存保留 120 秒。超时或结果丢失需员工主动重新生成，不自动追加计费。
 
-知识卡片错误码包括 `knowledge_permission_denied`、`knowledge_query_too_long`；无库权限或来源已下架/污染/托管时按空结果返回，不暴露来源存在性。
+知识卡片错误码包括 `knowledge_permission_denied`、`knowledge_query_too_long`；无库权限或来源已下架/污染/托管时按空结果返回，不暴露来源存在性。知识待更新提交错误码包括 `knowledge_permission_denied`、`knowledge_document_not_found`、`knowledge_update_invalid_request`；校验失败不回显提交文字。
+
+v1.9.0 知识页签新增「提交给管理员」：只发送手动标题与内容，可选文档关联由主站提交使用；扩展不读取聊天、不自动带入联系人，设备令牌仅由 background 读取。
 
 2026-09-08 内贸逐件标签：`GET /domestic/items/{item_id}/unit-qrcodes` 增加 `customer_name` 与 `order_kind`；30×20mm 标签原单件编码文字改为客户名称，生产单显示公司备货，单件编码与签名二维码数据保持不变。
 
@@ -2224,7 +2235,7 @@ Agent research context now includes `fact_contract.version=registered_research_f
 | GET / PUT / DELETE | `/{document_id}` | 查看 / 保存版本 / 删除未发布草稿 |
 | GET | `/{document_id}/preview` | 保存版本的钉钉图文分片预览 |
 | POST | `/{document_id}/submit` | 提交审核；仅 push_dingtalk=true 的修订须已验证并启用群推送 |
-| POST | `/{document_id}/review` | approve、remark；审批通过创建发布事件，仅选择群推送时同事务创建投递 |
+| POST | `/{document_id}/review` | approve、remark；审批通过创建发布事件，仅选择群推送时同事务创建投递；事务提交后异步生成一条知识待更新，提取失败不影响发布 |
 | POST | `/{document_id}/withdraw` | 管理员撤回，必填 reason |
 | PUT | `/{document_id}/pin` | 管理员设置 pinned |
 | POST | `/channel-test` | 显式排队向配置群发送测试文字和图片 |

@@ -158,6 +158,7 @@ def acl_fingerprint(db, library_id):
 
 def review(db, identity, document_id, *, approve, remark=''):
     config, document, item = _item(db, identity, document_id, 'review', True)
+    update_source = None
     if not document.pending_approval_id or item.withdrawn_at:
         raise knowledge.ConflictError('公告不在待审核状态')
     with announcement_scope(config.library_id):
@@ -176,6 +177,12 @@ def review(db, identity, document_id, *, approve, remark=''):
             meta = db.get(AnnouncementMeta, revision.id)
             if not meta:
                 raise knowledge.ConflictError('公告修订缺少类别和有效期信息')
+            update_source = {
+                'source_id': document.id,
+                'title': revision.title,
+                'text': revision.content_text,
+                'identity': identity,
+            }
             category = knowledge._document(db, identity, meta.category_id, 'read')
             if category.status == 'inactive':
                 raise knowledge.ConflictError('公告类别已停用')
@@ -188,7 +195,10 @@ def review(db, identity, document_id, *, approve, remark=''):
             if meta.push_dingtalk:
                 enqueue(db, config, rendering.publication_parts(event, revision, meta), publication=event)
     db.commit()
-    return {'id': document.id, 'status': document.status}
+    result = {'id': document.id, 'status': document.status}
+    if update_source:
+        result['_knowledge_update_source'] = update_source
+    return result
 
 
 def _cancel_pending(db, document_id):

@@ -1,11 +1,12 @@
 """Thin authorized HTTP adapters for announcement use cases."""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 from app.auth.dependencies import require_any_permission
 from app.core.database import get_db
 from app.core.response import ok
 from app.knowledge.router import _call
 from app.knowledge.schemas import MembersReplace
+from app.knowledge import update_item_service
 from app.announcement import service, settings_service, weekly, delivery, channel_test, inbox_service
 from app.announcement.models import WeeklyReport, Delivery
 from app.announcement.schemas import AnnouncementInput, CategoryInput, ReviewInput, ReasonInput, PinInput, ConfigInput, RetryInput, WeeklyInput, VerifyInput, ReadInput
@@ -171,8 +172,12 @@ def submit(document_id: int, db: Session = Depends(get_db), user: dict = Depends
 
 
 @router.post('/{document_id}/review')
-def review(document_id: int, payload: ReviewInput, db: Session = Depends(get_db), user: dict = Depends(require_any_permission('knowledge:review', 'knowledge:admin', 'announcement:admin'))):
-    return ok(_call(service.review, db, user, document_id, **payload.model_dump()))
+def review(document_id: int, payload: ReviewInput, background: BackgroundTasks, db: Session = Depends(get_db), user: dict = Depends(require_any_permission('knowledge:review', 'knowledge:admin', 'announcement:admin'))):
+    result = _call(service.review, db, user, document_id, **payload.model_dump())
+    update_source = result.pop('_knowledge_update_source', None)
+    if update_source:
+        background.add_task(update_item_service.generate_from_announcement_background, **update_source)
+    return ok(result)
 
 
 @router.post('/{document_id}/withdraw')

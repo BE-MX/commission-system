@@ -124,6 +124,7 @@ PRESET_FEATURES: dict[str, str] = {
     PROJECT_RADAR_CLASSIFY_PRESET: "project_radar",
     "knowledge_ai_edit": "knowledge",
     "knowledge_ai_verify": "knowledge",
+    "knowledge_update_extract": "knowledge",
     DEFAULT_IMAGE_PRESET: "design_image",
     "customer_image_generation": "customer_image",
     CUSTOMER_CHAT_PRESET: "ai_chat",

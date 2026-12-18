@@ -15,6 +15,7 @@ from app.knowledge import (
     lifecycle_service,
     metadata_service,
     service,
+    update_item_service,
     visibility_service,
 )
 from app.knowledge import image_service
@@ -33,6 +34,8 @@ from app.knowledge.schemas import (
     ReviewInput,
     RevisionMetaUpdateInput,
     TaintInput,
+    UpdateItemCreate,
+    UpdateItemHandle,
     WithdrawInput,
 )
 from app.knowledge.ai_schemas import AiJobCreate, AiProfileInput, AiProfileTestInput
@@ -355,6 +358,74 @@ def search(
         library_id=library_id,
         include_managed=True,
     ))
+
+
+@router.get("/update-items")
+def list_update_items(
+    status: str | None = Query(default=None, max_length=16),
+    q: str = Query(default="", max_length=128),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    sort_field: str = Query(default="created_at", max_length=32),
+    sort_order: str = Query(default="desc", max_length=8),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(
+        update_item_service.list_items,
+        db,
+        user,
+        status=status,
+        q=q,
+        page=page,
+        page_size=page_size,
+        sort_field=sort_field,
+        sort_order=sort_order,
+    ))
+
+
+@router.post("/update-items")
+def create_update_item(
+    payload: UpdateItemCreate,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_any_permission(*READ)),
+):
+    return ok(_call(update_item_service.submit_staff, db, user, **payload.model_dump()))
+
+
+@router.get("/update-items/{item_id}")
+def get_update_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(update_item_service.get_item, db, user, item_id))
+
+
+@router.post("/update-items/{item_id}/done")
+def done_update_item(
+    item_id: int,
+    payload: UpdateItemHandle | None = None,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(
+        update_item_service.mark_done,
+        db,
+        user,
+        item_id,
+        handle_note=payload.handle_note if payload else None,
+    ))
+
+
+@router.post("/update-items/{item_id}/ignore")
+def ignore_update_item(
+    item_id: int,
+    payload: UpdateItemHandle,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_permission("knowledge:admin")),
+):
+    return ok(_call(update_item_service.ignore_item, db, user, item_id, handle_note=payload.handle_note))
 
 
 @router.get("/meta-options")
