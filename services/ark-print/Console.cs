@@ -65,8 +65,13 @@ namespace ArkPrint
             WireLogin(login);
             Window.Loaded += (s, e) => { if (menu.SelectedIndex == 3) Scan(); };
             Window.IsVisibleChanged += (s, e) => {
-                if (Window.IsVisible) { Refresh(false); timer.Start(); }
-                else timer.Stop();
+                if (!Window.IsVisible) { timer.Stop(); return; }
+                timer.Start();
+                // Show can run before Application.Run or from a native tray callback.
+                // Start the async read inside WPF so its continuation owns the controls.
+                Window.Dispatcher.BeginInvoke(new Action(() => {
+                    if (!closed && Window.IsVisible) Refresh(false);
+                }));
             };
             Window.Closing += (s, e) => {
                 if (exiting) return;

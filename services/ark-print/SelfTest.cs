@@ -173,6 +173,54 @@ namespace ArkPrint
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0]=="visible-start")
+            {
+                var app = new Application();
+                var ui = new ConsoleWindow(new LoginStub());
+                app.MainWindow = ui.Window;
+                ui.Window.ShowActivated = false;
+                ui.Window.ShowInTaskbar = false;
+                ui.Window.Opacity = 0;
+                var status = (TextBlock)ui.Window.FindName("Service");
+                var refresh = (Button)ui.Window.FindName("Refresh");
+                int reads = 0;
+                refresh.IsEnabledChanged += (s, e) => { if (refresh.IsEnabled) reads++; };
+                using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset))
+                using (var tray = new ConsoleTray(ui, signal))
+                {
+                    int phase = 0;
+                    var limit = DateTime.UtcNow.AddSeconds(12);
+                    var poll = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+                    poll.Tick += (s, e) => {
+                        Assert(DateTime.UtcNow < limit);
+                        if (phase == 0 && reads == 1 && ui.Window.IsLoaded)
+                        {
+                            Assert(ui.Window.IsVisible && status.Text == Bridge.ServiceState());
+                            phase = 1;
+                            ui.Window.Close();
+                        }
+                        else if (phase == 1 && !ui.Window.IsVisible)
+                        {
+                            phase = 2;
+                            ui.Restore();
+                        }
+                        else if (phase == 2 && reads == 2)
+                        {
+                            Assert(ui.Window.IsVisible && status.Text == Bridge.ServiceState());
+                            phase = 3;
+                            poll.Stop();
+                            tray.TestExitMenu();
+                        }
+                    };
+                    poll.Start();
+                    // Match the desktop shortcut: first Show happens before the dispatcher runs.
+                    ui.Window.Show();
+                    app.Run();
+                    Assert(phase == 3 && !ui.Window.IsVisible);
+                }
+                Console.WriteLine("Visible startup, first status refresh, tray restore and second refresh passed");
+                return;
+            }
             if (args.Length == 1 && args[0]=="hidden-exit")
             {
                 var app = new Application();

@@ -5,7 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
-msi = Path("ArkPrint-1.2.1-x64.msi").resolve()
+msi = Path("ArkPrint-1.2.2-x64.msi").resolve()
 wix = Path(__file__).resolve().parents[2] / "tmp/ark-print-tools/wix.exe"
 with TemporaryDirectory(dir=msi.parent) as tmp:
     folder = Path(tmp)
@@ -13,7 +13,7 @@ with TemporaryDirectory(dir=msi.parent) as tmp:
                    cwd=folder, check=True)
     tree = ElementTree.parse(folder / "package.wxs")
     package = tree.find(".//{*}Package")
-    assert package.get("Version") == "1.2.1"
+    assert package.get("Version") == "1.2.2"
     assert package.get("UpgradeCode").strip("{}").upper() == "D2A19F46-0176-4D06-9999-A05BF471CF31"
     files = {row.get("Name"): row.get("Id") for row in tree.findall(".//{*}File")}
     assert set(files) == {"ArkPrint.exe", "ArkPrint.Service.exe", "pdfium.dll", "ThirdPartyNotices.txt", "Guide.txt"}
