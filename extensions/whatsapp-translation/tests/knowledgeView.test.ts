@@ -79,6 +79,29 @@ it('submits a manual search once and never recommends automatically', () => {
   expect(handlers.recommend).not.toHaveBeenCalled()
 })
 
+it('clears and collapses the submit form after a successful update submission', async () => {
+  const submitUpdate = vi.fn().mockResolvedValue(true)
+  const view = createKnowledgeView(document, {
+    search: vi.fn(), recommend: vi.fn(), acknowledge: vi.fn(), fill: vi.fn(), restore: vi.fn(), copy: vi.fn(), submitUpdate,
+  }, 'Synthetic data notice')
+  view.render({ query: '', loading: false, recommending: false, acknowledged: true }, false)
+  const toggle = [...view.root.querySelectorAll('button')].find(button => button.textContent === '提交给管理员')!
+  toggle.click()
+  const form = view.root.querySelector<HTMLFormElement>('.knowledge-submit-form')!
+  const title = form.querySelector<HTMLInputElement>('input')!
+  const content = form.querySelector<HTMLTextAreaElement>('textarea')!
+  title.value = '新口径'
+  content.value = '业务员手动填写的合成内容'
+
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await Promise.resolve()
+
+  expect(submitUpdate).toHaveBeenCalledWith('新口径', '业务员手动填写的合成内容')
+  expect(title.value).toBe('')
+  expect(content.value).toBe('')
+  expect(form.hidden).toBe(true)
+})
+
 it('renders a manual submit entry and sends only the typed title and content as text', () => {
   const { view, handlers } = setup()
   view.render({ query: '', loading: false, recommending: false, acknowledged: true }, false)

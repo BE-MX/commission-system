@@ -80,7 +80,13 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
   submitForm.append(submitTitleLabel, submitTitle, submitContentLabel, submitContent, submitHint, submitActions)
   submitForm.addEventListener('submit', event => {
     event.preventDefault()
-    if (!submitButton.disabled) void Promise.resolve(handlers.submitUpdate(submitTitle.value, submitContent.value))
+    if (submitButton.disabled) return
+    void Promise.resolve(handlers.submitUpdate(submitTitle.value, submitContent.value)).then(submitted => {
+      if (!submitted) return
+      submitTitle.value = ''
+      submitContent.value = ''
+      submitForm.hidden = true
+    })
   })
   const updateStatus = el('p', '', 'status knowledge-update-status')
   updateStatus.setAttribute('role', 'status')
