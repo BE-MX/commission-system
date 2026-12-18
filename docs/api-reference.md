@@ -2092,6 +2092,7 @@ MCP `/mcp` 新增 `search_knowledge` 与 `get_knowledge_document`。二者使用
 | POST | `/translate` | 设备 Bearer | body `request_id`(UUID)、`direction`、`source_language`、`target_language`、`text`；返回译文、检测语言、`model_log_id`，发出方向额外返回 `back_translation`（中文回译）。服务端只记录长度、方向、语言、token 用量、耗时和错误码。 |
 | POST | `/reply-suggestions` | 设备 Bearer + 员工实时 `whatsapp_reply:write` | 1.3.0 话术建议；双方有序文字、快照版本、可选草稿意图/目标/风格换取一条可预览回复。来源仍受员工知识库 ACL 约束；不会发送消息。 |
 | POST | `/reply-memory` | 同上，并限定准确 user/device 归属 | `operation=list/create/read/commit/correct/delete` 管理询盘复盘；统一 no-store，不接收客户端自造的模型记忆。 |
+| GET | `/knowledge/cards` | 设备 Bearer + 员工实时 `knowledge:read` + 库级 ACL | `q` 最多 200 字符；返回最多 10 张 active `public_fact` 已核准卡片和最多 3 条同主题红线。英文仅在段级 `is_en_verified=true` 时返回；审计只记查询长度与哈希，不记查询原文。 |
 | GET/DELETE | `/admin/devices`, `/admin/devices/{device_id}` | Ark JWT + `whatsapp_translation:admin` | 管理设备与撤销。 |
 | GET | `/admin/usage`, `/admin/health` | Ark JWT + `whatsapp_translation:admin` | 聚合用量、健康、成功率与窗口。 |
 
@@ -2110,6 +2111,8 @@ v1.6.0自动接管：请求可传 `mode:draft|auto`（默认draft）。auto响�
 `GET /capabilities` 新增可选 `reply{available,history_enabled,auto_reply_enabled,max_messages,default_messages,max_context_chars,max_draft_chars,max_goal_chars,timeout_seconds}`。新版话术扩展要求 `history_enabled=true`，否则提示更新后端；扩展采集前及后台发送前均执行当前能力上限。
 
 话术错误码包括 `reply_not_enabled/reply_not_configured/reply_permission_denied`、`reply_context_too_large`、`reply_busy/reply_rate_limited/reply_daily_quota_exceeded`、`reply_request_conflict/reply_in_progress/reply_result_unavailable`、`reply_configuration_changed/reply_sources_changed`、`reply_timeout/reply_invalid_response/reply_unavailable`。响应和校验错误均 no-store，不回显请求正文。相同设备/请求 ID 的共享占位不自动重跑；结果仅在原进程内存保留 120 秒。超时或结果丢失需员工主动重新生成，不自动追加计费。
+
+知识卡片错误码包括 `knowledge_permission_denied`、`knowledge_query_too_long`；无库权限或来源已下架/污染/托管时按空结果返回，不暴露来源存在性。
 
 2026-09-08 内贸逐件标签：`GET /domestic/items/{item_id}/unit-qrcodes` 增加 `customer_name` 与 `order_kind`；30×20mm 标签原单件编码文字改为客户名称，生产单显示公司备货，单件编码与签名二维码数据保持不变。
 

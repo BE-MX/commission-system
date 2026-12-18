@@ -1,6 +1,6 @@
 """Thin HTTP routes for the WhatsApp translation domain."""
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.security import HTTPBearer
 
 from app.auth.dependencies import get_current_user
@@ -22,7 +22,7 @@ from app.whatsapp_translation.pairing_service import (
 from app.whatsapp_translation.quota_service import BoundedSlidingWindowLimiter, client_ip
 from app.whatsapp_translation.schemas import PairingCodeRequest, PairingCreate
 from app.whatsapp_translation import service, translation_service
-from app.whatsapp_translation import reply_service
+from app.whatsapp_translation import knowledge_cards, reply_service
 from app.whatsapp_translation.reply_schemas import ReplyRequest
 from app.whatsapp_translation.reply_memory_schemas import MemoryCommand
 from app.whatsapp_translation.reply_memory import handle_memory
@@ -143,6 +143,13 @@ def reply_suggestions_route(payload: ReplyRequest, identity=Depends(device_ident
     # Machine-to-machine device auth maps to a human; service rechecks the separate
     # whatsapp_reply:write grant plus live knowledge ACL before any result returns.
     return ok(reply_service.suggest_reply(db, identity, payload).model_dump(mode="json"))
+
+
+@router.get("/knowledge/cards", dependencies=[Depends(no_store)])
+def knowledge_cards_route(q: str = Query(default=""), identity=Depends(device_identity), db=Depends(get_db)):
+    # Machine-to-machine device auth maps to a human; service rebuilds the live
+    # knowledge grant and delegates all library ACL/liveness checks to retrieval.
+    return ok(knowledge_cards.search_cards(db, identity, q))
 
 
 @router.get("/admin/devices")
