@@ -1,3 +1,9 @@
+## 2026-12-18 知识中枢 KH-8b 扩展知识页签与卡片接口（本地候选，未推送、未部署）
+
+- `opencode/knowledge-ext-tab` 从 `1eac5eb8` 切出：新增设备鉴权的 `GET /api/whatsapp-translation/knowledge/cards`，复用统一检索的实时 `knowledge:read` 与库级 ACL，只返回 active `public_fact` 已核准卡片和同主题红线；审计不落查询原文。
+- Chrome 扩展回复面板新增「知识」页签：手动搜索/快捷词默认可用，当前对话推荐复用现有数据说明同意状态且只在主动点击后读取最近消息关键词；卡片填入复用现有 composer 写锁与恢复点，红线只读，已核验英文才可切换。
+- 无数据库迁移，未改自动回复逻辑；验证与提交清单见任务报告。
+
 ## 2026-12-17 知识中枢 KH-00、批 1、批 2 与 DSH 证据上报修复合并回 main（已合并，未推送，未部署，Claude）
 
 - 经亮哥授权，集成分支 `claude/knowledge-hub-integration` 快进合入本地 main，基点 `origin/main` `01fc2a65`。合入内容：
