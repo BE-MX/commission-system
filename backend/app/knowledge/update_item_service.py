@@ -340,20 +340,22 @@ def _extract(db: Session, identity: dict, *, source_type: str, title: str, text:
     return items
 
 
-def _existing(
-    db: Session,
-    source_type: str,
-    source_id: int,
-    *,
-    for_update: bool = False,
-) -> list[KnowledgeUpdateItem]:
-    query = db.query(KnowledgeUpdateItem).filter_by(source_type=source_type, source_id=source_id).order_by(
+def _existing(db: Session, source_type: str, source_id: int) -> list[KnowledgeUpdateItem]:
+    return db.query(KnowledgeUpdateItem).filter_by(source_type=source_type, source_id=source_id).order_by(
         KnowledgeUpdateItem.id
-    )
-    if for_update:
-        # MySQL REPEATABLE READ 的普通读可能沿用提取前快照；锁定读必须看到最新已提交行。
-        query = query.with_for_update()
-    return query.all()
+    ).all()
+
+
+def _end_read_snapshot(db: Session) -> None:
+    """End the extraction transaction before locking the source row.
+
+    MySQL REPEATABLE READ fixes the read view at the first plain read. Retrieval
+    during extraction would otherwise pin a snapshot older than a concurrent
+    generator's insert. After this commit the source-row lock (a locking read)
+    comes first, so the duplicate check below sees every committed row without
+    taking gap locks that could deadlock unrelated sources.
+    """
+    _commit(db)
 
 
 def _prepare_extracted(db: Session, identity: dict, items: list[dict]) -> list[dict]:
@@ -408,11 +410,12 @@ def generate_from_announcement(
         return _serialize_many(db, identity, existing)
     items = _extract(db, identity, source_type="announcement", title=title, text=text)
     items = _prepare_extracted(db, identity, items)
+    _end_read_snapshot(db)
     announcement = db.query(Announcement).filter_by(document_id=document_id).with_for_update().one_or_none()
     if announcement is None or announcement.withdrawn_at is not None:
         _commit(db)
         return []
-    existing = _existing(db, "announcement", source_id, for_update=True)
+    existing = _existing(db, "announcement", source_id)
     if existing:
         _commit(db)
         return _serialize_many(db, identity, existing)
@@ -464,11 +467,12 @@ def generate_from_minutes(db: Session, identity: dict, minutes_id: int) -> dict:
         return {"created": 0, "items": _serialize_many(db, identity, existing)}
     items = _extract(db, identity, source_type="minutes", title=minutes.title, text=minutes.original_text)
     items = _prepare_extracted(db, identity, items)
+    _end_read_snapshot(db)
     minutes = db.query(MeetingMinutes).filter_by(id=minutes_id).with_for_update().one_or_none()
     if minutes is None or minutes.status != "published":
         _commit(db)
         return {"created": 0, "items": []}
-    existing = _existing(db, "minutes", minutes_id, for_update=True)
+    existing = _existing(db, "minutes", minutes_id)
     if existing:
         _commit(db)
         return {"created": 0, "items": _serialize_many(db, identity, existing)}

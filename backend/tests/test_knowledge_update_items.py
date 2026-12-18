@@ -139,6 +139,15 @@ def test_update_item_serialization_filters_document_refs_by_viewer_acl(db, actor
     assert detail["suggested_refs"] == admin_item["suggested_refs"]
     assert "Private needle" not in json.dumps(detail, ensure_ascii=False, default=str)
 
+    done = update_item_service.mark_done(db, ADMIN, submitted["id"])
+    assert done["document_id"] is None
+    assert private_doc.id not in {ref["document_id"] for ref in done["suggested_refs"]}
+
+    db.query(KnowledgeDocument).filter_by(id=public_doc.id).update({"deleted_at": datetime(2026, 12, 18, 12, 0)})
+    db.commit()
+    after_delete = update_item_service.get_item(db, ADMIN, submitted["id"])
+    assert public_doc.id not in {ref["document_id"] for ref in after_delete["suggested_refs"]}
+
 
 def test_only_knowledge_admin_can_list_and_handle_update_items(db, actors):
     first = _staff_item(db, title="First")
@@ -173,19 +182,6 @@ def test_ignore_requires_reason_at_service_boundary(db, actors):
     assert error.value.status_code == 422
 
 
-def test_existing_locking_read_adds_for_update():
-    query = Mock()
-    query.filter_by.return_value = query
-    query.order_by.return_value = query
-    query.with_for_update.return_value = query
-    query.all.return_value = []
-    db = Mock()
-    db.query.return_value = query
-
-    assert update_item_service._existing(db, "announcement", 42, for_update=True) == []
-    query.with_for_update.assert_called_once_with()
-
-
 def test_minutes_generation_is_retryable_and_source_idempotent(db, actors, monkeypatch):
     minutes = MeetingMinutes(
         meeting_date=datetime(2026, 12, 18).date(),
@@ -201,14 +197,20 @@ def test_minutes_generation_is_retryable_and_source_idempotent(db, actors, monke
     ]}
     chat = Mock(side_effect=[RuntimeError("synthetic failure"), {"content": json.dumps(payload)}])
     monkeypatch.setattr("app.ai.service.chat", chat)
-    existing_checks = []
+    events = []
     real_existing = update_item_service._existing
+    real_end_snapshot = update_item_service._end_read_snapshot
 
-    def record_existing(db, source_type, source_id, *, for_update=False):
-        existing_checks.append(for_update)
-        return real_existing(db, source_type, source_id, for_update=for_update)
+    def record_existing(db, source_type, source_id):
+        events.append("existing")
+        return real_existing(db, source_type, source_id)
+
+    def record_end_snapshot(db):
+        events.append("end_snapshot")
+        return real_end_snapshot(db)
 
     monkeypatch.setattr(update_item_service, "_existing", record_existing)
+    monkeypatch.setattr(update_item_service, "_end_read_snapshot", record_end_snapshot)
 
     with pytest.raises(UpdateGenerationError):
         update_item_service.generate_from_minutes(db, MINUTES_ADMIN, minutes.id)
@@ -223,7 +225,9 @@ def test_minutes_generation_is_retryable_and_source_idempotent(db, actors, monke
     repeated = update_item_service.generate_from_minutes(db, MINUTES_ADMIN, minutes.id)
     assert repeated["created"] == 0
     assert len(repeated["items"]) == 2
-    assert existing_checks == [False, False, True, False]
+    # Failed attempt: one check. Successful attempt: check, end the extraction
+    # snapshot before locking the source, re-check. Repeat trigger: one check.
+    assert events == ["existing", "existing", "end_snapshot", "existing", "existing"]
     chat.assert_not_called()
 
 
@@ -292,14 +296,20 @@ def test_announcement_republication_uses_revision_id_and_stays_idempotent(db, ac
         {"title": "Announcement point", "content": "Synthetic announcement point"},
     ]})})
     monkeypatch.setattr("app.ai.service.chat", chat)
-    existing_checks = []
+    events = []
     real_existing = update_item_service._existing
+    real_end_snapshot = update_item_service._end_read_snapshot
 
-    def record_existing(db, source_type, source_id, *, for_update=False):
-        existing_checks.append(for_update)
-        return real_existing(db, source_type, source_id, for_update=for_update)
+    def record_existing(db, source_type, source_id):
+        events.append("existing")
+        return real_existing(db, source_type, source_id)
+
+    def record_end_snapshot(db):
+        events.append("end_snapshot")
+        return real_end_snapshot(db)
 
     monkeypatch.setattr(update_item_service, "_existing", record_existing)
+    monkeypatch.setattr(update_item_service, "_end_read_snapshot", record_end_snapshot)
 
     first_review = announcement_service.review(db, ADMIN, row.document_id, approve=True)
     first_source = first_review["_knowledge_update_source"]
@@ -332,7 +342,10 @@ def test_announcement_republication_uses_revision_id_and_stays_idempotent(db, ac
     assert len(update_item_service.generate_from_announcement(db, ADMIN, **second_source)) == 1
     assert len(update_item_service.generate_from_announcement(db, ADMIN, **second_source)) == 1
     assert db.query(KnowledgeUpdateItem).count() == 2
-    assert existing_checks == [False, True, False, False, True, False]
+    assert events == [
+        "existing", "end_snapshot", "existing", "existing",
+        "existing", "end_snapshot", "existing", "existing",
+    ]
     assert chat.call_count == 2
 
 
