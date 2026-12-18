@@ -1,3 +1,10 @@
+## 2026-12-18 客户下单页商品演示视频合并回 main（已合并，随本次推送，未部署，Claude）
+
+- 经亮哥批准（待办 272「12-18 可合并清单」），`codex/portal-color-video-admin`（`30f50d92`）以合并提交 `0f242abd` 合入 main，基点 `e966847f`，无冲突。客户下单页的商品详情图可加入演示视频，主站管理端可按色号绑定视频。含迁移 `307_portal_color_videos`（接在 `306_portal_accessory_families` 后），合并后 Alembic 唯一 head 为 307。
+- 改了两处已有测试：`backend/tests/portal/test_models.py` 的表数由 31 改为 32，`backend/tests/portal_mysql/mysql_schema.py` 补入迁移 307，没有删除断言。
+- 合并后复跑：约定检查（以 `e966847f` 为基点）无违规，diff --check 通过，设计检查仅有 1 条已登记的对比度提示。门户后端测试在不含 `.env` 的导出里用内存 SQLite 跑，1218 通过、14 失败、2 跳过，失败项与预验时基点 `e966847f` 的 14 项逐条同名，新增失败 0。视频相关测试 88 项、一次性本机 MySQL 8.4.13 测试 4 项全过。客户门户单测 173 项、主站门户与权限单测 82 项全过，两站构建成功。没有连生产，没有重跑浏览器用例和后端全量测试。
+- 推送：本次已批准，仅推 main 一次，以远端 main 包含本条为准；此前未推送的 Thread/Micro Beads 配件族和 Ark Print 历史整合共 16 个提交随同推送。部署：否，未执行生产迁移，未上传视频，线上行为不变；发布需另行授权。
+
 ## 2026-12-18 客户下单门户配件族合并回 main（已合并，未推送，未部署，Claude）
 
 - 经亮哥批准（待办 252），`codex/accessory-families-6c`（`8e9cf006`）以合并提交 `84cf0ba5` 合入 main，基点 `445e6ee5`，无冲突。含迁移 `306_portal_accessory_families`（接在 `305_invoice_declarations` 后），合并后 Alembic 唯一 head 为 306；迁移随部署执行，默认族初始化、商品归类和绑图需另行操作，步骤见[上线步骤](requirements/2026-09-30-customer-order-portal/rollout.md)。
