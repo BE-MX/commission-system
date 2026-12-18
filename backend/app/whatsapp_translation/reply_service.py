@@ -14,6 +14,7 @@ from app.whatsapp_translation.auth import require_supported_extension
 from app.whatsapp_translation.constants import SUPPORTED_TARGET_LANGUAGES
 from app.whatsapp_translation.errors import WhatsAppTranslationError
 from app.whatsapp_translation.glossary_service import glossary_for
+from app.whatsapp_translation.inquiry_must_ask import active_items
 from app.whatsapp_translation.reply_direct import RULES, AUTO_RULES
 from app.whatsapp_translation import reply_memory
 from app.whatsapp_translation.reply_profile import source_profile
@@ -89,6 +90,7 @@ def _configuration_signature(settings, preset_version: str, db=None) -> str:
         "catalog": [rule.model_dump(mode='json') for rule in catalog_rules(settings)],
         "auto_enabled": settings.WHATSAPP_REPLY_AUTO_ENABLED,
         "memory_enabled": settings.WHATSAPP_REPLY_MEMORY_ENABLED,
+        "must_ask_items": active_items(db) if db is not None else [],
     })
 
 

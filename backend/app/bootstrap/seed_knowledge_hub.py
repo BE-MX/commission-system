@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.core.time import beijing_now
 from app.system.models import SysDict
+from app.whatsapp_translation.inquiry_must_ask import MUST_ASK_DICT_TYPE
 
 logger = logging.getLogger("commission")
 
@@ -89,6 +90,24 @@ def seed_knowledge_hub_dicts_in_db(db: Session) -> int:
                 sort=sort,
                 is_active=True,
                 remark=remark,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        added += 1
+    # The generic dictionary page only lists types that already have a row. Keep
+    # one explicitly inactive example so admins can maintain the type without
+    # changing production reply behavior before they configure it. Never reseed
+    # an existing type: deleting the example is also an admin choice.
+    if db.query(SysDict.id).filter(SysDict.type == MUST_ASK_DICT_TYPE).first() is None:
+        db.add(
+            SysDict(
+                type=MUST_ASK_DICT_TYPE,
+                code="example_must_ask",
+                label="示例必问项（请管理员修改并启用）",
+                sort=10,
+                is_active=False,
+                remark="示例判定：客户已明确提供该项信息，或明确拒答；请替换为实际项名与判定说明。",
                 created_at=now,
                 updated_at=now,
             )

@@ -77,6 +77,17 @@ class ReplyClaim(StrictModel):
     quote: str = Field(min_length=1, max_length=500)
 
 
+class MustAskProgressItem(StrictModel):
+    key: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=128)
+    status: Literal["collected", "declined", "pending"]
+
+
+class MustAskProgress(StrictModel):
+    items: list[MustAskProgressItem]
+    next_key: str | None = None
+
+
 class ReplyOutput(StrictModel):
     auto_action: Literal["reply", "wait", "handoff"] | None = None
     reply_segments: list[str] = Field(default_factory=list, max_length=3)
@@ -88,6 +99,7 @@ class ReplyOutput(StrictModel):
     claims: list[ReplyClaim] = Field(default_factory=list, max_length=12)
     risk_flags: list[str] = Field(default_factory=list, max_length=10)
     missing_information: list[str] = Field(default_factory=list, max_length=8)
+    must_ask: MustAskProgress | None = None
 
     @field_validator("risk_flags", "missing_information")
     @classmethod

@@ -5,6 +5,7 @@ import re
 from types import SimpleNamespace
 
 from app.whatsapp_translation.constants import SUPPORTED_TARGET_LANGUAGES
+from app.whatsapp_translation.inquiry_must_ask import active_items, build_progress
 from app.whatsapp_translation.reply_memory_schemas import MemoryChange, ReplyAction
 from app.whatsapp_translation.reply_schemas import ReplyOutput
 from app.whatsapp_translation.reply_segments import prepare_segments
@@ -24,7 +25,8 @@ product_catalog是本次已查询的产品目录规格事实，按model/size/uni
 不能承诺稍后找团队、生产核实并主动跟进，系统没有创建这些任务。真正未查到或无权读取的事项如实说明，不能遮盖已查到的FAQ事实。
 目标语言明确则遵从，否则根据最新有意义的客户原文判断，不确定用fallback_language。
 回复自然简洁，以覆盖本轮各个问题为先；简短偏好不能导致漏答。reply_text为对客原文，meaning_zh为中文释义，rationale_zh为简短建议理由。
-输出JSON，必填reply_text，其余字段可选：reply_language、meaning_zh、rationale_zh、missing_information。
+当user message提供must_ask_items时，先回答客户本轮问题，随后最多追问一项，只问按sort顺序第一个未获取且未被拒答的项。依据conversation历史和saved_observations中的need/question等记忆判断；客户已回答或明确拒答的不再问。客户正在结束对话、仅需等待或需要handoff时不追问。
+输出JSON，必填reply_text，其余字段可选：reply_language、meaning_zh、rationale_zh、missing_information；提供must_ask_items时必须返回must_ask={collected:[key],declined:[key]}，key只能取must_ask_items中的key，不确定的项不要标记。
 可选memory_changes最多12项，仅记录真实消息的need/question/request/commitment，包含kind、status、summary、
 message_index（原始JSON的0起始索引）、quote（该消息连续原文摘录，最多240字）、可选replaces（已有记录ID）。
 未发送草稿不是事实，人工修正不能覆盖。kind/status规则与给定memory_schema一致。不要为记录任务牺牲回复。
@@ -36,6 +38,7 @@ AUTO_RULES = """当前为业务员主动开启的自动接管模式，回复将�
 理解历史和最新更正，避免重复问已知信息、连续追问、长篇推销、无意义刷屏或假装已完成业务动作。
 输出 auto_action: reply/wait/handoff，以及 reply_segments 数组。reply 时必填1至3段、每段最多400字符。
 所有段落合起来应回应本轮每个问题；先回答资料明确的事实，再集中澄清尚未确定的规格。不要只寒暄或反问偏好而遗漏已知答案。
+存在must_ask_items时，推进下一步只能按清单顺序追问第一个缺项，不得额外追加其他问题。
 每段通常1至2句话；不需要分段时只发1段。段落按语义拆分，不机械切字。语气词和表情适量、贴合客户语气，严肃问题不卖萌。
 客户正在结束对话、仅需等待或不需要回应时用wait，reply_segments为空；停止联系要求不得继续营销。
 涉及无法确定的报价/库存/付款操作或需要人工决策时用handoff，reply_segments为空，rationale_zh说明交接原因。
@@ -133,8 +136,12 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
         conversation = {**conversation, "messages": recent,
                         "message_index_offset": max(0, len(request.messages) - len(recent)), "history_summaries": summaries}
         processing = "summarized"
+    must_ask_items = active_items(db)
+    payload = {"conversation": conversation, "sources": sources, "memory_schema": MemoryChange.model_json_schema()}
+    if must_ask_items:
+        payload["must_ask_items"] = must_ask_items
     value = _object(call(db, identity, settings.WHATSAPP_REPLY_GENERATOR_PRESET, RULES + (AUTO_RULES if request.mode == "auto" else ""),
-        {"conversation": conversation, "sources": sources, "memory_schema": MemoryChange.model_json_schema()}, deadline))
+        payload, deadline))
     text = value.get("reply_text")
     action, segments, review_reason, no_send_reason = None, [], '', ''
     price_unverified = False
@@ -195,7 +202,8 @@ def generate_direct(db, identity, settings, request, conversation, sources, dead
     output = ReplyOutput(status="ready", reply_text=text.strip(), reply_language=language,
         meaning_zh=optional_text("meaning_zh", 1800) or "未提供中文释义。",
         rationale_zh=optional_text("rationale_zh", 600) or "请核对后使用。",
-        missing_information=[item[:300] for item in notes[:8] if isinstance(item, str)] if isinstance(notes, list) else [])
+        missing_information=[item[:300] for item in notes[:8] if isinstance(item, str)] if isinstance(notes, list) else [],
+        must_ask=build_progress(must_ask_items, value.get("must_ask")))
     if request.mode == "auto":
         output.auto_action = action
         output.reply_segments = segments

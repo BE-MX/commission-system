@@ -2104,6 +2104,8 @@ v1.6.0自动接管：请求可传 `mode:draft|auto`（默认draft）。auto响�
 
 响应回显 UUID 和版本，保留 `status`、语言/草稿/中文释义/理由、来源、风险提示和 missing_information；新增 `context_processing:full|summarized`、可选 `memory_error`。直接生成草稿，不再进行数字、价格、日期、链接、逐字引用等语义拒绝校验；claims 不作为生成门槛。缺知识仍生成并提示，记忆失败不抑制草稿；权限、容量、技术解析、过期/错聊天保护保留。超过 32,000 字符分块摘要后生成，界面明确提示。
 
+v1.8.0 询盘必问项：管理员在 `sys_dict` 的 `whatsapp_inquiry_must_ask` 类型维护全局有序清单（`code` 稳定 key、`label` 项名、`sort` 顺序、`remark` 已获取判定、`is_active` 启用状态）。启用项在生成时作为 `must_ask_items` 注入模型 user message；模型以 `must_ask{collected:[key],declined:[key]}` 返回判断。响应新增可选 `must_ask{items:[{key,label,status:collected|declined|pending}],next_key:string|null}`，`next_key` 为顺序最靠前的待问项，全部完成时为 `null`；无启用清单时为 `null`。未知 key 被丢弃，缺字段或格式错误按全部待问处理，不影响草稿生成、KH-00 转人工或金额护栏。
+
 第一二阶段增量：建议请求可带 `memory_conversation_id`（随机询盘记录 UUID，非 WhatsApp ID）及 `memory_revision`。响应新增 `action`、`memory_update`、`memory_instance_id`、`handoff` 和 `materials`（仅显式允许外发的完整知识片段）。生成不落库；扩展确认结果仍属于当前有效快照后独立提交 `operation=commit,conversation_id,revision,request_id`。服务端只保存缓存中的候选，检查归属、实例标识、CAS 版本与当前知识权限；已经发出的提交保存当时有效观察，不代表草稿已发送。
 
 `reply-memory`：list 返回当前账号/设备最多 100 份未过期记录的元数据；create 使用客户端随机 UUID 作幂等键，label 可选；read 返回 entries；correct 带 entry_id、revision、status、必填 note，支持取消、人工核实需求、人工完成/重新待办；delete 必须匹配 revision。commit 缓存过期不重跑模型。记录自创建日起默认 30 天到期，读取即不可见，后台清理物理删除；重建同 UUID 获得新实例标识。新增错误：`reply_memory_disabled/not_found/conflict/full/human_override`。能力字段新增 `memory_enabled/memory_retention_days`。完整约束见 [第一二阶段实现](requirements/2026-09-08-whatsapp-reply-continuity.md)。
