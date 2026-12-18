@@ -28,6 +28,9 @@ export const REPLY_PANEL_STYLES = `
 .reply-panel .knowledge-search input { flex:1; min-width:0; }
 .reply-panel .knowledge-shortcuts, .reply-panel .knowledge-restore { display:flex; gap:6px; flex-wrap:wrap; }
 .reply-panel .knowledge-consent { border:1px solid var(--border); border-radius:8px; padding:0 10px; }
+.reply-panel .knowledge-submit-form { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.reply-panel .knowledge-submit-form label { color:var(--fg); font-size:12px; font-weight:600; }
+.reply-panel .knowledge-update-status { margin:0; }
 .reply-panel .knowledge-card { display:flex; flex-direction:column; gap:6px; padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
 .reply-panel .knowledge-card h3 { margin:0; font-size:14px; }
 .reply-panel .knowledge-card small { color:var(--muted); overflow-wrap:anywhere; }

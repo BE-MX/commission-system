@@ -8,6 +8,7 @@ export type KnowledgeHandlers = {
   fill: (card: KnowledgeCard, text: string, result: KnowledgeCardsResponse) => void
   restore: () => void
   copy: (text: string) => Promise<void> | void
+  submitUpdate: (title: string, content: string) => Promise<boolean> | void
 }
 
 const ERRORS: Record<string, string> = {
@@ -18,6 +19,9 @@ const ERRORS: Record<string, string> = {
   knowledge_invalid_request: '知识搜索请求无效，请重试。',
   knowledge_invalid_response: '知识返回格式异常，请重试或联系管理员。',
   knowledge_search_failed: '知识搜索失败，请重试。',
+  knowledge_update_invalid_request: '请填写标题和内容后再提交。',
+  knowledge_update_invalid_response: '提交结果异常，请重试或联系管理员。',
+  knowledge_update_failed: '提交失败，请稍后重试。',
   chat_unsupported: '请打开一对一聊天后使用当前对话推荐。',
   device_revoked: '设备授权已失效，请重新配对。',
   user_inactive: '当前账号已停用，请联系管理员。',
@@ -54,6 +58,32 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
   const acknowledge = button('同意数据说明', handlers.acknowledge)
   consent.append(acknowledge)
   const consentNote = el('p', '推荐只读取最近消息的关键词；需先同意数据说明。', 'reply-caption')
+
+  const submitToggle = button('提交给管理员', () => {
+    submitForm.hidden = !submitForm.hidden
+    if (!submitForm.hidden) submitTitle.focus()
+  })
+  const submitForm = el('form', '', 'knowledge-submit-form')
+  submitForm.hidden = true
+  const submitTitleLabel = el('label', '标题')
+  const submitTitle = el('input')
+  submitTitle.type = 'text'; submitTitle.maxLength = 256; submitTitle.placeholder = '一句话说明需要更新什么'; submitTitle.setAttribute('aria-label', '知识待更新标题')
+  const submitContentLabel = el('label', '内容')
+  const submitContent = el('textarea')
+  submitContent.maxLength = 20000; submitContent.rows = 5; submitContent.placeholder = '填写问题、新口径或建议答复'; submitContent.setAttribute('aria-label', '知识待更新内容')
+  const submitHint = el('p', '请勿粘贴客户联系方式。内容只供管理员查看，不会发送给外部模型。', 'reply-caption')
+  const submitActions = el('div', '', 'actions')
+  const submitButton = el('button', '提交', 'btn')
+  submitButton.type = 'submit'
+  const cancelSubmit = button('取消', () => { submitForm.hidden = true })
+  submitActions.append(submitButton, cancelSubmit)
+  submitForm.append(submitTitleLabel, submitTitle, submitContentLabel, submitContent, submitHint, submitActions)
+  submitForm.addEventListener('submit', event => {
+    event.preventDefault()
+    if (!submitButton.disabled) void Promise.resolve(handlers.submitUpdate(submitTitle.value, submitContent.value))
+  })
+  const updateStatus = el('p', '', 'status knowledge-update-status')
+  updateStatus.setAttribute('role', 'status')
 
   const restore = el('div', '', 'actions knowledge-restore')
   const feedback = el('p', '', 'reply-caption'); feedback.setAttribute('role', 'status')
@@ -108,7 +138,7 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
     if (!result.cards.length && !result.redlines.length) results.append(el('p', '没有找到已核准口径或红线提醒，可更换关键词。', 'reply-empty'))
   }
 
-  root.append(form, shortcuts, recommend, consentNote, consent, restore, feedback, status, results)
+  root.append(form, shortcuts, recommend, consentNote, consent, submitToggle, submitForm, updateStatus, restore, feedback, status, results)
   return {
     root,
     render(state: KnowledgeState, canRestore: boolean) {
@@ -120,6 +150,15 @@ export function createKnowledgeView(doc: Document, handlers: KnowledgeHandlers, 
       consentNote.hidden = state.acknowledged
       status.textContent = state.error ? (ERRORS[state.error] ?? '知识搜索失败，请重试。') : state.loading ? '正在查询已核准知识…' : ''
       status.hidden = !status.textContent
+      submitToggle.disabled = Boolean(state.submittingUpdate)
+      submitButton.disabled = Boolean(state.submittingUpdate)
+      submitButton.textContent = state.submittingUpdate ? '正在提交…' : '提交'
+      submitTitle.disabled = Boolean(state.submittingUpdate)
+      submitContent.disabled = Boolean(state.submittingUpdate)
+      updateStatus.textContent = state.updateError
+        ? (ERRORS[state.updateError] ?? '提交失败，请稍后重试。')
+        : state.updateMessage || ''
+      updateStatus.hidden = !updateStatus.textContent
       restore.replaceChildren()
       if (canRestore) restore.append(button('恢复原草稿', handlers.restore))
       if (!resultRendered || state.result !== renderedResult) {

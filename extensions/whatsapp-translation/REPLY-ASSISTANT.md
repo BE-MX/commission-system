@@ -1,4 +1,4 @@
-# WhatsApp 话术助手（1.8.0）
+# WhatsApp 话术助手（1.9.0）
 
 话术助手分为手动话术与自动接管两条链路，共用同一份 capability 校验、PII 遮蔽和请求/响应校验。所有网络请求经 background 转发，运行时消息仅接受本扩展的 WhatsApp 页面来源；模型输出一律以 `textContent` 展示。
 
@@ -15,6 +15,7 @@
 - 知识页签默认只提供手动搜索与快捷词；只有主动点击「按当前对话推荐」且已有数据说明同意状态时，才读取最近 20 条消息并提取关键词，原始消息不会发给知识接口。
 - 卡片只来自 active、`is_shareable=true`、未过期且授权唯一的 `public_fact` disclosure；正文不含标题，适用条件按纯文本展示。红线置顶且只读。已核验英文才显示中/英切换，不做 AI 草译。
 - 查询通过 `POST /api/whatsapp-translation/knowledge/cards` 的 JSON body 发送，查询词不进入 URL。
+- 「提交给管理员」只发送业务员手动填写的标题与内容到 `POST /api/whatsapp-translation/knowledge/update-items`；不读取聊天、不自动带入消息或联系人，设备令牌仅由 background 持有，后端实时复核 `knowledge:read` 与文档 ACL。
 - 「填入输入框」与「恢复原草稿」复用现有 adapter 写锁和 composer 恢复点；扩展不自动发送。
 
 ## 自动接管

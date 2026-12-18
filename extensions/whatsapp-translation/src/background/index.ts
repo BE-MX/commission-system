@@ -7,7 +7,7 @@ import { chatKey, ensureTrustedStorageAccess, storage } from '@/shared/storage'
 import { boundedReplyCapabilities, replyFitsCapabilities, validAutoReplySchedule, validReplyRequest, validReplyResponse } from '@/shared/replyValidation'
 import { REPLY_ERROR_CODES } from '@/shared/replyCodes'
 import { validMemoryCommand, validMemoryResult } from '@/shared/replyMemory'
-import { validKnowledgeCardsResponse, validKnowledgeQuery } from '@/shared/knowledgeValidation'
+import { validKnowledgeCardsResponse, validKnowledgeQuery, validKnowledgeUpdateRequest, validKnowledgeUpdateResult } from '@/shared/knowledgeValidation'
 
 const POPUP_REQUEST_TYPES = new Set(['pairing/resume', 'pairing/start', 'preferences/set', 'session/refresh'])
 const translationCache = new TranslationCache<TranslationResult>()
@@ -91,6 +91,14 @@ async function handleMessage(request: RuntimeRequest): Promise<RuntimeResponse> 
       const result = await apiClient.knowledgeCards(token, chrome.runtime.getManifest().version, request.query)
       if (!validKnowledgeCardsResponse(result)) return { type: 'error', message: 'knowledge_invalid_response' }
       return { type: 'knowledge/search', result }
+    }
+    case 'knowledge/update-item': {
+      if (!validKnowledgeUpdateRequest(request.payload)) return { type: 'error', message: 'knowledge_update_invalid_request' }
+      const token = await storage.get('deviceToken')
+      if (!token) throw new Error('device_token_missing')
+      const result = await apiClient.submitKnowledgeUpdate(token, chrome.runtime.getManifest().version, request.payload)
+      if (!validKnowledgeUpdateResult(result)) return { type: 'error', message: 'knowledge_update_invalid_response' }
+      return { type: 'knowledge/update-item', result }
     }
     case 'reply/memory': {
       if (!validMemoryCommand(request.payload)) return { type: 'error', message: 'reply_invalid_request' }

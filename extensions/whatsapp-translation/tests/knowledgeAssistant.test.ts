@@ -18,6 +18,7 @@ function setup(acknowledged = false) {
     disclosure: vi.fn(async () => acknowledged),
     acknowledge: vi.fn(async () => true),
     search: vi.fn(async (_query: string, _source: 'manual' | 'conversation') => empty),
+    submitUpdate: vi.fn(async (_title: string, _content: string) => ({ id: 1 })),
   }
   const changed = vi.fn()
   const assistant = createKnowledgeAssistant(adapter, bridge, changed)
@@ -32,6 +33,34 @@ it('does not read chat content on open or manual search', async () => {
   await s.assistant.search('sample')
   expect(s.adapter.collectReplyContext).not.toHaveBeenCalled()
   expect(s.bridge.search).toHaveBeenCalledWith('sample', 'manual')
+})
+
+it('submits only manual input without reading chat context or invoking search', async () => {
+  const s = setup(true)
+  await expect(s.assistant.submitUpdate('  合成标题  ', '  合成建议  ')).resolves.toBe(true)
+  expect(s.bridge.submitUpdate).toHaveBeenCalledWith('合成标题', '合成建议')
+  expect(s.adapter.collectReplyContext).not.toHaveBeenCalled()
+  expect(s.bridge.search).not.toHaveBeenCalled()
+  expect(s.assistant.getState()).toMatchObject({ submittingUpdate: false, updateMessage: '已提交给管理员，请勿粘贴客户联系方式。' })
+})
+
+it('rejects an empty manual submission before calling the backend', async () => {
+  const s = setup(true)
+  await expect(s.assistant.submitUpdate(' ', '内容')).resolves.toBe(false)
+  expect(s.bridge.submitUpdate).not.toHaveBeenCalled()
+  expect(s.assistant.getState().updateError).toBe('knowledge_update_invalid_request')
+})
+
+it('keeps a successful manual submission when a search starts before it returns', async () => {
+  const s = setup(true)
+  let resolve!: (value: { id: number }) => void
+  s.bridge.submitUpdate.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  const pending = s.assistant.submitUpdate('标题', '内容')
+  await vi.waitFor(() => expect(s.bridge.submitUpdate).toHaveBeenCalledOnce())
+  await s.assistant.search('sample')
+  resolve({ id: 1 })
+  await expect(pending).resolves.toBe(true)
+  expect(s.assistant.getState().updateMessage).toContain('已提交给管理员')
 })
 
 it('refuses recommendation before consent without reading chat content', async () => {

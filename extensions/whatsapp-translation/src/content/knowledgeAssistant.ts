@@ -1,5 +1,5 @@
 import type { KnowledgeCardsResponse, KnowledgeSearchSource } from '@/shared/contracts'
-import { MAX_KNOWLEDGE_QUERY_CHARS, validKnowledgeCardsResponse, validKnowledgeQuery } from '@/shared/knowledgeValidation'
+import { MAX_KNOWLEDGE_QUERY_CHARS, validKnowledgeCardsResponse, validKnowledgeQuery, validKnowledgeUpdateRequest } from '@/shared/knowledgeValidation'
 import type { ReplyContext, ReplyContextLimits } from '@/whatsapp/replyContext'
 
 export type KnowledgeState = {
@@ -9,12 +9,16 @@ export type KnowledgeState = {
   recommending: boolean
   acknowledged: boolean
   error?: string
+  submittingUpdate?: boolean
+  updateMessage?: string
+  updateError?: string
 }
 
 type KnowledgeBridge = {
   disclosure: () => Promise<boolean>
   acknowledge: () => Promise<boolean>
   search: (query: string, source: KnowledgeSearchSource) => Promise<KnowledgeCardsResponse>
+  submitUpdate: (title: string, content: string) => Promise<{ id: number }>
 }
 
 const STOPWORDS = new Set('a an the and or of to for from in on at by with is are was were be been being do does did have has had i we you your our it its this that these those what which how any all as so can could would should thank thanks please'.split(' '))
@@ -46,7 +50,8 @@ export function createKnowledgeAssistant(adapter: {
   collectReplyContext: (limit: number, limits: ReplyContextLimits) => ReplyContext
 }, bridge: KnowledgeBridge, changed: (state: KnowledgeState) => void) {
   let operation = 0
-  let state: KnowledgeState = { query: '', loading: false, recommending: false, acknowledged: false }
+  let submitSequence = 0
+  let state: KnowledgeState = { query: '', loading: false, recommending: false, acknowledged: false, submittingUpdate: false }
   const paint = () => changed({ ...state })
   const errorCode = (error: unknown) => error instanceof Error ? error.message : 'knowledge_search_failed'
 
@@ -91,12 +96,14 @@ export function createKnowledgeAssistant(adapter: {
     },
     close() {
       operation += 1
-      state = { ...state, loading: false, recommending: false, result: undefined, error: undefined }
+      submitSequence += 1
+      state = { ...state, loading: false, recommending: false, result: undefined, error: undefined, submittingUpdate: false, updateMessage: undefined, updateError: undefined }
       paint()
     },
     chatChanged() {
       operation += 1
-      state = { query: '', loading: false, recommending: false, acknowledged: state.acknowledged, result: undefined, error: undefined }
+      submitSequence += 1
+      state = { query: '', loading: false, recommending: false, acknowledged: state.acknowledged, result: undefined, error: undefined, submittingUpdate: false, updateMessage: undefined, updateError: undefined }
       paint()
     },
     async acknowledge() {
@@ -109,6 +116,26 @@ export function createKnowledgeAssistant(adapter: {
       } catch (error) {
         state.error = errorCode(error)
         paint()
+        return false
+      }
+    },
+    async submitUpdate(title: string, content: string) {
+      const currentSubmit = ++submitSequence
+      const payload = { title: title.trim(), content: content.trim() }
+      state = { ...state, submittingUpdate: true, updateMessage: undefined, updateError: undefined }
+      paint()
+      try {
+        if (!validKnowledgeUpdateRequest(payload)) throw new Error('knowledge_update_invalid_request')
+        await bridge.submitUpdate(payload.title, payload.content)
+        if (currentSubmit !== submitSequence) return false
+        state = { ...state, submittingUpdate: false, updateMessage: '已提交给管理员，请勿粘贴客户联系方式。' }
+        paint()
+        return true
+      } catch (error) {
+        if (currentSubmit === submitSequence) {
+          state = { ...state, submittingUpdate: false, updateError: errorCode(error) }
+          paint()
+        }
         return false
       }
     },

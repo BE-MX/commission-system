@@ -116,6 +116,7 @@ export type AutoReplyPolicy = { blocked: boolean; allowlisted: boolean; allowlis
 
 export type RuntimeRequest =
   | { type: 'knowledge/search'; query: string; source: 'manual' | 'conversation' }
+  | { type: 'knowledge/update-item'; payload: KnowledgeUpdateRequest }
   | { type: 'reply/memory'; payload: import('./replyMemory').MemoryCommand }
   | { type: 'reply/suggest'; payload: ReplyRequest }
   | { type: 'reply/capabilities' }
@@ -139,6 +140,7 @@ export type RuntimeRequest =
 
 export type RuntimeResponse =
   | { type: 'knowledge/search'; result: KnowledgeCardsResponse }
+  | { type: 'knowledge/update-item'; result: { id: number } }
   | { type: 'reply/memory'; result: import('./replyMemory').MemoryResult }
   | { type: 'reply/suggest'; result: ReplyResponse }
   | { type: 'reply/capabilities'; reply?: ReplyCapabilities }
@@ -188,6 +190,14 @@ export type KnowledgeCardsResponse = {
   redlines: KnowledgeRedline[]
 }
 export type KnowledgeSearchSource = 'manual' | 'conversation'
+
+export type KnowledgeUpdateRequest = {
+  title: string
+  content: string
+  document_id?: number | null
+}
+
+export type KnowledgeUpdateResult = { id: number }
 
 export type ReplyCapabilities = {
   auto_reply_enabled?: boolean

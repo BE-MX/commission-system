@@ -13,7 +13,7 @@ const result: KnowledgeCardsResponse = {
 }
 
 function setup() {
-  const handlers: KnowledgeHandlers = { search: vi.fn(), recommend: vi.fn(), acknowledge: vi.fn(), fill: vi.fn(), restore: vi.fn(), copy: vi.fn() }
+  const handlers: KnowledgeHandlers = { search: vi.fn(), recommend: vi.fn(), acknowledge: vi.fn(), fill: vi.fn(), restore: vi.fn(), copy: vi.fn(), submitUpdate: vi.fn() }
   const view = createKnowledgeView(document, handlers, 'Synthetic data notice')
   return { view, handlers }
 }
@@ -77,4 +77,23 @@ it('submits a manual search once and never recommends automatically', () => {
   expect(handlers.search).toHaveBeenCalledOnce()
   expect(handlers.search).toHaveBeenCalledWith('sample')
   expect(handlers.recommend).not.toHaveBeenCalled()
+})
+
+it('renders a manual submit entry and sends only the typed title and content as text', () => {
+  const { view, handlers } = setup()
+  view.render({ query: '', loading: false, recommending: false, acknowledged: true }, false)
+  const toggle = [...view.root.querySelectorAll('button')].find(button => button.textContent === '提交给管理员')!
+  toggle.click()
+  const form = view.root.querySelector<HTMLFormElement>('.knowledge-submit-form')!
+  expect(form.hidden).toBe(false)
+  const title = form.querySelector<HTMLInputElement>('input')!
+  const content = form.querySelector<HTMLTextAreaElement>('textarea')!
+  title.value = '<img src=x onerror=alert(1)> 新口径'
+  content.value = '业务员手动填写的合成内容'
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(handlers.submitUpdate).toHaveBeenCalledWith('<img src=x onerror=alert(1)> 新口径', '业务员手动填写的合成内容')
+  expect(handlers.search).not.toHaveBeenCalled()
+  expect(handlers.recommend).not.toHaveBeenCalled()
+  expect(view.root.querySelector('img')).toBeNull()
+  expect(view.root.textContent).toContain('请勿粘贴客户联系方式')
 })

@@ -219,6 +219,17 @@ describe('Ark API client', () => {
     expect(init.headers['X-Ark-Extension-Version']).toBe('1.7.0')
   })
 
+  it('posts only manual knowledge-update fields with device credentials', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 200, message: 'ok', data: { id: 17 } }), { status: 200 }))
+    const payload = { title: 'Synthetic title', content: 'Synthetic manual content' }
+    await expect(apiClient.submitKnowledgeUpdate('synthetic-token', '1.9.0', payload)).resolves.toEqual({ id: 17 })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('https://leshine.cloud/api/whatsapp-translation/knowledge/update-items')
+    expect(init).toMatchObject({ cache: 'no-store', method: 'POST', body: JSON.stringify(payload) })
+    expect(init.headers.Authorization).toBe('Bearer synthetic-token')
+    expect(init.headers['X-Ark-Extension-Version']).toBe('1.9.0')
+  })
+
   it.each(['incoming', 'outgoing'] as const)('waits for a 41-second %s translation response', async direction => {
     vi.useFakeTimers()
     fetchMock.mockImplementation((_url: string, init: RequestInit) => new Promise((resolve, reject) => {

@@ -282,6 +282,7 @@ function startContentScript(): void {
         search: query => { void knowledge?.search(query) },
         recommend: () => { void knowledge?.recommend() },
         acknowledge: () => { void knowledge?.acknowledge() },
+        submitUpdate: (title, content) => { void knowledge?.submitUpdate(title, content) },
         fill: (_card, text, result) => {
           stopAuto('已使用知识卡片')
           const write = controller?.onFillText(text, () => knowledge?.isCurrentResult(result) ?? false)
@@ -342,6 +343,11 @@ function startContentScript(): void {
       async search(query, source) {
         const response = await send({ type: 'knowledge/search', query, source })
         if (response?.type !== 'knowledge/search') throw bridgeError(response)
+        return response.result
+      },
+      async submitUpdate(title, content) {
+        const response = await send({ type: 'knowledge/update-item', payload: { title, content } })
+        if (response?.type !== 'knowledge/update-item') throw bridgeError(response)
         return response.result
       },
     }, state => {
