@@ -6,8 +6,8 @@ using System.Windows;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: AssemblyTitle("方舟打印助手")]
 [assembly: AssemblyCompany("LeShine")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.3.0")]
+[assembly: AssemblyFileVersion("1.2.3.0")]
 
 namespace ArkPrint
 {
@@ -50,18 +50,33 @@ namespace ArkPrint
 #if SERVICE
             ServiceBase.Run(new PrintService());
 #else
+            var args = Environment.GetCommandLineArgs();
+            if (args.Length == 2 && args[1] == "--remove-login-tasks")
+            {
+                try { LoginTask.RemoveInstalled(); }
+                catch (Exception) { Environment.ExitCode = 1; }
+                return;
+            }
+            bool hidden = args.Length == 2 && args[1] == "--tray";
             try
             {
                 bool first;
-                using (var single = new Mutex(false, @"Global\LeShine.ArkPrint.Console", out first))
+                using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset,
+                    @"Local\LeShine.ArkPrint.Open", out first))
                 {
                     if (!first)
                     {
-                        MessageBox.Show("管理窗口已打开，请在当前电脑上切回原窗口。", "方舟打印助手");
+                        if (!hidden) signal.Set();
                         return;
                     }
                     var app = new Application();
-                    app.Run(new ConsoleWindow().Window);
+                    var ui = new ConsoleWindow();
+                    app.MainWindow = ui.Window;
+                    using (var tray = new ConsoleTray(ui, signal))
+                    {
+                        if (!hidden) ui.Window.Show();
+                        app.Run();
+                    }
                 }
             }
             catch (Exception)

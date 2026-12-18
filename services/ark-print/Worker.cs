@@ -200,7 +200,7 @@ namespace ArkPrint
                     }
                     catch (InvalidOperationException ex) { System.Diagnostics.Trace.TraceError(ex.Message); }
                 }
-                stop.WaitOne(error == "" ? 4000 : 12000);
+                stop.WaitOne(error == "" ? 2000 : 12000); // Idle poll every 2 s; back off after errors.
             }
         }
     }

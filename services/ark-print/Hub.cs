@@ -106,7 +106,7 @@ namespace ArkPrint
                 args["role"] = Role;
                 args["device_id"] = c.DeviceId;
                 args["device_name"] = c.DeviceName;
-                args["version"] = "1.2.0";
+                args["version"] = "1.2.3";
                 args["printer"] = row == null ? "" : row.Printer;
                 args["paused"] = row != null && row.Paused;
                 args["error"] = Error;

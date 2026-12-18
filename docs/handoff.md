@@ -1,4 +1,4 @@
-## 2026-12-18 知识中枢 KH-8b、KH-13、KH-10 精简版与 OpenCode 门禁识别合并回 main（已合并，未推送，未部署，Claude）
+## 2026-12-18 知识中枢 KH-8b、KH-13、KH-10 精简版与 OpenCode 门禁识别合并回 main（已合并，随本次推送，未部署，Claude）
 
 - 经亮哥授权，`claude/knowledge-update-items-integration` 快进合入本地 main，基点 `1eac5eb8`。实现由 Step 5（OpenCode，`opencode/*` 分支）完成，Claude 收尾修正。
   - KH-8b：WhatsApp 扩展「知识」页签和 `POST /api/whatsapp-translation/knowledge/cards`。只出 active、`is_shareable=true`、未过期、授权唯一且哈希匹配的 `public_fact` 段，正文不带标题，附适用条件与同主题红线；查询词只在请求体，审计只记长度和哈希。工具栏「知识」直接打开页签，不读聊天、不生成话术；「按当前对话推荐」须主动点击并已同意数据说明。
@@ -17,9 +17,11 @@
   2. 扩展 1.9.0 需重新分发；旧扩展可兼容新后端，无顺序约束。
   3. 上线后在字典管理填写并启用实际必问清单。
   4. 部署前建议在真实 WhatsApp 页面验收扩展知识页签与提交入口。
+- 推送：2026-12-18 亮哥批准，连同上一条（KH-00、批 1、批 2）一次推 main，推送前已合入远端最新 main（含出库自动核对等三条分支），以远端 main 包含本条为准。部署：否，发布需另行授权。
+- 亮哥 2026-12-18 决定暂不做：卡片 AI 草译、必问项按产品线或市场分清单；回复链路三个既有缺陷、扩展依赖漏洞升级、下列小项。
 - 已知未修小项：熔断配置写错时每次检索重复告警；卡片填入合并换行；管理员无权看关联文档时提示文案易误导；扩展依赖 8 个已知漏洞（3 严重，非本次引入）。
 
-## 2026-12-17 知识中枢 KH-00、批 1、批 2 与 DSH 证据上报修复合并回 main（已合并，未推送，未部署，Claude）
+## 2026-12-17 知识中枢 KH-00、批 1、批 2 与 DSH 证据上报修复合并回 main（已合并，随本次推送，未部署，Claude）
 
 - 经亮哥授权，集成分支 `claude/knowledge-hub-integration` 快进合入本地 main，基点 `origin/main` `01fc2a65`。合入内容：
   - KH-00：自动接管在知识不可用时一律转人工；
@@ -46,6 +48,13 @@
   6. 公司库改为全员可读之前，必须先完成 KH-0a 生产只读导出核对。
   7. DSH 修复需要连同 worker 一起发布，内置 Agent 才能拿到证据；如有条件，跑一次 `RUN_REAL_DSH_SMOKE=1`。
 - 主目录中别人未提交的 `docs/README.md`、`docs/document-catalog.md`、`docs/handoff.md` 改动，合并前暂存，合并后恢复，内容未动。
+
+## 2026-12-18 出库自动核对、公开资料查询工具、发票删除按员工范围合并回 main（已合并，随本次推送，未部署，Claude）
+
+- 经亮哥批准（待办 269「12-17 可合并清单」），三条分支依次以合并提交合入 main，基点 `01fc2a65`，无数据库迁移，无冲突：`codex/outbound-auto-verify`（`9e4292cb`，合并提交 `8d1d6e41`）让出库轮询器建单后自动核对；`codex/public-catalog-tool`（`27ef0b20`，合并提交 `c3c58d18`）新增公开资料查询脚本 `scripts/public_catalog/`；`codex/invoice-deletion-employee-scope`（`fcaeba6c`，合并提交 `cc22aa06`）让订单发票删除按员工数据范围判断。
+- `codex/invoice-deletion-employee-scope` 改了已有测试 `backend/tests/test_invoice_deletion.py` 和 `backend/tests/test_invoice_soft_deleted_receipt.py`：拆分测试准备步骤，补齐导入和镜像数据，没有弱化断言。
+- 合并后复跑：约定检查（以 `01fc2a65` 为基点）无违规，diff --check、node --check、compileall 通过；出库轮询器测试 196 项、公开资料 69 项全过；后台相关测试在不含 `.env` 的临时导出里用内存 SQLite 跑 326 项全过（含门户 5 个文件），没有连生产或小满；lint:design 0 错误，主站构建成功，git_sweep --no-fetch 已跑。新增失败 0。没有跑全量测试。
+- 推送：本次已批准，仅推 main 一次，以远端 main 包含本条为准。部署：否，线上行为不变；发布需另行授权。
 
 ## 2026-12-17 建单后自动申报（隔离联调通过，未部署）
 

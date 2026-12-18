@@ -11,6 +11,43 @@ namespace ArkPrint
 {
     internal sealed partial class ConsoleWindow
     {
+        internal void CheckTray(Action<bool> check)
+        {
+            // Exercise the actual WPF close path offscreen with no service requests.
+            Window.ShowActivated = false;
+            Window.ShowInTaskbar = false;
+            Window.Opacity = 0;
+            Window.WindowStartupLocation = WindowStartupLocation.Manual;
+            Window.Left = -32000;
+            reading = true;
+            menu.SelectedIndex = 0;
+            Window.Show();
+            editing = true;
+            Window.Close();
+            Window.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() => {}));
+            check(!Window.IsVisible && !closed && editing && !timer.IsEnabled);
+            using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset))
+            using (var tray = new ConsoleTray(this, signal))
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                var limit = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+                limit.Tick += (s, e) => frame.Continue = false;
+                Window.IsVisibleChanged += (s, e) => { if (Window.IsVisible) frame.Continue = false; };
+                limit.Start();
+                signal.Set();
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                limit.Stop();
+                check(Window.IsVisible && timer.IsEnabled && editing);
+            }
+            editing = false;
+            busy = true;
+            ExitConsole();
+            check(Window.IsVisible && !closed);
+            busy = false;
+            ExitConsole();
+            check(!Window.IsVisible && closed && !timer.IsEnabled);
+        }
+
         // Measure the real channel controls without showing a window or starting the refresh timer.
         internal void CheckChannels(Action<bool> check)
         {
@@ -55,6 +92,41 @@ namespace ArkPrint
 
     internal static class SelfTest
     {
+        sealed class LoginStub : ILoginTask
+        {
+            public bool Enabled { get; set; }
+            internal bool Fail;
+            public void SetEnabled(bool enabled)
+            {
+                if (Fail) throw new UnauthorizedAccessException();
+                Enabled = enabled;
+            }
+        }
+
+        static void TrayChecks()
+        {
+            var stub = new LoginStub();
+            var ui = new ConsoleWindow(stub);
+            var box = (CheckBox)ui.Window.FindName("StartOnLogin");
+            Assert(box.IsChecked == false);
+            Action<bool> click = value => {
+                box.IsChecked = value;
+                box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            };
+            click(true);
+            Assert(stub.Enabled);
+            var next = new ConsoleWindow(stub);
+            Assert(((CheckBox)next.Window.FindName("StartOnLogin")).IsChecked == true);
+            next.ExitConsole();
+            stub.Fail = true;
+            click(false);
+            Assert(box.IsChecked == true && stub.Enabled);
+            stub.Fail = false;
+            click(false);
+            Assert(!stub.Enabled);
+            ui.CheckTray(Assert);
+        }
+
         static int count;
         static void Assert(bool pass)
         {
@@ -101,6 +173,87 @@ namespace ArkPrint
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0]=="visible-start")
+            {
+                var app = new Application();
+                var ui = new ConsoleWindow(new LoginStub());
+                app.MainWindow = ui.Window;
+                ui.Window.ShowActivated = false;
+                ui.Window.ShowInTaskbar = false;
+                ui.Window.Opacity = 0;
+                var status = (TextBlock)ui.Window.FindName("Service");
+                var refresh = (Button)ui.Window.FindName("Refresh");
+                int reads = 0;
+                refresh.IsEnabledChanged += (s, e) => { if (refresh.IsEnabled) reads++; };
+                using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset))
+                using (var tray = new ConsoleTray(ui, signal))
+                {
+                    int phase = 0;
+                    var limit = DateTime.UtcNow.AddSeconds(12);
+                    var poll = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+                    poll.Tick += (s, e) => {
+                        Assert(DateTime.UtcNow < limit);
+                        if (phase == 0 && reads == 1 && ui.Window.IsLoaded)
+                        {
+                            Assert(ui.Window.IsVisible && status.Text == Bridge.ServiceState());
+                            phase = 1;
+                            ui.Window.Close();
+                        }
+                        else if (phase == 1 && !ui.Window.IsVisible)
+                        {
+                            phase = 2;
+                            ui.Restore();
+                        }
+                        else if (phase == 2 && reads == 2)
+                        {
+                            Assert(ui.Window.IsVisible && status.Text == Bridge.ServiceState());
+                            phase = 3;
+                            poll.Stop();
+                            tray.TestExitMenu();
+                        }
+                    };
+                    poll.Start();
+                    // Match the desktop shortcut: first Show happens before the dispatcher runs.
+                    ui.Window.Show();
+                    app.Run();
+                    Assert(phase == 3 && !ui.Window.IsVisible);
+                }
+                Console.WriteLine("Visible startup, first status refresh, tray restore and second refresh passed");
+                return;
+            }
+            if (args.Length == 1 && args[0]=="hidden-exit")
+            {
+                var app = new Application();
+                var ui = new ConsoleWindow(new LoginStub());
+                app.MainWindow = ui.Window;
+                using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset))
+                using (var tray = new ConsoleTray(ui, signal))
+                {
+                    bool exited = false;
+                    ui.Window.Closed += (s, e) => exited = true;
+                    app.Dispatcher.BeginInvoke(new Action(() => {
+                        Assert(!ui.Window.IsVisible);
+                        tray.TestExitMenu();
+                    }));
+                    app.Run();
+                    Assert(exited);
+                }
+                Console.WriteLine("Tray-only startup and Exit menu passed");
+                return;
+            }
+            if (args.Length == 1 && args[0]=="login-definition")
+            {
+                var login = new LoginTask();
+                dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                service.Connect();
+                dynamic task = login.Definition(service);
+                Assert(task.Triggers.Count == 1 && task.Triggers[1].Type == 9);
+                Assert(task.Principal.LogonType == 3 && task.Principal.RunLevel == 1);
+                Assert(task.Actions.Count == 1 && task.Actions[1].Arguments == "--tray");
+                Assert(task.Settings.ExecutionTimeLimit == "PT0S" && !task.Settings.StopIfGoingOnBatteries);
+                Console.WriteLine("Login definition OK. Current account enabled: " + login.Enabled);
+                return;
+            }
             if (args.Length == 1 && args[0]=="integration") { PipeTransport.Check(); return; }
             Device.SelfTest();
             Console.WriteLine("PDFium and GDI in-memory tests passed");
@@ -250,7 +403,8 @@ namespace ArkPrint
             var wire = new JavaScriptSerializer().Deserialize<Wire>(
                 "{\"code\":200,\"data\":{\"devices\":[{\"online\":true}],\"jobs\":[{\"id\":4294967297}],\"paused\":{\"DHL\":false}}}");
             Assert(wire.data.devices[0].online && wire.data.jobs[0].id==4294967297L && !wire.data.paused["DHL"]);
-            new ConsoleWindow().CheckChannels(Assert);
+            new ConsoleWindow(new LoginStub()).CheckChannels(Assert);
+            TrayChecks();
             Console.WriteLine("Configuration, queue, disconnect, restart and WPF channel checks passed: " + count);
         }
     }
