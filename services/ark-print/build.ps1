@@ -24,6 +24,7 @@ try {
     Invoke-Checked $compiler ($common + @('/define:SERVICE','/out:ArkPrint.Service.exe') + $sources)
     Invoke-Checked $compiler ($common + @('/define:SELFTEST','/target:exe','/main:ArkPrint.SelfTest','/out:Check.exe') + $sources + $ui)
     Invoke-Checked (Join-Path $BuildDir 'Check.exe') @()
+    Invoke-Checked (Join-Path $BuildDir 'Check.exe') @('visible-start')
     Invoke-Checked (Join-Path $BuildDir 'Check.exe') @('hidden-exit')
     Invoke-Checked (Join-Path $BuildDir 'Check.exe') @('login-definition')
     if ($CompileOnly) { return }
@@ -39,7 +40,7 @@ try {
         }
         $extensions += @('-ext',$id)
     }
-    Invoke-Checked $wix (@('build',(Join-Path $PSScriptRoot 'Package.wxs'),'-arch','x64','-culture','zh-CN','-o','ArkPrint-1.2.1-x64.msi') + $extensions)
+    Invoke-Checked $wix (@('build',(Join-Path $PSScriptRoot 'Package.wxs'),'-arch','x64','-culture','zh-CN','-o','ArkPrint-1.2.2-x64.msi') + $extensions)
     Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'verify_package.py'))
-    Get-FileHash -Algorithm SHA256 -LiteralPath 'ArkPrint-1.2.1-x64.msi'
+    Get-FileHash -Algorithm SHA256 -LiteralPath 'ArkPrint-1.2.2-x64.msi'
 } finally { Pop-Location }
