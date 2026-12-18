@@ -14,7 +14,7 @@ Push-Location $BuildDir
 try {
     Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'assets.py'))
     $common = @('/nologo','/target:winexe','/platform:x64','/codepage:65001','/optimize+','/utf8output','/warnaserror','/nowarn:0649','/win32icon:Ark.ico',
-        '/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Net.Http.dll','/r:System.ServiceProcess.dll',
+        '/r:System.Windows.Forms.dll','/r:Microsoft.CSharp.dll','/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Net.Http.dll','/r:System.ServiceProcess.dll',
         '/r:System.Security.dll','/r:System.Web.Extensions.dll','/r:System.Xaml.dll',('/lib:' + $fx + '\WPF'),
         '/r:WindowsBase.dll','/r:PresentationCore.dll','/r:PresentationFramework.dll')
     $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | Where-Object Name -NotLike 'Console*.cs' | ForEach-Object FullName)
@@ -24,6 +24,8 @@ try {
     Invoke-Checked $compiler ($common + @('/define:SERVICE','/out:ArkPrint.Service.exe') + $sources)
     Invoke-Checked $compiler ($common + @('/define:SELFTEST','/target:exe','/main:ArkPrint.SelfTest','/out:Check.exe') + $sources + $ui)
     Invoke-Checked (Join-Path $BuildDir 'Check.exe') @()
+    Invoke-Checked (Join-Path $BuildDir 'Check.exe') @('hidden-exit')
+    Invoke-Checked (Join-Path $BuildDir 'Check.exe') @('login-definition')
     if ($CompileOnly) { return }
     $toolDir = Join-Path $root 'tmp/ark-print-tools'
     $wix = Join-Path $toolDir 'wix.exe'
@@ -37,7 +39,7 @@ try {
         }
         $extensions += @('-ext',$id)
     }
-    Invoke-Checked $wix (@('build',(Join-Path $PSScriptRoot 'Package.wxs'),'-arch','x64','-culture','zh-CN','-o','ArkPrint-1.2.0-x64.msi') + $extensions)
+    Invoke-Checked $wix (@('build',(Join-Path $PSScriptRoot 'Package.wxs'),'-arch','x64','-culture','zh-CN','-o','ArkPrint-1.2.1-x64.msi') + $extensions)
     Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'verify_package.py'))
-    Get-FileHash -Algorithm SHA256 -LiteralPath 'ArkPrint-1.2.0-x64.msi'
+    Get-FileHash -Algorithm SHA256 -LiteralPath 'ArkPrint-1.2.1-x64.msi'
 } finally { Pop-Location }

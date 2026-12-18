@@ -281,6 +281,10 @@
                                     <RadioButton x:Name="BothMode" Content="服务器兼打印端" Style="{StaticResource Mode}"/>
                                 </UniformGrid>
                                 <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}"/>
+                                <CheckBox x:Name="StartOnLogin" Content="跟随 Windows 开机启动" Margin="0,14,0,2"
+                                          VerticalContentAlignment="Center" ToolTip="当前账号登录后在任务栏通知区域启动，勾选后立即生效。"/>
+                                <TextBlock x:Name="TrayHint" Margin="0,4,0,0" Style="{StaticResource Hint}"
+                                           Text="关闭窗口后仍在任务栏通知区域运行。右键点击图标可退出助手。"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Panel}">
