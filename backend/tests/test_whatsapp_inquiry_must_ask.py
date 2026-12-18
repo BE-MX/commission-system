@@ -202,3 +202,15 @@ def test_checklist_edits_change_the_reply_configuration_signature(db, setup_repl
     row.is_active = False
     db.commit()
     assert reply_service._configuration_signature(settings, "v", db=db) != before
+
+
+def test_codes_that_collapse_after_cleaning_keep_separate_progress(db, setup_reply, monkeypatch):
+    _add_item(db, "size", "Size", 10)
+    _add_item(db, "\ufeffsize", "Other size", 20)
+    db.commit()
+    mock_model(monkeypatch, generator=output(must_ask={"collected": ["size"], "declined": []}))
+    result = reply_service.suggest_reply(db, setup_reply[0], request())
+    keys = [item.key for item in result.must_ask.items]
+    assert keys[0] == "size" and keys[1] != "size" and len(set(keys)) == 2
+    assert _statuses(result) == ["collected", "pending"]
+    assert result.must_ask.next_key == keys[1]

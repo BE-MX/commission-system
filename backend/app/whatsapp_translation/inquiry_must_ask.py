@@ -26,16 +26,25 @@ def active_items(db: Session) -> list[dict]:
         .order_by(SysDict.sort.asc(), SysDict.id.asc())
         .all()
     )
-    return [
-        {
-            "key": _clean(row.code),
-            "label": _clean(row.label),
+    items: list[dict] = []
+    seen: set[str] = set()
+    for row in rows:
+        key, label = _clean(row.code), _clean(row.label)
+        if not key or not label:
+            continue
+        if key in seen:
+            # Two admin codes can collapse to one after cleaning (e.g. a BOM
+            # prefix); keep both questions with distinct, stable progress keys.
+            suffix = f"#{row.id}"
+            key = key[:64 - len(suffix)] + suffix
+        seen.add(key)
+        items.append({
+            "key": key,
+            "label": label,
             "sort": row.sort,
             "collected_when": row.remark or "",
-        }
-        for row in rows
-        if _clean(row.code) and _clean(row.label)
-    ]
+        })
+    return items
 
 
 def _reported_keys(value, field: str) -> set[str] | None:
