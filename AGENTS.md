@@ -9,7 +9,7 @@
   - `commission-system-kimi` = Kimi Code
   - `commission-system-accio-<topic>` = Accio Work，按任务创建，用完 `git worktree remove` 清理
   - `commission-system-antigravity-<topic>` = Antigravity（小型前端实现），按任务创建，用完 `git worktree remove` 清理
-  - `opencode/<topic>` 分支 = OpenCode（2026-12-17 起承接新开发，模型 Step 5），由 T3 按任务创建 worktree，用完清理；`ARK_AGENT=opencode` 自行声明
+  - `opencode/<topic>` 分支 = OpenCode（2026-12-17 起承接新开发，模型 Step 5），由 T3 按任务创建 worktree，用完清理；须设 `ARK_AGENT=opencode`，门禁按运行时特征 `OPENCODE_SESSION_ID` 识别
   - 其余 `commission-system-*` = 按任务临时创建，用完 `git worktree remove` 清理
 - 分支命名用 `<tool>/<topic>`，代理前缀及归属见 `scripts/git_hooks.py` 的 `check_branch`。
 - commit 前用 `git rev-parse --show-toplevel`、`git branch --show-current` 和 `git diff --cached` 核对目录、分支及提交内容。各 worktree 的 HEAD 和 index 独立，objects 和分支 refs 共享；不要在错误目录执行命令。

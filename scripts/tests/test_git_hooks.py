@@ -191,6 +191,7 @@ class PreCommitTests(RepoCase):
             ({"ANTIGRAVITY_AGENT": "1"}, "codex"),
             ({"CLAUDECODE": "1"}, "codex"),
             ({"CLAUDECODE": "1", "ORCA_AGENT_SESSION_ID": "s"}, "kimi"),
+            ({"OPENCODE_SESSION_ID": "s"}, "claude"),
         ]
         self.stage("a.txt", "ok\n")
         for markers, declared in cases:
@@ -248,6 +249,8 @@ class PreCommitTests(RepoCase):
         run(self.repo, "checkout", "-q", "-b", "opencode/x")
         self.stage("a.txt", "ok\n")
         self.assertEqual(self.pre_commit(ARK_AGENT="opencode"), 0)
+        self.assertEqual(self.pre_commit(ARK_AGENT="opencode", OPENCODE_SESSION_ID="s"), 0)
+        self.assertEqual(self.pre_commit(OPENCODE_SESSION_ID="s"), 1)
         self.assertEqual(self.pre_commit(ARK_AGENT="antigravity"), 1)
         run(self.repo, "checkout", "-q", "-b", "codex/z")
         self.assertEqual(self.pre_commit(ARK_AGENT="opencode"), 1)
