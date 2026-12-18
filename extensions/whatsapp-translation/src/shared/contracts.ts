@@ -115,6 +115,7 @@ export type AutoReplySchedule = { start: string; end: string; days: number[] }
 export type AutoReplyPolicy = { blocked: boolean; allowlisted: boolean; allowlistEnabled: boolean; schedule: AutoReplySchedule | null }
 
 export type RuntimeRequest =
+  | { type: 'knowledge/search'; query: string; source: 'manual' | 'conversation' }
   | { type: 'reply/memory'; payload: import('./replyMemory').MemoryCommand }
   | { type: 'reply/suggest'; payload: ReplyRequest }
   | { type: 'reply/capabilities' }
@@ -137,6 +138,7 @@ export type RuntimeRequest =
   | { type: 'translation/outgoing'; request_id: string; sourceLanguage: string; targetLanguage: string; text: string }
 
 export type RuntimeResponse =
+  | { type: 'knowledge/search'; result: KnowledgeCardsResponse }
   | { type: 'reply/memory'; result: import('./replyMemory').MemoryResult }
   | { type: 'reply/suggest'; result: ReplyResponse }
   | { type: 'reply/capabilities'; reply?: ReplyCapabilities }
@@ -166,6 +168,25 @@ export function mapStartPairing(response: StartPairingResponse): PairingState {
     status: 'pending',
   }
 }
+
+export type KnowledgeCard = {
+  title: string
+  text: string
+  en_text?: string
+  evidence_ref: string
+  content_hash: string
+}
+export type KnowledgeRedline = {
+  title: string
+  text: string
+  evidence_ref: string
+  content_hash: string
+}
+export type KnowledgeCardsResponse = {
+  cards: KnowledgeCard[]
+  redlines: KnowledgeRedline[]
+}
+export type KnowledgeSearchSource = 'manual' | 'conversation'
 
 export type ReplyCapabilities = {
   auto_reply_enabled?: boolean

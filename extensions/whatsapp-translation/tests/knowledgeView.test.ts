@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from 'vitest'
+import { createKnowledgeView } from '@/content/knowledgeView'
+import type { KnowledgeHandlers } from '@/content/knowledgeView'
+import type { KnowledgeCardsResponse } from '@/shared/contracts'
+
+const result: KnowledgeCardsResponse = {
+  redlines: [{ title: 'Refund redline', text: '<img src=x onerror=alert(1)> never promise refunds', evidence_ref: 'knowledge:1:1:0', content_hash: 'a'.repeat(64) }],
+  cards: [
+    { title: 'Sample fee', text: '样品费可在首单抵扣。', evidence_ref: 'knowledge:1:1:1', content_hash: 'b'.repeat(64) },
+    { title: 'MOQ', text: '起订量为 500。', en_text: 'The minimum order quantity is 500.', evidence_ref: 'knowledge:1:1:2', content_hash: 'c'.repeat(64) },
+  ],
+}
+
+function setup() {
+  const handlers: KnowledgeHandlers = { search: vi.fn(), recommend: vi.fn(), acknowledge: vi.fn(), fill: vi.fn(), restore: vi.fn(), copy: vi.fn() }
+  const view = createKnowledgeView(document, handlers, 'Synthetic data notice')
+  return { view, handlers }
+}
+
+it('keeps recommendation disabled until the existing disclosure is acknowledged', () => {
+  const { view } = setup()
+  view.render({ query: '', loading: false, recommending: false, acknowledged: false }, false)
+  const recommend = [...view.root.querySelectorAll('button')].find(button => button.textContent === '按当前对话推荐')!
+  expect(recommend.disabled).toBe(true)
+  expect(view.root.textContent).toContain('Synthetic data notice')
+})
+
+it('renders redlines first with no actions and approved cards with fill/copy only', () => {
+  const { view, handlers } = setup()
+  view.render({ query: 'sample', loading: false, recommending: false, acknowledged: true, result }, true)
+  const articles = [...view.root.querySelectorAll('.knowledge-card')]
+  expect(articles[0].classList.contains('knowledge-redline')).toBe(true)
+  expect(articles[0].querySelectorAll('button')).toHaveLength(0)
+  expect(view.root.querySelector('img')).toBeNull()
+  expect(view.root.textContent).toContain('<img src=x onerror=alert(1)>')
+
+  const sample = articles.find(article => article.querySelector('h3')?.textContent === 'Sample fee')!
+  expect(sample.querySelector('select')).toBeNull()
+  expect([...sample.querySelectorAll('button')].map(button => button.textContent)).toEqual(['填入输入框', '复制中文'])
+  const moq = articles.find(article => article.querySelector('h3')?.textContent === 'MOQ')!
+  const select = moq.querySelector('select')!
+  select.value = 'en'; select.dispatchEvent(new Event('change'))
+  const updatedMoq = [...view.root.querySelectorAll('.knowledge-approved')].find(article => article.querySelector('h3')?.textContent === 'MOQ')!
+  expect([...updatedMoq.querySelectorAll('button')].map(button => button.textContent)).toEqual(['填入输入框', '复制英文'])
+  ;[...updatedMoq.querySelectorAll('button')].find(button => button.textContent === '填入输入框')!.click()
+  expect(handlers.fill).toHaveBeenCalledWith(result.cards[1], 'The minimum order quantity is 500.', result)
+  expect([...view.root.querySelectorAll('button')].some(button => button.textContent === '恢复原草稿')).toBe(true)
+})
+
+it('submits a manual search once and never recommends automatically', () => {
+  const { view, handlers } = setup()
+  view.render({ query: '', loading: false, recommending: false, acknowledged: true }, false)
+  const input = view.root.querySelector('input')!
+  input.value = 'sample'
+  view.root.querySelector<HTMLButtonElement>('.knowledge-search button')!.click()
+  expect(handlers.search).toHaveBeenCalledOnce()
+  expect(handlers.search).toHaveBeenCalledWith('sample')
+  expect(handlers.recommend).not.toHaveBeenCalled()
+})

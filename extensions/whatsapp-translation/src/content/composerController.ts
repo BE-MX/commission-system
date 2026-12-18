@@ -9,6 +9,7 @@ export type OutgoingComposerController = {
   getTargetLanguage: () => string
   previewIsFresh: () => boolean
   replaceWithPreview: () => Promise<boolean>
+  replaceWithText: (text: string, isCurrent?: () => boolean) => Promise<boolean>
   restoreOriginal: () => Promise<boolean>
   setTargetLanguage: (language: string) => void
   translateForPreview: () => Promise<OutgoingPreview>
@@ -72,14 +73,36 @@ export function createComposerController(
     }
   }
 
-  async function restore(): Promise<void> {
+  async function fillText(text: string, isCurrent: () => boolean = () => true): Promise<boolean> {
+    if (busy) return false
+    busy = true
+    status = { kind: 'replacing' }
+    paint()
+    try {
+      const replaced = await composer.replaceWithText(text, isCurrent)
+      status = replaced ? { kind: 'filled' } : { kind: 'error', code: 'composer_write_failed' }
+      return replaced
+    } catch (error) {
+      status = { kind: 'error', code: codeFromError(error) }
+      return false
+    } finally {
+      busy = false
+      paint()
+    }
+  }
+
+  async function restore(): Promise<boolean> {
+    if (busy) return false
     try {
       const restored = await composer.restoreOriginal()
       status = restored ? { kind: 'idle' } : { kind: 'restore_failed' }
+      paint()
+      return restored
     } catch {
       status = { kind: 'restore_failed' }
+      paint()
+      return false
     }
-    paint()
   }
 
   return {
@@ -91,7 +114,7 @@ export function createComposerController(
     },
     /** Composer text changed by the user: the "replaced" status is stale once they edit. */
     onComposerInput(): void {
-      if ((status.kind === 'replaced' || status.kind === 'restore_failed') && !composer.canRestore()) {
+      if ((status.kind === 'replaced' || status.kind === 'filled' || status.kind === 'restore_failed') && !composer.canRestore()) {
         status = { kind: 'idle' }
         paint()
         return
@@ -112,7 +135,9 @@ export function createComposerController(
       paint()
     },
     onReplace: replace,
+    onFillText: fillText,
     onRestore: restore,
+    canRestoreFilled: () => (status.kind === 'filled' || status.kind === 'restore_failed') && composer.canRestore(),
     onRetry: () => translate({ animate: true }),
     onTranslate: () => translate({ animate: true }),
     reset(): void {

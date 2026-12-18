@@ -104,7 +104,7 @@ fallback: () => TargetLanguage, changed: (state: ReplyState) => void, detectedLa
     close() { state.open = false; invalidate(); state.context = undefined },
     cancel() { invalidate('reply_cancelled') },
     optionsChanged() { invalidate() },
-    draftChanged() { draftVersion += 1; restore = undefined; invalidate() },
+    draftChanged(error = 'reply_stale') { draftVersion += 1; restore = undefined; invalidate(error) },
     contextChanged() { contextVersion += 1; invalidate() },
     chatChanged() {
       epoch = crypto.randomUUID(); contextVersion = 0; draftVersion = 0; restore = undefined

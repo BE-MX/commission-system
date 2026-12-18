@@ -134,6 +134,7 @@ describe('composer controller + toolbar', () => {
       getTargetLanguage: () => 'en',
       previewIsFresh: () => true,
       replaceWithPreview: () => new Promise<boolean>(resolve => { resolveReplace = resolve }),
+      replaceWithText: vi.fn(),
       restoreOriginal: vi.fn(),
       setTargetLanguage: vi.fn(),
       translateForPreview: vi.fn(),
@@ -159,6 +160,7 @@ describe('composer controller + toolbar', () => {
       getTargetLanguage: () => 'en',
       previewIsFresh: () => false,
       replaceWithPreview: vi.fn(),
+      replaceWithText: vi.fn(),
       restoreOriginal: vi.fn().mockResolvedValue(false),
       setTargetLanguage: vi.fn(),
       translateForPreview: vi.fn(),
@@ -184,11 +186,44 @@ describe('composer controller + toolbar', () => {
       onTranslate: vi.fn(),
     })
     toolbar.render(view.render.mock.calls.at(-1)![0])
-    expect(shadow.textContent).toContain('未能恢复中文，请重试')
+    expect(shadow.textContent).toContain('未能恢复原文，请重试')
     expect(shadow.textContent).toContain('重试恢复')
 
     canRestore = false
     controller.onComposerInput()
     expect(view.render.mock.calls.at(-1)?.[0].status).toEqual({ kind: 'idle' })
+  })
+
+  it('fills reviewed knowledge through the shared composer lock and restores the original draft', async () => {
+    const { controller } = makeController()
+    expect(await controller.onFillText('已核准知识内容', () => true)).toBe(true)
+    expect(adapter.readComposer()).toBe('已核准知识内容')
+    expect(controller.canRestoreFilled()).toBe(true)
+    expect(await controller.onRestore()).toBe(true)
+    expect(adapter.readComposer()).toBe('请确认交期')
+    expect(controller.canRestoreFilled()).toBe(false)
+  })
+
+  it('serializes knowledge fills with the controller busy lock', async () => {
+    let finish!: (value: boolean) => void
+    const composer = {
+      canRestore: () => false,
+      clearPreview: vi.fn(),
+      getPreview: () => undefined,
+      getTargetLanguage: () => 'en',
+      previewIsFresh: () => false,
+      replaceWithPreview: vi.fn(),
+      replaceWithText: vi.fn(() => new Promise<boolean>(resolve => { finish = resolve })),
+      restoreOriginal: vi.fn(),
+      setTargetLanguage: vi.fn(),
+      translateForPreview: vi.fn(),
+    }
+    const view = { render: vi.fn() }
+    const controller = createComposerController(composer, view, { save: vi.fn() })
+    const first = controller.onFillText('First', () => true)
+    expect(await controller.onFillText('Second', () => true)).toBe(false)
+    expect(composer.replaceWithText).toHaveBeenCalledOnce()
+    finish(true)
+    expect(await first).toBe(true)
   })
 })

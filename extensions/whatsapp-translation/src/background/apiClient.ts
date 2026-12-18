@@ -1,5 +1,5 @@
 import type { ApiEnvelope, CapabilitiesResponse, PairingStatusResponse, SessionResponse, StartPairingRequest, StartPairingResponse, TranslationRequest, TranslationResponse } from '@/shared/contracts'
-import type { ReplyRequest, ReplyResponse } from '@/shared/contracts'
+import type { KnowledgeCardsResponse, ReplyRequest, ReplyResponse } from '@/shared/contracts'
 
 const BASE_URL = 'https://leshine.cloud/api/whatsapp-translation'
 const REQUEST_TIMEOUT_MS = 20_000
@@ -120,6 +120,11 @@ export async function translate(
 }
 
 export const apiClient = {
+  knowledgeCards: async (token: string, extensionVersion: string, query: string): Promise<KnowledgeCardsResponse> => {
+    return await request(`/knowledge/cards?q=${encodeURIComponent(query)}`, {
+      headers: headers(token, extensionVersion), cache: 'no-store', method: 'GET',
+    })
+  },
   memory: async (token: string, extensionVersion: string, payload: import('@/shared/replyMemory').MemoryCommand): Promise<import('@/shared/replyMemory').MemoryResult> => {
     return await request('/reply-memory', {
       body: JSON.stringify(payload), headers: headers(token, extensionVersion), method: 'POST', cache: 'no-store',

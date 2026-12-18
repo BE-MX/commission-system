@@ -6,6 +6,7 @@ import { createToolbarView } from '@/content/toolbarView'
 import { createLatestMountGuard } from '@/content/latestMountGuard'
 import { createAutoReply } from '@/content/autoReply'
 import { createReplyAssistant } from '@/content/replyAssistant'
+import { createKnowledgeAssistant } from '@/content/knowledgeAssistant'
 import { createReplyView } from '@/content/replyView'
 import { adapterFor } from '@/whatsapp/adapter'
 import { DEFAULT_OUTGOING_LANGUAGE, TARGET_LANGUAGES } from '@/shared/contracts'
@@ -79,6 +80,7 @@ function startContentScript(): void {
   let detectedLanguage = ''
   let controller: ReturnType<typeof createComposerController> | undefined
   let reply: ReturnType<typeof createReplyAssistant> | undefined
+  let knowledge: ReturnType<typeof createKnowledgeAssistant> | undefined
   let composerElement: Element | null = null
   const mountGuard = createLatestMountGuard()
   const translator = createIncomingTranslator(adapter, backgroundBridge, {
@@ -98,6 +100,7 @@ function startContentScript(): void {
     reply?.draftChanged()
     outgoingComposer.invalidateDraft()
     controller?.onComposerInput()
+    knowledge?.refresh()
   }
 
   async function memoryCommand(payload: MemoryCommand) {
@@ -156,6 +159,7 @@ function startContentScript(): void {
     if (next === composerElement) return
     if (composerElement) {
       reply?.chatChanged()
+      knowledge?.chatChanged()
       outgoingComposer.invalidateChat()
     }
     composerElement?.removeEventListener('input', onComposerInput)
@@ -169,11 +173,13 @@ function startContentScript(): void {
     stopAuto('聊天已切换，自动接管已关闭')
     adapter.clearReplyHistory()
     reply?.chatChanged()
+    knowledge?.chatChanged()
     const mountGeneration = mountGuard.begin()
     const shadow = adapter.mountComposerToolbar()
     if (!shadow) {
       controller = undefined
       reply = undefined
+      knowledge = undefined
       return
     }
     const title = adapter.chatTitle()
@@ -225,6 +231,7 @@ function startContentScript(): void {
         stopAuto('已切换到手动话术')
         const current = reply
         current?.open()
+        void knowledge?.open()
         const revision = current?.getRevision()
         void send({ type: 'reply/disclosure' }).then(response => {
           if (current !== reply || !current?.getState().open || current.getRevision() !== revision) return
@@ -238,6 +245,9 @@ function startContentScript(): void {
         await send({ chatTitle: currentTitle, targetLanguage: language, type: 'chat-language/set' })
       },
     })
+    const repaintKnowledge = () => {
+      if (reply) replyView.render(reply.getState(), knowledge?.getState(), controller?.canRestoreFilled() ?? false)
+    }
     const replyView = createReplyView(shadow, {
       generate: (options, style) => {
         stopAuto('已切换到手动话术')
@@ -248,7 +258,7 @@ function startContentScript(): void {
           if (response?.type === 'reply/disclosure' && response.acknowledged) void current.generate(options, style)
         }).catch(() => current?.cancel())
       },
-      change: () => { stopAuto('生成要求已修改，请重新开启接管'); reply?.optionsChanged() }, close: () => reply?.close(), cancel: () => reply?.cancel(),
+      change: () => { stopAuto('生成要求已修改，请重新开启接管'); reply?.optionsChanged() }, close: () => { reply?.close(); knowledge?.close() }, cancel: () => reply?.cancel(),
       fill: () => { outgoingComposer.invalidateDraft(); controller?.onComposerInput(); void reply?.fill() },
       restore: () => { outgoingComposer.invalidateDraft(); controller?.onComposerInput(); void reply?.restore() },
       memory: {
@@ -262,6 +272,41 @@ function startContentScript(): void {
         setChat: (list, value) => autoPolicy.setChat(list, value),
         setAllowlistEnabled: enabled => autoPolicy.setAllowlistEnabled(enabled),
         setSchedule: schedule => autoPolicy.setSchedule(schedule),
+      },
+      knowledge: {
+        search: query => { void knowledge?.search(query) },
+        recommend: () => { void knowledge?.recommend() },
+        acknowledge: () => { void knowledge?.acknowledge() },
+        fill: (_card, text, result) => {
+          stopAuto('已使用知识卡片')
+          const write = controller?.onFillText(text, () => knowledge?.isCurrentResult(result) ?? false)
+          if (write) void write.then(success => {
+            if (success) reply?.draftChanged('reply_filled')
+            repaintKnowledge()
+          })
+        },
+        restore: () => {
+          const write = controller?.onRestore()
+          if (write) void write.then(success => {
+            if (success) reply?.draftChanged('reply_restored')
+            repaintKnowledge()
+          })
+        },
+        copy: async text => {
+          if (navigator.clipboard?.writeText) {
+            try { await navigator.clipboard.writeText(text); return } catch { /* Fall through to the user-gesture copy path. */ }
+          }
+          const doc = shadow.ownerDocument
+          const area = doc.createElement('textarea')
+          area.value = text
+          area.style.position = 'fixed'
+          area.style.opacity = '0'
+          shadow.append(area)
+          area.select()
+          const copied = doc.execCommand('copy')
+          area.remove()
+          if (!copied) throw new Error('clipboard_unavailable')
+        },
       },
     })
     reply = createReplyAssistant(adapter, {
@@ -277,7 +322,26 @@ function startContentScript(): void {
         if (response?.type !== 'reply/suggest') throw bridgeError(response)
         return response.result
       },
-    }, () => outgoingComposer.getTargetLanguage() as TargetLanguage, state => replyView.render(state), () => detectedLanguage)
+    }, () => outgoingComposer.getTargetLanguage() as TargetLanguage, state => replyView.render(state, knowledge?.getState(), controller?.canRestoreFilled() ?? false), () => detectedLanguage)
+    knowledge = createKnowledgeAssistant(adapter, {
+      async disclosure() {
+        const response = await send({ type: 'reply/disclosure' })
+        if (response?.type !== 'reply/disclosure') throw bridgeError(response)
+        return response.acknowledged
+      },
+      async acknowledge() {
+        const response = await send({ type: 'reply/disclosure', acknowledged: true })
+        if (response?.type !== 'reply/disclosure') throw bridgeError(response)
+        return response.acknowledged
+      },
+      async search(query, source) {
+        const response = await send({ type: 'knowledge/search', query, source })
+        if (response?.type !== 'knowledge/search') throw bridgeError(response)
+        return response.result
+      },
+    }, state => {
+      if (reply) replyView.render(reply.getState(), state, controller?.canRestoreFilled() ?? false)
+    })
     auto = createAutoReply({
       snapshot: () => adapter.autoSnapshot(),
       collect: (caps, current) => adapter.collectReplyHistory({ maxMessages: caps.max_messages, maxChars: caps.max_context_chars }, current, () => {}),
@@ -319,6 +383,7 @@ function startContentScript(): void {
       translator.chatChanged()
       outgoingComposer.invalidateChat()
       reply?.chatChanged()
+      knowledge?.chatChanged()
       void mountToolbar()
     } else if (!adapter.hasToolbar() && adapter.inspectChat().kind === 'direct') {
       // WhatsApp re-rendered the footer and dropped our host.

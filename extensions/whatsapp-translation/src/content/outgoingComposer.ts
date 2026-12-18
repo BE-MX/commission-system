@@ -91,6 +91,19 @@ export function createOutgoingComposer(
     return false
   }
 
+  /** Fill reviewed text through the same adapter write lock and restore point. */
+  async function replaceWithText(text: string, isCurrent: () => boolean = () => true): Promise<boolean> {
+    if (adapter.inspectChat().kind !== 'direct') return false
+    const original = adapter.readComposer()
+    const normalized = text.replace(/\s+/gu, ' ').trim()
+    const replaced = await adapter.replaceComposer(normalized, isCurrent)
+    if (replaced && isCurrent()) {
+      restorePoint = { original, translated: normalized }
+      preview = undefined
+    }
+    return replaced
+  }
+
   /** Put the Chinese draft back. Only valid while the composer still holds the translated text untouched. */
   async function restoreOriginal(): Promise<boolean> {
     const candidate = restorePoint
@@ -143,6 +156,7 @@ export function createOutgoingComposer(
     },
     previewIsFresh,
     replaceWithPreview,
+    replaceWithText,
     restoreOriginal,
     setTargetLanguage(language: string): void {
       if (language === targetLanguage) return

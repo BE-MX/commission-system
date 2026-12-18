@@ -8,6 +8,9 @@ import { createMemoryView, renderHandoff } from '@/content/replyMemoryView'
 import type { MemoryHandlers } from '@/content/replyMemoryView'
 import { createPolicyView } from '@/content/replyPolicyView'
 import type { PolicyHandlers } from '@/content/replyPolicyView'
+import { createKnowledgeView } from '@/content/knowledgeView'
+import type { KnowledgeHandlers } from '@/content/knowledgeView'
+import type { KnowledgeState } from '@/content/knowledgeAssistant'
 
 export const REPLY_COPY: Record<string, string> = {
   reply_memory_disabled: '当前服务未启用询盘记录。', reply_memory_not_found: '记录不存在、已到期或不属于当前账号和设备。',
@@ -51,6 +54,7 @@ export function createReplyView(shadow: ShadowRoot, handlers: {
   change: () => void; close: () => void; cancel: () => void; fill: () => void; restore: () => void
   memory?: MemoryHandlers
   policy?: PolicyHandlers
+  knowledge?: KnowledgeHandlers
 }) {
   const doc = shadow.ownerDocument
   const root = doc.createElement('section')
@@ -98,19 +102,20 @@ export function createReplyView(shadow: ShadowRoot, handlers: {
   const replyPane = el('div', '', 'reply-pane')
   const contextPane = el('div', '', 'reply-pane')
   const memoryPane = el('div', '', 'reply-pane')
-  const panels = [replyPane, contextPane, memoryPane]
+  const knowledgePane = el('div', '', 'reply-pane')
+  const panels = [replyPane, contextPane, memoryPane, knowledgePane]
   const tabButtons: HTMLButtonElement[] = []
   function selectTab(index: number) {
     panels.forEach((panel, i) => { panel.hidden = i !== index; tabButtons[i].setAttribute('aria-selected', String(i === index)); tabButtons[i].tabIndex = i === index ? 0 : -1 })
   }
-  for (const [index, label] of ['建议回复', '聊天上下文', '询盘与接管'].entries()) {
+  for (const [index, label] of ['建议回复', '聊天上下文', '询盘与接管', '知识'].entries()) {
     const tab = button(label, () => selectTab(index)); tab.setAttribute('role', 'tab')
     tab.id = `reply-tab-${index}`; tab.setAttribute('aria-controls', `reply-pane-${index}`)
     const panel = panels[index]; panel.id = `reply-pane-${index}`; panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id)
     tab.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (index + (event.key === 'ArrowRight' ? 1 : 2)) % 3
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? panels.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : panels.length - 1)) % panels.length
       selectTab(next); tabButtons[next].focus()
     })
     tabButtons.push(tab); tabs.append(tab)
@@ -129,12 +134,16 @@ export function createReplyView(shadow: ShadowRoot, handlers: {
   if (memoryView) { memoryView.root.open = true; memoryPane.append(memoryView.root) }
   else memoryPane.append(el('p', '当前未启用询盘记录。', 'reply-caption'))
   if (policyView) memoryPane.append(policyView.root)
+  const knowledgeView = handlers.knowledge ? createKnowledgeView(doc, handlers.knowledge, disclosure.textContent) : undefined
+  if (knowledgeView) knowledgePane.append(knowledgeView.root)
+  else knowledgePane.append(el('p', '当前未启用知识查询。', 'reply-caption'))
   card.append(head, tabs, status, ...panels, actions)
   root.append(card); shadow.append(style, root)
   return {
     options,
-    render(state: ReplyState) {
+    render(state: ReplyState, knowledgeState: KnowledgeState = { query: '', loading: false, recommending: false, acknowledged: false }, knowledgeCanRestore = false) {
       root.hidden = !state.open
+      knowledgeView?.render(knowledgeState, knowledgeCanRestore)
       if (state.capabilities) {
         const caps = state.capabilities
         defaultLimit.textContent = '加载历史并生成'
