@@ -20,6 +20,7 @@ from app.invoice.settlement_models import ShipmentSettlement, SettlementItem, Sh
 from app.invoice.settlement_pricing import quote_settlement, _cents, _round_ratio, _format
 from app.invoice.settlement_service import digest
 from app.shipping_inspection.models import ShippingInspection
+from app.lot_inventory import picks as lot_picks
 from app.commerce_shadow.hooks import observe_command
 
 
@@ -215,6 +216,7 @@ def act(db, identity, body, user, action):
                     finance.adjust_receivable(db, freight.id, AdjustmentCreate(request_key=f"freight-cancel:{event.id}",
                         expected_version=freight.version, invoice_id=invoice.id, amount=-delta,
                         business_date=body.business_date, reason=body.reason), user)
+            lot_picks.release(db, outbound, commerce._actor(user))
             row.state, outbound.status = "cancelled", "local_cancelled"
         elif action == "ship":
             if row.state != "ready" or outbound.status != "local_ready":
@@ -226,6 +228,7 @@ def act(db, identity, body, user, action):
                     or inspection.local_outbound_id != outbound.id or inspection.local_outbound_version != outbound.payload["outbound_version"]):
                 raise ValueError("请完成当前出库明细的发货检验并刷新版本")
             _lock_warehouses(db, [outbound.payload["warehouse_id"]])
+            lot_picks.require_complete(db, outbound)
             documents = []
             reservations = []
             for item in sorted(outbound.payload["items"], key=lambda item: item["invoice_item_id"]):
@@ -240,7 +243,7 @@ def act(db, identity, body, user, action):
                             f"dispatch-reserve:{event.id}:{item['invoice_item_id']}", commerce._actor(user))
                         reservations.append(reserved.id)
                 document = consume_line(db, item["invoice_item_id"], outbound.payload["warehouse_id"], item["qty"],
-                    f"shipment:{event.id}:{item['invoice_item_id']}", record_id(outbound), commerce._actor(user))
+                    f"shipment:{event.id}:{item['invoice_item_id']}", record_id(outbound), commerce._actor(user), lot_outbound_id=outbound.id)
                 documents.append(document.id)
             for app in apps:
                 if app.settlement_id == row.id and app.status == "reserved":

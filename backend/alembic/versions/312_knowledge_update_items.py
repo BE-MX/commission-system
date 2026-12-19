@@ -5,8 +5,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import mysql
 
 
-revision = "307_knowledge_update_items"
-down_revision = "306_knowledge_hub_batch1"
+revision = "312_knowledge_update_items"
+down_revision = "311_knowledge_hub_batch1"
 branch_labels = None
 depends_on = None
 

@@ -11,13 +11,14 @@ import ImageBindingDialog from './ImageBindingDialog.vue'
 import AssignFamilyDialog from './AssignFamilyDialog.vue'
 import FamilyPanel from './FamilyPanel.vue'
 import SwatchPanel from './SwatchPanel.vue'
-import { gradeLabels } from './familyConfiguration.mjs'
+import VideoPanel from './VideoPanel.vue'
+import { gradeLabels, specText } from './familyConfiguration.mjs'
 import { CATALOG_STATUS } from './portalStatus'
 
 const auth = useAuthStore(), error = ref(''), notice = ref(''), editor = ref(null), imageItem = ref(null)
 const tab = ref('items'), families = ref([]), selected = ref([]), assigning = ref(false)
 const columnDefs = [
-  { key: 'model', label: '标准型号' }, { key: 'color', label: '颜色' }, { key: 'family', label: '产品族 / 工艺档' },
+  { key: 'model', label: '标准型号' }, { key: 'color', label: '颜色' }, { key: 'family', label: '产品族 / 工艺档或规格' },
   { key: 'source', label: '来源' }, { key: 'conversion', label: '销售换算' }, { key: 'status', label: '状态' },
 ]
 const { density, densityClass, visibleKeys, panelRef, isFullscreen, toggleFullscreen } = useTableView('portal-catalog', columnDefs)
@@ -34,7 +35,10 @@ async function loadFamilies() {
 }
 const familyName = code => families.value.find(family => family.code === code)?.display_name || code
 function clear() { sequence++; controller?.abort(); familyController?.abort(); list.value = []; total.value = 0; editor.value = null; imageItem.value = null; assigning.value = false; selected.value = []; error.value = ''; notice.value = '' }
-watch(() => [auth.accessToken, auth.user], clear)
+watch(() => [auth.accessToken, auth.user], () => {
+  clear()
+  if (tab.value === 'videos') tab.value = 'items'
+})
 onMounted(loadFamilies)
 onBeforeUnmount(() => { disposed = true; clear() })
 function changed(text) { notice.value = text; fetchList() }
@@ -50,6 +54,7 @@ function familiesChanged() { loadFamilies(); fetchList() }
         <el-tab-pane label="商品 SKU" name="items" />
         <el-tab-pane label="产品族" name="families" />
         <el-tab-pane label="色块库" name="swatches" />
+        <el-tab-pane label="商品视频" name="videos" />
       </el-tabs>
       <template v-if="tab === 'items'">
         <FilterBar label="门户商品筛选" :loading="loading" :pending="hasPendingSearch" @search="handleSearch" @reset="handleReset">
@@ -69,7 +74,12 @@ function familiesChanged() { loadFamilies(); fetchList() }
           <el-table-column type="selection" min-width="48" :sortable="false" />
           <el-table-column v-if="visibleKeys.includes('model')" prop="display_name" label="标准型号" min-width="180" max-width="300" show-overflow-tooltip />
           <el-table-column v-if="visibleKeys.includes('color')" prop="color_name" label="颜色" min-width="120" max-width="220" show-overflow-tooltip />
-          <el-table-column v-if="visibleKeys.includes('family')" label="产品族 / 工艺档" min-width="180" max-width="280" :sort-by="row => row.family_code ? familyName(row.family_code) : ''"><template #default="{ row }"><template v-if="row.family_code">{{ familyName(row.family_code) }}<span class="cell-hint">{{ gradeLabels[row.grade] }}</span></template><span v-else class="cell-hint">未归类</span></template></el-table-column>
+          <el-table-column v-if="visibleKeys.includes('family')" label="产品族 / 工艺档或规格" min-width="210" max-width="280" :sort-by="row => row.family_code ? familyName(row.family_code) : ''">
+            <template #default="{ row }">
+              <template v-if="row.family_code">{{ familyName(row.family_code) }}<span class="cell-hint">{{ row.option_values != null ? specText(row.option_values) : gradeLabels[row.grade] }}</span></template>
+              <span v-else class="cell-hint">未归类</span>
+            </template>
+          </el-table-column>
           <el-table-column v-if="visibleKeys.includes('source')" label="来源" min-width="160" max-width="260" :sort-by="row => `${row.product_id}/${row.sku_id}`" show-overflow-tooltip><template #default="{ row }">{{ row.product_id }} / {{ row.sku_id }}</template></el-table-column>
           <el-table-column v-if="visibleKeys.includes('conversion')" label="销售换算" min-width="170" max-width="260" :sort-by="row => Number(row.conversion_factor)" show-overflow-tooltip><template #default="{ row }">1 {{ row.sale_unit }} = {{ row.conversion_factor }} {{ row.inventory_unit }}</template></el-table-column>
           <el-table-column v-if="visibleKeys.includes('status')" prop="status" label="状态" min-width="120" max-width="170"><template #default="{ row }"><StatusBadge :value="row.status" :dictionary="CATALOG_STATUS" effect="plain" /></template></el-table-column>
@@ -78,7 +88,8 @@ function familiesChanged() { loadFamilies(); fetchList() }
         <el-pagination class="pager" :current-page="page" :page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="handlePageChange" @size-change="handleSizeChange" />
       </template>
       <FamilyPanel v-else-if="tab === 'families'" @changed="familiesChanged" />
-      <SwatchPanel v-else />
+      <SwatchPanel v-else-if="tab === 'swatches'" />
+      <VideoPanel v-else :families="families" :fullscreen="isFullscreen" @fullscreen="toggleFullscreen" />
     </div>
     <ImageBindingDialog v-if="imageItem" :key="imageItem" :item-id="imageItem" @close="imageItem = null" @changed="changed" />
     <CatalogItemDialog v-if="editor" :item-id="editor.id" @close="editor = null" @changed="changed" />

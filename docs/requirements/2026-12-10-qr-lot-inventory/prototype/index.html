@@ -1,0 +1,1330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>仓库扫码出入库 · 高仿真原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ============ 颜色：与手机发货质检页同一套（frontend/src/styles/tokens.css 金色系） ============ */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-press: 160ms; --t-fast: 150ms; --t-base: 220ms;
+  /* 主站原值：--color-primary / --color-primary-text / --color-primary-light / --color-gold-soft / --button-primary */
+  --st-primary: #D4941C; --st-primary-text: #895B0C; --st-primary-light: rgba(212, 148, 28, 0.08); --st-primary-glow: rgba(212, 148, 28, 0.25);
+  --st-gold-soft: #FDF4DC; --st-btn: #E0A50B; --st-btn-hover: #C9930A; --st-btn-ink: #ffffff;
+  /* --page-bg / --card-bg / --border-color / --text-primary / --text-secondary / --text-tertiary */
+  --bg: #f0f2f7; --surface: #ffffff; --surface-2: #f6f7fa; --line: #e2e5ef; --line-strong: #cbd1de;
+  --ink: #1a1a2e; --ink-2: #4a5568; --ink-3: #606771;
+  --primary: var(--st-btn); --primary-ink: var(--st-btn-ink);
+  /* 选中、批号标签、焦点等强调色也用金色系（不再用蓝色） */
+  --info: var(--st-primary-text); --info-soft: var(--st-gold-soft); --info-line: #EBCB7E;
+  /* 状态色：--color-success / --tag-success-* / --tag-warning-* / --tag-danger-* */
+  --ok: #237E57; --ok-soft: #E4F7F3; --ok-line: #A8E3D6;
+  --warn: #9A4E08; --warn-soft: #FEF0DE; --warn-line: #F4CCA0;
+  --bad: #C62A30; --bad-soft: #FDEBEC; --bad-line: #F6C6CA;
+  --frozen: #4a5568; --frozen-soft: #eef0f5;
+  --shadow: 0 10px 30px rgba(26, 26, 46, .12), 0 2px 6px rgba(26, 26, 46, .06);
+  --demo-bg: #11161d; --demo-ink: #d7dee8; --demo-chip: #232c38;
+}
+/* 车间强光：同一金色系加深，白字按钮对比度 ≥ 4.5 */
+[data-theme="high-contrast"] {
+  --st-primary: #A8700A; --st-primary-text: #6B4505; --st-gold-soft: #FBEAC2; --st-btn: #8A5A06; --st-btn-hover: #744B05;
+  --bg: #e7e9ef; --line: #9aa1b2; --line-strong: #5d6476;
+  --ink: #0f0f1c; --ink-2: #2d3442; --ink-3: #3f4654;
+  --info-line: #C9A04A;
+  --ok: #14603F; --ok-line: #6FC2AB; --warn: #7A3D05; --warn-line: #D9A46A; --bad: #A3191F; --bad-line: #E3959A;
+  --frozen: #2d3442;
+}
+/* 深色：主站的暖棕黑配色（--card-bg #1E1B18 / --border-color #433B31 / --color-primary-text #F5CB5C） */
+[data-theme="dark"] {
+  --st-primary: #E0A93A; --st-primary-text: #F5CB5C; --st-primary-light: rgba(224, 169, 58, 0.13); --st-gold-soft: rgba(224, 169, 58, 0.13);
+  --st-btn: #E0A50B; --st-btn-ink: #1E1B18;
+  --bg: #15120F; --surface: #1E1B18; --surface-2: #25211C; --line: #433B31; --line-strong: #5C5246;
+  --ink: #F1EEE8; --ink-2: #C4BBB0; --ink-3: #A7A39C;
+  --info-line: rgba(224, 169, 58, 0.38);
+  --ok: #5CC596; --ok-soft: rgba(92, 197, 150, 0.13); --ok-line: rgba(92, 197, 150, 0.35);
+  --warn: #F7B57A; --warn-soft: #3C2B1C; --warn-line: #6B4A2B;
+  --bad: #FFA1A5; --bad-soft: #3F2425; --bad-line: #6E3A3C;
+  --frozen: #C4BBB0; --frozen-soft: #2A251E;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+/* 别名在主题所在的元素上重新取值，否则深色 / 高对比会沿用根节点的浅色值 */
+.device { --primary: var(--st-btn); --primary-ink: var(--st-btn-ink); --info: var(--st-primary-text); --info-soft: var(--st-gold-soft); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; }
+body { font-family: "DM Sans", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #2a313b; color: var(--ink); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+
+/* ============ 演示栏（不属于产品界面） ============ */
+.demo { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 16px; background: var(--demo-bg); color: var(--demo-ink); font-size: 13px; }
+.demo b { font-weight: 600; color: #fff; }
+.demo .grp { display: flex; gap: 4px; align-items: center; }
+.demo button, .demo select { background: var(--demo-chip); border: 1px solid #334050; color: var(--demo-ink); border-radius: 7px; padding: 5px 10px; font-size: 12.5px; }
+.demo button.on { background: #e8edf3; color: #11161d; border-color: #e8edf3; }
+.demo .hint { opacity: .7; }
+
+/* ============ 设备框 ============ */
+.stage { display: flex; justify-content: center; padding: 18px 12px 40px; }
+.device { container-type: inline-size; position: relative; width: 1280px; max-width: 100%; height: 800px; background: var(--bg); color: var(--ink); border-radius: 18px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.4); transition: background-color var(--t-base) ease; }
+.device.phone { width: 390px; height: 844px; border-radius: 38px; border: 10px solid #0b0e12; }
+
+/* ============ 通用部件 ============ */
+.press { transition: transform var(--t-press) var(--ease-out), background-color var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease, opacity var(--t-fast) ease; }
+.press:active:not(:disabled) { transform: scale(.97); }
+.btn { height: 44px; padding: 0 14px; border-radius: 11px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; font-size: 14px; white-space: nowrap; }
+.btn.primary { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.btn.ghost { background: transparent; }
+.btn:disabled { opacity: .45; cursor: default; }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.chip.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
+.chip.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn); }
+.chip.bad { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad); }
+.chip.info { background: var(--info-soft); border-color: var(--info-line); color: var(--info); }
+.chip.frozen { background: var(--frozen-soft); border-color: transparent; color: var(--frozen); }
+.muted { color: var(--ink-3); }
+.num { font-variant-numeric: tabular-nums; }
+svg.i { width: 18px; height: 18px; flex-shrink: 0; }
+
+/* ============ 工作台布局 ============ */
+.app { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.topbar { flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 12px 18px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; font-size: 17px; letter-spacing: .5px; margin-right: 4px; }
+.wh { height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); padding: 0 8px; font-size: 13px; font-weight: 600; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.pill .tm { display: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
+.spacer { flex: 1; }
+.iconbtn { width: 36px; height: 36px; display: inline-grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); flex-shrink: 0; }
+
+.tabs { flex-shrink: 0; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin: 14px 18px 0; padding: 4px; border-radius: 13px; background: var(--surface); border: 1px solid var(--line); }
+.tab { position: relative; z-index: 1; height: 42px; border: 0; background: transparent; border-radius: 10px; font-size: 15px; font-weight: 600; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.tab.on { color: var(--primary-ink); }
+.tab-ind { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 5); border-radius: 10px; background: var(--primary); transition: transform var(--t-base) var(--ease-in-out); }
+
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 14px 18px 18px; }
+.col { min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+.card h3 { margin: 0 0 10px; font-size: 14px; color: var(--ink-3); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.rec-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.rec-head h3 { margin: 0; }
+.rec-toggle { display: none; margin-left: auto; border: 0; background: transparent; color: var(--info); font-size: 13px; font-weight: 600; padding: 4px 6px; }
+
+.subseg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); margin-bottom: 12px; }
+.subseg button { border: 0; background: transparent; height: 34px; padding: 0 14px; border-radius: 8px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.subseg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+
+.scanzone { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 18px; border-radius: 14px; border: 1.5px dashed var(--line-strong); background: var(--surface-2); }
+.scanzone.compact { padding: 12px 14px; gap: 12px; }
+.scanzone .ico { width: 50px; height: 50px; border-radius: 14px; display: grid; place-items: center; background: var(--primary); color: var(--primary-ink); }
+.scanzone.compact .ico { width: 40px; height: 40px; border-radius: 11px; }
+.scanzone .ico svg { width: 26px; height: 26px; }
+.scanzone.compact .ico svg { width: 22px; height: 22px; }
+.scanzone .t { font-size: 18px; font-weight: 700; }
+.scanzone.compact .t { font-size: 15.5px; }
+.scanzone .s { font-size: 13px; color: var(--ink-3); margin-top: 3px; line-height: 1.4; }
+.cam { height: 44px; padding: 0 14px; border-radius: 11px; border: 0; background: var(--primary); color: var(--primary-ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+.sub-divider { margin: 14px 0 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); display: flex; align-items: center; justify-content: space-between; }
+.search { position: relative; }
+.search input { width: 100%; height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); padding: 0 14px 0 40px; font-size: 15px; }
+.search svg { position: absolute; left: 13px; top: 14px; color: var(--ink-3); }
+.results { margin-top: 8px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.res { display: flex; gap: 10px; align-items: center; padding: 11px 14px; background: var(--surface); border: 0; border-bottom: 1px solid var(--line); text-align: left; }
+.res:last-child { border-bottom: 0; }
+.res .m { font-weight: 600; }
+.res .a { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+.res .q { margin-left: auto; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; font-size: 14px; border: 1px solid transparent; }
+.banner .btxt { flex: 1; min-width: 0; }
+.banner b { display: block; font-size: 15px; line-height: 1.35; }
+.banner span { display: block; margin-top: 2px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.banner .bx { width: 28px; height: 28px; margin: -2px -4px -2px 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); display: grid; place-items: center; flex-shrink: 0; }
+.banner.ok { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
+.banner.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn); }
+.banner.bad { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad); }
+.banner.idle { background: var(--surface); border-color: var(--line); color: var(--ink-2); }
+
+.note-head { display: flex; align-items: center; gap: 8px; }
+.note-head input { flex: 1; min-width: 0; height: 44px; border-radius: 11px; border: 1px solid var(--line); background: var(--surface); padding: 0 12px; font-size: 14.5px; }
+.lines { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.line { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); text-align: left; }
+.line .m { font-weight: 600; font-size: 15px; }
+.line .a { font-size: 12.5px; color: var(--ink-3); }
+.line .r { grid-row: 1 / span 2; grid-column: 2; text-align: right; }
+.line .r b { font-size: 17px; }
+.line.done { opacity: .6; }
+
+.records { flex: 1; min-height: 0; overflow: auto; margin: 0 -16px -16px; }
+.rec { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 11px 16px; border-top: 1px solid var(--line); transition: background-color 280ms ease; }
+.rec.fresh { background: var(--info-soft); transition: none; }
+.rec .k { grid-row: 1 / span 2; }
+.rec .p { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec .d { font-size: 12px; color: var(--ink-3); }
+.rec .q { grid-row: 1 / span 2; grid-column: 3; text-align: right; font-weight: 700; font-size: 15px; }
+.rec.undone .p, .rec.undone .q { text-decoration: line-through; color: var(--ink-3); }
+.empty { padding: 24px 16px; text-align: center; color: var(--ink-3); font-size: 13px; }
+
+/* ============ 操作面板（电脑居中，手机底部升起） ============ */
+.scrim { position: absolute; inset: 0; z-index: 20; background: rgba(10, 14, 20, .42); opacity: 0; pointer-events: none; transition: opacity var(--t-fast) ease; }
+.scrim.on { opacity: 1; pointer-events: auto; transition-duration: var(--t-base); }
+.sheet { position: absolute; z-index: 21; left: 50%; top: 50%; width: 520px; max-height: calc(100% - 48px); overflow: auto; background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 20px; opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scale(.97); transition: opacity var(--t-fast) ease, transform var(--t-fast) var(--ease-out); }
+.sheet.on { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%) scale(1); transition-duration: var(--t-base); }
+.sheet.instant, .scrim.instant { transition: none !important; }
+.sh-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.sh-head h2 { margin: 0; font-size: 19px; }
+.sh-head .x { margin-left: auto; }
+.lot { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--surface-2); }
+.lot .m { font-size: 17px; font-weight: 700; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.lot .a { margin-top: 3px; font-size: 13.5px; color: var(--ink-2); }
+.lot .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.stats div { text-align: center; }
+.stats small { display: block; font-size: 12px; color: var(--ink-3); }
+.stats b { font-size: 22px; }
+.prodline { margin-top: 8px; font-size: 12.5px; color: var(--ink-3); line-height: 1.4; }
+.prodline.warn { color: var(--warn); }
+.field { margin-top: 14px; }
+.field > label, .field > .lbl { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 7px; }
+.qty { display: grid; grid-template-columns: 56px 1fr 56px; gap: 8px; }
+.qty button { height: 60px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); font-size: 26px; font-weight: 500; }
+.qty input { height: 60px; border-radius: 14px; border: 2px solid var(--line-strong); background: var(--surface); text-align: center; font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 0; }
+.qty input:focus { border-color: var(--info); outline: none; }
+.qty input.err { border-color: var(--bad); }
+.limit { margin-top: 7px; font-size: 13px; color: var(--ink-3); min-height: 18px; line-height: 1.4; }
+.limit.err { color: var(--bad); font-weight: 600; }
+.limit.diff-gain { color: var(--ok); font-weight: 600; }
+.limit.diff-loss { color: var(--warn); font-weight: 600; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opt { height: 38px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.opt.on { background: var(--info-soft); border-color: var(--info); color: var(--info); }
+.txt { width: 100%; height: 44px; border-radius: 11px; border: 1px solid var(--line); background: var(--surface); padding: 0 12px; font-size: 14px; }
+.field > label.check, .check { display: flex; margin-bottom: 0; color: var(--ink); align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); font-weight: 600; font-size: 14px; }
+.check input { width: 20px; height: 20px; accent-color: var(--primary); }
+.check .copies { margin-left: auto; display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--ink-2); }
+.check .copies input { width: 64px; height: 36px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); text-align: center; font-weight: 700; }
+.toggle2 { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); }
+.toggle2 button { height: 40px; border: 0; border-radius: 9px; background: transparent; font-weight: 600; color: var(--ink-2); font-size: 14px; }
+.toggle2 button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+.confirm { margin-top: 16px; width: 100%; height: 54px; border-radius: 14px; border: 0; background: var(--primary); color: var(--primary-ink); font-size: 16.5px; font-weight: 700; }
+.confirm:disabled { opacity: .4; cursor: default; }
+.lotlist { display: flex; flex-direction: column; gap: 8px; }
+.lotrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); text-align: left; }
+.lotrow .b { font-weight: 700; }
+.lotrow .a { font-size: 12.5px; color: var(--ink-3); }
+.lotrow .r { grid-row: 1 / span 2; grid-column: 2; text-align: right; font-size: 13px; }
+.lotrow.new { border-style: dashed; color: var(--info); font-weight: 600; grid-template-columns: 1fr; }
+
+/* 标签示意（四行 + 右侧二维码；黑底款式文字区反色） */
+.label { display: grid; grid-template-columns: 3fr 1fr; width: 250px; height: 150px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line-strong); background: #fff; color: #000; margin-top: 4px; }
+.label .lt { display: grid; grid-template-rows: repeat(4, 1fr); padding: 6px 8px; font-weight: 600; font-size: 13px; line-height: 1.1; }
+.label .lt div { display: flex; align-items: center; overflow: hidden; }
+.label .lt div.big { font-size: 20px; }
+.label.inv .lt { background: #000; color: #fff; }
+.label .qr { display: grid; place-items: center; background: #fff; }
+
+/* ============ 提示（顶部，6 秒可撤销） ============ */
+.toast { position: absolute; z-index: 30; left: 50%; top: 14px; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 28px); padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--primary); color: var(--primary-ink); box-shadow: var(--shadow); font-size: 14px; font-weight: 600; opacity: 0; pointer-events: none; transform: translate(-50%, -8px); transition: opacity var(--t-fast) ease, transform var(--t-fast) var(--ease-out); }
+.toast.on { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); transition-duration: 200ms; }
+.toast button { height: 32px; padding: 0 12px; border-radius: 9px; border: 0; background: rgba(255,255,255,.18); color: inherit; font-weight: 700; white-space: nowrap; }
+[data-theme="dark"] .toast button { background: rgba(0,0,0,.12); }
+
+/* ============ 摄像头扫码层（手机） ============ */
+.camera { position: absolute; inset: 0; z-index: 40; background: #05070a; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; text-align: center; opacity: 0; pointer-events: none; transition: opacity var(--t-base) ease; }
+.camera.on { opacity: 1; pointer-events: auto; }
+.finder { position: relative; width: 220px; height: 220px; flex-shrink: 0; }
+.finder i { position: absolute; width: 36px; height: 36px; border: 4px solid #fff; }
+.finder i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-radius: 12px 0 0 0; }
+.finder i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-radius: 0 12px 0 0; }
+.finder i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 12px; }
+.finder i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-radius: 0 0 12px 0; }
+.camera .tip { font-size: 15px; font-weight: 600; max-width: 280px; line-height: 1.4; }
+.camera .sim { display: flex; flex-direction: column; gap: 6px; width: 280px; max-height: 250px; overflow: auto; }
+.camera .sim button { min-height: 36px; padding: 6px 10px; border-radius: 10px; border: 1px solid #39424e; background: #161b22; color: #dfe6ee; font-size: 12.5px; text-align: left; }
+.camera .close { height: 44px; padding: 0 26px; border-radius: 22px; border: 0; background: #fff; color: #000; font-weight: 700; }
+
+/* ============ 手机发货质检页：照现有 station.css 还原，只新增扫码出库入口与数量进度 ============ */
+.ship { position: absolute; inset: 0; overflow: auto; background: var(--bg); }
+.st { max-width: 580px; margin: 0 auto; padding: 20px 20px 120px; color: var(--ink); }
+.st-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.st-brand { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 750; }
+.st-brand img { width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0; }
+.st-link { display: flex; align-items: center; gap: 6px; min-height: 44px; background: none; border: 0; color: var(--st-btn); padding: 0; font-size: 13px; }
+.identity-card { position: sticky; top: 8px; z-index: 5; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; padding: 18px 20px; border: 1px solid var(--st-primary); border-radius: 20px; background: var(--st-gold-soft); box-shadow: 0 4px 20px var(--st-primary-light); min-height: 112px; margin-bottom: 20px; }
+.identity-eyebrow { font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.identity-name { display: flex; align-items: center; gap: 10px; font-size: 30px; font-weight: 800; line-height: 1.4; margin: 3px 0; }
+.identity-name svg { width: 28px; height: 28px; color: var(--st-primary-text); }
+.identity-caption { font-size: 11px; color: var(--ink-2); }
+.identity-text { min-width: 0; }
+.st-scan { height: 56px; padding: 0 16px; border-radius: 14px; border: 0; background: var(--primary); color: var(--primary-ink); font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.st-scan svg { width: 22px; height: 22px; }
+.station-success, .station-error { display: flex; gap: 12px; padding: 16px; border-radius: 14px; margin-bottom: 16px; font-size: 14px; line-height: 1.6; }
+.station-success { background: var(--ok-soft); color: var(--ink); }
+.station-success > svg { color: var(--ok); }
+.station-error { border: 1px solid var(--bad); background: var(--surface); color: var(--bad); }
+.station-success p, .station-error p { margin: 2px 0 0; font-size: 12px; color: var(--ink-2); }
+.station-card { border: 1px solid var(--line); background: var(--surface); padding: 20px; border-radius: 20px; margin-top: 16px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.section-heading h1, .section-heading h2 { font-size: 18px; margin: 0; }
+.section-heading > span { font-size: 11px; color: var(--ink-2); }
+.record-card > p { font-size: 15px; margin: 12px 0 4px; }
+.record-card > small { font-size: 12px; color: var(--ink-2); }
+.record-note { background: var(--bg); padding: 12px; margin: 16px 0; border-radius: 10px; line-height: 1.6; font-size: 13px; }
+.record-badge { padding: 6px 10px; border-radius: 20px; background: var(--st-primary-light); white-space: nowrap; font-size: 12px; }
+.item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.item-index { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-weight: 700; }
+.item-qty { display: inline-flex; align-items: center; gap: 8px; }
+.item-qty b { font-size: 16px; color: var(--ink); margin-left: 4px; }
+.item-qty b .done-n { color: var(--ink-3); }
+.item-qty b .done-n.part { color: var(--warn); }
+.item-qty b .done-n.full { color: var(--ok); }
+.item-qr { width: 40px; height: 40px; display: inline-grid; place-items: center; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); }
+.item-qr svg { width: 22px; height: 22px; }
+.item-qr.full { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.item-model { font-size: 24px; font-weight: 800; line-height: 1.4; margin: 16px 0 6px; }
+.item-attributes { font-size: 16px; line-height: 1.5; margin: 0; }
+.item-card.target { border-color: var(--info); box-shadow: 0 0 0 2px var(--info-soft); }
+.capture-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.capture-actions button { min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; font-weight: 600; }
+.media-empty { font-size: 13px; color: var(--ink-3); margin: 10px 0 0; }
+.remark-label { display: block; font-size: 16px; font-weight: 700; margin-bottom: 12px; }
+.st textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-size: 16px; background: var(--surface); min-height: 80px; }
+.st-help { font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.st-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+.st-submit, .st-secondary { display: flex; gap: 8px; align-items: center; justify-content: center; width: 100%; min-height: 52px; border-radius: 14px; border: 1px solid var(--line); font-size: 15px; font-weight: 650; }
+.st-submit { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.st-secondary { background: var(--surface); }
+.st-foot { text-align: center; font-size: 11px; color: var(--ink-3); padding: 24px 0 0; }
+.quick-actions { position: absolute; right: 16px; bottom: 20px; z-index: 6; display: flex; flex-direction: column; gap: 8px; }
+.quick-actions button { width: 54px; height: 54px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); font-size: 11px; box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.quick-actions button.primary { background: var(--primary); color: var(--primary-ink); }
+/* 演示用：标出本次新增的部分 */
+.device.mark-new .is-new { outline: 2px dashed var(--info); outline-offset: 3px; border-radius: 12px; }
+.device.mark-new .is-new-tag { display: inline-block; }
+.is-new-tag { display: none; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: var(--info); color: #fff; font-size: 11px; font-weight: 700; vertical-align: middle; }
+
+/* ============ 窄屏（手机）：容器宽度驱动，与设备框联动 ============ */
+@container (max-width: 760px) {
+  .topbar { padding: max(10px, env(safe-area-inset-top)) 14px 10px; gap: 8px; }
+  .brand { font-size: 16px; }
+  .wh { max-width: 88px; }
+  .pill .t { display: none; }
+  .pill .tm { display: inline; }
+  .pill { padding: 0 9px; }
+  .tabs { order: 9; margin: 0; border-radius: 0; border: 0; border-top: 1px solid var(--line); padding: 6px 8px max(8px, env(safe-area-inset-bottom)); }
+  .tab { flex-direction: column; gap: 2px; height: 50px; font-size: 12px; }
+  .tab svg.i { width: 22px; height: 22px; }
+  .tab-ind { top: 6px; bottom: auto; height: 50px; left: 8px; width: calc((100% - 16px) / 5); }
+  .body { grid-template-columns: 1fr; overflow: auto; padding: 12px 14px; align-content: start; gap: 12px; }
+  .col { min-height: auto; }
+  .subseg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .rec-toggle { display: inline-flex; align-items: center; }
+  .rec-card.collapsed .rec-head { margin-bottom: 0; }
+  .rec-card.collapsed .records { display: none; }
+  .records { max-height: none; overflow: visible; }
+  .scanzone { grid-template-columns: auto 1fr; padding: 14px; }
+  .scanzone .cam { grid-column: 1 / -1; height: 50px; justify-content: center; font-size: 15.5px; }
+  .scanzone .t { font-size: 16px; }
+  .sheet { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 92%; border-radius: 22px 22px 0 0; padding: 16px 16px max(18px, env(safe-area-inset-bottom)); transform: translateY(100%); transition: transform 200ms var(--ease-drawer), opacity 120ms ease; opacity: 1; }
+  .sheet.on { transform: translateY(0); transition: transform 280ms var(--ease-drawer); }
+  .sheet::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line-strong); margin: -4px auto 12px; }
+  .label { transform: scale(.92); transform-origin: left top; }
+}
+
+
+/* =====================================================================
+   仓库扫码工作台：按 ark-mobile-ui-xiaoyuzhou「工业轻盈」规范重做视觉与动效
+   只作用于工作台（.device[data-view="bench"]），手机发货质检页不受影响。
+   三套主题：high-contrast（车间强光，默认）/ 浅色 / 深色。
+   ===================================================================== */
+.device[data-view="bench"] {
+  /* 形状与动效按 ark-mobile-ui-xiaoyuzhou；颜色全部取自上面的主站金色系 */
+  --ark-border-hairline: var(--line); --ark-border-strong: var(--line-strong);
+  --ark-surface-float: color-mix(in srgb, var(--surface) 93%, transparent); --ark-mask-scrim: rgb(0 0 0 / .45);
+  --ark-text-primary: var(--ink); --ark-bg-surface: var(--surface);
+  --ark-shadow-card: 0 2px 8px rgb(26 26 46 / .05), 0 1px 2px rgb(26 26 46 / .03);
+  --ark-shadow-float: 0 6px 20px rgb(26 26 46 / .08), 0 1px 3px rgb(26 26 46 / .04);
+  --ark-ease-snappy: cubic-bezier(0.21, 0, 0.25, 1); --ark-ease-sheet: cubic-bezier(0, 0, 0.2, 1); --ark-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --shadow: var(--ark-shadow-float);
+  --t-press: 100ms; --t-fast: 150ms; --t-base: 200ms; --ease-out: var(--ark-ease-snappy); --ease-drawer: var(--ark-ease-sheet);
+}
+.device[data-view="bench"][data-theme="dark"] { --ark-mask-scrim: rgb(0 0 0 / .65); --ark-shadow-card: 0 2px 10px rgb(0 0 0 / .28); --ark-shadow-float: 0 8px 24px rgb(0 0 0 / .42); }
+.device[data-view="bench"][data-theme="high-contrast"] { --ark-surface-float: var(--surface); }
+/* 选中的模式、主按钮与发货质检页「提交验货」同款金色按钮 */
+.device[data-view="bench"] .btn.primary:hover:not(:disabled), .device[data-view="bench"] .confirm:hover:not(:disabled) { background: var(--st-btn-hover); }
+.device[data-view="bench"] .scanzone { background: var(--st-primary-light); }
+.device[data-view="bench"] .brand { display: inline-flex; align-items: center; gap: 8px; }
+.device[data-view="bench"] .brand img { width: 28px; height: 28px; border-radius: 7px; }
+/* 圆角阶梯 4 / 8 / 12–16，卡片用 1px 微描边 + 衰减阴影 */
+.device[data-view="bench"] .card { border-radius: 8px; border-color: var(--ark-border-hairline); box-shadow: var(--ark-shadow-card); }
+.device[data-view="bench"] .btn, .device[data-view="bench"] .cam, .device[data-view="bench"] .txt, .device[data-view="bench"] .note-head input,
+.device[data-view="bench"] .search input, .device[data-view="bench"] .wh, .device[data-view="bench"] .iconbtn,
+.device[data-view="bench"] .line, .device[data-view="bench"] .res, .device[data-view="bench"] .results, .device[data-view="bench"] .lotrow,
+.device[data-view="bench"] .lot, .device[data-view="bench"] .banner, .device[data-view="bench"] .opt, .device[data-view="bench"] .check,
+.device[data-view="bench"] .qty button, .device[data-view="bench"] .qty input, .device[data-view="bench"] .confirm,
+.device[data-view="bench"] .toggle2, .device[data-view="bench"] .subseg, .device[data-view="bench"] .toast { border-radius: 8px; }
+.device[data-view="bench"] .chip { border-radius: 4px; height: 24px; padding: 0 8px; }
+.device[data-view="bench"] .toggle2 button, .device[data-view="bench"] .subseg button, .device[data-view="bench"] .tab, .device[data-view="bench"] .tab-ind { border-radius: 6px; }
+.device[data-view="bench"] .tabs { border-radius: 10px; border-color: var(--ark-border-hairline); box-shadow: var(--ark-shadow-card); }
+.device[data-view="bench"] .scanzone { border-radius: 12px; border: 1px dashed var(--ark-border-strong); }
+.device[data-view="bench"] .scanzone .ico { border-radius: 8px; }
+.device[data-view="bench"] .topbar { min-height: 52px; padding-top: 8px; padding-bottom: 8px; border-bottom-color: var(--ark-border-hairline); }
+.device[data-view="bench"] .sheet { border-radius: 16px; box-shadow: var(--ark-shadow-float); }
+.device[data-view="bench"] .scrim { background: var(--ark-mask-scrim); }
+.device[data-view="bench"] .toast { background: var(--ark-text-primary); color: var(--ark-bg-surface); }
+.device[data-view="bench"] .confirm { height: 52px; font-size: 16px; }
+.device[data-view="bench"] .sh-head h2 { font-size: 20px; line-height: 28px; font-weight: 600; }
+.device[data-view="bench"] .lot .m, .device[data-view="bench"] .line .m { font-size: 15px; line-height: 20px; font-weight: 600; }
+/* 所有件数、批号、时间等宽，刷新时不左右跳 */
+.device[data-view="bench"] .stats b, .device[data-view="bench"] .line .r, .device[data-view="bench"] .rec .q, .device[data-view="bench"] .rec .d,
+.device[data-view="bench"] .chip, .device[data-view="bench"] .res .q, .device[data-view="bench"] .lotrow .r, .device[data-view="bench"] .float-bar .fs { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+/* 动效：点按 100ms；弹层入 200ms / 出 150ms；只动 transform 与 opacity */
+.device[data-view="bench"] .sheet { transform: translate(-50%, -50%) scale(.96); transition: opacity 150ms var(--ark-ease-exit), transform 150ms var(--ark-ease-exit); }
+.device[data-view="bench"] .sheet.on { transform: translate(-50%, -50%) scale(1); transition: opacity 180ms var(--ark-ease-snappy), transform 180ms var(--ark-ease-snappy); }
+.device[data-view="bench"] .scrim { transition: opacity 150ms var(--ark-ease-exit); }
+.device[data-view="bench"] .scrim.on { transition: opacity 200ms var(--ark-ease-sheet); }
+.device[data-view="bench"] .tab-ind { transition: transform 200ms var(--ark-ease-snappy), width 0s; }
+.device[data-view="bench"] .sheet.instant, .device[data-view="bench"] .scrim.instant { transition: none !important; }
+/* 空状态：一句状态 + 一个下一步按钮 */
+.empty-cta { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 16px; text-align: center; color: var(--ink-2); font-size: 13.5px; }
+.empty-cta b { color: var(--ink); font-size: 15px; font-weight: 600; }
+/* 更多操作（手机底栏第 4 格） */
+.tab.more { display: none; }
+.more-row { display: grid; grid-template-columns: 44px 1fr; gap: 4px 12px; align-items: center; width: 100%; padding: 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); text-align: left; margin-top: 8px; }
+.more-row .mi { grid-row: 1 / span 2; width: 44px; height: 44px; border-radius: 8px; display: grid; place-items: center; background: var(--info-soft); color: var(--info); }
+.more-row .mi svg { width: 22px; height: 22px; }
+.more-row b { font-size: 16px; }
+.more-row span { font-size: 13px; color: var(--ink-2); line-height: 1.4; }
+.more-row.on { border-color: var(--info); }
+/* 悬浮作业条：跨模式常驻「进行中的到货单」（手机） */
+.float-bar { display: none; }
+@container (max-width: 760px) {
+  .device[data-view="bench"] .topbar { min-height: 44px; padding: max(6px, env(safe-area-inset-top)) 14px 6px; }
+  .device[data-view="bench"] .tabs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 0 8px max(0px, env(safe-area-inset-bottom)); background: var(--ark-surface-float); backdrop-filter: blur(12px); box-shadow: none; border-top: 1px solid var(--ark-border-hairline); border-radius: 0; }
+  .device[data-view="bench"] .tab { height: 50px; font-size: 11px; gap: 2px; }
+  .device[data-view="bench"] .tab svg.i { width: 24px; height: 24px; }
+  .device[data-view="bench"] .tab[data-k="frz"], .device[data-view="bench"] .tab[data-k="prt"] { display: none; }
+  .device[data-view="bench"] .tab.more { display: inline-flex; }
+  .device[data-view="bench"] .tab-ind { top: 4px; bottom: 4px; height: auto; left: 0; }
+  .device[data-view="bench"] .sheet { border-radius: 16px 16px 0 0; transform: translateY(100%); transition: transform 150ms var(--ark-ease-exit); }
+  .device[data-view="bench"] .sheet.on { transform: translateY(0); transition: transform 200ms var(--ark-ease-sheet); }
+  .device[data-view="bench"] .float-bar { order: 8; display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 10px; height: 58px; margin: 0 10px 8px; padding: 0 8px 0 10px; border-radius: 8px; border: 1px solid var(--ark-border-hairline); background: var(--ark-surface-float); backdrop-filter: blur(12px); box-shadow: var(--ark-shadow-float); }
+  .device[data-view="bench"] .float-bar[hidden] { display: none; }
+  .float-bar .ring { width: 40px; height: 40px; }
+  .float-bar .ft { font-size: 13px; font-weight: 600; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .float-bar .fs { font-size: 12px; color: var(--ink-2); line-height: 16px; }
+  .float-bar button { min-width: 44px; height: 44px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--info-soft); color: var(--info); font-weight: 600; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .device[data-view="bench"] .sheet, .device[data-view="bench"] .sheet.on, .device[data-view="bench"] .tab-ind { transition-duration: 0ms !important; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .res:hover, .line:hover, .lotrow:hover, .opt:hover { border-color: var(--line-strong); background: var(--surface-2); }
+  .btn:hover:not(:disabled) { border-color: var(--line-strong); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .sheet.on, .toast, .toast.on, .tab-ind, .bar i, .minibar i, .press, .rec { transition-property: opacity, background-color, color, border-color !important; }
+  .sheet { transform: translate(-50%, -50%) !important; }
+  @container (max-width: 760px) { .sheet { transform: none !important; } }
+  .sheet:not(.on) { opacity: 0 !important; }
+  .toast { transform: translate(-50%, 0) !important; }
+  .press:active:not(:disabled) { transform: none; }
+}
+</style>
+</head>
+<body>
+<div class="demo" id="demo">
+  <b>演示工具</b>
+  <div class="grp"><span class="hint">页面</span><button data-view="bench" class="on">仓库扫码台</button><button data-view="ship">发货质检页</button></div>
+  <div class="grp"><span class="hint">屏幕</span><button data-dev="desktop" class="on">电脑</button><button data-dev="phone">手机</button></div>
+  <div class="grp"><span class="hint">模拟扫码</span><select id="simCode"></select><button id="simScan">模拟扫一次</button></div>
+  <button id="formalBtn" title="正式发货在后台「出库管理」操作，这里模拟它对库存的影响">模拟后台正式发货</button>
+  <button id="markBtn" class="on">标出新增部分</button>
+  <button id="themeBtn">主题：浅色（同发货质检）</button>
+  <span class="hint">扫码枪或手持机可直接扫，也可用键盘输入码后回车</span>
+</div>
+
+<div class="stage"><div class="device mark-new" id="device" data-view="bench" data-theme="">
+  <!-- ===================== 仓库扫码工作台 ===================== -->
+  <div class="app" id="bench">
+    <header class="topbar">
+      <span class="brand"><img id="brandIcon" alt="" width="28" height="28">扫码仓</span>
+      <select class="wh" aria-label="仓库"><option>主仓</option></select>
+      <span class="spacer"></span>
+      <span class="pill" title="打印机在线，点打印直接出纸"><span class="dot"></span><span class="t">打印机在线</span><span class="tm">打印</span></span>
+      <button class="iconbtn press" id="soundBtn" title="提示音和震动" aria-label="提示音和震动"></button>
+    </header>
+    <div class="float-bar" id="floatBar" hidden></div>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="工作模式"><div class="tab-ind" id="tabInd"></div></nav>
+    <div class="body">
+      <div class="col" id="work"></div>
+      <div class="col">
+        <section class="card rec-card collapsed" id="recCard" style="flex:1;display:flex;flex-direction:column;min-height:0">
+          <div class="rec-head">
+            <h3>今日记录 <span class="chip" id="recCount">0</span></h3>
+            <button class="rec-toggle" id="recToggle" data-act="toggleRecs" type="button">展开</button>
+          </div>
+          <div class="records" id="records"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 手机发货质检页（扫码出库） ===================== -->
+  <div class="ship" id="ship" hidden></div>
+  <div class="quick-actions" id="shipQuick" hidden></div>
+
+  <div class="scrim" id="scrim"></div>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"></section>
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button id="toastUndo">撤销这笔</button></div>
+  <div class="camera" id="camera" aria-hidden="true">
+    <div class="finder"><i></i><i></i><i></i><i></i></div>
+    <div class="tip" id="camTip">把货品标签码放进框里</div>
+    <div class="sim" id="camSim"></div>
+    <button class="close press" id="camClose">关闭扫码</button>
+  </div>
+</div></div>
+
+<script>
+/* 与发货质检页同一个应用图标（仓库内的真实素材） */
+const APP_ICON = '../../../../frontend/public/shipping-app/icon-180.png';
+
+/* ========================= 图标 ========================= */
+const I = {
+  scan: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7 12h10"/></svg>',
+  qr: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg>',
+  cam: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  in: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  out: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg>',
+  lock: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+  count: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
+  print: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2"/><rect x="6" y="14" width="12" height="7"/></svg>',
+  dots: '<svg class="i" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>',
+  sOn: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  sOff: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></svg>',
+};
+
+/* ========================= 演示数据（取自真实型号，数量为示例） ========================= */
+const SKUS = {
+  3287: { code: '3287', model: 'B3平型接发', unit: '1g', size: '18', color: 'Cookies Cream', reserved: 120 },
+  5489: { code: '5489', model: 'B1天才发帘（帘宽12“）', unit: '20g', size: '24', color: '#1BTP1B/2', reserved: 30 },
+  5512: { code: '5512', model: 'B3天才发帘（帘宽12“）', unit: '20g', size: '24', color: '#1BTP1B/2', reserved: 0 },
+  6120: { code: '6120', model: 'B1中间打孔发帘（帘宽33cm）', unit: '60g', size: '22', color: '#2BTP18B/1006', reserved: 5, holds: '订单 SO-261206-033 已留 5 件（出库单 LS-OB-261210-018）' },
+  7034: { code: '7034', model: 'B1贴发（规格：4*0.8cm）', unit: '2.5g', size: '18', color: '#30/22', reserved: 0 },
+};
+const chk = (sku, batch) => { let h = 7; for (const c of sku + batch) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 65536).toString(16).toUpperCase().padStart(4, '0') };
+const codeOf = (sku, batch) => `ARK-LOT:${sku}:${batch}:${chk(sku, batch)}`;
+const LOTS = [
+  { sku: '3287', batch: 'P261128-01', place: 'A-01', on: 500, fz: 0 },
+  { sku: '3287', batch: 'P261205-02', place: 'A-01', on: 260, fz: 20 },
+  { sku: '5489', batch: 'P261201-07', place: 'B-02', on: 40, fz: 0 },
+  { sku: '5512', batch: 'P261203-03', place: 'B-03', on: 18, fz: 0 },
+  { sku: '6120', batch: 'P261120-11', place: 'C-01', on: 12, fz: 2 },
+].map(l => ({ ...l, picked: 0, code: codeOf(l.sku, l.batch) }));
+const BATCH_RE = /^[A-Z0-9][A-Z0-9-]{0,23}$/;
+const PLACES = ['A-01', 'A-02', 'B-02', 'B-03', 'C-01', '待上架区'];
+const NOTE = {
+  no: 'FI-261210-03', factory: '许昌三厂', lines: [
+    { sku: '5512', batch: 'P261210-01', expect: 30, got: 0 },
+    { sku: '7034', batch: 'P261209-05', expect: 200, got: 0 },
+    { sku: '3287', batch: 'P261205-02', expect: 100, got: 60 },
+    { sku: '5512', batch: 'P261210-01', expect: 20, got: 0 },
+  ],
+};
+NOTE.lines.forEach(l => { l.code = codeOf(l.sku, l.batch) });
+const OUT = {
+  no: 'LS-OB-261210-018', customer: 'Bella Hair Studio', date: '2026-12-10', operator: '张三', lines: [
+    { sku: '5489', qty: 30, shipped: 0, res: 30 },
+    { sku: '3287', qty: 120, shipped: 0, res: 120 },
+    { sku: '6120', qty: 5, shipped: 0, res: 5 },
+  ], picks: [], posted: false,
+};
+const SIM = [
+  ['B3平型接发 · 批号 P261128-01（在库 500）', LOTS[0].code],
+  ['B3平型接发 · 批号 P261205-02（已锁 20）', LOTS[1].code],
+  ['B1天才发帘 · 批号 P261201-07（订单已留 30）', LOTS[2].code],
+  ['B3天才发帘 · 批号 P261203-03（不在当前发货单）', LOTS[3].code],
+  ['B1打孔发帘 · 批号 P261120-11（已锁 2）', LOTS[4].code],
+  ['到货单货品：B3天才发帘 P261210-01（单上有 2 行）', NOTE.lines[0].code],
+  ['到货单货品：B1贴发 新批号 P261209-05', NOTE.lines[1].code],
+  ['无效条码：6901234567890（非方舟标签码）', '6901234567890'],
+  ['已扫待发示例：B1天才发帘（请先切到发货页扫）', LOTS[2].code],
+];
+
+/* ========================= 状态 ========================= */
+const MODES = [
+  { k: 'inb', n: '入库', i: I.in }, { k: 'out', n: '出库', i: I.out }, { k: 'frz', n: '锁货', i: I.lock },
+  { k: 'cnt', n: '盘点', i: I.count }, { k: 'prt', n: '打标签', i: I.print },
+];
+const S = {
+  view: 'bench', mode: localStorage.getItem('lotproto.mode') || 'inb', inbSub: 'arrival', note: null, query: '',
+  banner: null, sheet: null, records: [], sound: true, recOpen: false, ship: { banner: null, target: null },
+};
+let recSeq = 1;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const skuName = s => `${s.model} ${s.unit}`;
+const skuAttr = s => `${s.size} · ${s.color}`;
+const agg = code => {
+  const lots = LOTS.filter(l => l.sku === code);
+  const on = lots.reduce((a, l) => a + l.on, 0), fm = lots.reduce((a, l) => a + l.fz, 0), res = SKUS[code].reserved;
+  return { on, fm, res, free: on - res - fm };
+};
+const isB3 = s => s.model.toLowerCase().includes('b3');
+
+/* ========================= 提示音 ========================= */
+let ac;
+function tone(kind) {
+  if (!S.sound) return;
+  // 分级震动：成功一下、重复两下、出错长两下；车间嘈杂时比声音可靠。和提示音共用一个开关
+  try { navigator.vibrate?.({ ok: 20, done: [20, 40, 20], dup: [30, 50, 30], err: [60, 60, 60] }[kind] || 0) } catch { /* 不支持震动的设备忽略 */ }
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const seq = { ok: [[880, .09]], done: [[880, .07], [1320, .1]], dup: [[660, .07], [660, .07]], err: [[220, .38]] }[kind] || [];
+    let t = ac.currentTime;
+    for (const [f, d] of seq) { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.value = .12; o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + d); t += d + .05 }
+  } catch { /* 无音频设备时静默 */ }
+}
+
+/* ========================= 码解析 ========================= */
+function parse(raw) {
+  const code = String(raw || '').trim();
+  const m = code.match(/^ARK-LOT:([^:]+):([^:]+):([0-9A-F]{4})$/i);
+  if (!m) return { error: '这不是方舟标签码', hint: '请扫包装上的方舟标签码，或点下方手动找货' };
+  if (chk(m[1], m[2]) !== m[3].toUpperCase()) return { error: '这张标签码无法识别', hint: '标签可能印糊或损坏，请切到「打标签」重打一张' };
+  if (!BATCH_RE.test(m[2].toUpperCase())) return { error: '标签里的批号格式不对', hint: '批号只能用大写字母、数字和短横线（-），最多 24 位' };
+  if (!SKUS[m[1]]) return { error: '系统里找不到这款货', hint: `货号 ${m[1]} 还没录入，请联系文员先在产品管理里添加` };
+  return { code: code.replace(/:[0-9a-f]{4}$/i, s => s.toUpperCase()), sku: m[1], batch: m[2] };
+}
+
+/* ========================= 工作台渲染 ========================= */
+function renderTabs() {
+  const tabs = $('tabs');
+  tabs.querySelectorAll('.tab').forEach(t => t.remove());
+  MODES.forEach(m => {
+    const b = document.createElement('button');
+    b.className = 'tab press' + (S.mode === m.k ? ' on' : '');
+    b.dataset.k = m.k;
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', S.mode === m.k);
+    b.innerHTML = `${m.i}<span>${m.n}</span>`;
+    b.onclick = () => setMode(m.k);
+    tabs.appendChild(b);
+  });
+  // 手机底栏按规范只放 4 格：低频的「锁货」「打标签」收进第 4 格「更多」，选中后这一格显示当前模式名
+  const inMore = S.mode === 'frz' || S.mode === 'prt';
+  const more = document.createElement('button');
+  more.className = 'tab more press' + (inMore ? ' on' : '');
+  more.setAttribute('aria-haspopup', 'dialog');
+  more.innerHTML = `${inMore ? MODES.find(m => m.k === S.mode).i : I.dots}<span>${inMore ? MODES.find(m => m.k === S.mode).n : '更多'}</span>`;
+  more.onclick = openMore;
+  tabs.appendChild(more);
+  syncTabInd();
+}
+// 指示块按当前「看得见的」选中格定位，电脑 5 格、手机 4 格都对得上
+function syncTabInd() {
+  const ind = $('tabInd');
+  const on = [...$('tabs').querySelectorAll('.tab.on')].find(t => t.offsetParent !== null);
+  if (!on) return;
+  ind.style.width = on.offsetWidth + 'px';
+  ind.style.transform = `translateX(${on.offsetLeft - ind.offsetLeft}px)`;
+}
+function openMore() {
+  S.sheet = { more: true };
+  renderSheet(); showSheet(false);
+}
+function renderMore() {
+  const row = (k, title, desc) => `<button class="more-row press${S.mode === k ? ' on' : ''}" data-mode="${k}"><span class="mi">${MODES.find(m => m.k === k).i}</span><b>${title}</b><span>${desc}</span></button>`;
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">更多操作</h2><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+    ${row('frz', '锁货 / 解锁', '质量有问题或临时拿去拍照的货，锁住后不能出库')}
+    ${row('prt', '打标签', '标签模糊、掉了，或新货要贴码时补打')}`;
+}
+function setMode(k) {
+  if (S.mode === k) return;
+  S.mode = k; S.banner = null; S.query = '';
+  localStorage.setItem('lotproto.mode', k);
+  renderTabs(); renderWork();
+}
+
+const MODE_COPY = {
+  arr: ['扫到货单上的标签码', '扫码枪直接扫，自动打开对应货品'],
+  inb: ['扫标签码直接入库', '无到货单、多到货时用；新批号会自动登记'],
+  out: ['扫标签码手动出库', '只做领用、损耗等出库；发客户订单请去「发货质检」页'],
+  frz: ['扫标签码锁货或解锁', '锁住的货不能出库，质量问题或拍照领用时用'],
+  cnt: ['扫标签码核对盘点', '输实际点出来的数量，系统自动多加少减'],
+  prt: ['扫标签码打印标签', '同一批货标签一样，可以一次多打几张'],
+};
+function scanZone(compact = false) {
+  const [t, s] = MODE_COPY[S.mode === 'inb' && S.inbSub === 'arrival' ? 'arr' : S.mode];
+  return `<div class="scanzone${compact ? ' compact' : ''}"><div class="ico">${I.scan}</div><div><div class="t">${t}</div><div class="s">${s}</div></div>
+    <button class="cam press" data-act="camera">${I.cam}摄像头扫标签码</button></div>`;
+}
+function bannerHtml(b) {
+  if (!b) return '';
+  return `<div class="banner ${b.type}" role="${b.type === 'bad' ? 'alert' : 'status'}"><div class="btxt"><b>${esc(b.title)}</b>${b.sub ? `<span>${esc(b.sub)}</span>` : ''}</div>
+    <button class="bx press" data-act="dismissBanner" aria-label="关闭提示">${I.x}</button></div>`;
+}
+function searchHtml() {
+  const q = S.query.trim().toLowerCase();
+  const hits = q ? Object.values(SKUS).filter(s => `${s.model} ${s.size} ${s.color} ${s.code}`.toLowerCase().includes(q)).slice(0, 6) : [];
+  const rows = hits.map(s => { const a = agg(s.code); return `<button class="res press" data-sku="${s.code}"><div><div class="m">${esc(skuName(s))}</div><div class="a">${esc(skuAttr(s))}</div></div><div class="q num">在库 ${a.on} 件</div></button>` }).join('');
+  return `<div class="sub-divider"><span>标签模糊或没贴码？手动找货</span></div>
+    <div class="search">${I.search}<input id="q" placeholder="输入品名、颜色或货号" value="${esc(S.query)}" autocomplete="off"></div>
+    ${q ? (rows ? `<div class="results">${rows}</div>` : '<div class="empty-cta"><b>找不到这款货</b><span>换个品名、颜色或货号再找</span><button class="btn press" data-act="clearSearch">清空重新找</button></div>') : ''}`;
+}
+function noteHtml() {
+  if (!S.note) {
+    const waitLines = NOTE.lines.filter(l => l.got < l.expect).length;
+    return `<div class="sub-divider"><span>待入库的到货单（点一下打开）</span></div>
+      <div class="lines"><button class="line press" data-open-note="${NOTE.no}"><div class="m">${NOTE.no}</div>
+        <div class="r"><span class="chip ${waitLines ? 'warn' : 'ok'}">${waitLines ? `${waitLines} 行待收` : '全部已收齐'}</span></div>
+        <div class="a">${NOTE.factory} · 今天到货 · 共 ${NOTE.lines.length} 行</div></button></div>
+      <div class="sub-divider" style="margin-top:14px"><span>找不到单？按单号打开</span></div>
+      <div class="note-head"><input id="noteNo" placeholder="输入到货单号，如 ${NOTE.no}" autocomplete="off"><button class="btn primary press" data-act="openNote">打开到货单</button></div>`;
+  }
+  const waitCount = S.note.lines.filter(l => l.got < l.expect).length;
+  const lines = S.note.lines.map((l, i) => {
+    const s = SKUS[l.sku], left = l.expect - l.got;
+    const st = left <= 0 ? '<span class="chip ok">已收齐</span>' : l.got ? `<span class="chip warn">还差 ${left} 件</span>` : '<span class="chip">未收</span>';
+    return `<button class="line press${left <= 0 ? ' done' : ''}" data-line="${i}" ${left <= 0 ? 'disabled' : ''}>
+      <div class="m">${esc(skuName(s))}</div>
+      <div class="r"><b class="num">${l.got}</b><span class="muted"> / ${l.expect}</span><div style="margin-top:4px">${st}</div></div>
+      <div class="a">${esc(skuAttr(s))} · 批号 ${esc(l.batch)}</div></button>`;
+  }).join('');
+  return `<div class="note-head" style="margin-top:12px"><div style="flex:1;min-width:0"><b style="font-size:16px">${S.note.no}</b> <span class="chip ${waitCount ? 'warn' : 'ok'}">${waitCount ? `还差 ${waitCount} 行` : '全部已收齐'}</span>
+      <div class="muted" style="font-size:12.5px;margin-top:3px">${S.note.factory} · 点下面任意一行也能直接收货</div></div>
+    <button class="btn ghost press" data-act="closeNote">换张到货单</button></div><div class="lines">${lines}</div>`;
+}
+function renderFloatBar() {
+  const fb = $('floatBar'), n = S.note;
+  // 只在离开到货单页面后显示，提醒「还有一张单没收完」，点一下回去；在到货单页面里就不重复显示
+  if (!n || (S.mode === 'inb' && S.inbSub === 'arrival')) { fb.hidden = true; return }
+  const doneLines = n.lines.filter(l => l.got >= l.expect).length;
+  const got = n.lines.reduce((a, l) => a + l.got, 0), exp = n.lines.reduce((a, l) => a + l.expect, 0);
+  const r = 16, c = 2 * Math.PI * r, pct = exp ? got / exp : 0;
+  fb.hidden = false;
+  fb.innerHTML = `<svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="${r}" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="20" cy="20" r="${r}" fill="none" stroke="var(--ok)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${c * pct} ${c}" transform="rotate(-90 20 20)"/></svg>
+    <div style="min-width:0"><div class="ft">到货单 ${n.no}</div><div class="fs">已收齐 ${doneLines}/${n.lines.length} 行 · 已收 ${got}/${exp} 件</div></div>
+    <button class="press" data-act="goNote">继续收货</button>`;
+}
+function renderWork() {
+  renderFloatBar();
+  const w = $('work');
+  let html = bannerHtml(S.banner);
+  if (S.mode === 'inb') {
+    html += `<div class="card"><div class="subseg" role="tablist"><button class="press ${S.inbSub === 'arrival' ? 'on' : ''}" data-sub="arrival">到货单入库</button><button class="press ${S.inbSub === 'adjust' ? 'on' : ''}" data-sub="adjust">直接入库</button></div>
+      ${S.inbSub === 'arrival' ? scanZone(!!S.note) + noteHtml() : scanZone() + searchHtml()}</div>`;
+  } else {
+    html += `<div class="card">${scanZone()}${searchHtml()}</div>`;
+  }
+  w.innerHTML = html;
+  const q = $('q');
+  if (q) {
+    q.oninput = () => { S.query = q.value; const pos = q.selectionStart; renderWork(); const n = $('q'); n.focus(); n.setSelectionRange(pos, pos) };
+    q.onkeydown = e => { if (e.key === 'Enter' && /^ARK-LOT:/i.test(q.value.trim())) { const v = q.value; S.query = ''; handleScan(v, 'scan') } };
+  }
+  const nn = $('noteNo');
+  if (nn) nn.onkeydown = e => { if (e.key === 'Enter') openNote(nn.value) };
+}
+function openNote(no) {
+  const v = String(no || '').trim().toUpperCase();
+  if (v && v !== NOTE.no) { S.banner = { type: 'bad', title: `找不到到货单 ${v}`, sub: '请核对单号是否输错，或直接扫货品标签码打开' }; tone('err'); return renderWork() }
+  S.note = NOTE; S.banner = null; renderWork();
+}
+
+/* 今日记录 */
+const KIND = {
+  inb: ['直接入库', 'ok'], arr: ['到货入库', 'ok'], out: ['手动出库', 'info'], ord: ['订单发货', 'info'], frz: ['锁货', 'frozen'], ufz: ['解锁', 'frozen'],
+  gain: ['盘点多出', 'ok'], loss: ['盘点少了', 'warn'], cntok: ['盘点一致', ''], prt: ['打标签', ''], pick: ['发货登记', 'info'],
+};
+function renderRecords(freshId) {
+  $('recCount').textContent = `${S.records.length} 笔`;
+  $('recCard').classList.toggle('collapsed', !S.recOpen);
+  $('recToggle').textContent = S.recOpen ? '收起' : '展开';
+  const el = $('records');
+  if (!S.records.length) { el.innerHTML = '<div class="empty-cta"><b>今天还没有记录</b><span>扫一个标签码就从这里开始</span><button class="btn press" data-act="camera">摄像头扫标签码</button></div>'; return }
+  el.innerHTML = S.records.map(r => {
+    const [n, t] = KIND[r.kind];
+    const sign = r.delta > 0 ? '+' : r.delta < 0 ? '−' : '';
+    const qtyTxt = r.kind === 'prt' ? `${r.copies} 张` : r.kind === 'cntok' ? '无差异' : `${sign}${Math.abs(r.delta)} 件`;
+    return `<div class="rec${r.id === freshId ? ' fresh' : ''}${r.undone ? ' undone' : ''}"><span class="k chip ${t}">${n}</span>
+      <div class="p">${esc(skuName(SKUS[r.sku]))}</div><div class="q num">${qtyTxt}</div>
+      <div class="d">批号 ${esc(r.batch)} · ${r.time} · ${esc(r.note || '仓库小王')}${r.undone ? ' · 已撤销' : ''}</div></div>`;
+  }).join('');
+  if (freshId) requestAnimationFrame(() => requestAnimationFrame(() => el.querySelector('.fresh')?.classList.remove('fresh')));
+}
+
+/* ========================= 扫码入口 ========================= */
+function handleScan(raw, via = 'scan') {
+  // 面板还开着就扫了下一个码：放弃未保存的那条，并明确告诉操作人，不替他提交。
+  if (S.sheet) {
+    const prev = S.sheet.lot && !S.sheet.picker ? SKUS[S.sheet.lot.sku] : null;
+    closeSheet(true);
+    if (prev) toast(`上一条还没保存，已自动放弃：${prev.model}`, null);
+  }
+  closeCamera();
+  if (S.view === 'ship') return shipScan(raw, via);
+  const p = parse(raw);
+  if (p.error) { S.banner = { type: 'bad', title: p.error, sub: p.hint }; tone('err'); return renderWork() }
+  let lot = LOTS.find(l => l.code === p.code);
+  if (S.mode === 'inb' && S.inbSub === 'arrival') {
+    const note = S.note || (NOTE.lines.some(l => l.code === p.code) ? NOTE : null);
+    if (!note) { S.banner = { type: 'bad', title: '这批货不在待入库的到货单里', sub: '若是无单来货或多到货，请点上方「直接入库」' }; tone('err'); return renderWork() }
+    S.note = note;
+    const cands = note.lines.map((l, i) => ({ l, i })).filter(x => x.l.code === p.code);
+    if (!cands.length) { S.banner = { type: 'bad', title: `这批货不在当前到货单（${note.no}）里`, sub: `扫到的是 ${skuName(SKUS[p.sku])}（批号 ${p.batch}）；请点「换张到货单」或切到「直接入库」` }; tone('err'); return renderWork() }
+    const pending = cands.filter(x => x.l.got < x.l.expect);
+    if (!pending.length) { S.banner = { type: 'warn', title: '这批货在到货单上已经收齐了', sub: `${skuName(SKUS[p.sku])}（批号 ${p.batch}）不用再收；若多到货，请切到「直接入库」` }; tone('dup'); return renderWork() }
+    S.banner = null; renderWork();
+    if (pending.length > 1) { S.sheet = { linePicker: true, sku: p.sku, batch: p.batch, cands: pending.map(x => x.i) }; renderSheet(); return showSheet(via === 'scan') }
+    return openSheet({ lot: lot || draftLot(p.sku, p.batch), line: pending[0].i, via });
+  }
+  if (!lot) {
+    if (S.mode === 'inb' || S.mode === 'prt') { S.banner = null; renderWork(); return openSheet({ lot: draftLot(p.sku, p.batch), via }) }
+    S.banner = { type: 'bad', title: '这批货在仓库里还没有库存', sub: `请先切到「入库」收货，再做${MODES.find(m => m.k === S.mode).n}（${skuName(SKUS[p.sku])} · 批号 ${p.batch}）` };
+    tone('err'); return renderWork();
+  }
+  S.banner = null; renderWork();
+  openSheet({ lot, via });
+}
+const draftLot = (sku, batch) => ({ sku, batch, place: null, on: 0, fz: 0, picked: 0, code: batch ? codeOf(sku, batch) : null, draft: true });
+
+/* ========================= 操作面板 ========================= */
+function placeChips(cur) {
+  return `<div class="opts" role="radiogroup">${PLACES.map(p => `<button class="opt press${cur === p ? ' on' : ''}" data-place="${p}" role="radio" aria-checked="${cur === p}">${p}</button>`).join('')}</div>`;
+}
+function lotCard(lot, ctxMode) {
+  const s = SKUS[lot.sku], a = agg(lot.sku);
+  const avail = lot.on - lot.fz - (lot.picked || 0);
+  // 部分货已留给订单时，卡片直接显示现在真正能拿的数，避免「可出 40、最多出 10」两个数打架
+  const canNow = Math.max(0, Math.min(avail, a.free + Math.max(0, (S.sheet?.ship ? Math.max(0, OUT.lines[S.sheet.line]?.res - OUT.lines[S.sheet.line]?.shipped) : 0))));
+  // 只在出库、锁货、订单出库时才说「现在能出」；盘点、入库、打标签照常显示批次可出数
+  const limitMode = S.view === 'ship' || S.mode === 'out' || S.mode === 'frz';
+  const shownNow = limitMode ? canNow : avail;
+  const showFullStats = !lot.draft && ctxMode !== 'prt' && ctxMode !== 'inb';
+  const showCompactOn = !lot.draft && ctxMode === 'inb';
+  const showProd = showFullStats && a.res > 0;
+  const prod = showProd ? `<div class="prodline${ctxMode === 'out' || ctxMode === 'frz' ? ' warn' : ''}">这款货全仓共 ${a.on} 件，其中 ${a.res} 件已留给待发订单</div>` : '';
+  const draftTip = lot.draft ? `<span class="chip warn">${ctxMode === 'prt' ? '新批号，打印后自动登记' : '新批号，入库后自动登记'}</span>` : '';
+  return `<div class="lot"><div class="m">${esc(skuName(s))}${isB3(s) ? '<span class="chip" title="这款标签为黑底白字">黑底标签</span>' : ''}</div>
+    <div class="a">${esc(skuAttr(s))}</div>
+    <div class="chips"><span class="chip info">批号 ${lot.draft && !lot.batch ? '待填' : esc(lot.batch)}</span>${lot.place ? `<span class="chip">仓位 ${lot.place}</span>` : ''}${draftTip}${lot.picked ? `<span class="chip info">已扫待发 ${lot.picked} 件</span>` : ''}</div>
+    ${showCompactOn ? `<div class="prodline">这批当前在库 ${lot.on} 件${lot.fz ? `（已锁 ${lot.fz} 件）` : ''}</div>` : ''}
+    ${showFullStats ? `<div class="stats"><div><small>在库</small><b class="num">${lot.on}</b></div><div><small>已锁</small><b class="num" style="color:var(--frozen)">${lot.fz}</b></div><div><small>${shownNow < avail ? '现在能出' : '可出'}</small><b class="num"${shownNow < avail ? ' style="color:var(--warn)"' : ''}>${shownNow}</b></div></div>${prod}` : ''}</div>`;
+}
+function labelPreview(lot) {
+  const s = SKUS[lot.sku];
+  let cells = '';
+  for (let y = 0; y < 9; y++) for (let x = 0; x < 9; x++) {
+    const corner = (x < 3 && y < 3) || (x > 5 && y < 3) || (x < 3 && y > 5);
+    const on = corner ? !(x % 6 === 1 && y % 6 === 1) : ((x * 7 + y * 13 + (lot.batch || '').length) % 3 === 0);
+    if (on) cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+  }
+  const big = t => t.length <= 8 ? 'big' : '';
+  return `<div class="label${isB3(s) ? ' inv' : ''}" aria-label="标签预览"><div class="lt"><div>${esc(skuName(s))}</div><div class="${big(s.size)}">${esc(s.size)}</div><div class="${big(s.color)}">${esc(s.color)}</div><div>${esc(lot.batch || '待填批号')}</div></div>
+    <div class="qr"><svg viewBox="-1 -1 11 11" width="52" height="52" fill="#000">${cells}</svg></div></div>`;
+}
+const TITLES = { inb: '货品入库', out: '手动出库', frz: '锁货 / 解锁', cnt: '盘点核对', prt: '打印标签' };
+const REASONS = { frz: ['质量问题', '拍照领用', '等质检', '其他'], cnt: ['数错了', '货品破损', '找到漏货', '其他'] };
+
+function limits(st) {
+  const lot = st.lot, a = agg(lot.sku), pk = lot.picked || 0, avail = lot.on - lot.fz - pk;
+  if (st.kind === 'inb') {
+    if (st.line != null) { const l = S.note.lines[st.line]; return { min: 1, max: l.expect - l.got, why: `到货单这行还差 ${l.expect - l.got} 件；多出来的货请切到「直接入库」` } }
+    return { min: 1, max: 99999, why: '' };
+  }
+  if (st.kind === 'out') {
+    const max = Math.max(0, Math.min(avail, a.free));
+    const why = a.free < avail ? `这批货可出 ${avail} 件，但这款货有 ${a.res} 件已留给订单，现在最多能出 ${max} 件` : `这批最多可出 ${avail} 件（已锁${pk ? '和已扫待发' : ''}的货不能出）`;
+    return { min: 1, max, why };
+  }
+  if (st.kind === 'frz') {
+    if (st.unfreeze) return { min: 1, max: lot.fz, why: `目前锁住了 ${lot.fz} 件，最多可解锁 ${lot.fz} 件` };
+    const max = Math.max(0, Math.min(avail, a.on - a.res - a.fm));
+    const why = max < avail ? `这款货有 ${a.res} 件已留给订单，最多还能锁 ${max} 件` : `这批最多可锁 ${avail} 件`;
+    return { min: 1, max, why };
+  }
+  if (st.kind === 'cnt') {
+    const minByOrder = a.res + a.fm - (a.on - lot.on);
+    const floor = lot.fz + pk, min = Math.max(floor, minByOrder, 0);
+    return { min, max: 99999, why: '', minWhy: floor >= minByOrder ? `这批货有 ${lot.fz} 件已锁${pk ? `、${pk} 件已扫待发` : ''}，实盘不能少于 ${floor} 件；请先解锁或撤回待发` : `实盘不能少于 ${min} 件：${SKUS[lot.sku].holds || `这款货有 ${a.res} 件已留给订单`}；请先联系跟单处理订单` };
+  }
+  if (st.kind === 'prt') return { min: 1, max: 200, why: '一次最多打 200 张' };
+}
+function openSheet({ lot, line = null, via = 'tap' }) {
+  const kind = S.mode;
+  const st = { kind, lot, line, via, unfreeze: false, reason: null, remark: '', print: false, copies: 1, place: lot.place || (line != null ? null : null), batch: lot.batch || '' };
+  if (kind === 'inb' && line != null) { const l = S.note.lines[line]; st.qty = l.expect - l.got }
+  else if (kind === 'cnt') st.qty = lot.on;
+  else if (kind === 'prt') st.qty = 1;
+  else if (kind === 'out' || kind === 'frz') st.qty = '';
+  else st.qty = '';
+  S.sheet = st;
+  renderSheet();
+  showSheet(via === 'scan');
+}
+function sheetValid(st) {
+  const lim = limits(st), q = Number(st.qty);
+  if ((st.kind === 'inb' || st.kind === 'prt') && st.lot.draft) {
+    if (!st.batch.trim()) return { ok: false, msg: '请先填写批号' };
+    if (!BATCH_RE.test(st.batch)) return { ok: false, msg: '批号只能用大写字母、数字和短横线（-），最多 24 位', err: true };
+  }
+  if (st.kind === 'inb' && !st.place) return { ok: false, msg: '请先选一个存放仓位' };
+  if (st.qty === '' || !Number.isInteger(q)) return { ok: false, msg: '' };
+  if (st.kind === 'cnt') {
+    if (q < lim.min) return { ok: false, msg: lim.minWhy, err: true };
+    if (!st.reason && q !== st.lot.on) return { ok: false, msg: '数量有变化，请先选一下原因' };
+    return { ok: true };
+  }
+  if (lim.max <= 0) return { ok: false, msg: lim.why, err: true };
+  if (q < lim.min) return { ok: false, msg: '' };
+  if (q > lim.max) return { ok: false, msg: `数量超了：${lim.why}`, err: true };
+  return { ok: true };
+}
+function confirmText(st) {
+  const hasQ = st.qty !== '';
+  const q = hasQ ? ` ${st.qty} 件` : '';
+  if (st.kind === 'inb') return hasQ ? `入库${q}${st.print ? `并打 ${st.copies} 张标签` : ''}` : '入库货品（请先输数量）';
+  if (st.kind === 'out') return hasQ ? `手动出库${q}` : '手动出库（请先输数量）';
+  if (st.kind === 'frz') return hasQ ? `${st.unfreeze ? '解锁货品' : '锁住货品'}${q}` : `${st.unfreeze ? '解锁货品' : '锁住货品'}（请先输数量）`;
+  if (st.kind === 'prt') return `打印标签 ${st.qty || 0} 张`;
+  if (st.kind === 'cnt') {
+    if (!hasQ) return '保存盘点结果（请先输数量）';
+    const d = Number(st.qty) - st.lot.on;
+    return d === 0 ? '数量一致，记录盘点' : `保存盘点，库存${d > 0 ? '加 ' + d : '减 ' + -d} 件`;
+  }
+}
+function renderSheet() {
+  const st = S.sheet; if (!st) return;
+  if (st.more) return renderMore();
+  if (st.picker) return renderPicker();
+  if (st.linePicker) return renderLinePicker();
+  const lim = limits(st), v = sheetValid(st);
+  const lineInfo = st.line != null ? `<span class="chip info">${S.note.no} 第 ${st.line + 1} 行</span>` : '';
+  let mid = '';
+  if (st.kind === 'inb' && st.lot.draft && st.line == null) {
+    mid += `<div class="field"><label for="batchIn">批号（必填）</label><input id="batchIn" class="txt" placeholder="填包装或来货单上的批号，如 P261210-01" value="${esc(st.batch)}" autocomplete="off"></div>`;
+  }
+  if (st.kind === 'frz') mid += `<div class="field"><div class="toggle2" role="tablist"><button class="press ${!st.unfreeze ? 'on' : ''}" data-fz="0">锁住不让出</button><button class="press ${st.unfreeze ? 'on' : ''}" data-fz="1" ${st.lot.fz ? '' : 'disabled'}>解锁放回${st.lot.fz ? '' : '（目前没锁）'}</button></div></div>`;
+  const qLabel = { inb: '本次入库几件', out: '本次手动出库几件', frz: st.unfreeze ? '本次解锁几件' : '本次锁住几件', cnt: `实际点出几件（账面 ${st.lot.on} 件）`, prt: '打印几张标签' }[st.kind];
+  let limitLine = lim.why, limitCls = '';
+  if (st.kind === 'cnt' && st.qty !== '') {
+    const d = Number(st.qty) - st.lot.on;
+    limitLine = d > 0 ? `比账面多 ${d} 件，保存后库存自动加 ${d} 件` : d < 0 ? `比账面少 ${-d} 件，保存后库存自动减 ${-d} 件` : '实盘与账面一致，无需增减库存';
+    limitCls = d > 0 ? 'diff-gain' : d < 0 ? 'diff-loss' : '';
+  }
+  if (v.err) { limitLine = v.msg; limitCls = 'err' }
+  mid += `<div class="field"><label for="qtyIn">${qLabel}</label><div class="qty"><button class="press" data-step="-1" aria-label="减一">−</button>
+    <input id="qtyIn" class="${v.err ? 'err' : ''}" inputmode="numeric" pattern="[0-9]*" value="${st.qty}" placeholder="0" autocomplete="off"><button class="press" data-step="1" aria-label="加一">+</button></div>
+    <div class="limit ${limitCls}" id="limitLine">${esc(limitLine)}</div></div>`;
+  if (st.kind === 'inb') {
+    const locked = st.lot.place && st.lot.on > 0;
+    mid += locked
+      ? `<div class="field"><div class="lbl">存放仓位</div><div class="opts"><button class="opt on" disabled>${st.lot.place}</button></div><div class="limit">这批货原来放在 ${st.lot.place}，请放到同一仓位；整批挪位置请去货品详情里改仓位</div></div>`
+      : `<div class="field"><div class="lbl">放哪个仓位（必选）</div>${placeChips(st.place)}</div>`;
+    mid += `<div class="field"><label class="check"><input type="checkbox" id="printChk" ${st.print ? 'checked' : ''}>顺便打印标签${st.print ? `<span class="copies">张数 <input id="copiesIn" inputmode="numeric" value="${st.copies}"></span>` : ''}</label></div>`;
+  }
+  if (REASONS[st.kind]) {
+    const showReasons = (st.kind === 'cnt' && st.qty !== '' && Number(st.qty) !== st.lot.on) || (st.kind === 'frz' && !st.unfreeze);
+    if (showReasons) {
+      const need = st.kind === 'cnt';
+      mid += `<div class="field"><div class="lbl">${need ? '差异原因（必选）' : '锁货原因（选填）'}</div><div class="opts">${REASONS[st.kind].map(r => `<button class="opt press${st.reason === r ? ' on' : ''}" data-reason="${r}">${r}</button>`).join('')}</div></div>`;
+    }
+  }
+  if (st.kind === 'out' || st.kind === 'frz' || (st.kind === 'inb' && st.line == null)) {
+    const ph = st.kind === 'inb' ? '如：到货单多到 5 件、退货重入' : st.kind === 'out' ? '如：样品领用、破损报废' : st.unfreeze ? '如：质检合格、拍照已归还（可不填）' : '补充说明（可不填）';
+    mid += `<div class="field"><label for="remarkIn">备注（选填）</label><input id="remarkIn" class="txt" placeholder="${ph}" value="${esc(st.remark)}" autocomplete="off"></div>`;
+  }
+  if (st.kind === 'prt') mid += `<div class="field"><div class="lbl">标签预览${isB3(SKUS[st.lot.sku]) ? '（黑底白字）' : ''}</div>${labelPreview({ ...st.lot, batch: st.lot.draft ? st.batch : st.lot.batch })}</div>`;
+  if (st.kind === 'prt' && st.lot.draft && !st.lot.batch) mid = `<div class="field"><label for="batchIn">批号（必填）</label><input id="batchIn" class="txt" placeholder="填包装或来货单上的批号，如 P261210-01" value="${esc(st.batch)}" autocomplete="off"></div>` + mid;
+
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">${TITLES[st.kind]}</h2>${lineInfo}<button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+    ${lotCard(st.lot, st.kind)}${mid}
+    <button class="confirm press" id="confirmBtn" ${v.ok ? '' : 'disabled'}>${esc(confirmText(st))}</button>
+    ${!v.ok && v.msg && !v.err ? `<div class="limit" style="text-align:center">${esc(v.msg)}</div>` : ''}`;
+  wireSheet();
+}
+function wireSheet() {
+  const st = S.sheet, qty = $('qtyIn');
+  if (qty) {
+    qty.oninput = () => { st.qty = qty.value.replace(/\D/g, '').slice(0, 6); refreshSheetKeepFocus('qtyIn') };
+    qty.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doConfirm() } };
+  }
+  const b = $('batchIn'); if (b) b.oninput = () => { st.batch = b.value.replace(/\s/g, '').toUpperCase(); refreshSheetKeepFocus('batchIn') };
+  const r = $('remarkIn'); if (r) r.oninput = () => { st.remark = r.value };
+  const pc = $('printChk'); if (pc) pc.onchange = () => { st.print = pc.checked; renderSheet(); $('copiesIn')?.focus() };
+  const cp = $('copiesIn'); if (cp) cp.oninput = () => { st.copies = Math.max(1, Math.min(200, Number(cp.value.replace(/\D/g, '')) || 1)); refreshSheetKeepFocus('copiesIn') };
+  $('confirmBtn').onclick = doConfirm;
+}
+function refreshSheetKeepFocus(id) {
+  const el = $(id), pos = el.selectionStart;
+  renderSheet();
+  const n = $(id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos) } catch { } }
+}
+function showSheet(instant) {
+  const sh = $('sheet'), sc = $('scrim');
+  // 扫码触发（每天上百次）直接出现，不做动画；点按触发才用面板升起的动画。
+  sh.classList.toggle('instant', instant); sc.classList.toggle('instant', instant);
+  sh.classList.add('on'); sc.classList.add('on');
+  if (instant) requestAnimationFrame(() => { sh.classList.remove('instant'); sc.classList.remove('instant') });
+  const focusTarget = $('batchIn') && !S.sheet.batch ? $('batchIn') : $('qtyIn');
+  if (focusTarget && !document.getElementById('device').classList.contains('phone')) focusTarget.focus({ preventScroll: true });
+  else $('confirmBtn')?.focus({ preventScroll: true });
+}
+function closeSheet(instant = false) {
+  const sh = $('sheet'), sc = $('scrim');
+  sh.classList.toggle('instant', instant); sc.classList.toggle('instant', instant);
+  sh.classList.remove('on'); sc.classList.remove('on');
+  S.sheet = null;
+  if (instant) requestAnimationFrame(() => { sh.classList.remove('instant'); sc.classList.remove('instant') });
+  document.activeElement?.blur();
+}
+
+/* 选择批号（搜索路径） */
+function openPicker(skuCode) {
+  S.sheet = { picker: true, sku: skuCode };
+  renderSheet(); showSheet(false);
+}
+function renderPicker() {
+  const s = SKUS[S.sheet.sku], lots = LOTS.filter(l => l.sku === s.code);
+  const canNew = S.mode === 'inb' || S.mode === 'prt';
+  const rows = lots.map(l => `<button class="lotrow press" data-pick="${LOTS.indexOf(l)}"><div class="b">批号 ${esc(l.batch)}</div>
+    <div class="r num">在库 <b>${l.on}</b> 件${l.fz ? `<div style="color:var(--frozen)">已锁 ${l.fz} 件</div>` : ''}</div><div class="a">仓位 ${l.place || '未选'}</div></button>`).join('');
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">选哪一批货</h2><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+    <div class="lot" style="margin-bottom:12px"><div class="m">${esc(skuName(s))}</div><div class="a">${esc(skuAttr(s))}</div></div>
+    <div class="lotlist">${rows || '<div class="empty">这款货还没有库存记录</div>'}${canNew ? '<button class="lotrow new press" data-pick="new">＋ 登记新批号（手动填批号）</button>' : ''}</div>`;
+}
+
+function renderLinePicker() {
+  const st = S.sheet, s = SKUS[st.sku];
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">这批货在单上有 ${st.cands.length} 行，选一行收货</h2><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+    <div class="lot" style="margin-bottom:12px"><div class="m">${esc(skuName(s))}</div><div class="a">${esc(skuAttr(s))} · 批号 ${esc(st.batch)}</div></div>
+    <div class="lotlist">${st.cands.map(i => { const l = S.note.lines[i]; return `<button class="lotrow press" data-cand="${i}"><div class="b">第 ${i + 1} 行 · ${S.note.no}</div><div class="r num">已收 <b>${l.got}</b> / ${l.expect}</div><div class="a">还差 ${l.expect - l.got} 件</div></button>` }).join('')}</div>`;
+}
+
+/* ========================= 提交 ========================= */
+const now = () => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+function addRecord(r) { r.id = recSeq++; r.time = now(); S.records.unshift(r); renderRecords(r.id); return r }
+let toastTimer, undoFn;
+function toast(text, onUndo) {
+  $('toastText').textContent = text;
+  $('toastUndo').hidden = !onUndo;
+  undoFn = onUndo;
+  $('toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').classList.remove('on'); undoFn = null }, 6000);
+}
+function doConfirm() {
+  const st = S.sheet; if (!st || st.picker || st.linePicker || st.more) return;
+  if (!sheetValid(st).ok) { tone('err'); return }
+  const q = Number(st.qty), s = SKUS[st.lot.sku];
+  let lot = st.lot;
+  if (lot.draft && st.kind !== 'cnt') {
+    const batch = st.batch || lot.batch;
+    const exists = LOTS.find(l => l.sku === lot.sku && l.batch === batch);
+    lot = exists || { sku: lot.sku, batch, place: null, on: 0, fz: 0, picked: 0, code: codeOf(lot.sku, batch) };
+    if (!exists) LOTS.push(lot);
+  }
+  let rec, undo, msg;
+  if (st.kind === 'inb') {
+    const prevPlace = lot.place;
+    lot.on += q; lot.place = st.place;
+    if (st.line != null) S.note.lines[st.line].got += q;
+    rec = addRecord({ kind: st.line != null ? 'arr' : 'inb', sku: lot.sku, batch: `${lot.batch} · ${st.place}`, delta: q, note: st.line != null ? S.note.no : st.remark });
+    if (st.print) addRecord({ kind: 'prt', sku: lot.sku, batch: lot.batch, copies: st.copies, delta: 0 });
+    msg = `已入库 ${q} 件，放仓位 ${lot.place}${st.print ? `，${st.copies} 张标签已发往打印机` : ''}`;
+    const lineObj = st.line != null ? S.note.lines[st.line] : null;
+    undo = () => {
+      if (lot.on - lot.fz - lot.picked < q) return '这批货已经有部分出库、锁货或备货了，不能直接撤回；请用「出库」手动扣减';
+      lot.on -= q; if (!lot.on) lot.place = prevPlace; if (lineObj) lineObj.got -= q; rec.undone = true;
+    };
+  } else if (st.kind === 'out') {
+    lot.on -= q;
+    rec = addRecord({ kind: 'out', sku: lot.sku, batch: lot.batch, delta: -q, note: st.remark });
+    msg = `已出库 ${q} 件，批号 ${lot.batch} 还剩 ${lot.on} 件`;
+    undo = () => { lot.on += q; rec.undone = true };
+  } else if (st.kind === 'frz') {
+    const d = st.unfreeze ? -q : q;
+    lot.fz += d;
+    rec = addRecord({ kind: st.unfreeze ? 'ufz' : 'frz', sku: lot.sku, batch: lot.batch, delta: d, note: [st.reason, st.remark].filter(Boolean).join(' · ') });
+    msg = `${st.unfreeze ? '已解锁' : '已锁住'} ${q} 件，这批目前共锁 ${lot.fz} 件`;
+    undo = () => { if (lot.fz - d < 0 || lot.on - (lot.fz - d) - lot.picked < 0) return '这批货的锁货状态已经变过，不能撤回；请重新扫码调整'; lot.fz -= d; rec.undone = true };
+  } else if (st.kind === 'cnt') {
+    const d = q - lot.on;
+    if (d === 0) { msg = '盘点完成，数量一致已记录'; rec = addRecord({ kind: 'cntok', sku: lot.sku, batch: lot.batch, delta: 0, note: '数量一致' }) }
+    else { lot.on = q; rec = addRecord({ kind: d > 0 ? 'gain' : 'loss', sku: lot.sku, batch: lot.batch, delta: d, note: st.reason }); msg = `盘点已保存：${d > 0 ? '多出 ' + d + ' 件，已补进库存' : '少了 ' + -d + ' 件，已扣减库存'}` }
+    undo = d ? () => { if (lot.on - d < lot.fz + lot.picked) return '这批货刚才又有新的出入库变动，不能撤回；请重新盘点'; lot.on -= d; rec.undone = true } : null;
+  } else if (st.kind === 'prt') {
+    rec = addRecord({ kind: 'prt', sku: lot.sku, batch: lot.batch, copies: q, delta: 0 });
+    msg = `${q} 张标签已发往打印机`;
+  }
+  tone('ok');
+  closeSheet(false);
+  S.banner = { type: 'ok', title: msg, sub: `${skuName(s)} · ${skuAttr(s)}` };
+  renderWork();
+  toast(msg, undo ? () => {
+    const blocked = undo();
+    S.banner = blocked ? { type: 'bad', title: '无法撤销', sub: blocked } : { type: 'idle', title: '已撤销这笔操作', sub: '账面库存已恢复到操作前' };
+    if (blocked) tone('err');
+    renderWork(); renderRecords();
+  } : null);
+}
+
+/* ========================= 发货质检页 ========================= */
+const STI = {
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:20px;height:20px;flex-shrink:0"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>',
+};
+function shipFeedback() {
+  const b = S.ship.banner;
+  if (!b) return '';
+  // 沿用现有页面的成功 / 错误提示样式（原来用于「已提交」和报错）
+  if (b.type === 'ok' || b.type === 'idle') return `<section class="station-success is-new" role="status">${STI.check.replace('<svg', '<svg style="width:22px;height:22px;flex-shrink:0"')}<div><strong>${esc(b.title)}</strong>${b.sub ? `<p>${esc(b.sub)}</p>` : ''}</div></section>`;
+  return `<section class="station-error is-new" role="alert">${STI.warn}<div><strong>${esc(b.title)}</strong>${b.sub ? `<p>${esc(b.sub)}</p>` : ''}</div></section>`;
+}
+function shipLine(i) {
+  const l = OUT.lines[i], s = SKUS[l.sku], full = l.shipped >= l.qty;
+  const cls = full ? 'full' : l.shipped ? 'part' : '';
+  return `<section class="station-card item-card${S.ship.target === i ? ' target' : ''}" data-item="${i}">
+    <div class="item-top"><span class="item-index">${String(i + 1).padStart(2, '0')}</span>
+      <span class="item-qty"><button class="item-qr press is-new ${full ? 'full' : ''}" data-lscan="${i}" aria-label="扫码出库第 ${i + 1} 项" ${full || OUT.posted ? 'disabled' : ''}>${I.qr}</button>
+        <span aria-label="出库单 ${l.qty} 件，已出库 ${l.shipped} 件">数量 <b class="is-new">${l.qty}<span class="done-n ${cls}">/${l.shipped}</span> 件</b></span></span></div>
+    <h2 class="item-model">${esc(s.model)}</h2>
+    <p class="item-attributes">${esc(s.size)} / ${esc(s.color)}</p>
+    <div class="capture-actions"><button>拍照上传</button><button>相册照片</button><button>拍视频</button><button>相册视频</button></div>
+    <p class="media-empty">暂无照片或视频</p></section>`;
+}
+function renderShip() {
+  $('ship').innerHTML = `<main class="st">
+    <header class="st-header"><div class="st-brand"><img src="${APP_ICON}" alt="" width="32" height="32"><span>莱莎出库检验</span></div><button class="st-link">返回主页</button></header>
+    <section class="identity-card"><div class="identity-text"><div class="identity-eyebrow">本单操作人</div>
+        <div class="identity-name">${OUT.operator}${STI.check}</div>
+        <div class="identity-caption">本次上传、删除和提交将记录为以上人员</div></div>
+      <button class="st-scan press is-new" data-act="shipScan" ${OUT.posted ? 'disabled' : ''}>${I.qr}扫码出库</button></section>
+    ${shipFeedback()}
+    <section class="station-card record-card"><div class="section-heading"><h1>${OUT.no}</h1><span class="record-badge">待提交</span></div>
+      <p>${esc(OUT.customer)}</p><small>出库日期 ${OUT.date}</small>
+      <div class="record-note">发货备注：无</div><button class="st-link">刷新状态及已上传内容</button></section>
+    <section class="station-card"><div class="section-heading"><h2>整单照片与视频</h2><span>整单留档</span></div>
+      <div class="capture-actions"><button>拍照上传</button><button>相册照片</button><button>拍视频</button><button>相册视频</button></div><p class="media-empty">暂无照片或视频</p></section>
+    ${OUT.lines.map((_, i) => shipLine(i)).join('')}
+    <section class="station-card"><label class="remark-label">检验备注</label><textarea rows="3" placeholder="填写需要说明的情况（选填）"></textarea>
+      <p class="st-help">已上传 0 张照片、0 段视频。至少需要一张照片，视频不进入验货打印。</p></section>
+    <footer class="st-actions"><button class="st-submit">由 ${OUT.operator} 提交验货</button><button class="st-secondary">返回主页</button></footer>
+    <div class="st-foot">莱莎方舟 · 发货检验</div>
+  </main>`;
+  $('shipQuick').innerHTML = '<button>顶部</button><button>刷新</button><button class="primary">明细</button>';
+}
+function shipScan(raw, via, target = S.ship.target) {
+  const p = parse(raw);
+  const fail = (type, title, sub) => { S.ship.banner = { type, title, sub }; tone(type === 'bad' ? 'err' : 'dup'); renderShip() };
+  if (p.error) return fail('bad', p.error, p.hint);
+  const lot = LOTS.find(l => l.code === p.code);
+  const s = SKUS[p.sku];
+  if (target != null && OUT.lines[target].sku !== p.sku) return fail('bad', `扫错货了：第 ${String(target + 1).padStart(2, '0')} 项要的是 ${SKUS[OUT.lines[target].sku].model}`, `刚扫到的是 ${skuName(s)}（${skuAttr(s)}），没有登记；请重扫正确的货`);
+  const idxs = OUT.lines.map((l, i) => i).filter(i => OUT.lines[i].sku === p.sku && (target == null || i === target));
+  if (!idxs.length) return fail('bad', '这款货不在本张发货单里', `刚扫到的是 ${skuName(s)}（${skuAttr(s)}），没有登记；请核对实物后重扫`);
+  const i = idxs.find(i => OUT.lines[i].shipped < OUT.lines[i].qty);
+  if (i == null) return fail('warn', '这一项已经出够了', `${skuName(s)} 数量 ${OUT.lines[idxs[0]].qty}/${OUT.lines[idxs[0]].shipped} 件，已经出够，请扫下一项`);
+  if (OUT.posted) return fail('warn', '这张单已经正式发货了', '已发货的单不能再扫码登记');
+  const avail = lot ? lot.on - lot.fz - lot.picked : 0;
+  if (!lot || avail <= 0) return fail('bad', '这批货已经没有可出的数量了', lot ? `在库 ${lot.on} 件（已锁 ${lot.fz}、已扫待发 ${lot.picked}），请换另一批货扫` : '仓库里还没录这批货，请换另一批货或先去入库');
+  const l = OUT.lines[i], need = l.qty - l.shipped;
+  // 本行可用额度：本行订单占用中还没拣的部分 + 产品空闲，不能动别的订单占用的货
+  const ent = Math.max(0, l.res - l.shipped) + Math.max(0, agg(l.sku).free);
+  if (ent <= 0) return fail('bad', '这款货已留给别的订单，本单拿不到', '请联系跟单同事核对订单库存后再发');
+  S.ship.banner = null; renderShip();
+  S.sheet = { ship: true, line: i, lot, qty: Math.min(need, avail, ent), need, avail, ent, via };
+  renderShipSheet(); showSheet(via === 'scan');
+}
+function renderShipSheet() {
+  const st = S.sheet, l = OUT.lines[st.line], q = Number(st.qty), max = Math.min(st.need, st.avail, st.ent);
+  const ok = Number.isInteger(q) && q >= 1 && q <= max;
+  const why = st.ent < Math.min(st.need, st.avail) ? `这款货其余部分已留给别的订单，本单最多能拿 ${st.ent} 件`
+    : st.avail < st.need ? `这项还差 ${st.need} 件，这批最多拿 ${st.avail} 件；拿完再扫下一批` : `这项还差 ${st.need} 件`;
+  $('sheet').innerHTML = `<div class="sh-head"><h2 id="sheetTitle">登记出库</h2><span class="chip info">第 ${String(st.line + 1).padStart(2, '0')} 项 · 数量 ${l.qty}/${l.shipped} 件</span><button class="iconbtn press x" data-act="close" aria-label="关闭">${I.x}</button></div>
+    ${lotCard(st.lot, 'ship')}
+    <div class="field"><label for="qtyIn">本次从这批拿几件</label><div class="qty"><button class="press" data-step="-1" aria-label="减一">−</button><input id="qtyIn" class="${!ok && st.qty !== '' ? 'err' : ''}" inputmode="numeric" value="${st.qty}"><button class="press" data-step="1" aria-label="加一">+</button></div>
+    <div class="limit${!ok && st.qty !== '' ? ' err' : ''}">${esc(!ok && st.qty !== '' ? `不能超过 ${max} 件：${why}` : why)}</div></div>
+    <button class="confirm press" id="confirmBtn" ${ok ? '' : 'disabled'}>登记出库 ${st.qty || 0} 件</button>`;
+  const qty = $('qtyIn');
+  qty.oninput = () => { st.qty = qty.value.replace(/\D/g, '').slice(0, 6); const pos = qty.selectionStart; renderShipSheet(); const n = $('qtyIn'); n.focus(); n.setSelectionRange(pos, pos) };
+  qty.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); shipConfirm() } };
+  $('confirmBtn').onclick = shipConfirm;
+}
+function shipConfirm() {
+  const st = S.sheet, q = Number(st.qty), l = OUT.lines[st.line];
+  if (!(q >= 1 && q <= Math.min(st.need, st.avail, st.ent))) return tone('err');
+  // 只登记拿货：这批可出立刻减少，在库和订单留货等正式发货时再扣
+  st.lot.picked += q; l.shipped += q;
+  const pick = { line: st.line, lot: st.lot, q };
+  OUT.picks.push(pick);
+  const rec = addRecord({ kind: 'pick', sku: l.sku, batch: `${st.lot.batch} · ${OUT.no}`, delta: -q, note: '待正式发货' });
+  const all = OUT.lines.every(x => x.shipped >= x.qty);
+  closeSheet(false);
+  S.ship.target = null;
+  S.ship.banner = all ? { type: 'ok', title: `整单 ${OUT.lines.length} 项都已扫码出库`, sub: '照常拍照、提交验货即可' }
+    : l.shipped >= l.qty ? { type: 'ok', title: `第 ${String(st.line + 1).padStart(2, '0')} 项已出够`, sub: '请继续扫下一项' }
+      : { type: 'ok', title: `已出库 ${q} 件，这项数量 ${l.qty}/${l.shipped} 件`, sub: `这项还差 ${l.qty - l.shipped} 件，请扫下一批货` };
+  tone(all || l.shipped >= l.qty ? 'done' : 'ok');
+  renderShip();
+  toast(`已登记出库 ${q} 件`, () => {
+    if (OUT.posted) { S.ship.banner = { type: 'bad', title: '已经正式发货，不能撤回', sub: '如需退货，请走售后退货流程' }; return renderShip() }
+    st.lot.picked -= q; l.shipped -= q; OUT.picks.splice(OUT.picks.indexOf(pick), 1); rec.undone = true; renderRecords();
+    S.ship.banner = { type: 'idle', title: '已撤回刚才的拿货登记', sub: '这批货的可出数量已恢复' }; renderShip();
+  });
+}
+function formalShip() {
+  if (OUT.posted || OUT.lines.some(l => l.shipped < l.qty)) return tone('err');
+  for (const pk of OUT.picks) {
+    const l = OUT.lines[pk.line];
+    pk.lot.on -= pk.q; pk.lot.picked -= pk.q; SKUS[l.sku].reserved -= pk.q; l.res -= pk.q;
+    addRecord({ kind: 'ord', sku: l.sku, batch: `${pk.lot.batch} · ${OUT.no}`, delta: -pk.q, note: '正式发货' });
+  }
+  OUT.posted = true; S.ship.banner = null; tone('done'); renderShip();
+}
+
+/* ========================= 摄像头（模拟） ========================= */
+function openCamera(target = null) {
+  S.ship.target = target;
+  if (S.view === 'ship') {
+    renderShip();
+    $('camTip').textContent = target != null
+      ? `请扫第 ${String(target + 1).padStart(2, '0')} 项标签码：${SKUS[OUT.lines[target].sku].model}`
+      : '把货品标签码放进框里，自动匹配本单货品';
+  } else {
+    const modeName = MODES.find(m => m.k === S.mode).n;
+    $('camTip').textContent = `把货品标签码放进框里（当前：${modeName}）`;
+  }
+  $('camSim').innerHTML = SIM.map(([n, c]) => `<button data-sim="${esc(c)}">${esc(n)}</button>`).join('');
+  $('camera').classList.add('on'); $('camera').setAttribute('aria-hidden', 'false');
+}
+function closeCamera() { $('camera').classList.remove('on'); $('camera').setAttribute('aria-hidden', 'true') }
+
+/* ========================= 事件 ========================= */
+document.addEventListener('click', e => {
+  const t = e.target.closest('button,[data-act]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.act === 'camera') return openCamera();
+  if (d.act === 'shipScan') return openCamera(null);
+  if (d.act === 'formalShip') return formalShip();
+  if (d.act === 'dismissBanner') { if (S.view === 'ship') { S.ship.banner = null; renderShip() } else { S.banner = null; renderWork() } return }
+  if (d.act === 'toggleRecs') { S.recOpen = !S.recOpen; return renderRecords() }
+  if (d.lscan != null) return openCamera(Number(d.lscan));
+  if (d.sim != null) return handleScan(d.sim, 'camera');
+  if (d.act === 'close') { if (S.view === 'ship') S.ship.target = null, renderShip(); return closeSheet(false) }
+  if (d.openNote != null) return openNote(d.openNote);
+  if (d.act === 'openNote') return openNote($('noteNo').value || NOTE.no);
+  if (d.act === 'closeNote') { S.note = null; S.banner = null; return renderWork() }
+  if (d.sub) { S.inbSub = d.sub; S.banner = null; return renderWork() }
+  if (d.sku) { S.query = ''; renderWork(); return openPicker(d.sku) }
+  if (d.line != null && S.note) { const l = S.note.lines[Number(d.line)]; const lot = LOTS.find(x => x.code === l.code) || draftLot(l.sku, l.batch); return openSheet({ lot, line: Number(d.line), via: 'tap' }) }
+  if (d.mode && S.sheet?.more) { closeSheet(false); return setMode(d.mode) }
+  if (d.act === 'goNote') { S.inbSub = 'arrival'; if (S.mode !== 'inb') return setMode('inb'); return renderWork() }
+  if (d.act === 'clearSearch') { S.query = ''; renderWork(); return $('q')?.focus() }
+  if (d.cand != null && S.sheet?.linePicker) {
+    const l = S.note.lines[Number(d.cand)], lot = LOTS.find(x => x.code === l.code) || draftLot(l.sku, l.batch);
+    S.sheet = null; return openSheet({ lot, line: Number(d.cand), via: 'tap' });
+  }
+  if (d.pick != null && S.sheet?.picker) {
+    const lot = d.pick === 'new' ? draftLot(S.sheet.sku, '') : LOTS[Number(d.pick)];
+    if (d.pick !== 'new' && S.mode === 'frz' && lot.on === 0) return;
+    S.sheet = null; return openSheet({ lot, via: 'tap' });
+  }
+  const st = S.sheet;
+  if (st && !st.picker) {
+    if (d.step) { const n = Math.max(0, (Number(st.qty) || 0) + Number(d.step)); st.qty = String(n); return st.ship ? renderShipSheet() : renderSheet() }
+    if (d.place) { st.place = d.place; return renderSheet() }
+    if (d.reason) { st.reason = st.reason === d.reason ? null : d.reason; return renderSheet() }
+    if (d.fz != null) { st.unfreeze = d.fz === '1'; st.qty = ''; st.reason = null; return renderSheet() }
+  }
+});
+$('scrim').onclick = () => { if (S.view === 'ship') { S.ship.target = null; renderShip() } closeSheet(false) };
+$('camClose').onclick = () => { closeCamera(); if (S.view === 'ship') { S.ship.target = null; renderShip() } };
+$('toastUndo').onclick = () => { const f = undoFn; undoFn = null; clearTimeout(toastTimer); $('toast').classList.remove('on'); f?.() };
+
+/* 扫码枪 / 手持机：按键盘输入，字符间隔极短并以回车结束。
+   - 焦点不在输入框：整串当作一次扫码。
+   - 焦点在数量框：码以字母开头，一出现非数字就转入扫码捕获，避免把码里的数字填进数量并被回车提交。 */
+let buf = '', bufAt = 0, capturing = false;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if ($('camera').classList.contains('on')) return closeCamera(); if (S.sheet) return closeSheet(false) }
+  const el = document.activeElement;
+  const inField = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName);
+  const numeric = el && (el.id === 'qtyIn' || el.id === 'copiesIn');
+  const printable = e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey;
+  const t = Date.now(), gap = t - bufAt;
+  if (capturing && gap > 200) { capturing = false; buf = '' }
+  if (numeric && !capturing && printable && !/\d/.test(e.key)) { capturing = true; buf = '' }
+  if (capturing) {
+    e.preventDefault(); e.stopPropagation(); bufAt = t;
+    if (e.key === 'Enter') { capturing = false; const code = buf; buf = ''; if (code.length >= 6) handleScan(code, 'scan'); return }
+    if (printable) buf += e.key;
+    return;
+  }
+  // 文本框里扫入完整的标签码：识别为扫码，并吃掉扫码枪的回车；手输单号回车照常查询
+  if (inField && !numeric && e.key === 'Enter') {
+    const m = String(el.value || '').match(/ARK-LOT:\S+$/i);
+    if (m) {
+      e.preventDefault(); e.stopPropagation();
+      el.value = el.value.slice(0, m.index);
+      if (el.id === 'q') S.query = el.value;
+      return handleScan(m[0], 'scan');
+    }
+  }
+  if (inField) return;
+  if (gap > 120) buf = '';
+  bufAt = t;
+  if (e.key === 'Enter') { if (buf.length >= 6) { handleScan(buf, 'scan'); buf = '' } return }
+  if (printable) buf += e.key;
+}, true);
+
+/* 演示栏 */
+$('simCode').innerHTML = SIM.map(([n, c]) => `<option value="${esc(c)}">${esc(n)}</option>`).join('');
+$('simScan').onclick = () => handleScan($('simCode').value, 'scan');
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
+  S.view = b.dataset.view; closeSheet(true); closeCamera();
+  document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
+  $('bench').hidden = S.view !== 'bench'; $('ship').hidden = S.view !== 'ship'; $('shipQuick').hidden = S.view !== 'ship';
+  $('device').dataset.view = S.view;
+  if (S.view === 'bench') requestAnimationFrame(syncTabInd);
+  if (S.view === 'ship') { renderShip(); if (!document.getElementById('device').classList.contains('phone')) document.querySelector('[data-dev="phone"]').click() }
+});
+document.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => {
+  $('device').classList.toggle('phone', b.dataset.dev === 'phone');
+  requestAnimationFrame(syncTabInd);
+  document.querySelectorAll('[data-dev]').forEach(x => x.classList.toggle('on', x === b));
+});
+$('formalBtn').onclick = () => {
+  if (OUT.posted) return toast('这张出库单已经正式发货', null);
+  if (OUT.lines.some(l => l.shipped < l.qty)) { tone('err'); return toast(`还有 ${OUT.lines.filter(l => l.shipped < l.qty).length} 项没扫码出库，后台不能正式发货`, null) }
+  formalShip();
+  toast(`已正式发货：按 ${OUT.picks.length} 笔扫码记录扣减库存`, null);
+};
+$('markBtn').onclick = () => { const on = !$('device').classList.contains('mark-new'); $('device').classList.toggle('mark-new', on); $('markBtn').classList.toggle('on', on) };
+const THEMES = [['', '浅色（同发货质检）'], ['high-contrast', '车间高对比'], ['dark', '深色']];
+$('themeBtn').onclick = () => {
+  const cur = THEMES.findIndex(t => t[0] === ($('device').dataset.theme || ''));
+  const [k, n] = THEMES[(cur + 1) % THEMES.length];
+  $('device').dataset.theme = k; $('themeBtn').textContent = `主题：${n}`;
+};
+const renderSound = () => { $('soundBtn').innerHTML = S.sound ? I.sOn : I.sOff; $('soundBtn').title = S.sound ? '关闭提示音和震动' : '开启提示音和震动' };
+$('soundBtn').onclick = () => { S.sound = !S.sound; renderSound(); tone('ok') };
+
+$('brandIcon').src = APP_ICON;
+renderTabs(); renderWork(); renderRecords(); renderSound();
+window.addEventListener('resize', syncTabInd);
+</script>
+</body>
+</html>

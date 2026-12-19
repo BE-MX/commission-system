@@ -1,5 +1,61 @@
 # 莱莎方舟 数据库表参考
 
+## 方舟打印助手与仓库标签（310_ark_label_queue）
+
+迁移从主线 `307_portal_color_videos` 依次升级到 308、309、310。保留已有渠道、历史指令和面单任务，不自动重放旧任务。
+
+- `ark_invoice_print_channels.qr_warehouse_id` 为可空唯一仓库外键。仅新建的 WH 专用渠道绑定仓库，已有 QR1 外部测试渠道保持独立。
+- `ark_invoice_shipment_print_jobs` 复用助手任务编号、渠道、设备、回执和状态。每次投递仅关联 `shipment_id`、`external_ref`、`label_job_id` 三者之一。每份标签 PDF 最多 12 页，确认后追加下一份。已有仓库渠道或任务时阻止降级。
+- `ark_stock_label_print_jobs` 使用 `PDF` 标识和不可变的标签内容快照，`delivered_count` 只累计 Windows 队列已接收的页数。已确认送达不等于实体出纸。
+
+## 生产批次库存（309_stock_lot_inventory）
+
+| 表 | 批次库存变更 |
+|---|---|
+| `ark_stock_lots` | 全局批次，唯一键 `sku_id + batch_no`，保存首次生成的二维码 |
+| `ark_stock_lot_balances` | 一仓一批次一仓位，在库、冻结、已拣、更新版本 |
+| `ark_stock_lot_picks` | 本地出库单与订单明细的批次拣货，状态为已拣、已发或已撤销 |
+| `ark_stock_lot_movements` | 在库、冻结、已拣的变化前后数量和仓位，关联库存单据 |
+| `ark_stock_balances` | 增加 `frozen_manual`，约束在库不能低于订单占用与手动冻结之和 |
+| `ark_warehouses` | 增加 `lot_count_frozen` 和 `lot_activated`。暂停期初过账与完成切换分别记录，旧试点设置原样保留 |
+| `ark_stock_label_print_jobs` | 增加批次、复制张数和请求幂等键；历史打印任务保留 |
+| `ark_factory_inbound_notes/lines` | 本地收货仓库、应收到货批次、应收与累计实收 |
+
+可售库存写入沿用原有库存单据和库存流水。同一事务校验批次余额并写入批次流水。期初录入有库存的 SKU 必须逐一确认，零实盘也须录入。仓库期初对账完成后开启 `lot_activated` 并解除盘点暂停。`qr_tracked` 仅保留历史值。首批切换需先处理旧标签待放行箱、在途打印和有效库存责任。
+
+## 二维码标签打印小程序（308_qr_print_agents）
+
+接 `307_portal_color_videos`。此处只保留历史标签表结构，旧打印程序的接口不再挂载。
+
+| 表 | 变更 |
+|---|---|
+| `ark_stock_label_print_jobs`（加列） | 可空 `queued_at`（最近排队时间，空值按 `created_at`）、`attempt_count INT` 默认 0、可空 `claimed_by VARCHAR(64)`、`claim_token VARCHAR(64)`（本次领取随机凭据）、`claimed_at`、`heartbeat_at`、`finished_at`、`last_error VARCHAR(500)`；新增索引 `ix_ark_stock_label_print_jobs_wh_status(warehouse_id, status, id)`。`status` 保留默认 `generated`，存储值为 `generated` / `printing` / `printed`（已交给打印机）/ `failed`（确认未打印）/ `unconfirmed`（可能部分打印），历史 `dispatched` 按已打印显示 |
+| `ark_stock_labels`（加列） | 可空 `batch_no VARCHAR(32)`：入库批次号（入库日期-打印批次），打印在标签第四行；补打换码与拆批沿用原值，历史标签为空时按原打印批次推算 |
+| `ark_stock_label_print_agents`（新表） | 打印小程序登记：唯一 `agent_key`（来自后端凭证登记）、服务仓库 `warehouse_id`（FK RESTRICT）、打印机名称、`printer_ready`、`printer_status`、版本、`last_seen_at`、`created_at` |
+
+不回填、不改历史数据。排队超过 30 分钟的历史 `generated` 任务按「已过期」显示，不会被自动打印。时间均为北京时间。已有任务进入打印小程序状态后拒绝降级。
+
+## 客户下单门户色号视频（307_portal_color_videos）
+
+迁移继承 `306_portal_accessory_families`，新增 `ark_order_portal_color_videos`。每行绑定一个头发产品族的一个展示档次和色号，唯一键为 `(site_id, family_id, grade, color_key)`。站点、产品族分别引用门户站点表和产品族表。`color_code` 保存展示色号，`color_key` 用于规范化匹配，长度不参与绑定。
+
+`grade` 和 `shot_grade` 分别是展示档次和拍摄档次，均限 standard、super、ultra。两者不同时表示借用。`video_asset_id`、`cover_asset_id` 各保存素材编号及获批版本指纹。`status` 为 enabled 或 disabled。对外使用唯一的 `public_id` 和 `row_version`，替换时递增版本，解绑后重建使用新编号。
+
+## 客户下单门户配件产品族（306_portal_accessory_families）
+
+父迁移为 `305_invoice_declarations`。只改表结构，不建默认族，不回填商品，不改小满快照。原有头发族和商品的两个新增字段均为 SQL NULL。
+
+| 表 | 列 | 含义 |
+| --- | --- | --- |
+| `ark_order_portal_product_families` | 新增 `option_axes_json` JSON，可空 | NULL 表示头发族。配件族按顺序保存各层的 `label` 和候选 `values`，颜色单独取商品颜色 |
+| `ark_order_portal_catalog_items` | 新增 `option_values_json` JSON，可空 | 配件商品按层级顺序保存所选值，如 `["Roll","5 mm"]`。未按规格归类时为 NULL |
+| `ark_order_portal_product_families` | `sale_unit` VARCHAR(32) 改为可空 | NULL 表示沿用各成员的销售单位，允许 Micro Beads 同族按瓶或卷销售。Thread 固定用 `piece` |
+| `ark_order_portal_product_families` | `unit_weight_grams` NUMERIC(14,6) 改为可空 | 配件族为 NULL，表示没有用于自动算运费的单重。头发族仍要求正克重 |
+
+配件族的 `allowed_grades` 存空数组。商品的 `grade` 为 NULL 时，须结合 `family_id` 和 `option_values_json` 判断归属。未归类商品三列都为空，已归类配件有族和规格值，已归类头发有族和工艺档。199 的 `ck_op_catalog_family_grade` 未改，已有族且工艺档为空时，`grade IN (...)` 的结果为 UNKNOWN，MySQL 的 CHECK 允许通过。服务层按族类型校验组合。
+
+**降级限制**　只要任一族有规格层级、销售单位为空或单位克重为空，或任一商品仍有规格值，降级就会在改表前中止。只移出商品或停用配件族仍不足以降级。检查通过后才恢复两列非空并删除新增列。生产退回按[配件族上线步骤](requirements/2026-09-30-customer-order-portal/rollout.md)处理，不执行数据库降级。
+
 ## 订单申报（305_invoice_declarations）
 
 - `ark_invoice_declarations` 以 `shipment_id` 为主键并关联已创建的物流单。一票一单，订单、客户与环境沿运单关联。记录制单渠道、表单、状态、操作版本、回执和后续查询时间。`query_until` 避免后台与人工同时查询同票。按下次查询时间与运单记录编号建索引。
@@ -835,14 +891,14 @@ T1 = 当前公海且有历史订单；T2 = 无历史订单但有企业邮箱、�
 
 ## 企业知识库（迁移 101/105/112，2026-08-09 至 2026-08-13）
 
-- `ark_knowledge_libraries`：知识库主表，软删除；迁移 105 增加 `category VARCHAR(16) NOT NULL`，值为 company/department/personal，存量行回填 company 后再收紧为非空；迁移 `306_knowledge_hub_batch1` 新增 `visibility VARCHAR(16) NOT NULL DEFAULT 'members'`（`members`/`all_readers`），仅迁移 SQL 回填 `category='company' AND managed_by IS NULL` 为 `all_readers`。
+- `ark_knowledge_libraries`：知识库主表，软删除；迁移 105 增加 `category VARCHAR(16) NOT NULL`，值为 company/department/personal，存量行回填 company 后再收紧为非空；迁移 `311_knowledge_hub_batch1` 新增 `visibility VARCHAR(16) NOT NULL DEFAULT 'members'`（`members`/`all_readers`），仅迁移 SQL 回填 `category='company' AND managed_by IS NULL` 为 `all_readers`。
 - `ark_knowledge_library_members`：资源 ACL，`(library_id,user_id)` 唯一，角色为 viewer/editor/reviewer/admin。
 - `ark_knowledge_documents`：目录和文档树；`draft_revision_id`、`published_revision_id` 与 `pending_approval_id` 分开保存，避免草稿覆盖线上内容。
 - `ark_knowledge_revisions`：不可变 Tiptap JSON 和派生纯文本，`(document_id,version_no)` 唯一。
 - `ark_knowledge_approval_requests`：审批绑定不可变 revision；`(document_id,pending_slot)` 唯一，pending 时 slot=1，approved/rejected/cancelled 终态置 NULL，数据库层阻止并发双待审。知识库或节点软删除时关联待审批进入 cancelled。
 - `ark_knowledge_audit_logs`：成员、编辑、审批和 MCP 读取的追加式安全审计。
 
-## 企业知识中枢 Batch 1（迁移 `306_knowledge_hub_batch1`，前置 `305_invoice_declarations`）
+## 企业知识中枢 Batch 1（迁移 `311_knowledge_hub_batch1`，前置 `310_ark_label_queue`）
 
 - `ark_knowledge_sections`：已发布段落及超过 1200 字子块索引；与现行 `reply_sources.sections()` 切分边界一致，`(revision_id, section_index, chunk_no)` 唯一，`body_text`/`section_text` MySQL 使用 `MEDIUMTEXT`。
 - `ark_knowledge_index_states`：单行全局索引代次表（`id=1` 检查约束，`generation` 每次影响索引/权限/停用词字典的事务提交前 +1；`is_disclosures_imported` 记录是否已完成对客口径历史 JSON 配置导入切换；`has_skipped_mandatory` 标记最近一次导入是否因跳过必带红线而须保持失败关闭；`disclosures_version` 为对客授权口径版本号）。
@@ -851,7 +907,7 @@ T1 = 当前公海且有历史订单；T2 = 无历史订单但有企业邮箱、�
 - `ark_knowledge_disclosures`：对客知识口径授权单一真相源（`active`/`needs_review`/`retired`/`returned`/`blocked`），含 `is_mandatory`/`is_shareable`/`has_price_authority`、继承指针 `inherited_from_id` 与审批追溯列。
 - `ark_knowledge_revision_flags`：修订下架与污染标记（`(revision_id, flag)` 唯一，值为 withdrawn/tainted）。
 
-## 企业知识中枢 Batch 4（迁移 `307_knowledge_update_items`，前置 `306_knowledge_hub_batch1`）
+## 企业知识中枢 Batch 4（迁移 `312_knowledge_update_items`，前置 `311_knowledge_hub_batch1`）
 
 - `ark_knowledge_update_items`：KH-10 精简版待更新列表，来源为 announcement/minutes/staff，状态为 open/done/ignored。公告以发布修订 ID、纪要以纪要 ID 作为 `source_id`，按 `(source_type, source_id)` 做来源级幂等，因此公告每次重新发布都可生成一项；纪要多条决策分别占一行。业务员提交可选关联 `document_id`，因此表增加该可空外键列；`suggested_refs` 只保存检索返回的 `document_id`、`section_index`、`title`，最多 5 条。忽略时 `handle_note` 必填，处理人与处理时间仅在已处理或已忽略时写入。所有业务时间均为北京时间。
 

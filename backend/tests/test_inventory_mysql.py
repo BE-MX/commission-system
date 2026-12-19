@@ -58,6 +58,12 @@ def mysql_engine():
                     migration = module_from_spec(spec)
                     spec.loader.exec_module(migration)
                     migration.upgrade()
+                # This isolated stock fixture has no outbound or arrival tables.
+                # Apply the same warehouse and balance DDL as the LOT migration.
+                spec = spec_from_file_location("lot", versions / "309_stock_lot_inventory.py")
+                lot = module_from_spec(spec)
+                spec.loader.exec_module(lot)
+                lot.upgrade_stock_balances()
         # Narrow primitive fixture: the inventory DDL is exercised above.
         # Current commands additionally require real persistent coordination;
         # this empty schema explicitly represents a completed local-only pilot.

@@ -5,6 +5,7 @@ from app.core.time import beijing_now
 from app.portal import admin_service as admin
 from app.portal.domain import content_hash, normalize_text, require_version
 from app.portal.errors import reject
+from app.portal.item_attributes import is_option_item, mapping_keys, spec_fields
 from app.portal.mapping import analyze_mapping, project_mapping
 from app.portal.models import CatalogGrant, CatalogItem, MappingRevision, OutboxEvent, Quote
 
@@ -23,14 +24,15 @@ def catalog_sources(db, access):
     sources = []
     for row in rows:
         standard = row.standard_json
-        if not isinstance(standard, dict) or any(field not in standard for field in SOURCE_FIELDS):
+        if not isinstance(standard, dict) or (
+                not is_option_item(row) and any(field not in standard for field in SOURCE_FIELDS)):
             reject("STANDARD_DATA_UNAVAILABLE", "标准商品规格不完整，请先修复商品配置。", 503)
-        if not all(isinstance(standard[field], str) and standard[field] for field in ("model_key", "color_key")):
+        keys = mapping_keys(row)
+        specs = spec_fields(row)
+        if not all(isinstance(value, str) and value for value in keys.values()):
             reject("STANDARD_DATA_UNAVAILABLE", "标准型号或颜色标识不可用。", 503)
-        sources.append({"item_id": row.public_id, "model_key": standard["model_key"],
-            "color_key": standard["color_key"], "model_name": row.display_name, "color_name": row.color_name,
-            "length": standard["length"], "weight": standard["weight"], "unit": row.sale_unit,
-            "product_kind": row.product_kind})
+        sources.append({"item_id": row.public_id, **keys, **specs, "model_name": row.display_name,
+            "color_name": row.color_name, "unit": row.sale_unit, "product_kind": row.product_kind})
     return sources
 
 

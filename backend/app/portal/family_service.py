@@ -13,6 +13,7 @@ from app.invoice import price_service
 from app.portal import admin_service as admin, catalog_admin_service, image_service
 from app.portal.domain import normalize_text, require_version
 from app.portal.errors import reject
+from app.portal.item_attributes import is_option_item, standard_color
 from app.portal.models import AuditEvent, CatalogItem, ColorSwatch, ProductFamily
 
 
@@ -38,6 +39,15 @@ DEFAULT_FAMILIES = (
 )
 FAMILY_FIELDS = ("display_name", "unit_weight_grams", "min_qty", "step_qty", "out_of_stock_below",
                  "allowed_grades", "sort_order", "status")
+ACCESSORY_FAMILIES = (
+    {"code": "thread", "display_name": "Thread", "sale_unit": "piece", "unit_weight_grams": None,
+     "min_qty": 1, "step_qty": 1, "out_of_stock_below": "30", "allowed_grades": [],
+     "option_axes_json": [{"label": "Material", "values": ["Nylon", "Cotton"]}]},
+    {"code": "micro_beads", "display_name": "Micro Beads", "sale_unit": None, "unit_weight_grams": None,
+     "min_qty": 1, "step_qty": 1, "out_of_stock_below": "30", "allowed_grades": [],
+     "option_axes_json": [{"label": "Packaging", "values": ["Bottle", "Roll"]},
+                          {"label": "Size", "values": ["4 mm", "5 mm"]}]},
+)
 
 
 def color_key(value):
@@ -51,10 +61,13 @@ def _fixed(value):
 
 def family_view(row, counts=None):
     counts = counts or {}
+    grades = GRADES if row.option_axes_json is None else (None,)
     return {"id": row.public_id, "code": row.code, "row_version": row.row_version, "sale_unit": row.sale_unit,
+            "option_axes": row.option_axes_json,
             "cover_image_asset_id": row.cover_image_asset_id.split(":", 1)[0] if row.cover_image_asset_id else None,
             **{key: _fixed(getattr(row, key)) for key in FAMILY_FIELDS},
-            "item_counts": {grade: counts.get((row.id, grade), {"total": 0, "published": 0}) for grade in GRADES}}
+            "item_counts": {grade or "unclassified": counts.get((row.id, grade), {"total": 0, "published": 0})
+                            for grade in grades}}
 
 
 def _audit(db, actor, object_type, public_id, action, before, after, reason, diff):
@@ -126,18 +139,26 @@ def bind_family_image(db, actor_id, code, expected, body):
     return get_family(db, actor_id, code)
 
 
-def seed_defaults(db, actor_id, reason):
+def _family_value(key, value):
+    if key in {"unit_weight_grams", "out_of_stock_below"} and value is not None:
+        return Decimal(value)
+    if key == "allowed_grades" and value is None:
+        return []
+    return value
+
+
+def seed_defaults(db, actor_id, reason, specs=DEFAULT_FAMILIES):
     """Create missing default families only; existing configuration is never overwritten."""
     actor = admin.begin(db, actor_id, "portal_site:admin")
     site = admin.site_for_admin(db)
     existing = set(db.scalars(select(ProductFamily.code).where(ProductFamily.site_id == site.id)))
     created = []
-    for order, spec in enumerate(DEFAULT_FAMILIES):
+    for order, spec in enumerate(specs):
         if spec["code"] in existing:
             continue
         row = ProductFamily(site_id=site.id, sort_order=(order + 1) * 10, row_version=1,
             allowed_grades=list(spec.get("allowed_grades", STANDARD_SUPER)), status=spec.get("status", "enabled"),
-            **{key: Decimal(value) if key in {"unit_weight_grams", "out_of_stock_below"} else value
+            **{key: _family_value(key, value)
                for key, value in spec.items() if key not in {"allowed_grades", "status"}})
         db.add(row)
         db.flush()
@@ -152,10 +173,14 @@ def update_family(db, actor_id, code, expected, body):
     site = admin.site_for_admin(db)
     family = _family(db, site, code, lock=True)
     require_version(family.row_version, expected)
+    if family.option_axes_json is None:
+        if body.unit_weight_grams is None or body.allowed_grades is None:
+            reject("INVALID_FAMILY_FIELDS", "头发产品族必须填写单位克重和工艺档位。", 422)
+    elif body.unit_weight_grams is not None or body.allowed_grades is not None:
+        reject("INVALID_FAMILY_FIELDS", "配件产品族的单位克重和工艺档位必须留空。", 422)
     before = {key: _fixed(getattr(family, key)) for key in FAMILY_FIELDS}
     for key in FAMILY_FIELDS:
-        value = getattr(body, key)
-        setattr(family, key, Decimal(value) if key in {"unit_weight_grams", "out_of_stock_below"} else value)
+        setattr(family, key, _family_value(key, getattr(body, key)))
     family.row_version += 1
     items = db.scalars(select(CatalogItem).where(CatalogItem.family_id == family.id)
                        .order_by(CatalogItem.id).with_for_update()).all()
@@ -168,7 +193,53 @@ def update_family(db, actor_id, code, expected, body):
     _audit(db, actor, "product_family", family.public_id, "family_updated", expected, family.row_version,
            body.reason, {"before": before, "after": after, "items": len(items), **impact})
     db.flush()
-    return {**family_view(family), "updated_items": len(items), **impact}
+    counts = {}
+    if family.option_axes_json is not None:
+        counts[family.id, None] = {"total": len(items), "published": sum(item.status == "published" for item in items)}
+    return {**family_view(family, counts), "updated_items": len(items), **impact}
+
+
+def check_option_colors(db, family, option_values, candidates):
+    """Candidates map item IDs to proposed labels, from assignment or an item edit."""
+    seen = {}
+
+    def check_color(color, name):
+        key = color_key(color)
+        if key in seen:
+            reject("FAMILY_OPTION_CONFLICT", f"商品“{seen[key]}”和“{name}”的规格和颜色重复。", 422)
+        return key
+
+    for item in candidates.values():
+        key = check_color(item.color_name, item.display_name)
+        seen[key] = item.display_name
+    others = select(CatalogItem.option_values_json, CatalogItem.color_name, CatalogItem.display_name).where(
+        CatalogItem.site_id == family.site_id, CatalogItem.family_id == family.id,
+        CatalogItem.id.not_in(list(candidates))).with_for_update()
+    for values, color, name in db.execute(others):
+        if values == option_values:
+            check_color(color, name)
+
+
+def _validate_assignment(db, family, items, body):
+    axes = family.option_axes_json
+    kind = "hair" if axes is None else "accessory"
+    if any(item.product_kind != kind for item in items):
+        reject("INVALID_INPUT", "商品类别与产品族不一致。", 422)
+    if axes is None:
+        if body.grade is None:
+            reject("INVALID_INPUT", "请为头发商品选择工艺档位。", 422)
+    else:
+        if body.option_values is None or len(body.option_values) != len(axes):
+            reject("INVALID_INPUT", "请按产品族的规格层级逐项选择规格。", 422)
+        for axis, value in zip(axes, body.option_values):
+            if value not in axis["values"]:
+                reject("INVALID_INPUT", f"请选择有效的 {axis['label']} 规格。", 422)
+    if family.sale_unit is not None:
+        wrong = [item.display_name for item in items if item.sale_unit != family.sale_unit]
+        if wrong:
+            reject("INVALID_INPUT", f"销售单位与产品族（{family.sale_unit}）不一致：{', '.join(wrong[:5])}", 422)
+    if axes is not None:
+        check_option_colors(db, family, body.option_values, {item.id: item for item in items})
 
 
 def assign_items(db, actor_id, body):
@@ -183,56 +254,104 @@ def assign_items(db, actor_id, body):
     if len(items) != len(wanted):
         reject("RESOURCE_NOT_FOUND", "部分商品不存在或不属于当前站点。", 404)
     if family is not None:
-        wrong = [item.display_name for item in items if item.sale_unit != family.sale_unit]
-        if wrong:
-            reject("INVALID_INPUT", f"销售单位与产品族（{family.sale_unit}）不一致：{', '.join(wrong[:5])}", 422)
+        _validate_assignment(db, family, items, body)
+    assignment = {"family_code": body.family_code, "grade": body.grade, "option_values": body.option_values}
     for item in items:
         before = item.row_version
-        item.family_id, item.grade = (family.id, body.grade) if family else (None, None)
+        item.family_id = family.id if family is not None else None
+        item.grade, item.option_values_json = body.grade, body.option_values
         if family is not None:
             inherit(item, family)
         item.row_version += 1
         _audit(db, actor, "catalog_item", item.public_id, "catalog_family_assigned", before, item.row_version,
-               body.reason, {"family_code": body.family_code, "grade": body.grade})
+               body.reason, assignment)
     db.flush()
     impact = catalog_admin_service.invalidate_items(db, site.id, [item.id for item in items])
-    return {"assigned": len(items), "family_code": body.family_code, "grade": body.grade, **impact}
+    return {"assigned": len(items), **assignment, **impact}
 
 
 # ── color swatches ────────────────────────────────────────────
 
-def swatch_view(db, row, usage=None):
+def scoped_color_key(family_code, color):
+    key = color_key(color)
+    return f"{family_code}:{key}" if family_code is not None and key else key
+
+
+def split_color_key(key, accessory_codes):
+    prefix, separator, color = key.partition(":")
+    if separator and prefix in accessory_codes:
+        return prefix, color
+    return None, key
+
+
+def _accessory_families(db, site_id):
+    return [{"code": code, "display_name": name} for code, name in db.execute(
+        select(ProductFamily.code, ProductFamily.display_name).where(
+            ProductFamily.site_id == site_id, ProductFamily.option_axes_json.is_not(None))
+        .order_by(ProductFamily.sort_order, ProductFamily.id))]
+
+
+def swatch_view(db, row, usage=None, *, accessory_codes=None):
+    if accessory_codes is None:
+        accessory_codes = {entry["code"] for entry in _accessory_families(db, row.site_id)}
+    family_code, _ = split_color_key(row.color_key, accessory_codes)
     color_type, source = price_service.resolve_color_type(db, row.color_code)
     return {"id": row.public_id, "row_version": row.row_version, "color_key": row.color_key,
+            "family_code": family_code,
             "color_code": row.color_code, "display_name": row.display_name, "status": row.status,
             "image_asset_id": row.image_asset_id.split(":", 1)[0] if row.image_asset_id else None,
             "color_type": color_type, "color_type_source": source,
             "item_count": (usage or {}).get(row.color_key, 0)}
 
 
+def _catalog_colors(db, site):
+    query = select(CatalogItem.standard_json, CatalogItem.color_name, CatalogItem.option_values_json,
+                   ProductFamily.code).outerjoin(ProductFamily, (ProductFamily.id == CatalogItem.family_id)
+                   & (ProductFamily.site_id == CatalogItem.site_id)).where(
+        CatalogItem.site_id == site.id, CatalogItem.status != "disabled").order_by(CatalogItem.id)
+    for item in db.execute(query):
+        if is_option_item(item):
+            family_code = item.code
+        elif isinstance(item.standard_json, dict):
+            family_code = None
+        else:
+            continue
+        color = standard_color(item)
+        key = scoped_color_key(family_code, color)
+        if key and len(key) <= 64:
+            yield key, color
+
+
 def _usage(db, site):
     usage = {}
-    for (standard,) in db.execute(select(CatalogItem.standard_json).where(
-            CatalogItem.site_id == site.id, CatalogItem.status != "disabled")):
-        key = color_key(standard.get("color") if isinstance(standard, dict) else "")
-        if key:
-            usage[key] = usage.get(key, 0) + 1
+    for key, _ in _catalog_colors(db, site):
+        usage[key] = usage.get(key, 0) + 1
     return usage
 
 
-def list_swatches(db, actor_id, *, keyword=None, missing_image=False):
+def list_swatches(db, actor_id, *, keyword=None, missing_image=False, family=None):
     admin.begin(db, actor_id, "portal_site:admin")
     site = admin.site_for_admin(db)
+    families = _accessory_families(db, site.id)
+    codes = {row["code"] for row in families}
+    if family is not None and family != "hair" and family not in codes:
+        reject("INVALID_INPUT", "请选择头发或本站的配件产品族。", 422)
+
+    def matches(key):
+        return family is None or (split_color_key(key, codes)[0] or "hair") == family
+
+    known = set(db.scalars(select(ColorSwatch.color_key).where(ColorSwatch.site_id == site.id)))
     query = select(ColorSwatch).where(ColorSwatch.site_id == site.id)
+    if family is not None:
+        query = query.where(ColorSwatch.color_key.in_([key for key in known if matches(key)]))
     if keyword:
         query = query.where(ColorSwatch.color_code.contains(keyword, autoescape=True))
     if missing_image:
         query = query.where(ColorSwatch.image_asset_id.is_(None))
     rows = db.scalars(query.order_by(ColorSwatch.color_key).limit(1000)).all()
     usage = _usage(db, site)
-    known = {row.color_key for row in db.scalars(select(ColorSwatch).where(ColorSwatch.site_id == site.id))}
-    return {"items": [swatch_view(db, row, usage) for row in rows],
-            "unregistered_colors": sorted(key for key in usage if key not in known)}
+    return {"items": [swatch_view(db, row, usage, accessory_codes=codes) for row in rows], "families": families,
+            "unregistered_colors": sorted(key for key in usage if key not in known and matches(key))}
 
 
 def sync_swatches(db, actor_id, reason):
@@ -241,11 +360,8 @@ def sync_swatches(db, actor_id, reason):
     site = admin.site_for_admin(db)
     known = set(db.scalars(select(ColorSwatch.color_key).where(ColorSwatch.site_id == site.id)))
     created = {}
-    for (standard,) in db.execute(select(CatalogItem.standard_json).where(
-            CatalogItem.site_id == site.id, CatalogItem.status != "disabled").order_by(CatalogItem.id)):
-        code = standard.get("color") if isinstance(standard, dict) else None
-        key = color_key(code)
-        if not key or key in known or key in created or len(key) > 64:
+    for key, code in _catalog_colors(db, site):
+        if key in known or key in created:
             continue
         display = normalize_text(code)
         created[key] = display if display.startswith("#") else "#" + display
@@ -268,7 +384,9 @@ def update_swatch(db, actor_id, public_id, expected, body):
     if row is None:
         reject("RESOURCE_NOT_FOUND", "色块不存在或不属于当前站点。", 404)
     require_version(row.row_version, expected)
-    if color_key(body.color_code) != row.color_key:
+    codes = {entry["code"] for entry in _accessory_families(db, site.id)}
+    family_code, _ = split_color_key(row.color_key, codes)
+    if scoped_color_key(family_code, body.color_code) != row.color_key:
         reject("INVALID_INPUT", "色号写法只能调整格式，不能改成其他色号。", 422)
     previous = row.image_asset_id
     if body.asset_id is not None:
@@ -284,4 +402,4 @@ def update_swatch(db, actor_id, public_id, expected, body):
     _audit(db, actor, "color_swatch", row.public_id, "swatch_updated", expected, row.row_version, body.reason,
            {"previous_image_asset_id": previous, "image_asset_id": row.image_asset_id, "status": row.status})
     db.flush()
-    return swatch_view(db, row)
+    return swatch_view(db, row, accessory_codes=codes)

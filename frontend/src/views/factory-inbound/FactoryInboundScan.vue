@@ -125,6 +125,7 @@
         </ul>
       </section>
 
+      <LocalArrivalReview :note="note" @confirmed="open(note.id, { clear: false })" />
       <InboundBatchStatus :note-id="note.id" :refresh="batchRefresh" @batch-checked="open(note.id, { clear: false })" />
 
       <template v-if="reviewing">
@@ -161,6 +162,7 @@
 </template>
 
 <script setup>
+import LocalArrivalReview from './components/LocalArrivalReview.vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowRight, Camera, Delete, HomeFilled, Picture, Plus, Refresh, Warning } from '@element-plus/icons-vue'

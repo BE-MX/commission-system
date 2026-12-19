@@ -1,5 +1,5 @@
 """Invoice-level labels are independent of outbound and inspection records."""
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, UniqueConstraint
 from sqlalchemy.dialects.mysql import MEDIUMBLOB
 from sqlalchemy.orm import deferred
 
@@ -36,6 +36,8 @@ class Shipment(Base):
 class PrintJob(Base):
     __tablename__ = "ark_invoice_shipment_print_jobs"
     __table_args__ = (
+        CheckConstraint("(shipment_id IS NOT NULL) + (label_job_id IS NOT NULL) + (external_ref IS NOT NULL) = 1", name="ck_print_one_source"),
+        Index("idx_print_label_job", "label_job_id", "id"),
         Index("idx_inv_print_shipment", "shipment_id", "id"),
         Index("idx_inv_print_queue", "status", "id"),
         Index("idx_inv_print_channel", "channel_code", "status", "id"),
@@ -47,6 +49,8 @@ class PrintJob(Base):
     shipment_id = Column(BigInteger, ForeignKey("ark_invoice_shipments.id", ondelete="RESTRICT"), nullable=True, comment="关联物流单")
     external_ref = Column(String(32), comment="测试站任务幂等号")
     test_pdf = deferred(Column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql"), comment="仅排队期间保存的测试标签"))
+    label_job_id = Column(BigInteger, ForeignKey("ark_stock_label_print_jobs.id", name="fk_print_label_job"),
+                          comment="关联扫码仓标签任务")
     channel_code = Column(String(8), comment="入队确定的打印渠道，旧任务按原承运商")
     status = Column(String(16), nullable=False, comment="pending/printing/sent/failed/cancelled")
     source_version = Column(String(64), nullable=False, comment="建单或人工补打时确认的发票快照摘要")
@@ -63,12 +67,15 @@ class PrintJob(Base):
 class PrintChannel(Base):
     __tablename__ = "ark_invoice_print_channels"
     __table_args__ = (
+        Index("uq_print_channel_warehouse", "qr_warehouse_id", unique=True),
         Index("uq_inv_print_key_hash", "key_hash", unique=True),
         Index("uq_inv_print_submit", "submit_key_hash", unique=True),
         {"comment": "方舟打印助手渠道控制及当前打印端"},
     )
 
     carrier = Column(String(8), primary_key=True, comment="打印渠道代码")
+    qr_warehouse_id = Column(BigInteger, ForeignKey("ark_warehouses.id", name="fk_print_channel_warehouse"),
+                             comment="专用标签渠道绑定的仓库")
     display_name = Column(String(48), comment="打印渠道显示名称")
     key_hash = Column(String(64), comment="自定义渠道随机密钥的 SHA-256 摘要")
     submit_key_hash = Column(String(64), comment="测试专用渠道提交密钥摘要")

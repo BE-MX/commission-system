@@ -9,6 +9,7 @@ from app.invoice import accessory_price_service
 from app.invoice.models import CustomerPriceRule
 from app.portal.browse_pricing import StandardHairPrices
 from app.portal.errors import reject
+from app.portal.item_attributes import is_option_item, spec_fields, standard_color
 from app.portal.models import AuditEvent, CatalogGrant, CatalogItem, CustomerAccess, ProductFamily
 from app.portal.pricing import supports_customer_rule
 from app.portal.product_traits import ColorTypes
@@ -71,7 +72,29 @@ def rule_data(rule):
 
 
 def classified(item, family):
-    return family is not None and item.product_kind == "hair" and item.grade in GRADES
+    if family is None:
+        return False
+    if family.option_axes_json is not None:
+        return is_option_item(item)
+    return item.product_kind == "hair" and item.grade in GRADES
+
+
+def workspace_fields(item, family, colors):
+    grouped = classified(item, family)
+    # Keep malformed source records visible for price review without inventing dimensions.
+    if is_option_item(item) or isinstance(item.standard_json, dict):
+        specs, color = spec_fields(item), standard_color(item)
+    else:
+        specs, color = {"length": None, "weight": None}, None
+    return {
+        "id": item.public_id, "model_name": item.display_name, "color_name": item.color_name,
+        **specs, "option_values": item.option_values_json, "sale_unit": item.sale_unit,
+        "color_type": colors.label(color or item.color_name),
+        "family_code": family.code if grouped else None, "family_name": family.display_name if grouped else None,
+        "family_status": family.status if grouped else None,
+        "grade": item.grade if grouped and family.option_axes_json is None else None,
+        "status": item.status,
+    }
 
 
 def distribution(rows):
@@ -87,7 +110,7 @@ def distribution(rows):
                 "code": code, "name": family.display_name if grouped else "未归类 / 配件",
                 "status": family.status if grouped else None, "cells": {},
             }
-        grade = item.grade if grouped else "unclassified"
+        grade = item.grade if grouped and family.option_axes_json is None else "unclassified"
         cell = groups[code]["cells"].setdefault(grade, {"granted": 0, "total": 0})
         cell["total"] += 1
         cell["granted"] += int(granted)
@@ -107,9 +130,10 @@ def summarize(db, accesses, *, detail=False):
     # Load grant links separately so the same product metadata is sent only once per page.
     family_join = and_(ProductFamily.id == CatalogItem.family_id, ProductFamily.site_id == CatalogItem.site_id)
     items = Bundle("item", CatalogItem.id, CatalogItem.status, CatalogItem.product_kind, CatalogItem.grade,
-                   CatalogItem.product_id, CatalogItem.sku_id, CatalogItem.standard_json)
+                   CatalogItem.product_id, CatalogItem.sku_id, CatalogItem.standard_json,
+                   CatalogItem.option_values_json, CatalogItem.color_name)
     families = Bundle("family", ProductFamily.id, ProductFamily.code, ProductFamily.display_name,
-                      ProductFamily.status, ProductFamily.sort_order)
+                      ProductFamily.status, ProductFamily.sort_order, ProductFamily.option_axes_json)
     products = {item.id: (item, family if family.id is not None else None) for item, family in db.execute(
         select(items, families).outerjoin(ProductFamily, family_join)
         .where(CatalogItem.id.in_(grants.with_only_columns(CatalogGrant.catalog_item_id))))}
@@ -195,19 +219,12 @@ def workspace(db, access, *, can_manage):
     rule = pricing_rules(db, [access]).get(access.okki_company_id) if show_prices else None
     items = []
     for item, family, grant in rows:
-        standard = item.standard_json or {}
-        grouped = classified(item, family)
         granted = grant is not None and grant.status == "enabled"
         retained = bool(show_prices and grant and not granted and grant.unit_price is not None)
         baseline = standards.price(item) if show_prices and item.status == "published" else None
         rate = markup(grant.unit_price, baseline) if retained else None
         items.append({
-            "id": item.public_id, "model_name": item.display_name, "color_name": item.color_name,
-            "length": standard.get("length"), "weight": standard.get("weight"), "sale_unit": item.sale_unit,
-            "family_code": family.code if grouped else None, "family_name": family.display_name if grouped else None,
-            "family_status": family.status if grouped else None, "grade": item.grade if grouped else None,
-            "color_type": colors.label(standard.get("color") or item.color_name),
-            "status": item.status, "granted": granted,
+            **workspace_fields(item, family, colors), "granted": granted,
             "has_retained_price": retained, "retained_price_markup": float(rate) if rate is not None else None,
             "retained_price_set_at": grant.unit_price_set_at if retained else None,
             "has_standard_price": baseline is not None,

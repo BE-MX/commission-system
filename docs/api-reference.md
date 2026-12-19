@@ -1,5 +1,49 @@
 # 莱莎方舟 API 参考
 
+## 生产批次扫码仓
+
+基址 `/api/lot-inventory`。沿用库存权限。读操作接受 `inventory:read`、`inventory:write`、`inventory:admin` 或 `inventory:print`。写入按库存、打印或管理权限校验。
+
+| 方法和路径 | 用途 |
+|---|---|
+| `GET /station`、`GET /places?warehouse_id=` | 可用仓库、平台阶段、期初状态和仓位。前者的 `voice_enabled` 表示已配置语音服务 |
+| `POST /voice/search` | 只读口语查货。请求体接受当前仓库 `warehouse_id`、1 至 200 字符的 `text` 及可选的 `typed`。手输组合查询传 `typed=true`，将目录词表外的名称和编码保留为必需关键词。默认按口语处理，未识别词提示核对。返回展示条件 `terms`、按相同下标重放的 `replay_terms`、完整色号集合 `colors`、单色时的 `color`、待选 `pending`、`vocabulary_version` 和 `products`。同类明确并列取并集，不同字段取交集。点名批次时只匹配本仓有账的完整批次号，`matched_batch` 为命中批次，`batches` 只含该批，`on_hand` 和 `available` 对应此批在库和受整仓可用量限制的可出量。没有确定条件时产品为空，客户端标记并保留旧列表。候选中的裸数字色号用等号明确选择，例如 `=8` |
+| `WS /voice/stream` | 同源安全连接，首帧 JSON 含当前登录的 `token` 和 `warehouse_id`，校验实时库存权限和仓库。后续为 16 kHz、单声道、16 位小端 PCM 二进制，建议每帧 100 ms，最长 15 秒。文本帧 `end` 收尾。返回 `text` 与 `final`，客户端只将最终转写送往查货接口，取消直接断开 |
+| `GET /search` | `warehouse_id` 指定仓库，`q` 按空格组合型号、尺寸、完整色号和克重（如 `Genius 18 #1 20g`，URL 中 `#` 编码为 `%23`），也支持 SKU 编码。按 SKU 返回所有匹配规格和批次，无 25 条上限。每行 `on_hand` 与 `available` 取本仓可售库存账，后者扣除预占、手动冻结和未被预占覆盖的拣货 |
+| `GET /resolve` | 解析 `ARK-LOT` 码，返回在库、冻结、已拣和版本 |
+| `POST /outbound/view` | 扫方舟纸质出库单，按仓库返回单号、产品规格、各行应出和已拣数。`my_picks` 仅返回本人在扫码仓登记的本单有效拣货，含批次、数量、行 ID 和登记 ID |
+| `POST /outbound/preview` | 传入批次标签 `code`，可用 `invoice_item_id` 指定同规格的某一行，默认按单内未拣齐的第一条同规格明细返回 `invoice_item_id`、待拣、批次可出与本次上限 |
+| `POST /outbound/pick` | `pick` 内含 `request_id`、`code`、`invoice_item_id`、正整数 `quantity`。加锁复核后登记，返回 `pick_id` 和最新 `progress`。超量直接拒绝 |
+| `POST /outbound/undo` | 传入 `pick_id`，仅允许撤销本人在扫码仓登记的本单拣货。重试不会重复释放 |
+| `GET /arrivals` | 按仓库、方舟单号或批次码列出到货行和应收、实收 |
+| `GET /history`、`GET /balances` | 批次流水和批次库存，支持 `before` 游标；流水可指定 `lot_id`、`kind` 或 `today` |
+| `POST /operations` | 调整入库、分次收货、调整出库、冻结、解冻、盘点、整批移仓位和标签打印；请求带 `request_key` |
+| `POST /undo` | 当前操作人撤销原单，按当前批次版本和库存约束生成反向流水 |
+| `POST /cutover/freeze`、`POST /cutover` | 管理员暂停或恢复期初盘点期间的实物过账，再用实盘明细对账和开通 |
+| `GET /reconcile` | 管理员核对库存、批次流水、订单占用和拣货记录 |
+
+上述四个按单拣货接口均要求当前用户具有 `inventory:write` 或 `inventory:admin` 权限，JSON 请求体均需 `warehouse_id` 与纸单签名码 `qr`。扫码仓和手机共享拣货记录。两端每 5 秒同步打开单据的进度，手机使用 `GET /api/shipping-inspection/station/sessions/{session_id}/lot-progress`，不延长质检会话。登记只占用批次，正式发货才扣减在库。调整出库仍走 `/operations`，与订单拣货分开。
+
+工厂到货的 `GET/POST /api/factory-inbound/notes/{note_id}/local-receipt` 用于读取、确认本地待收货，生成每行可打印的批次码。手机发货质检在原站点会话新增 `GET/POST /sessions/{session_id}/lot-pick` 与 `DELETE /sessions/{session_id}/lot-pick/{pick_id}`，依照现有操作人授权。正式发货仍走现有本地履约入口。
+
+开通期初要求平台阶段为 `local_only` 并通过写入方校验。仓库状态 `tracked` 取自 `lot_activated`。旧试点标志不再授权任何操作。旧试点设置 GET/PUT /api/inventory/warehouses/{warehouse_id}/qr-settings 和旧货品码、箱码接口已撤下，访问返回 404。
+
+## 仓位和打印服务（`/api/qr-inventory`）
+
+`GET /places` 查询仓位。`POST /places` 由库存管理员创建仓位，并在同一事务排队打印仓位码。批次标签通过扫码仓的 `print` 操作或入库时的 `copies` 排队。业务请求不能指定渠道、打印机或指令格式。
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /print-jobs`、`GET /print-jobs/{id}` | 库存读、写、管理或打印任一 | 最近任务及状态。标签任务号与助手投递号不同。每条记录含总张数、已送张数 `delivered_count`、领取次数、能否重试和错误说明 |
+| `POST /print-jobs/{id}/retry` | 库存打印或管理 | 请求含 `expected_status`、`expected_attempt` 和 `confirm_duplicate`。已交付的批次可整批补打。未确认的任务和已交付的仓位码须确认。部分成功只排未确认部分，历史指令任务禁止重放 |
+| `GET /printer-status?warehouse_id=` | 库存读、写、管理或打印任一 | `channel`、`printer_name`、`ready`、`state`，可区分未绑定、暂停、90 秒未上报、打印机离线和就绪 |
+
+## 方舟打印助手与仓库标签
+
+机器使用 HTTPS 和各渠道独立 Bearer 密钥，通过 `/api/print-assistant` 下的 POST 接口接单。管理端在 `channel` 新建 `WH` 加仓库 ID 的渠道，例 `WH1`。外部测试渠道如 `QR1` 保持独立。仓库启用才允许创建，已有同名普通渠道不自动转用途。禁止把快递面单路由到标签渠道。支持原有 `channels`、`pause`、`rotate`、`status`、`cancel`。打印端 `heartbeat` 上报电脑和打印机，`claim` 返回空任务或含 `id`、`pdf`、`receipt` 的任务，`finish` 原样带回任务号、回执和设备信息以及 `sent`、`message`。旧的 `/api/qr-inventory/print-agent` 不再注册。
+
+标签要求助手 1.1.0 或更高版本。每次投递至多 12 张，`delivered_count` 只统计助手已确认交给系统队列的张数。回执未知时禁止自动重发。结果未知或已交付超过 12 张的批次整批重打，须在 `/api/qr-inventory/print-jobs/{id}/retry` 携带 `confirm_duplicate=true` 及最新状态与尝试次数。撤销入库后停止发送该入库的剩余标签，已交给电脑的部分无法收回。
+
 ## 方舟打印助手
 
 前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。除 `/channels`、`/source`、`/submit`、`/result` 外，请求携带 role（管理端 SERVER 或打印渠道代码）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务或渠道状态冲突，422 不回显原始输入，503 表示配置或渠道未初始化。
@@ -278,27 +322,37 @@ Connector `/internal/v2/changes` 持久序列 feed 与本地 checkpoint 事务�
 
 ## 客户下单门户产品族与色块库（2026-10-19）
 
-前缀 `/api/portal/admin/v1`，全部要求 `portal_site:admin`，统一信封与 `Cache-Control: private, no-store`。
-- `GET /catalog-families`：产品族列表及各工艺档商品数（total/published），含独立封面 `cover_image_asset_id`（素材 ID，未配置为 null）。`GET /catalog-families/{code}` 返回相同产品族对象，供保存结果不确定时精确重读。`POST /catalog-families/defaults`（body `reason`）：只创建缺失的 7 个默认产品族，不覆盖已有配置。
+前缀 `/api/portal/admin/v1`。产品族、商品目录和色块管理要求 `portal_site:admin`，统一信封与 `Cache-Control: private, no-store`。
+- `POST /catalog-families/defaults` 传 `reason`，只补齐 9 个默认产品族中缺少的族，返回新增编码 `created` 和完整列表 `items`。原有 7 个头发族的配置保留。Thread（`thread`）按 Material 选 Nylon 或 Cotton，固定按 `piece` 销售。Micro Beads（`micro_beads`）依次选 Packaging（Bottle、Roll）和 Size（4 mm、5 mm），族的 `sale_unit=null`，用商品自己的销售单位。
+- `GET /catalog-families` 和 `GET /catalog-families/{code}` 返回的族对象含 `option_axes`、`item_counts` 和独立封面素材 ID `cover_image_asset_id`（未配置为 null）。头发族 `option_axes=null`，按工艺档统计。配件族的 `option_axes` 为有序的 `[{label, values}]`，`allowed_grades=[]`、`unit_weight_grams=null`，已归入本族的商品数在 `item_counts.unclassified`（`total`、`published`）。
 - `PATCH /catalog-families/{code}/image`：If-Match 产品族版本；body asset_id/asset_reference/reason，asset_id=null 移除独立封面。需 portal_site:admin 和 asset:admin；绑定必须匹配素材预览返回的已批准版本引用。只递增产品族版本并记审计，不改成员商品、客户目录版本或报价。
-- `PATCH /catalog-families/{code}`：If-Match 版本；body display_name/unit_weight_grams/min_qty/step_qty/out_of_stock_below/allowed_grades/sort_order/status/reason。成员商品同步继承规则并使授权客户的目录版本+1、有效报价失效。
-- `POST /catalog-families/assign`：body item_ids(1–200)/family_code/grade/reason；family_code 与 grade 同为 null 表示移出。整批原子，销售单位与产品族不一致整批 422。
-- `GET /catalog?family=<code|unassigned>`：商品列表新增产品族筛选，行内返回 family_code/grade。
-- `GET /color-swatches?keyword=&missing_image=`：色块列表（含色型及来源 exact/inferred/missing、使用商品数）与 unregistered_colors。`POST /color-swatches/sync`：为目录颜色登记缺失色块。`PATCH /color-swatches/{id}`：If-Match；换图或移除图另需 `asset:admin`，keep_image=true 仅改标签；色号只能改写法不能改成其他色号。
+- `PATCH /catalog-families/{code}` 提交 `display_name/unit_weight_grams/min_qty/step_qty/out_of_stock_below/allowed_grades/sort_order/status/reason`，不修改规格层级或销售单位。头发族传正克重和非空、无重复的工艺档数组。配件族的 `unit_weight_grams` 和 `allowed_grades` **都须显式传 null**，不能把读回的空数组原样提交。两字段不配对或起订量不是步长的整数倍返回 422。字段成对但与族类型不符返回 422 `INVALID_FAMILY_FIELDS`。
+- `POST /catalog-families/assign` 提交 1–200 个不重复的 `item_ids`、`family_code`、`grade`、`reason` 和可选的 `option_values`。头发指定工艺档，不传规格值。配件传 `grade=null` 和按层级排列的一组值，如 `["Roll","5 mm"]`，整批共用。移出时 `family_code`、`grade` 都传 null，省略 `option_values`，清除归类并保留商品当前数量规则。
+- 归类整批生效。族或商品不在本站返回 404，类别不符、固定销售单位不符、工艺档与规格混用、规格缺项或值不在对应层级均返回 422。同族同规格下，批内或与已有商品的规范化色号重复返回 422 `FAMILY_OPTION_CONFLICT`，改商品颜色时也检查。归入或修改族时成员继承起订量、步长和缺货阈值。归类、移出和修改族规则会递增相关授权客户的目录版本并使有效报价过期。
+- `GET /catalog?family=<code|unassigned>` 按族或未归类筛选，行含 `family_code/grade/option_values`。格式合法但不存在的编码返回空列表。
+- `GET /customers/{access_id}/catalog/workspace` 和 `GET /customers/{public_id}/prices` 要求 `portal_access:read` 和客户范围权限。配件族行按 `family_code/family_name` 分组，保留 `option_values`，`grade=null`，`length/weight` 为空字符串，矩阵格为 `unclassified`。已按规格归类的配件是下文映射来源规则的例外，`standard_json` 仍须为对象，但型号键和颜色键改用规范化的 `display_name`、`color_name`，不要求原快照提供长度和重量。
+- `GET /color-swatches` 支持 `keyword`、`missing_image` 和 `family`。省略 `family` 时不限制族，`family=hair` 选无配件前缀的色块，`family=thread` 等本站配件族编码只选该族，其他值返回 422。响应的 `families` 只列配件族的 `code/display_name`。每行含 `family_code`（头发为 null）、`color_key`、色型及来源（`exact/inferred/missing`）、使用商品数。`unregistered_colors` 是同一族筛选范围内未登记的键数组，如 `["thread:1"]`，不受关键词和缺图筛选影响。
+- `POST /color-swatches/sync` 为全站未停用商品补登记缺失色块，不绑图。配件近景按 `族编码:规范化色号` 登记，头发沿用无前缀键。空键或含前缀超过 64 字符的键跳过。`PATCH /color-swatches/{id}` 允许调整色号写法，改变原键返回 422。保留原图传 `keep_image=true`，换图或移除图另需 `asset:admin`。
+- 上述 PATCH 均用带双引号的 `If-Match` 记录版本，缺失返回 428，格式错误返回 422，版本冲突或绑定时素材版本变化返回 409。
 
 客户端（前缀 `/api/portal/v1`，客户会话，`no-store`，与平铺目录同一授权/别名/定价/库存校验）：
-- `GET /catalog/families`：已启用且客户有已发布授权商品的产品族（展示工艺档过滤后），含 variant_count、grades、lengths、封面图。`ungrouped_count` 为未展示在这些产品族内的已发布授权商品数，`ungrouped_image_url` 指向其中首个已配图商品的受保护图片，无图时为空。
-- `GET /catalog/families/{code}`：variants 为工艺档×长度×颜色组合，含客户价、availability、`stock_display`、color_code/color_label/color_type、swatch_url、unit_weight_grams。不存在/停用/无授权 404，编码不合法 422。
+- `GET /catalog/families` 只列启用且有可见成员的族。成员须已发布并获当前客户授权，头发还须工艺档可见，配件须已按规格归类。每族含 `variant_count` 和封面图。头发返回 `option_axes=null` 及可选的 `grades/lengths`。配件返回 `grades=[]`、`lengths=[]`、`unit_weight_grams=null`、去重色号数 `color_count` 和按规格顺序首次出现的销售单位列表 `sale_units`。列表与详情的 `option_axes` 只保留可见成员用到的选项，顺序沿用族定义。
+- `ungrouped_count` 统计未展示在这些族中的已发布授权商品，`ungrouped_image_url` 指向其中首个已配图商品，无图为 null。
+- `GET /catalog/families/{code}` 的 `variants` 含 `item_id`、`sale_unit`、按权限提供的客户价、`availability`、`stock_display` 和图片。头发按工艺档、长度、颜色选择。配件按 `option_values` 和颜色选择，详情 `grades=[]`、`grade_labels={}`，行内 `grade/grade_label/color_type/unit_weight_grams` 均为 null，`length/length_display/weight_display` 均为空字符串。配件的 `color_code` 取商品颜色，`color_label` 取客户展示名，`color_key` 为不带族前缀的规范化色号。族不存在、停用或无可见成员返回 404，编码格式非法返回 422。
+  - 头发族每个规格另含 `video_url`、`video_poster_url` 和 `video_key`。同族、同档次、同色号的各长度共用这两个站内地址。封面地址只带版本号，客户端按需追加 `&size=thumb` 或 `&size=full`。无可用视频或封面时三项均为 null，配件族省略这三个字段。
+  - `video_key` 是站点内同一版本视频的 24 位十六进制标识，仅供客户端切换规格时判断能否续播。借用其他档次的视频时标识相同，各行仍返回自己的地址，每次请求按地址对应的行校验授权。响应不提供拍摄档次、素材编号或存储路径。
+- `GET /catalog/videos/{public_id}?version={row_version}` 返回 MP4，整段为 200，合法的字节范围请求为 206。每次请求都核对客户会话、目录资格、本站启用的绑定和头发族、允许的档次、同族同档同色的已发布授权商品，以及视频和封面的素材权限与版本。未登录返回 401，绑定不可见或版本失效返回 404 `VIDEO_UNAVAILABLE`，存储故障返回 503 `VIDEO_STORAGE_UNAVAILABLE`。
+- `GET /catalog/videos/{public_id}/poster?version={row_version}&size=thumb|full` 返回 JPEG，默认 full。与视频共用资格判定，渲染前后各核对一次。渲染期间换版返回 409 `VIDEO_CHANGED`，撤销商品授权返回 404。视频与封面都禁止缓存，不跳转到云存储。
 - `GET /catalog/families/{code}/availability`：仅库存字段，供前端每 30 秒轮询，不做价格计算。
-- `GET /catalog/families/{code}/image?version={row_version}`：独立封面，需有效客户会话、同站点启用产品族及已发布授权且工艺档可见的成员商品。渲染前后复核权限、族版本、素材当前批准状态，响应 no-store。列表配置独立封面时 image_url 指向此路由，并返回 fallback_image_url（旧商品图/色卡候补，可为 null）；未配置时保持原 image_url 契约且不新增 fallback_image_url。详情的规格图片与色卡不受影响。
-- `GET /catalog/swatches/{swatch_id}/image?version=`：仅当客户持有该颜色的已发布授权商品时返回图片。
+- `GET /catalog/families/{code}/image?version={row_version}` 需同站点启用族及可见成员。渲染前后复核权限、族版本和素材批准状态。配置独立封面时 `image_url` 指向此路由，另返 `fallback_image_url`，未配置时只返回候补图作为 `image_url`。配件候补只用首张可见商品主图，无图为 null，头发还可用色卡。
+- `GET /catalog/swatches/{swatch_id}/image?version=` 要求已发布授权商品匹配该颜色。配件行仅在自身有主图且本族同色近景已启用并绑图时给出 `swatch_url`。直接取图也要求该族启用、客户有同族同色且已绑主图的可见商品，否则返回 404。其他族的同色授权无效。
 - 目录、详情和产品族库存刷新提供 `stock_display`，按销售单位分档，有货时 100 件起返回 `"100+"`，低于 100 返回精确数值的字符串。仅有下单及价格权限的客户可读 `max_order_qty`，字段定义见下文的购物车库存校验。
 
 自动运费与付款手续费（2026-10-19 开发中，`auto_fees.enabled=false` 时全部保持旧行为）：
 - `GET /api/portal/v1/ordering-terms`：付款方式（code/label/display_text/surcharge_percent）、默认方式、auto_fees 开关与运费阶梯。
 - `POST /quotes` 可选 `payment_term_code`（缺省为站点默认；不存在 422）。响应新增 `fee_estimate`（confirmed：weight_grams/shipping_amount/surcharge_amount/surcharge_name/total_amount；manual：reason=over_limit|unknown_weight）、`fees_confirmed_on_submit`、行 `unit_weight_grams`；原 `fees.status=pending`、`total_amount=null` 不变。运费：总克重 ≤ 阶梯上限取第一档；超过最高档为 manual。手续费 =（货款+运费）× 付款方式比例，半入到分。
 - `POST /orders`：报价为 confirmed 时，修订1直接为客户已接受的系统提案（kind=proposal、created_by=null、费用已确认，有效期为站点最长提案时长），请求状态 `ready_for_review`，回执含 total_amount；业务用既有 `approve` 一键生成正式 PI。manual 或未启用时仍为 `submitted`，走提案流程。
-- 订单详情 `proposal.confirmed_on_submit` 标识上述系统提案；明细新增 `unit_weight_grams`。新发布 PI 模板 `portal-pi-v2`（重量列、Hair cost、Total weight），v1 仍可下载。
+- 订单详情 `proposal.confirmed_on_submit` 标识上述系统提案。含配件族商品时该行 `unit_weight_grams=null`，开启自动费用也返回 `fee_estimate.status=manual`、`reason=unknown_weight`，由业务员确认运费。PI 中全部明细有克重时显示 Hair cost 和 Total weight。部分有克重时显示 Products 和 Total weight (weighed items only)，只合计有克重的行。全部无克重时显示 Products，省略重量列与总重。旧版 PI 仍可下载。
 - 客户成功提交新请求后，门户会通过钉钉企业内部应用给当前负责该客户、且有权查看订单的业务员发个人工作通知。通知附请求号和方舟订单链接。业务员须已绑定钉钉账号。门户写入实例使用现有企业应用配置及 `PORTAL_EMPLOYEE_ORIGIN`，可在全站定时任务关闭时单独投递；同一请求重复提交只产生一条个人通知。
 - 钉钉：配置 `PORTAL_DINGTALK_WEBHOOK_URL/SECRET` 后，提交与建票各写一条 outbox（`dingtalk_notice`），每 10 秒发送群 Markdown（客户、请求号、金额、总重、付款方式、方舟订单链接）；送达不确定不重发。
 

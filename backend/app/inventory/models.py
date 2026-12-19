@@ -17,7 +17,9 @@ class Warehouse(Base):
     name = Column(String(128), nullable=False, comment='名称')
     active = Column(Boolean, nullable=False, default=True, comment='是否启用')
     created_at = Column(DateTime, nullable=False, default=beijing_now, comment='创建时间（北京时间）')
-    qr_tracked = Column(Boolean, nullable=False, default=False, server_default=text("0"), comment="是否开启二维码试点")
+    qr_tracked = Column(Boolean, nullable=False, default=False, server_default=text("0"), comment="历史二维码试点标记，批次开通以 lot_activated 为准")
+    lot_activated = Column(Boolean, nullable=False, default=False, server_default=text("0"), comment="批次期初已经核对并启用")
+    lot_count_frozen = Column(Boolean, nullable=False, default=False, server_default=text("0"), comment="批次期初盘点期间暂停可售实物过账")
     keeper_user_id = Column(
         USER_ID, ForeignKey("ark_users.id", name="fk_ark_warehouses_keeper_user", ondelete="RESTRICT"),
         nullable=True, comment="仓管用户ID",
@@ -43,12 +45,13 @@ class StockBalance(Base):
     quality = Column(String(16), nullable=False, default="sellable", comment='质量状态 sellable/quarantine/damaged')
     on_hand = Column(Integer, nullable=False, default=0, comment='实存件数')
     reserved = Column(Integer, nullable=False, default=0, comment='预占件数')
+    frozen_manual = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="手动冻结数量")
     version = Column(Integer, nullable=False, default=0, comment='库存变更版本')
     updated_at = Column(DateTime, nullable=False, default=beijing_now, onupdate=beijing_now, comment='更新时间（北京时间）')
 
     __table_args__ = (
         UniqueConstraint("warehouse_id", "sku_id", "quality", name="uq_stock_balance_bucket"),
-        CheckConstraint("on_hand >= 0 AND reserved >= 0 AND on_hand >= reserved", name="ck_stock_nonnegative"),
+        CheckConstraint("reserved >= 0 AND frozen_manual >= 0 AND on_hand >= reserved + frozen_manual", name="ck_stock_nonnegative"),
     )
 
 

@@ -33,7 +33,8 @@ function action(t, operation, overrides = {}) {
     releaseNativeProductionSupply: async (...args) => { calls.push(args); return { data: { id: 2 } } },
     reverseNativeProductionReceipt: async (...args) => { calls.push(args); return { data: { id: 3 } } }, ...overrides }
   const state = scope.run(() => evaluate('../src/views/production/native/NativeProductionAction.vue', {
-    vue: Vue, '@/api/nativeProduction': api, '@/composables/useAsyncResource': { useAsyncResource }, '@/composables/useCursorResource': { useCursorResource },
+    vue: Vue, '@/api/nativeProduction': api, '@/api/lotInventory': { lotInventory: { places: async () => ({ data: [{ id: 9 }] }) } },
+    '@/composables/useAsyncResource': { useAsyncResource }, '@/composables/useCursorResource': { useCursorResource },
     '@/views/finance/native/useNativeCommand': { useNativeCommand: () => useNativeCommand(() => `request-${++serial}`) },
     '@/utils/feedback': { confirmDanger: async () => {}, msgSuccess() {} }, './labels': { productionActions, qualityLabels },
   }, '{ form, command, options, submit }', props, (...args) => emitted.push(args)))
@@ -56,6 +57,22 @@ test('warehouse acceptance validates distribution and excludes hidden allocation
   await state.submit()
   assert.deepEqual(state.calls[0][2].allocations, [])
   assert.equal(state.calls[0][2].quality, 'quarantine')
+})
+test('sellable production acceptance into a batch warehouse requires both lot number and place', async t => {
+  const state = action(t, 'receive', {
+    getNativeProductionReference: async () => ({ data: { warehouses: [{ id: 1, lot_activated: true }] } }),
+  })
+  await flush()
+  Object.assign(state.form.value, { reason: 'Accepted', quantity: 2, warehouse_id: 1, batch_no: 'PROD-01' })
+  await state.submit()
+  assert.equal(state.calls.length, 0)
+  assert.match(state.command.failure.value, /生产批次号和仓位/)
+  state.form.value.place_id = 9
+  await state.submit()
+  assert.deepEqual(state.calls[0], [7, 'receive', {
+    expected_version: 3, reason: 'Accepted', quantity: 2, warehouse_id: 1, quality: 'sellable',
+    batch_no: 'PROD-01', place_id: 9, allocations: [], request_key: 'request-1',
+  }])
 })
 test('uncertain receipt reversal reuses original identity and emits saved only after confirmed response', async t => {
   const calls = []

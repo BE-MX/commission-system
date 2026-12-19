@@ -108,7 +108,7 @@ backend/app/knowledge/
 ## 2. 数据模型
 
 迁移约定：
-- **编号**：批 1 迁移合入时定为 `306_knowledge_hub_batch1`，接在 `305_invoice_declarations` 之后（开发时曾用 303，与 main 的 `303_dynamic_print_channels` 撞号后改号）。后续 M-2 动手前仍按 AGENTS.md 查全部分支的最新编号。
+- **编号**：批 1 迁移最终为 `311_knowledge_hub_batch1`，接在 `310_ark_label_queue` 之后；批 4 为 `312_knowledge_update_items`（开发时曾用 303、合入时曾用 306/307，两次与 main 撞号后改号，均在推送前完成）。后续 M-2 动手前仍按 AGENTS.md 查全部分支的最新编号。
 - **每个发布批次只合入一个纯结构迁移**，先于业务代码合入 main，各工作包再并行，避免 Alembic 多头。
 - 类型用 `Integer().with_variant(mysql.INTEGER(unsigned=True), "mysql")`、`Text().with_variant(mysql.MEDIUMTEXT(), "mysql")`，保证 SQLite 测试可建表。
 - 表名用复数，布尔列加 `is_`/`has_` 前缀，表和列都带中文注释（`docs/database.md` 命名宪法）。

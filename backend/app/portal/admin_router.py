@@ -13,6 +13,8 @@ from app.auth.dependencies import get_current_user
 from app.core.database import get_db
 from app.core.response import ok
 from app.portal import admin_service as service
+from app.portal import video_service
+from app.portal.schemas import ColorVideoBatchBind, ColorVideoBatchPreview, Grade, StableId
 from app.portal.auth_service import require_enabled
 from app.portal.schemas import CustomerCopy, CustomerNoteInput, DeliveryProfileInput, CustomerPricesInput
 from app.portal.errors import PortalError, reject
@@ -433,8 +435,8 @@ def catalog_families(actor=Depends(_require_portal_employee), db: Session = Depe
 
 @router.post("/catalog-families/defaults")
 def seed_catalog_families(body: ReasonInput, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
-    from app.portal.family_service import seed_defaults
-    data = seed_defaults(db, actor, body.reason)
+    from app.portal.family_service import ACCESSORY_FAMILIES, DEFAULT_FAMILIES, seed_defaults
+    data = seed_defaults(db, actor, body.reason, specs=(*DEFAULT_FAMILIES, *ACCESSORY_FAMILIES))
     db.commit()
     return ok(data)
 
@@ -481,9 +483,10 @@ def update_catalog_family(code: str, body: FamilyUpdate, expected=Depends(expect
 
 @router.get("/color-swatches")
 def color_swatches(keyword: str | None = Query(None, max_length=64), missing_image: bool = False,
+                   family: str | None = Query(None, pattern=r"^[a-z0-9_]{1,32}$"),
                    actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
     from app.portal.family_service import list_swatches
-    data = list_swatches(db, actor, keyword=keyword, missing_image=missing_image)
+    data = list_swatches(db, actor, keyword=keyword, missing_image=missing_image, family=family)
     db.commit()
     return ok(data)
 
@@ -750,5 +753,44 @@ def customer_prices_save(public_id: UUID, body: CustomerPricesInput,
         expected=Depends(expected_version), actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
     from app.portal.customer_price_service import update_prices
     data = update_prices(db, actor, public_id, expected, body)
+    db.commit()
+    return ok(data)
+
+
+@router.get("/color-videos")
+def color_videos(family_code: str | None = Query(None, max_length=32), grade: Grade | None = None,
+                 missing_only: bool = False, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    data = video_service.list_color_videos(db, actor, family_code, grade, missing_only)
+    db.commit()
+    return ok(data)
+
+
+@router.post("/color-videos/batch-preview")
+def preview_color_videos(body: ColorVideoBatchPreview, actor=Depends(_require_portal_employee),
+                         db: Session = Depends(get_db)):
+    data = video_service.batch_preview(db, actor, body.product_code)
+    db.commit()
+    return ok(data)
+
+
+@router.post("/color-videos/batch-bind")
+def bind_color_videos(body: ColorVideoBatchBind, actor=Depends(_require_portal_employee),
+                      db: Session = Depends(get_db)):
+    data = video_service.batch_bind(db, actor, body)
+    db.commit()
+    return ok(data)
+
+
+@router.get("/video-assets/{asset_id}/preview")
+def preview_video_asset(asset_id: StableId, actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    response = video_service.admin_video_preview(db, actor, asset_id)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@router.delete("/color-videos/{public_id}")
+def unbind_color_video(public_id: UUID, body: ReasonInput, expected=Depends(expected_version),
+                       actor=Depends(_require_portal_employee), db: Session = Depends(get_db)):
+    data = video_service.unbind(db, actor, public_id, expected, body.reason)
     db.commit()
     return ok(data)

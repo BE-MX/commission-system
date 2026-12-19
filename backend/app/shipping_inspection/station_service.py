@@ -73,7 +73,9 @@ def session_for(db, login_id, session_id, *, allow_ended=False):
 
 
 def _view(db, session):
-    return dict(service.scan_payload(db, session.outbound_record_id), session_id=session.id,
+    payload = service.scan_payload(db, session.outbound_record_id)
+    _attach_lot_progress(db, session, payload)
+    return dict(payload, session_id=session.id,
                 operator={'id': session.operator_user_id, 'name': session.operator_name},
                 idle_minutes=get_settings().SHIPPING_STATION_IDLE_MINUTES)
 
@@ -233,3 +235,59 @@ def end(db, login_id, session_id):
         _event(db, session, 'end', None, None, {'ended': True})
         service._commit(db)
     return {'ended': True}
+
+
+def _attach_lot_progress(db, session, payload):
+    if payload.get("record", {}).get("transaction_mode") != "local":
+        return
+    payload.update(_lot_counts(db, session))
+
+
+def _lot_counts(db, session):
+    from app.lot_inventory import picks
+    from app.shipping_inspection import local_outbound_service
+    outbound = local_outbound_service.get(db, session.outbound_record_id)
+    if not picks.enabled(db, outbound):
+        return {}
+    return {"lot_progress": picks.progress(db, outbound), "lot_pick_enabled": outbound.status in picks.PICKABLE}
+
+
+def lot_progress(db, login_id, session_id):
+    """Read only the shared counters. Polling must not extend the operator session."""
+    session = session_for(db, login_id, session_id)
+    return _lot_counts(db, session)
+
+
+def _pick_context(db, login_id, session_id):
+    from app.shipping_inspection.local_outbound_service import lock_for_edit
+    session = session_for(db, login_id, session_id)
+    outbound = lock_for_edit(db, session.outbound_record_id)
+    if outbound is None:
+        raise ValueError("只支持方舟独立出库单")
+    return session, outbound
+
+
+def preview_lot_pick(db, login_id, session_id, code, item_id):
+    from app.lot_inventory import picks
+    from app.shipping_inspection import local_outbound_service
+    session = session_for(db, login_id, session_id)
+    outbound = local_outbound_service.get(db, session.outbound_record_id)
+    return picks.preview(db, outbound, code, item_id)
+
+
+def confirm_lot_pick(db, login_id, session_id, body):
+    from app.lot_inventory import picks
+    session, outbound = _pick_context(db, login_id, session_id)
+    result = picks.confirm(db, outbound, body, session.operator_user_id, session.id)
+    session.last_active_at = beijing_now()
+    db.commit()
+    return result
+
+
+def cancel_lot_pick(db, login_id, session_id, pick_id):
+    from app.lot_inventory import picks
+    session, outbound = _pick_context(db, login_id, session_id)
+    result = picks.undo_one(db, outbound, session.operator_user_id, session.id, pick_id)
+    session.last_active_at = beijing_now()
+    db.commit()
+    return result

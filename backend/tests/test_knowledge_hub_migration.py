@@ -1,4 +1,4 @@
-"""Isolated SQLite + MySQL DDL verification for M-1 (306_knowledge_hub_batch1)."""
+"""Isolated SQLite + MySQL DDL verification for M-1 (311_knowledge_hub_batch1)."""
 
 import importlib.util
 import io
@@ -19,7 +19,7 @@ from app.knowledge.models import (
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[1] / "alembic/versions/306_knowledge_hub_batch1.py"
+    path = Path(__file__).resolve().parents[1] / "alembic/versions/311_knowledge_hub_batch1.py"
     spec = importlib.util.spec_from_file_location("kh_batch1_migration", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -104,7 +104,7 @@ def test_migration_upgrade_backfills_company_visibility_and_downgrades_cleanly()
 
 def test_mysql_ddl_and_revision_metadata():
     mod = _migration()
-    assert mod.down_revision == "305_invoice_declarations"
+    assert mod.down_revision == "310_ark_label_queue"
     assert len(mod.revision) <= 32
 
     buffer = io.StringIO()

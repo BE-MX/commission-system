@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.catalog.models import CatalogProduct, CatalogSku
+from app.inventory.availability import sellable_available
 from app.inventory.models import StockBalance, StockDocument, StockLedger, Warehouse
 from app.inventory.schemas import DocumentCreate
 
@@ -110,14 +111,29 @@ def _bucket(db, warehouse_id, sku_id, quality, *, create=True):
     return row
 
 
-def _move(db, doc, line_no, bucket, on_hand, reserved=0):
+def _move(db, doc, line_no, bucket, on_hand, reserved=0, *, frozen=0, lot_managed=False, reservation_item_id=None):
     after_hand = bucket.on_hand + on_hand
     after_reserved = bucket.reserved + reserved
-    if after_hand < 0 or after_reserved < 0 or after_hand < after_reserved:
-        raise ValueError("库存不足或已被订单预占，不能执行该操作")
+    after_frozen = bucket.frozen_manual + frozen
+    if after_reserved < 0 or after_frozen < 0 or after_hand < after_reserved + after_frozen:
+        raise ValueError("库存不足或已被订单占用、冻结，不能执行该操作")
     if after_hand > 2147483647 or after_reserved > 2147483647:
         raise ValueError("库存数量超过可存储范围")
-    bucket.on_hand, bucket.reserved = after_hand, after_reserved
+    warehouse = db.get(Warehouse, bucket.warehouse_id)
+    if bucket.quality == "sellable" and warehouse.lot_count_frozen and on_hand and not lot_managed:
+        raise ValueError("仓库正在做批次期初盘点，出入库已暂停")
+    if bucket.quality == "sellable" and warehouse.lot_activated:
+        from app.lot_inventory.stock import pick_exposure
+        if on_hand and not lot_managed:
+            raise ValueError("此仓库已启用批次管理，请在扫码仓操作")
+        if on_hand < 0 or frozen > 0 or reserved:
+            totals, reservations = pick_exposure(db, bucket)
+            if reservation_item_id is not None:
+                reservations[reservation_item_id] = reservations.get(reservation_item_id, 0) + reserved
+            unreserved = sum(max(0, amount - reservations.get(item_id, 0)) for item_id, amount in totals.items())
+            if after_hand - after_reserved - after_frozen < unreserved:
+                raise ValueError("库存已拣待发，请先处理对应的出库单")
+    bucket.on_hand, bucket.reserved, bucket.frozen_manual = after_hand, after_reserved, after_frozen
     bucket.version += 1
     db.add(StockLedger(document_id=doc.id, line_no=line_no, warehouse_id=bucket.warehouse_id,
                        sku_id=bucket.sku_id, quality=bucket.quality, on_hand_delta=on_hand,
@@ -142,6 +158,9 @@ def post_document(db: Session, body: DocumentCreate, *, actor_id: int | None) ->
         _validate_skus(db, [line.sku_id for line in body.lines])
         line_no = 0
         for line in body.lines:
+            targets = [line.warehouse_id] + ([line.destination_warehouse_id] if line.destination_warehouse_id else [])
+            if line.quality == "sellable" and any(db.get(Warehouse, identity).lot_activated for identity in targets):
+                raise ValueError("此仓库已启用批次管理，请在扫码仓操作")
             bucket = _bucket(db, line.warehouse_id, line.sku_id, line.quality)
             if line.expected_version is not None and bucket.version != line.expected_version:
                 raise ValueError("库存版本已变化，请刷新盘点数据后重试")
@@ -201,7 +220,7 @@ def reverse_document(db: Session, document_id: int, key: str, reason: str, actor
 
 
 def list_balances(db, *, warehouse_id=None, sku_id=None, offset=0, limit=50):
-    query = _named_stock_query(StockBalance)
+    query = _named_stock_query(StockBalance).add_columns(sellable_available().label("available"))
     if warehouse_id is not None:
         query = query.where(StockBalance.warehouse_id == warehouse_id)
     if sku_id is not None:
@@ -209,9 +228,10 @@ def list_balances(db, *, warehouse_id=None, sku_id=None, offset=0, limit=50):
     rows = db.execute(query.order_by(StockBalance.id).offset(offset).limit(limit)).all()
     return [{"id": row.id, "warehouse_id": row.warehouse_id, "sku_id": row.sku_id,
              "quality": row.quality, "on_hand": row.on_hand, "reserved": row.reserved,
-             "available": row.on_hand - row.reserved if row.quality == "sellable" else 0,
+             "frozen_manual": row.frozen_manual,
+             "available": available if row.quality == "sellable" else 0,
              "version": row.version, "warehouse_name": warehouse_name, "sku_code": sku_code,
-             "product_name": product_name} for row, warehouse_name, sku_code, product_name in rows]
+             "product_name": product_name} for row, warehouse_name, sku_code, product_name, available in rows]
 
 
 def _named_stock_query(model):

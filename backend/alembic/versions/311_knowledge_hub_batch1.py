@@ -7,8 +7,8 @@ from sqlalchemy.dialects import mysql
 from app.core.time import beijing_now
 
 
-revision = "306_knowledge_hub_batch1"
-down_revision = "305_invoice_declarations"
+revision = "311_knowledge_hub_batch1"
+down_revision = "310_ark_label_queue"
 branch_labels = None
 depends_on = None
 

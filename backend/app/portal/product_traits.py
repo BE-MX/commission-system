@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.invoice import price_service
 from app.invoice.models import PriceColorType
+from app.portal.item_attributes import spec_fields, standard_color
 
 # 价格矩阵的颜色类型值 → 页面文字；未登记且推断不出的归「其他」
 COLOR_TYPE_LABELS = {"solid": "单色", "piano": "P色", "ombre": "T色", "balayage": "TP色"}
@@ -41,7 +42,7 @@ class ColorTypes:
 def traits(row, colors):
     standard = row.standard_json or {}
     return {"grade": product_grade(standard.get("model")),
-            "color_type": colors.label(standard.get("color") or row.color_name)}
+            "color_type": colors.label(standard_color(row) or row.color_name)}
 
 
 def _grade_order(grade):
@@ -64,10 +65,10 @@ def _weight(value):
 
 
 def matches(row, row_traits, *, color=None, length=None, weight=None, grade=None, color_type=None, models=None):
-    standard = row.standard_json or {}
+    specs = spec_fields(row)
     return ((not models or row.display_name in models)
             and (not color or color.strip().lower() in str(row.color_name or "").lower())
-            and (not length or str(standard.get("length") or "").strip() == length.strip())
-            and (not weight or _weight(standard.get("weight")) == _weight(weight))
+            and (not length or str(specs["length"] or "").strip() == length.strip())
+            and (not weight or _weight(specs["weight"]) == _weight(weight))
             and (not grade or row_traits["grade"] == grade)
             and (not color_type or row_traits["color_type"] == color_type))

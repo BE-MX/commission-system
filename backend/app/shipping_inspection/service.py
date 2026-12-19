@@ -345,6 +345,8 @@ def recall(db: Session, inspection_id: int, user_id: int, edit_version: int) -> 
         return inspection
     if inspection.status != C.STATUS_SUBMITTED or inspection.edit_version != edit_version:
         raise ValueError("验货单状态已变化，请刷新列表后重试")
+    from app.lot_inventory import picks
+    picks.release(db, outbound, user_id)
     inspection.status = C.STATUS_DRAFT
     inspection.edit_version += 1
     inspection.recalled_at = beijing_now()

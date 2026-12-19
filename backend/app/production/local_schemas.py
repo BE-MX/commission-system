@@ -47,6 +47,8 @@ class ReceiptAllocation(BaseModel):
 
 
 class ReceiptCreate(QuantityCommand):
+    batch_no: str | None = Field(None, max_length=24)
+    place_id: int | None = Field(None, gt=0)
     warehouse_id: int = Field(gt=0)
     quality: Literal["sellable", "quarantine", "damaged"] = "sellable"
     allocations: list[ReceiptAllocation] = Field(default_factory=list, max_length=100)

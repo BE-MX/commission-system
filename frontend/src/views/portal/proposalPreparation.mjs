@@ -1,3 +1,5 @@
+export const proposalLabel = display => [display.model_name, display.color_name, display.length, display.weight].filter(Boolean).join(' / ')
+
 export function proposalLine(item, existing) {
   if (existing.length >= 100 || existing.some(line => line.item_id === item.item_id)) throw new Error('最多 100 行，同一商品不能重复添加。')
   const minimum = item.min_order_qty, step = item.step_qty
@@ -6,7 +8,7 @@ export function proposalLine(item, existing) {
   if (quantity > 10000) throw new Error('该商品起订量超过单行上限，请联系管理员复核。')
   const display = item.display_snapshot
   return { item_id: item.item_id, quantity, min_order_qty: quantity, step_qty: step,
-    label: `${display.model_name} / ${display.color_name} / ${display.length} / ${display.weight}` }
+    label: proposalLabel(display) }
 }
 
 export function validateProposalPreview(result, requestId, version, body, currency) {

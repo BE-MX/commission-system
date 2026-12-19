@@ -210,7 +210,7 @@ def release_supply(db, supply_id, body, user):
         return row
 
 
-def receive(db, identity, body, user):
+def receive(db, identity, body, user, *, stock_writer=None, stock_document=None):
     with db.begin_nested():
         supply_ids = [line.supply_id for line in body.allocations]
         discovered = db.scalars(select(ProductionSupply).where(ProductionSupply.id.in_(supply_ids))).all()
@@ -237,12 +237,22 @@ def receive(db, identity, body, user):
         remaining_unallocated = item.order_qty - item.received_qty - pending
         if body.quantity - sum(x.quantity for x in body.allocations) > remaining_unallocated:
             raise ValueError("入库包含已承诺销售的供货，请指定对应分配或先释放计划")
-        doc, _ = _claim_document(db, f"production-receipt:{event.id}", event.payload, kind="production_receipt",
-            reason=body.reason, source_type="production_item", source_id=str(item.id), created_by=access.user_id(user))
+        doc = stock_document
+        if doc is None:
+            doc, _ = _claim_document(db, f"production-receipt:{event.id}", event.payload, kind="production_receipt",
+                reason=body.reason, source_type="production_item", source_id=str(item.id), created_by=access.user_id(user))
         _lock_warehouses(db, [body.warehouse_id])
         _validate_skus(db, [item.local_sku_id])
-        bucket = _bucket(db, body.warehouse_id, item.local_sku_id, body.quality)
-        _move(db, doc, 1, bucket, body.quantity)
+        from app.inventory.models import Warehouse
+        warehouse = db.get(Warehouse, body.warehouse_id)
+        if stock_writer is not None:
+            stock_writer(doc, warehouse, item)
+        elif warehouse.lot_activated and body.quality == "sellable":
+            from app.lot_inventory.stock import receive_stock
+            receive_stock(db, doc, warehouse, item.local_sku_id, body.batch_no, body.quantity, body.place_id, "inbound_production")
+        else:
+            bucket = _bucket(db, body.warehouse_id, item.local_sku_id, body.quality)
+            _move(db, doc, 1, bucket, body.quantity)
         item.received_qty += body.quantity
         item.local_version += 1
         for allocation in body.allocations:

@@ -1,1 +1,1 @@
-"""QR-label warehouse inventory domain: opaque codes, locations, scanning, counts, and gate checks."""
+"""Shared warehouse locations, label printing and historical QR records."""

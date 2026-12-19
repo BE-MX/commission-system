@@ -560,11 +560,11 @@ def _plain(*values):
 
 class FamilyUpdate(ReasonInput):
     display_name: PlainLabel
-    unit_weight_grams: StockDecimal
+    unit_weight_grams: StockDecimal | None
     min_qty: Quantity
     step_qty: Quantity
     out_of_stock_below: StockDecimal
-    allowed_grades: Annotated[list[Grade], Field(min_length=1, max_length=3)]
+    allowed_grades: Annotated[list[Grade], Field(min_length=1, max_length=3)] | None
     sort_order: Annotated[StrictInt, Field(ge=0, le=9999)]
     status: Literal["enabled", "disabled"]
 
@@ -572,9 +572,11 @@ class FamilyUpdate(ReasonInput):
     def validate_family(self):
         from decimal import Decimal
         _plain(self.display_name)
-        if Decimal(self.unit_weight_grams) <= 0 or self.min_qty % self.step_qty:
+        if (self.unit_weight_grams is None) != (self.allowed_grades is None):
+            raise ValueError("单位克重和工艺档位须同时填写或同时留空。")
+        if (self.unit_weight_grams is not None and Decimal(self.unit_weight_grams) <= 0) or self.min_qty % self.step_qty:
             raise ValueError("Unit weight must be positive and minimum a multiple of step")
-        if len(set(self.allowed_grades)) != len(self.allowed_grades):
+        if self.allowed_grades is not None and len(set(self.allowed_grades)) != len(self.allowed_grades):
             raise ValueError("Grades must not repeat")
         return self
 
@@ -583,10 +585,15 @@ class FamilyAssign(ReasonInput):
     item_ids: Annotated[list[UUID], Field(min_length=1, max_length=200)]
     family_code: Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z0-9_]{1,32}$")] | None
     grade: Grade | None
+    option_values: Annotated[list[PlainLabel], Field(min_length=1, max_length=3)] | None = None
 
     @model_validator(mode="after")
-    def family_and_grade_together(self):
-        if (self.family_code is None) != (self.grade is None):
+    def validate_assignment(self):
+        if self.option_values is not None:
+            _plain(*self.option_values)
+            if self.family_code is None or self.grade is not None:
+                raise ValueError("Option values require a family and cannot be combined with a grade")
+        elif (self.family_code is None) != (self.grade is None):
             raise ValueError("Assign family and grade together, or clear both")
         if len(set(self.item_ids)) != len(self.item_ids):
             raise ValueError("Items must not repeat")
@@ -639,3 +646,29 @@ class CustomerPricesInput(PortalInput):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     risk_confirmed: Annotated[bool, Field(strict=True)] = False
     confirmed_requests: Annotated[list[PriceBasisHash], Field(max_length=5000)] = Field(default_factory=list)
+
+
+AssetReference = Annotated[str, StringConstraints(strict=True, max_length=64,
+    pattern=r"^[1-9][0-9]{0,19}:[A-Za-z0-9_-]{43}$")]
+
+
+class ColorVideoBindItem(PortalInput):
+    public_id: UUID | None = None
+    family_public_id: UUID
+    grade: Grade
+    color_key: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=64)]
+    video_asset_id: StableId
+    video_reference: AssetReference
+    cover_asset_id: StableId
+    cover_reference: AssetReference
+    shot_grade: Grade
+    expected_version: Annotated[StrictInt, Field(ge=1)] | None
+
+
+class ColorVideoBatchBind(ReasonInput):
+    items: Annotated[list[ColorVideoBindItem], Field(min_length=1, max_length=500)]
+
+
+class ColorVideoBatchPreview(ReasonInput):
+    product_code: Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z0-9_]{1,32}$")] | None = None
+    reason: Annotated[str, StringConstraints(strict=True, max_length=500)] = ""

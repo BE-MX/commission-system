@@ -1,3 +1,4 @@
+<!--
 <template>
   <div v-if="modal.open" class="qr-modal-backdrop" role="dialog" aria-modal="true" @click.self="$emit('close')">
     <div class="qr-modal-sheet">
@@ -31,76 +32,78 @@
     </div>
   </div>
 </template>
+-->
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { playScanTone } from '../composables/useQrAudio'
 
-const props = defineProps({
-  modal: { type: Object, required: true },
-  soundOn: { type: Boolean, default: true },
-})
-const emit = defineEmits(['close'])
+// import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+// import { playScanTone } from '../composables/useQrAudio'
 
-const val = ref('')
-const untouched = ref(false)
-const errorMsg = ref('')
+// const props = defineProps({
+//   modal: { type: Object, required: true },
+//   soundOn: { type: Boolean, default: true },
+// })
+// const emit = defineEmits(['close'])
 
-watch(
-  () => [props.modal.open, props.modal.initial],
-  ([open, initial]) => {
-    if (!open) return
-    val.value = initial !== '' && initial !== null && initial !== undefined ? String(initial) : ''
-    untouched.value = val.value !== ''
-    errorMsg.value = ''
-  },
-  { immediate: true },
-)
+// const val = ref('')
+// const untouched = ref(false)
+// const errorMsg = ref('')
 
-function pressPreset(v) {
-  val.value = String(v)
-  untouched.value = false
-  errorMsg.value = ''
-}
-function pressClear() {
-  val.value = ''
-  untouched.value = false
-  errorMsg.value = ''
-}
-function pressBackspace() {
-  val.value = val.value.slice(0, -1)
-  untouched.value = false
-  errorMsg.value = ''
-}
-function pressDigit(d) {
-  const base = untouched.value ? '' : val.value
-  val.value = (base + d).replace(/^0+(?=\d)/, '').slice(0, 5)
-  untouched.value = false
-  errorMsg.value = ''
-}
-function submit() {
-  const n = parseInt(val.value || '0', 10)
-  if (!n || n <= 0) {
-    errorMsg.value = '请输入大于 0 的数量'
-    playScanTone('err', props.soundOn)
-    return
-  }
-  if (props.modal.max && n > props.modal.max) {
-    errorMsg.value = `不能超过可用上限 ${props.modal.max}${props.modal.unit}`
-    playScanTone('err', props.soundOn)
-    return
-  }
-  const cb = props.modal.onConfirm
-  emit('close')
-  if (cb) cb(n)
-}
+// watch(
+//   () => [props.modal.open, props.modal.initial],
+//   ([open, initial]) => {
+//     if (!open) return
+//     val.value = initial !== '' && initial !== null && initial !== undefined ? String(initial) : ''
+//     untouched.value = val.value !== ''
+//     errorMsg.value = ''
+//   },
+//   { immediate: true },
+// )
 
-function onKey(e) {
-  if (!props.modal.open) return
-  if (/^[0-9]$/.test(e.key)) { e.preventDefault(); pressDigit(e.key) }
-  else if (e.key === 'Backspace') { e.preventDefault(); pressBackspace() }
-  else if (e.key === 'Enter') { e.preventDefault(); submit() }
-}
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+// function pressPreset(v) {
+//   val.value = String(v)
+//   untouched.value = false
+//   errorMsg.value = ''
+// }
+// function pressClear() {
+//   val.value = ''
+//   untouched.value = false
+//   errorMsg.value = ''
+// }
+// function pressBackspace() {
+//   val.value = val.value.slice(0, -1)
+//   untouched.value = false
+//   errorMsg.value = ''
+// }
+// function pressDigit(d) {
+//   const base = untouched.value ? '' : val.value
+//   val.value = (base + d).replace(/^0+(?=\d)/, '').slice(0, 5)
+//   untouched.value = false
+//   errorMsg.value = ''
+// }
+// function submit() {
+//   const n = parseInt(val.value || '0', 10)
+//   if (!n || n <= 0) {
+//     errorMsg.value = '请输入大于 0 的数量'
+//     playScanTone('err', props.soundOn)
+//     return
+//   }
+//   if (props.modal.max && n > props.modal.max) {
+//     errorMsg.value = `不能超过可用上限 ${props.modal.max}${props.modal.unit}`
+//     playScanTone('err', props.soundOn)
+//     return
+//   }
+//   const cb = props.modal.onConfirm
+//   emit('close')
+//   if (cb) cb(n)
+// }
+
+// function onKey(e) {
+//   if (!props.modal.open) return
+//   if (/^[0-9]$/.test(e.key)) { e.preventDefault(); pressDigit(e.key) }
+//   else if (e.key === 'Backspace') { e.preventDefault(); pressBackspace() }
+//   else if (e.key === 'Enter') { e.preventDefault(); submit() }
+// }
+// onMounted(() => window.addEventListener('keydown', onKey))
+// onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>

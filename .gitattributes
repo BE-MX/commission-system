@@ -4,3 +4,6 @@
 # The frontend build regenerates these tracked backend files with LF.
 /backend/app/system/navigation_access_manifest.json text eol=lf
 /backend/app/system/navigation_config_catalog.json text eol=lf
+
+# Windows label assistant launchers need CRLF after checkout.
+/services/label-print-agent/*.bat text eol=crlf

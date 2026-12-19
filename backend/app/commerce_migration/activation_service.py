@@ -222,7 +222,7 @@ def _lines(db, proof, invoice, mapping, date, lock):
             batch = _current(db, select(MigrationBatch).where(MigrationBatch.batch_key == record.batch_key), lock) if record else None
             bucket = _current(db, select(StockBalance).where(StockBalance.warehouse_id == reservation['warehouse_id'],
                 StockBalance.sku_id == line.local_sku_id, StockBalance.quality == 'sellable'), lock)
-            if batch is None or batch.cutover_date != date or bucket is None or bucket.on_hand - bucket.reserved < reservation['quantity']:
+            if batch is None or batch.cutover_date != date or bucket is None or bucket.on_hand - bucket.reserved - bucket.frozen_manual < reservation['quantity']:
                 raise ValueError('原待发预占缺少同日库存期初或当前可售量不足')
     return by_source
 
@@ -267,7 +267,7 @@ def _check(db, body, lock):
     for (warehouse_id, sku_id), amount in sorted(demand.items()):
         bucket = _current(db, select(StockBalance).where(StockBalance.warehouse_id == warehouse_id,
             StockBalance.sku_id == sku_id, StockBalance.quality == 'sellable'), lock)
-        if bucket is None or bucket.on_hand - bucket.reserved < amount:
+        if bucket is None or bucket.on_hand - bucket.reserved - bucket.frozen_manual < amount:
             raise ValueError('跨订单累计待发预占超过当前可售量')
     return prepared, productions
 

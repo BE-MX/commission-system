@@ -29,7 +29,10 @@ onBeforeUnmount(clear)
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="data"><p>已发布映射 v{{ data.mapping_version }} · 目录 v{{ data.catalog_version }} · 共 {{ data.items.length }} 个规格</p><el-alert v-if="data.access_status !== 'enabled'" title="该客户访问尚未启用；以下配置预览不代表客户当前可以登录。" type="warning" :closable="false" /></template>
     <el-table v-loading="loading" :data="rows" border class="list-table" v-sticky-scrollbar><template #empty><el-empty :image-size="72" description="暂无可预览的已发布授权商品" /></template>
-      <el-table-column prop="model_name" label="客户型号" min-width="180" /><el-table-column prop="color_name" label="客户颜色" min-width="130" /><el-table-column prop="customer_sku" label="客户货号" min-width="160" /><el-table-column prop="length" label="长度" min-width="90" /><el-table-column prop="weight" label="重量" min-width="90" /><el-table-column prop="unit" label="单位" min-width="90" />
+      <el-table-column prop="model_name" label="客户型号" min-width="180" /><el-table-column prop="color_name" label="客户颜色" min-width="130" /><el-table-column prop="customer_sku" label="客户货号" min-width="160" />
+      <el-table-column prop="length" label="长度" min-width="90"><template #default="{ row }">{{ row.length || '—' }}</template></el-table-column>
+      <el-table-column prop="weight" label="重量" min-width="90"><template #default="{ row }">{{ row.weight || '—' }}</template></el-table-column>
+      <el-table-column prop="unit" label="单位" min-width="90" />
     </el-table>
     <el-pagination v-if="data" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20, 50, 100]" :total="data.items.length" layout="total, sizes, prev, pager, next" @size-change="page = 1" />
   </section>

@@ -32,7 +32,7 @@ def card(note, creator=None):
         "status": note.status, "recognition_status": note.recognition_status,
         "delivery_no": note.delivery_no, "recognized_delivery_no": note.recognized_delivery_no,
         "delivery_month": note.delivery_month, "delivery_day": note.delivery_day,
-        "version": note.version,
+        "version": note.version, "local_warehouse_id": note.local_warehouse_id,
     }
 
 

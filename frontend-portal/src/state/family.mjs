@@ -86,3 +86,41 @@ export function selectionWeight(lines) {
   }
   return { grams: total, complete }
 }
+
+export function isAccessory(family) {
+  return Array.isArray(family?.option_axes)
+}
+
+/** Only earlier choices constrain this axis. Keep the order of the authorized family values. */
+export function axisOptions(axes, variants, picked, index) {
+  const prefix = picked.slice(0, index)
+  const members = variants.filter(v => v.option_values != null && prefix.every((value, i) => v.option_values[i] === value))
+  return axes[index].values.flatMap(value => {
+    const matching = members.filter(v => v.option_values[index] === value)
+    return matching.length ? [{ value, available: matching.some(available) }] : []
+  })
+}
+
+export function accessoryColors(variants, optionValues) {
+  return variants.filter(v => v.option_values != null && v.option_values.length === optionValues.length
+    && optionValues.every((value, i) => v.option_values[i] === value))
+}
+
+export function resolveAccessory(axes, variants, wanted = {}) {
+  const optionValues = []
+  for (const index of axes.keys()) {
+    const options = axisOptions(axes, variants, optionValues, index)
+    if (!options.length) return { optionValues: [], colorKey: null, variant: null }
+    const choice = options.find(o => o.value === wanted.optionValues?.[index]) ?? options.find(o => o.available) ?? options[0]
+    optionValues.push(choice.value)
+  }
+  const colors = accessoryColors(variants, optionValues)
+  const variant = colors.find(v => v.color_key === wanted.colorKey) ?? colors.find(available) ?? colors[0] ?? null
+  return { optionValues, colorKey: variant?.color_key ?? null, variant }
+}
+
+/** Compare the displayed variants by stable key, never by a customer-specific shade name. */
+export function switchNotice(before, after, changedValue) {
+  if (!changedValue || before.color_key === after.color_key) return ''
+  return `${before.color_code} isn’t available in ${changedValue.toLowerCase()}. Showing ${after.color_code}.`
+}

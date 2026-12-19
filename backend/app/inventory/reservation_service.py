@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.invoice.models import Invoice, InvoiceItem
-from app.inventory.models import StockReservation
+from app.inventory.models import StockReservation, Warehouse
 from app.inventory.service import _bucket, _claim_document, _lock_warehouses, _move, _validate_skus
 from app.inventory.schemas import ReversalCreate
 
@@ -38,7 +38,7 @@ def _reservation(db, item, warehouse_id, *, create):
     ).with_for_update().execution_options(populate_existing=True))
 
 
-def _change(db, item_id, warehouse_id, quantity, key, reason, actor_id, kind, shipment_id=None):
+def _change(db, item_id, warehouse_id, quantity, key, reason, actor_id, kind, shipment_id=None, lot_outbound_id=None):
     from app.invoice.transition_gate import allow_route, require_invoice
     allow_route(db, 'local')
     if type(quantity) is not int or not 0 < quantity <= 2147483647:
@@ -85,7 +85,11 @@ def _change(db, item_id, warehouse_id, quantity, key, reason, actor_id, kind, sh
             reserve_delta = -quantity
             hand_delta = -quantity if kind == "sale_issue" else 0
         bucket = _bucket(db, warehouse_id, item.local_sku_id, "sellable", create=False)
-        _move(db, doc, 1, bucket, hand_delta, reserve_delta)
+        lot_shipment = kind == "sale_issue" and db.get(Warehouse, warehouse_id).lot_activated
+        if lot_shipment:
+            from app.lot_inventory.picks import ship_line
+            ship_line(db, doc, bucket, lot_outbound_id, item_id, quantity)
+        _move(db, doc, 1, bucket, hand_delta, reserve_delta, lot_managed=lot_shipment, reservation_item_id=item_id)
         reservation.reserved += reserve_delta
         item.stock_reserved_quantity += reserve_delta
         if kind == "sale_issue":
@@ -103,8 +107,8 @@ def release_line(db, item_id, warehouse_id, quantity, key, reason, actor_id):
     return _change(db, item_id, warehouse_id, quantity, key, reason, actor_id, "release")
 
 
-def consume_line(db, item_id, warehouse_id, quantity, key, shipment_id, actor_id):
+def consume_line(db, item_id, warehouse_id, quantity, key, shipment_id, actor_id, *, lot_outbound_id=None):
     if not shipment_id or not str(shipment_id).strip():
         raise ValueError("正式出库必须关联发货单")
     return _change(db, item_id, warehouse_id, quantity, key, "销售正式出库", actor_id,
-                   "sale_issue", str(shipment_id))
+                   "sale_issue", str(shipment_id), lot_outbound_id)

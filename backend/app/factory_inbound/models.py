@@ -27,6 +27,7 @@ class Note(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
     inbound_no = Column(String(32), nullable=False, unique=True, comment="方舟入库单号")
+    local_warehouse_id = Column(BigInteger, ForeignKey("ark_warehouses.id", name="fk_factory_inbound_note_local_wh", ondelete="RESTRICT"), comment="本地收货仓库 ID")
     factory_code = Column(String(32), nullable=False, comment="工厂编码")
     recognized_delivery_no = Column(String(32), comment="识别单据编号")
     delivery_no = Column(String(32), comment="人工确认单据编号")
@@ -58,6 +59,7 @@ class Note(Base):
 class Line(Base):
     __tablename__ = "ark_factory_inbound_lines"
     __table_args__ = (
+        Index("ix_factory_inbound_line_lot", "local_lot_id"),
         UniqueConstraint("note_id", "line_no", name="uq_factory_inbound_line_no"),
         {"comment": "工厂到货单原始识别及核对明细"},
     )
@@ -66,6 +68,9 @@ class Line(Base):
     note_id = Column(BigInteger, ForeignKey("ark_factory_inbound_notes.id"), nullable=False, comment="单据ID")
     line_no = Column(Integer, nullable=False, comment="识别行序号")
     batch_id = Column(BigInteger, ForeignKey("ark_factory_inbound_batches.id", name="fk_factory_inbound_line_batch"), index=True, comment="当前确认批次ID")
+    local_lot_id = Column(BigInteger, ForeignKey("ark_stock_lots.id", name="fk_factory_inbound_line_local_lot", ondelete="RESTRICT"), comment="本地收货批次 ID")
+    local_expected_qty = Column(Integer, comment="本地确认应收数量")
+    local_received_qty = Column(Integer, nullable=False, default=0, server_default="0", comment="本地累计实收数量")
     raw = Column(JSON, nullable=False, comment="识别原文与疑点")
     values = Column(JSON, nullable=False, comment="当前核对字段")
     match_status = Column(String(16), nullable=False, comment="匹配状态")

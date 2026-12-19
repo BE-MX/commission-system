@@ -14,8 +14,9 @@ class ProductFamily(Record, Versioned, Base):
     cover_image_asset_id = Column(String(64), nullable=True, comment="产品族独立封面的已批准素材版本引用")
     code = Column(String(32), nullable=False, comment='产品族稳定编码')
     display_name = Column(String(128), nullable=False, comment='客户可见产品族名称')
-    sale_unit = Column(String(32), nullable=False, comment='销售单位，须与成员商品一致')
-    unit_weight_grams = Column(Numeric(14, 6), nullable=False, comment='每销售单位克重，用于总重与运费')
+    sale_unit = Column(String(32), nullable=True, comment='销售单位，须与成员商品一致')
+    unit_weight_grams = Column(Numeric(14, 6), nullable=True, comment='每销售单位克重，用于总重与运费')
+    option_axes_json = Column(JSON(none_as_null=True), comment="配件产品族的规格层级，如包装与大小；空值表示头发产品族")
     min_qty = Column(BigInteger, nullable=False, comment='最小购买数量（销售单位）')
     step_qty = Column(BigInteger, nullable=False, comment='购买步长（销售单位）')
     out_of_stock_below = Column(Numeric(14, 6), nullable=False, comment='低于该可用量显示无货（销售单位）')
@@ -50,6 +51,7 @@ class CatalogItem(Record, Versioned, Base):
     site_id = reference("sites")
     family_id = reference("product_families", nullable=True)
     grade = Column(String(16), comment='工艺档 standard/super/ultra')
+    option_values_json = Column(JSON(none_as_null=True), comment="配件商品的规格值，顺序对应产品族规格层级；空值表示未按规格归类")
     product_kind = Column(String(16), nullable=False, comment='标准商品类别，发品或配件')
     source_namespace = Column(String(128), nullable=False, comment='标准SKU数据源命名空间')
     product_id = Column(String(64), nullable=False, comment='标准商品ID，按字符串存储')
@@ -71,6 +73,7 @@ class CatalogItem(Record, Versioned, Base):
         CheckConstraint("product_kind IN ('hair','accessory')", name="ck_op_catalog_kind"),
         CheckConstraint("status IN ('draft','published','disabled')", name="ck_op_catalog_status"),
         CheckConstraint("conversion_factor > 0 AND min_qty > 0 AND step_qty > 0 AND safety_buffer >= 0", name="ck_op_catalog_quantity"),
+        # 有族而工艺档为空时，CHECK 的结果为 UNKNOWN，数据库允许配件这样保存。头发必须有工艺档，由服务层检查。
         CheckConstraint("(family_id IS NULL AND grade IS NULL) OR (family_id IS NOT NULL AND grade IN ('standard','super','ultra'))",
                         name="ck_op_catalog_family_grade"),
         Index("ix_op_catalog_site_status", "site_id", "status"),

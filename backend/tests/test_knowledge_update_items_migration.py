@@ -14,7 +14,7 @@ from app.knowledge.models import KnowledgeUpdateItem
 
 
 def _migration():
-    path = Path(__file__).resolve().parents[1] / "alembic/versions/307_knowledge_update_items.py"
+    path = Path(__file__).resolve().parents[1] / "alembic/versions/312_knowledge_update_items.py"
     spec = importlib.util.spec_from_file_location("kh_update_items_migration", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -55,12 +55,12 @@ def test_sqlite_upgrade_downgrade_and_single_head():
 
     root = Path(__file__).resolve().parents[2]
     scripts = ScriptDirectory.from_config(Config(str(root / "backend/alembic.ini")))
-    assert scripts.get_heads() == ["307_knowledge_update_items"]
+    assert scripts.get_heads() == ["312_knowledge_update_items"]
 
 
 def test_mysql_ddl_uses_matching_unsigned_user_keys_and_mediumtext():
     mod = _migration()
-    assert mod.down_revision == "306_knowledge_hub_batch1"
+    assert mod.down_revision == "311_knowledge_hub_batch1"
     assert len(mod.revision) <= 32
     buffer = io.StringIO()
     context = MigrationContext.configure(dialect_name="mysql", opts={"as_sql": True, "output_buffer": buffer})

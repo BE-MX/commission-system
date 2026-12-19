@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
 from app.core.time import beijing_now, to_beijing_time
-from app.invoice_shipping import print_queue
+from app.inventory.models import Warehouse
+from app.invoice_shipping import print_queue, warehouse_queue
 from app.invoice_shipping.models import PrintChannel, PrintDevice, PrintJob, Shipment
 
 CARRIERS = ("DHL", "FEDEX")
@@ -110,6 +111,8 @@ def heartbeat(db, body):
     if carrier not in CARRIERS:
         with db.begin():
             print_queue.expire_test(db, carrier)
+        with db.begin():
+            warehouse_queue.expire(db, carrier)
     with db.begin():
         channel = print_queue.lock_binding(db, body) if carrier else None
         device = db.get(PrintDevice, (body.role, body.device_id), with_for_update=True)
@@ -119,6 +122,8 @@ def heartbeat(db, body):
         now = beijing_now()
         device.last_seen, device.device_name, device.printer = now, body.device_name, body.printer
         device.error, device.is_paused, device.version = body.error, body.paused, body.version
+        if channel and channel.qr_warehouse_id is not None and not warehouse_queue.compatible(body.version):
+            device.error = "仓库标签需要方舟打印助手 1.1.0 或更高版本。"
         if channel is not None and channel.device_id != device.device_id and print_queue.ready(device, now):
             owner = db.get(PrintDevice, (carrier, channel.device_id)) if channel.device_id else None
             ready = print_queue.test_ready if channel.submit_key_hash else print_queue.ready
@@ -172,6 +177,13 @@ def save_channel(db, body):
                 if body.code in CARRIERS:
                     raise HTTPException(409, "该代码已由预置渠道使用。")
                 channel = PrintChannel(carrier=body.code, is_paused=True)
+                if re.fullmatch(r"WH[1-9][0-9]*", body.code):
+                    if body.test_source:
+                        raise HTTPException(409, "仓库标签渠道不能用作外部测试渠道。")
+                    warehouse = db.get(Warehouse, int(body.code[2:]))
+                    if warehouse is None or not warehouse.active:
+                        raise HTTPException(422, "二维码渠道请填写 WH 加有效仓库 ID，如 WH1。")
+                    channel.qr_warehouse_id = warehouse.id
                 db.add(channel)
                 result = _issue_key(channel)
                 if body.test_source:
@@ -205,6 +217,8 @@ def route(db, body):
         locked = {code: print_queue.lock_channel(db, code) for code in sorted({body.carrier, body.channel})}
         if locked[body.channel].submit_key_hash:
             raise HTTPException(409, "测试专用渠道不能接收正式面单。")
+        if locked[body.channel].qr_warehouse_id is not None:
+            raise HTTPException(409, "仓库标签渠道不能接收快递面单。")
         if locked[body.channel].is_paused:
             raise HTTPException(409, "请先恢复目标渠道，再切换打印渠道。")
         source = locked[body.carrier]
@@ -250,6 +264,7 @@ def status(db, identity):
             "printer": job.printer or "", "status": job.status, "error": job.error or "", "device_name": job.device_name or "",
             "created_at": to_beijing_time(job.created_at), "updated_at": to_beijing_time(job.updated_at),
         } for job, carrier, tracking in db.execute(batch))
+    jobs.extend(warehouse_queue.history(db, visible))
     return {
         "sandbox": sandbox, "jobs": jobs,
         "channels": describe(visible), "routes": destinations,

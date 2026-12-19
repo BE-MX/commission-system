@@ -1,5 +1,16 @@
 # 莱莎方舟 模块专题笔记（含各模块已踩坑）
 
+## 客户下单门户色号视频
+
+主站为旧共享链接保留了公开预览入口 `/uploads/assets/<存放路径>`，知道路径就能免登录打开允许预览的素材。即使云存储直链很快过期，跳转也会暴露可在旧入口长期使用的路径。因此门户只返回带绑定版本号的站内地址，由服务器逐次核对客户授权，再结束数据库事务、读取缓存或下载文件，直接返回请求的视频片段。封面转为 JPEG 后还要复核授权和素材版本。
+
+## 客户下单门户配件产品族
+
+- 族的 `option_axes_json is not None` 表示配件族。商品是否已按规格归类统一用 `backend/app/portal/item_attributes.py` 的 `is_option_item`，只看 `option_values_json is not None`。空数组和 NULL 含义不同，不能用真假值、商品名或 `product_kind=accessory` 代替。未归类配件仍可能靠长度区分，清空会造成客户映射冲突。
+- 小满配件原始栏位可能把规格写进颜色、长度或重量。已归类配件由 `standard_color` 取目录 `color_name`，`spec_fields` 给出空字符串长度和重量，`mapping_keys` 规范化目录 `display_name` 和 `color_name`。包装、尺寸、材质按归类值读取。保留 `standard_json`、指纹和原 SKU 身份，移出后恢复原取值方式。归类前后需核对型号和颜色别名是否仍匹配。
+- 近景用 `scoped_color_key` 区分族。同一色号 #1 的头发、线和珠子分别用 `1`、`thread:1`、`micro_beads:1`。同族跨规格共享近景。拆键只识别本站已登记的配件族前缀，停用后仍保留该前缀，不能按冒号一律拆分。客户详情的 `color_key` 不带前缀，近景地址还要求该商品已绑主图。
+- 移出只清归类，保留继承的起订量、步长和 `safety_buffer`。同一字段在族内表示缺货阈值，移出后改作库存扣减量。退回时按[上线前留存的规则](requirements/2026-09-30-customer-order-portal/rollout.md)恢复，并重新核价。
+
 ## 客户下单门户业务员名片
 
 后台分别填写 WhatsApp 国际号码与白名单链接。号码用于展示，客户点击优先打开链接，只有号码时打开对应 `wa.me` 地址。Instagram 保存小写账号并打开个人主页。批准后仅当前负责人对应的客户能看到名片。
@@ -1132,7 +1143,7 @@ Tiptap 3.29 栈，纯函数与命令目录抽到 `components/editorConfig.js`（
 
 图片读取永远走 `/api/knowledge/assets/{id}/content`：临时图仅上传者，已附着草稿图仅编辑者，待审修订图对 reviewer，已发布修订图对库内 reader。无权统一 404。修订保存会冻结图片引用；每日 03:45 清除超过 `KNOWLEDGE_IMAGE_DRAFT_TTL_HOURS` 且从未附着的临时图。MCP 仍不返回文件，只把 caption/alt 写入派生纯文本。
 
-### 知识待更新（KH-10 精简版，迁移 307）
+### 知识待更新（KH-10 精简版，迁移 312）
 
 `ark_knowledge_update_items` 是公告、周会纪要和业务员提交共用的待更新列表。公告审批通过后，HTTP 适配器用 `BackgroundTasks` 在 `announcement.review` 事务提交后触发 `knowledge_update_extract` Preset；模型调用走 `app.ai.service.chat` 且 `snapshot_mode="metadata"`，失败只写 warning + stdout，不回滚公告。Preset 在 `app/bootstrap/seed_ai.py` 幂等创建，并在 `app/ai/feature_catalog.py` 登记到 knowledge 功能；system prompt 不写死来源值域，具体任务由 user message 注入。
 
