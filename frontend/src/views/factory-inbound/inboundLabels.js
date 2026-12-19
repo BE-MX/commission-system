@@ -11,7 +11,8 @@ export const lineStatuses = {
   skipped: { label: '不入库', tone: 'info' },
 }
 
-export const noteStatus = note => note.status === 'voided' ? '已作废' : recognitionLabels[note.recognition_status]
+const receiptStatuses = { voided: '已作废', pending_receipt: '待收货', received: '已收货' }
+export const noteStatus = note => receiptStatuses[note.status] || recognitionLabels[note.recognition_status]
 const recognitionTones = { queued: 'info', running: 'info', done: 'warning', failed: 'danger' }
 export const noteTone = note => note.status === 'voided' ? 'muted' : recognitionTones[note.recognition_status] || 'muted'
 

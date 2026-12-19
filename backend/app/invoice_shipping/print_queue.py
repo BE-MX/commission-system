@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.time import beijing_now
+from app.invoice_shipping import warehouse_queue
 from app.invoice_shipping.models import PrintChannel, PrintDevice, PrintJob, Shipment
 
 ONLINE_WINDOW = timedelta(seconds=90)
@@ -37,7 +38,9 @@ def outstanding(db, code):
 def destination(db, carrier):
     # One hop only. A built-in channel may also be another carrier's destination.
     target = db.scalar(select(PrintChannel.route_to).where(PrintChannel.carrier == carrier))
-    if target and db.scalar(select(PrintChannel.submit_key_hash).where(PrintChannel.carrier == target)):
+    if target and db.scalar(select(PrintChannel.carrier).where(
+            PrintChannel.carrier == target,
+            PrintChannel.submit_key_hash.is_not(None) | PrintChannel.qr_warehouse_id.is_not(None))):
         # A stale instance may have written an invalid route after carrier acceptance.
         # Preserve the shipment and record a visible failure instead of rerouting it.
         return None
@@ -106,6 +109,7 @@ def expire_center_labels():
 
 def expire_unconfirmed():
     with SessionLocal.begin() as db:
+        warehouse_queue.expire(db)
         expire(db)
 
 
@@ -135,17 +139,9 @@ def _next(db, carrier):
                       .order_by(PrintJob.id).limit(1)).first()
 
 
-def _reserve(db, body, candidate):
+def _reserve_shipment(db, body, candidate):
     from app.invoice.linked_sync_service import edit_version
     from app.invoice.service import get_invoice
-
-    channel = lock_binding(db, body)
-    if channel.submit_key_hash or channel.is_paused or channel.device_id != body.device_id:
-        return None
-    device = db.get(PrintDevice, (body.role, body.device_id), with_for_update=True)
-    if (not ready(device, beijing_now()) or device.printer != body.printer
-            or device.device_name != body.device_name):
-        return None
 
     # Match manual reprint's lock order. No snapshot reads before the invoice
     # lock: MySQL REPEATABLE READ must see its latest item rows as well.
@@ -170,7 +166,30 @@ def _reserve(db, body, candidate):
         job.status, job.error = "failed", "没有可打印的正式面单。"
         return None
 
-    return _ticket(job, device, row.label_pdf)
+    return job, row.label_pdf
+
+
+def _reserve(db, body, candidate, warehouse_id):
+    channel = lock_binding(db, body)
+    if channel.submit_key_hash or channel.is_paused or channel.device_id != body.device_id:
+        return None
+    device = db.get(PrintDevice, (body.role, body.device_id), with_for_update=True)
+    if (not ready(device, beijing_now()) or device.printer != body.printer
+            or device.device_name != body.device_name):
+        return None
+
+    if channel.qr_warehouse_id != warehouse_id:
+        return None
+    if warehouse_id is not None:
+        if not warehouse_queue.compatible(device.version) or active(db, body.role):
+            return None
+        result = warehouse_queue.reserve(db, body, channel, candidate)
+    else:
+        result = _reserve_shipment(db, body, candidate)
+    if result is None:
+        return None
+    job, pdf = result
+    return _ticket(job, device, pdf)
 
 
 def _ticket(job, device, pdf):
@@ -182,7 +201,8 @@ def _ticket(job, device, pdf):
 
 def _reserve_test(db, body):
     channel = lock_binding(db, body)
-    if not channel.submit_key_hash or channel.is_paused or channel.device_id != body.device_id:
+    if (not channel.submit_key_hash or channel.qr_warehouse_id is not None
+            or channel.is_paused or channel.device_id != body.device_id):
         return None
     device = db.get(PrintDevice, (body.role, body.device_id), with_for_update=True)
     now = beijing_now()
@@ -205,17 +225,27 @@ def _reserve_test(db, body):
 def claim(db, body):
     if body.paused or body.error or not body.printer:
         return None
+    candidate = None
     with db.begin():
-        test = bool(body._key_hash and db.scalar(select(PrintChannel.submit_key_hash).where(
-            PrintChannel.carrier == body.role)))
-        if not test:
+        channel = db.get(PrintChannel, body.role)
+        warehouse_id = channel.qr_warehouse_id if channel else None
+        test = bool(channel and channel.submit_key_hash and body._key_hash)
+        if test:
+            if warehouse_id is not None:
+                return None
+        elif warehouse_id is None:
             if get_settings().SHIPPING_SANDBOX:
                 return None
             candidate = _next(db, body.role)
-            if candidate is None:
-                return None
+        elif (not warehouse_queue.compatible(body.version) or channel.is_paused
+              or channel.device_id != body.device_id or active(db, body.role)):
+            return None
+    if warehouse_id is not None:
+        candidate = warehouse_queue.prepare(db, body, warehouse_id)
+    if not test and candidate is None:
+        return None
     with db.begin():
-        result = _reserve_test(db, body) if test else _reserve(db, body, candidate)
+        result = _reserve_test(db, body) if test else _reserve(db, body, candidate, warehouse_id)
     if result is None:
         return None
     # Once committed, even a lost HTTP response cannot trigger a second delivery.
@@ -235,6 +265,10 @@ def cancel(db, body):
         job = _lock_job(db, body.id)
         if not job or job.status != "pending":
             raise HTTPException(409, "只能撤销等待打印的任务，请刷新后核对出纸情况。")
+        if job.label_job_id is not None:
+            warehouse_queue.cancel(db, job, beijing_now())
+            job.device_id, job.device_name = body.device_id, body.device_name
+            return
         if job.external_ref:
             job.error, job.test_pdf = "已撤销测试标签排队。", None
         else:
@@ -263,6 +297,10 @@ def finish(db, body):
         if job.updated_at > now - window:
             job.status, job.updated_at = status, now
             job.error = None if body.sent else (body.message or UNCONFIRMED)
+            if job.label_job_id is not None:
+                warehouse_queue.finish(db, job, now, body.sent)
             return
         job.status, job.error, job.updated_at, job.receipt_hash = "failed", UNCONFIRMED, now, None
+        if job.label_job_id is not None:
+            warehouse_queue.finish(db, job, now, False)
     raise HTTPException(409, "回执已超时，请核对打印结果。")

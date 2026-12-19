@@ -1,5 +1,5 @@
 {
-  "source_sha256": "f04d26e0b0f7ec9f0488ede4d78925c6dfe73bdf575d9e92c204e5ea47957e4d",
+  "source_sha256": "533be9eff6b8275c4c06febffbc3bd4f58e648b87d50c5eaddce4b68e8c10639",
   "nodes": [
     {
       "id": "customerPortal",
@@ -702,7 +702,7 @@
       "titleSync": false,
       "path": "/inventory/scanner",
       "external": false,
-      "rule": "inventory:read / inventory:write / inventory:admin / inventory:read / inventory:write / inventory:admin / stock:read / stock:write / stock:admin / stock_daily:read / catalog:read / inventory:read / production:read / production:write / production:print / production:admin / production_product:read / production_dashboard:read / production_route:read / semifinished:read / semifinished:write / semifinished:admin",
+      "rule": "inventory:read / inventory:write / inventory:admin / inventory:print / inventory:read / inventory:write / inventory:admin / inventory:print / stock:read / stock:write / stock:admin / stock_daily:read / catalog:read / inventory:read / production:read / production:write / production:print / production:admin / production_product:read / production_dashboard:read / production_route:read / semifinished:read / semifinished:write / semifinished:admin",
       "business": "",
       "phase": false
     },

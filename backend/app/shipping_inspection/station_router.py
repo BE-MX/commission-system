@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.core.response import ok
 from app.core.storage import transfers
 from app.shipping_inspection import station_service as service
+from app.lot_inventory.schemas import PickInput
 
 router = APIRouter(prefix='/station')
 logger = logging.getLogger('commission')
@@ -113,3 +114,19 @@ async def media(session_id: str, media_id: int, user=Depends(login_id), db: Sess
     result = await invoke(db, path_for)
     await run_in_threadpool(db.rollback)  # Release locks before streaming.
     return await run_in_threadpool(transfers.response, 'shipping-inspection', result['data']['key'], result['data']['record'])
+
+
+@router.get('/sessions/{session_id}/lot-pick')
+async def preview_lot_pick(session_id: str, code: str = Query(..., max_length=102), item_id: int | None = Query(None, gt=0),
+                           user=Depends(login_id), db: Session = Depends(get_db)):
+    return await invoke(db, service.preview_lot_pick, user, session_id, code, item_id)
+
+
+@router.post('/sessions/{session_id}/lot-pick')
+async def confirm_lot_pick(session_id: str, body: PickInput, user=Depends(login_id), db: Session = Depends(get_db)):
+    return await invoke(db, service.confirm_lot_pick, user, session_id, body)
+
+
+@router.delete('/sessions/{session_id}/lot-pick/{pick_id}')
+async def cancel_lot_pick(session_id: str, pick_id: int, user=Depends(login_id), db: Session = Depends(get_db)):
+    return await invoke(db, service.cancel_lot_pick, user, session_id, pick_id)

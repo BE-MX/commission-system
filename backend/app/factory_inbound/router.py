@@ -13,6 +13,10 @@ from app.core.response import ok
 from app.factory_inbound import alias_service, service
 from app.factory_inbound import batch_prepare, batch_surface
 from app.factory_inbound.models import LineType
+from app.lot_inventory import arrivals as local_arrivals
+from app.lot_inventory.schemas import ConfirmArrival
+from app.invoice.native_authority import require_write
+from app.inventory.commands import commit_result
 from app.factory_inbound.schemas import (
     AliasChange, AliasKind, ConfirmBatch, ConfirmDelivery, CreateLine, PatchLine, PreviewBatch,
     Recognize, ReviewSuggestion, VoidNote,
@@ -54,7 +58,7 @@ def create_note(db: Database, user=Depends(require_any_permission(WRITE, ADMIN))
 
 
 @router.get("/notes")
-def list_notes(db: Database, user=Depends(require_any_permission(READ, WRITE, ADMIN)), mine: bool = False, status: Literal["draft", "voided"] | None = None,
+def list_notes(db: Database, user=Depends(require_any_permission(READ, WRITE, ADMIN)), mine: bool = False, status: Literal["draft", "voided", "pending_receipt", "received"] | None = None,
                keyword: str = Query("", max_length=64), date_from: date | None = None, date_to: date | None = None,
                created_by: int | None = Query(None, gt=0), creator: str = Query("", max_length=60), page: int = Query(1, ge=1),
                page_size: int = Query(20, ge=1, le=100)):
@@ -143,3 +147,17 @@ def create_alias(kind: AliasKind, body: AliasChange, db: Database, user=Depends(
 @router.patch("/aliases/{kind}/{alias_id}")
 def edit_alias(kind: AliasKind, alias_id: int, body: AliasChange, db: Database, user=Depends(require_permission(ADMIN))):
     return ok(alias_service.save_alias(db, kind, body, user, alias_id))
+
+
+@router.post("/notes/{note_id}/local-receipt")
+def confirm_local_receipt(note_id: int, body: ConfirmArrival, db: Database, user=Depends(require_any_permission(WRITE, ADMIN))):
+    user = require_write(db, user, WRITE, ADMIN, any_permission=True)
+    return commit_result(db, lambda: local_arrivals.confirm(db, note_id, body, user))
+
+
+@router.get("/notes/{note_id}/local-receipt")
+def local_receipt(note_id: int, db: Database, user=Depends(require_any_permission(READ, WRITE, ADMIN))):
+    note = service._note(db, note_id, user)
+    if not note.local_warehouse_id:
+        return ok([])
+    return ok(local_arrivals.lookup(db, note.local_warehouse_id, note_no=note.inbound_no, pending_only=False))

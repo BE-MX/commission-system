@@ -2,13 +2,14 @@
 from decimal import Decimal
 from sqlalchemy import func, or_, select
 from app.catalog.models import CatalogProduct, CatalogSku
+from app.inventory.availability import sellable_available
 from app.inventory.models import StockBalance, Warehouse
 from app.core.time import beijing_now, to_beijing_time
 
 
 def template_statuses(db, template_id, rule):
     from app.stock.local_query_service import local_resource_predicate
-    balances = (select(StockBalance.sku_id, func.sum(StockBalance.on_hand - StockBalance.reserved).label("available"),
+    balances = (select(StockBalance.sku_id, func.sum(sellable_available()).label("available"),
         func.max(StockBalance.updated_at).label("updated_at"))
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
         .where(Warehouse.active.is_(True), StockBalance.quality == "sellable",

@@ -31,3 +31,8 @@ button:focus-visible{outline:3px solid var(--button-primary);outline-offset:3px}
 .item-card.item-landed{border-color:var(--color-primary);box-shadow:0 0 0 2px var(--color-primary-glow)}
 .item-card.item-landed .item-index{background:var(--color-primary);border-color:var(--color-primary);color:var(--card-bg)}
 .station-quick-notice{position:fixed;z-index:23;bottom:calc(28px + env(safe-area-inset-bottom));left:max(20px,calc((100vw - 580px)/2 + 20px));max-width:min(255px,calc(100vw - 112px));padding:11px 15px;border-radius:12px;background:var(--text-primary);color:var(--card-bg);font-size:12px;box-shadow:0 5px 18px color-mix(in srgb,var(--text-primary) 14%,transparent);pointer-events:none}
+
+.station-lot-qty { display: inline-flex; align-items: center; gap: 5px; }
+.station-lot-done { color: var(--tag-success-text); }
+.station-lot-partial { color: var(--tag-warning-text); }
+.station-lot-empty { color: var(--text-secondary); }

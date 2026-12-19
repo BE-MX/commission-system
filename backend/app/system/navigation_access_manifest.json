@@ -1,5 +1,5 @@
 {
-  "source_sha256": "f04d26e0b0f7ec9f0488ede4d78925c6dfe73bdf575d9e92c204e5ea47957e4d",
+  "source_sha256": "533be9eff6b8275c4c06febffbc3bd4f58e648b87d50c5eaddce4b68e8c10639",
   "favorite_access": {
     "CrossBorderReview": [
       {
@@ -462,14 +462,16 @@
         "anyPermission": [
           "inventory:read",
           "inventory:write",
-          "inventory:admin"
+          "inventory:admin",
+          "inventory:print"
         ]
       },
       {
         "anyPermission": [
           "inventory:read",
           "inventory:write",
-          "inventory:admin"
+          "inventory:admin",
+          "inventory:print"
         ]
       },
       {

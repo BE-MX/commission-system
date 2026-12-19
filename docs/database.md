@@ -1,5 +1,40 @@
 # 莱莎方舟 数据库表参考
 
+## 方舟打印助手与仓库标签（310_ark_label_queue）
+
+迁移从主线 `307_portal_color_videos` 依次升级到 308、309、310。保留已有渠道、历史指令和面单任务，不自动重放旧任务。
+
+- `ark_invoice_print_channels.qr_warehouse_id` 为可空唯一仓库外键。仅新建的 WH 专用渠道绑定仓库，已有 QR1 外部测试渠道保持独立。
+- `ark_invoice_shipment_print_jobs` 复用助手任务编号、渠道、设备、回执和状态。每次投递仅关联 `shipment_id`、`external_ref`、`label_job_id` 三者之一。每份标签 PDF 最多 12 页，确认后追加下一份。已有仓库渠道或任务时阻止降级。
+- `ark_stock_label_print_jobs` 使用 `PDF` 标识和不可变的标签内容快照，`delivered_count` 只累计 Windows 队列已接收的页数。已确认送达不等于实体出纸。
+
+## 生产批次库存（309_stock_lot_inventory）
+
+| 表 | 批次库存变更 |
+|---|---|
+| `ark_stock_lots` | 全局批次，唯一键 `sku_id + batch_no`，保存首次生成的二维码 |
+| `ark_stock_lot_balances` | 一仓一批次一仓位，在库、冻结、已拣、更新版本 |
+| `ark_stock_lot_picks` | 本地出库单与订单明细的批次拣货，状态为已拣、已发或已撤销 |
+| `ark_stock_lot_movements` | 在库、冻结、已拣的变化前后数量和仓位，关联库存单据 |
+| `ark_stock_balances` | 增加 `frozen_manual`，约束在库不能低于订单占用与手动冻结之和 |
+| `ark_warehouses` | 增加 `lot_count_frozen` 和 `lot_activated`。暂停期初过账与完成切换分别记录，旧试点设置原样保留 |
+| `ark_stock_label_print_jobs` | 增加批次、复制张数和请求幂等键；历史打印任务保留 |
+| `ark_factory_inbound_notes/lines` | 本地收货仓库、应收到货批次、应收与累计实收 |
+
+可售库存写入沿用原有库存单据和库存流水。同一事务校验批次余额并写入批次流水。期初录入有库存的 SKU 必须逐一确认，零实盘也须录入。仓库期初对账完成后开启 `lot_activated` 并解除盘点暂停。`qr_tracked` 仅保留历史值。首批切换需先处理旧标签待放行箱、在途打印和有效库存责任。
+
+## 二维码标签打印小程序（308_qr_print_agents）
+
+接 `307_portal_color_videos`。此处只保留历史标签表结构，旧打印程序的接口不再挂载。
+
+| 表 | 变更 |
+|---|---|
+| `ark_stock_label_print_jobs`（加列） | 可空 `queued_at`（最近排队时间，空值按 `created_at`）、`attempt_count INT` 默认 0、可空 `claimed_by VARCHAR(64)`、`claim_token VARCHAR(64)`（本次领取随机凭据）、`claimed_at`、`heartbeat_at`、`finished_at`、`last_error VARCHAR(500)`；新增索引 `ix_ark_stock_label_print_jobs_wh_status(warehouse_id, status, id)`。`status` 保留默认 `generated`，存储值为 `generated` / `printing` / `printed`（已交给打印机）/ `failed`（确认未打印）/ `unconfirmed`（可能部分打印），历史 `dispatched` 按已打印显示 |
+| `ark_stock_labels`（加列） | 可空 `batch_no VARCHAR(32)`：入库批次号（入库日期-打印批次），打印在标签第四行；补打换码与拆批沿用原值，历史标签为空时按原打印批次推算 |
+| `ark_stock_label_print_agents`（新表） | 打印小程序登记：唯一 `agent_key`（来自后端凭证登记）、服务仓库 `warehouse_id`（FK RESTRICT）、打印机名称、`printer_ready`、`printer_status`、版本、`last_seen_at`、`created_at` |
+
+不回填、不改历史数据。排队超过 30 分钟的历史 `generated` 任务按「已过期」显示，不会被自动打印。时间均为北京时间。已有任务进入打印小程序状态后拒绝降级。
+
 ## 客户下单门户色号视频（307_portal_color_videos）
 
 迁移继承 `306_portal_accessory_families`，新增 `ark_order_portal_color_videos`。每行绑定一个头发产品族的一个展示档次和色号，唯一键为 `(site_id, family_id, grade, color_key)`。站点、产品族分别引用门户站点表和产品族表。`color_code` 保存展示色号，`color_key` 用于规范化匹配，长度不参与绑定。

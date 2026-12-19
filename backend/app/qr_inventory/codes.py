@@ -1,14 +1,4 @@
-"""Opaque Crockford Base32 QR code generator and offline check-digit validator.
-
-Format: <PREFIX>-<8 BASE32 CHARS>-<1 CHECK CHAR>
-Prefixes:
-  U = unit label (1:1 finished piece)
-  L = lot label (1:N gram batch, e.g. 1g flat-tip)
-  S = SKU product card (for inbound label printing)
-  P = place / shelf location
-  D = delivery box (outbound document gate pass)
-  O = order pick code
-"""
+"""Warehouse location codes. Keep the existing P-code checksum for installed shelves."""
 
 import secrets
 
@@ -16,8 +6,10 @@ ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _CHAR_TO_VAL = {ch: idx for idx, ch in enumerate(ALPHABET)}
 _NORMALIZE_MAP = str.maketrans({"O": "0", "I": "1", "L": "1"})
 
-VALID_PREFIXES = {"U", "L", "S", "P", "D", "O"}
-_PREFIX_WEIGHT = {"U": 1, "L": 2, "S": 3, "P": 4, "D": 5, "O": 6}
+# Retired goods, card, gate and picking codes are never issued again.
+# _PREFIX_WEIGHT = {"U": 1, "L": 2, "S": 3, "P": 4, "D": 5, "O": 6}
+_PREFIX_WEIGHT = {"P": 4}
+VALID_PREFIXES = frozenset(_PREFIX_WEIGHT)
 
 
 def compute_check_char(prefix: str, body: str) -> str:

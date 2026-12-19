@@ -18,7 +18,6 @@ from app.core import time as business_time
 from app.inventory import service as inventory
 from app.inventory.models import StockBalance, StockLedger, Warehouse
 from app.inventory.schemas import DocumentCreate, MovementLine
-from app.qr_inventory import service as qr
 from app.qr_inventory.models import (
     StockLabel,
     StockLabelAllocation,
@@ -141,8 +140,16 @@ def test_backfill_preserves_stock_invariants_and_uses_first_inbound_or_opening(d
         StockLabelMovement(id=74, label_id=opening.id, action="inbound", created_at=datetime(2026, 12, 7, 1)),
     ])
     db.flush()
-    before = qr.check_invariants(db, warehouse.id)
-    assert before["ok"] is True
+    def historical_totals():
+        labels = db.execute(select(StockLabel.sku_id, func.sum(StockLabel.unit_qty)).where(
+            StockLabel.warehouse_id == warehouse.id, StockLabel.status == "in_stock",
+            StockLabel.kind.in_(("unit", "lot"))).group_by(StockLabel.sku_id)).all()
+        balances = db.execute(select(StockBalance.sku_id, StockBalance.on_hand).where(
+            StockBalance.warehouse_id == warehouse.id, StockBalance.quality == "sellable")).all()
+        return dict(labels), dict(balances)
+
+    before = historical_totals()
+    assert before == ({sku.id: 2}, {sku.id: 2})
 
     db.execute(text(label_revision["BACKFILL_LABELS_SQL"]))
     db.expire_all()
@@ -152,7 +159,7 @@ def test_backfill_preserves_stock_invariants_and_uses_first_inbound_or_opening(d
     assert (printed.tag_status, printed.inbound_at, printed.inbound_seq) == ("pending_stick", created, printed.id)
     assert (voided.tag_status, voided.inbound_at, voided.inbound_seq) == ("void", created, voided.id)
     assert stocked.print_fail_count == printed.print_fail_count == 0
-    assert qr.check_invariants(db, warehouse.id) == before
+    assert historical_totals() == before
 
 
 def test_downgrade_refuses_order_box_before_schema_changes(db, label_revision, monkeypatch):

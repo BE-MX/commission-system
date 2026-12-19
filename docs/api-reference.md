@@ -1,5 +1,43 @@
 # 莱莎方舟 API 参考
 
+## 生产批次扫码仓
+
+基址 `/api/lot-inventory`。沿用库存权限。读操作接受 `inventory:read`、`inventory:write`、`inventory:admin` 或 `inventory:print`。写入按库存、打印或管理权限校验。
+
+| 方法和路径 | 用途 |
+|---|---|
+| `GET /station`、`GET /places?warehouse_id=` | 可用仓库、平台阶段、期初状态和仓位。前者的 `voice_enabled` 表示已配置语音服务 |
+| `POST /voice/search` | 只读口语查货。请求体接受当前仓库 `warehouse_id`、1 至 200 字符的 `text` 及可选的 `typed`。手输组合查询传 `typed=true`，将目录词表外的名称和编码保留为必需关键词。默认按口语处理，未识别词提示核对。返回展示条件 `terms`、按相同下标重放的 `replay_terms`、完整色号集合 `colors`、单色时的 `color`、待选 `pending`、`vocabulary_version` 和 `products`。同类明确并列取并集，不同字段取交集。点名批次时只匹配本仓有账的完整批次号，`matched_batch` 为命中批次，`batches` 只含该批，`on_hand` 和 `available` 对应此批在库和受整仓可用量限制的可出量。没有确定条件时产品为空，客户端标记并保留旧列表。候选中的裸数字色号用等号明确选择，例如 `=8` |
+| `WS /voice/stream` | 同源安全连接，首帧 JSON 含当前登录的 `token` 和 `warehouse_id`，校验实时库存权限和仓库。后续为 16 kHz、单声道、16 位小端 PCM 二进制，建议每帧 100 ms，最长 15 秒。文本帧 `end` 收尾。返回 `text` 与 `final`，客户端只将最终转写送往查货接口，取消直接断开 |
+| `GET /search` | `warehouse_id` 指定仓库，`q` 按空格组合型号、尺寸、完整色号和克重（如 `Genius 18 #1 20g`，URL 中 `#` 编码为 `%23`），也支持 SKU 编码。按 SKU 返回所有匹配规格和批次，无 25 条上限。每行 `on_hand` 与 `available` 取本仓可售库存账，后者扣除预占、手动冻结和未被预占覆盖的拣货 |
+| `GET /resolve` | 解析 `ARK-LOT` 码，返回在库、冻结、已拣和版本 |
+| `GET /arrivals` | 按仓库、方舟单号或批次码列出到货行和应收、实收 |
+| `GET /history`、`GET /balances` | 批次流水和批次库存，支持 `before` 游标；流水可指定 `lot_id`、`kind` 或 `today` |
+| `POST /operations` | 调整入库、分次收货、调整出库、冻结、解冻、盘点、整批移仓位和标签打印；请求带 `request_key` |
+| `POST /undo` | 当前操作人撤销原单，按当前批次版本和库存约束生成反向流水 |
+| `POST /cutover/freeze`、`POST /cutover` | 管理员暂停或恢复期初盘点期间的实物过账，再用实盘明细对账和开通 |
+| `GET /reconcile` | 管理员核对库存、批次流水、订单占用和拣货记录 |
+
+工厂到货的 `GET/POST /api/factory-inbound/notes/{note_id}/local-receipt` 用于读取、确认本地待收货，生成每行可打印的批次码。手机发货质检在原站点会话新增 `GET/POST /sessions/{session_id}/lot-pick` 与 `DELETE /sessions/{session_id}/lot-pick/{pick_id}`，依照现有操作人授权。正式发货仍走现有本地履约入口。
+
+开通期初要求平台阶段为 `local_only` 并通过写入方校验。仓库状态 `tracked` 取自 `lot_activated`。旧试点标志不再授权任何操作。旧试点设置 GET/PUT /api/inventory/warehouses/{warehouse_id}/qr-settings 和旧货品码、箱码接口已撤下，访问返回 404。
+
+## 仓位和打印服务（`/api/qr-inventory`）
+
+`GET /places` 查询仓位。`POST /places` 由库存管理员创建仓位，并在同一事务排队打印仓位码。批次标签通过扫码仓的 `print` 操作或入库时的 `copies` 排队。业务请求不能指定渠道、打印机或指令格式。
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /print-jobs`、`GET /print-jobs/{id}` | 库存读、写、管理或打印任一 | 最近任务及状态。标签任务号与助手投递号不同。每条记录含总张数、已送张数 `delivered_count`、领取次数、能否重试和错误说明 |
+| `POST /print-jobs/{id}/retry` | 库存打印或管理 | 请求含 `expected_status`、`expected_attempt` 和 `confirm_duplicate`。已交付的批次可整批补打。未确认的任务和已交付的仓位码须确认。部分成功只排未确认部分，历史指令任务禁止重放 |
+| `GET /printer-status?warehouse_id=` | 库存读、写、管理或打印任一 | `channel`、`printer_name`、`ready`、`state`，可区分未绑定、暂停、90 秒未上报、打印机离线和就绪 |
+
+## 方舟打印助手与仓库标签
+
+机器使用 HTTPS 和各渠道独立 Bearer 密钥，通过 `/api/print-assistant` 下的 POST 接口接单。管理端在 `channel` 新建 `WH` 加仓库 ID 的渠道，例 `WH1`。外部测试渠道如 `QR1` 保持独立。仓库启用才允许创建，已有同名普通渠道不自动转用途。禁止把快递面单路由到标签渠道。支持原有 `channels`、`pause`、`rotate`、`status`、`cancel`。打印端 `heartbeat` 上报电脑和打印机，`claim` 返回空任务或含 `id`、`pdf`、`receipt` 的任务，`finish` 原样带回任务号、回执和设备信息以及 `sent`、`message`。旧的 `/api/qr-inventory/print-agent` 不再注册。
+
+标签要求助手 1.1.0 或更高版本。每次投递至多 12 张，`delivered_count` 只统计助手已确认交给系统队列的张数。回执未知时禁止自动重发。结果未知或已交付超过 12 张的批次整批重打，须在 `/api/qr-inventory/print-jobs/{id}/retry` 携带 `confirm_duplicate=true` 及最新状态与尝试次数。撤销入库后停止发送该入库的剩余标签，已交给电脑的部分无法收回。
+
 ## 方舟打印助手
 
 前缀 `/api/print-assistant`，所有调用为 HTTPS POST，使用设备角色对应的 Bearer 密钥。除 `/channels`、`/source`、`/submit`、`/result` 外，请求携带 role（管理端 SERVER 或打印渠道代码）、device_id（32 位小写十六进制）、device_name、version、printer、paused 和 error。管理端 printer 为空。成功响应使用方舟 data 信封且不可缓存。错误 401/403 表示密钥或权限不符，409 表示任务或渠道状态冲突，422 不回显原始输入，503 表示配置或渠道未初始化。

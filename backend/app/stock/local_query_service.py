@@ -9,6 +9,7 @@ from app.catalog.models import CatalogProduct, CatalogSku
 from app.catalog.query_service import weight_text
 from app.core.time import beijing_today
 from app.customer.models import CustomerOrder, CustomerOrderItem
+from app.inventory.availability import sellable_available
 from app.inventory.models import StockBalance, Warehouse
 from app.invoice.models import InvoiceItem
 from app.stock.models import ProductionOrder, ProductionOrderItem, SafetyStock
@@ -43,7 +44,7 @@ def legacy_excluded_products(db):
 
 
 def public_local_rows(db, keyword=None):
-    stock = (select(StockBalance.sku_id, func.sum(StockBalance.on_hand - StockBalance.reserved).label("available"))
+    stock = (select(StockBalance.sku_id, func.sum(sellable_available()).label("available"))
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id).where(Warehouse.active.is_(True),
             StockBalance.quality == "sellable", local_resource_predicate(db, StockBalance.sku_id, StockBalance.warehouse_id))
         .group_by(StockBalance.sku_id).subquery())
@@ -114,7 +115,7 @@ def _sales(days, db):
 
 def _projection(db, keyword=None, model=None, product_type=None, size=None, color=None, weight=None):
     stocks = (select(StockBalance.sku_id, func.sum(StockBalance.on_hand).label("on_hand"),
-                     func.sum(StockBalance.on_hand - StockBalance.reserved).label("available"))
+                     func.sum(sellable_available()).label("available"))
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
         .where(Warehouse.active.is_(True), StockBalance.quality == "sellable",
             local_resource_predicate(db, StockBalance.sku_id, StockBalance.warehouse_id))
