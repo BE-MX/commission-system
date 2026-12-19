@@ -116,6 +116,11 @@ async def media(session_id: str, media_id: int, user=Depends(login_id), db: Sess
     return await run_in_threadpool(transfers.response, 'shipping-inspection', result['data']['key'], result['data']['record'])
 
 
+@router.get('/sessions/{session_id}/lot-progress')
+async def lot_progress(session_id: str, user=Depends(login_id), db: Session = Depends(get_db)):
+    return await invoke(db, service.lot_progress, user, session_id)
+
+
 @router.get('/sessions/{session_id}/lot-pick')
 async def preview_lot_pick(session_id: str, code: str = Query(..., max_length=102), item_id: int | None = Query(None, gt=0),
                            user=Depends(login_id), db: Session = Depends(get_db)):

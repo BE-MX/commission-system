@@ -83,6 +83,29 @@ const activeItemIndex = ref(0)
 const quickNotice = ref('')
 const pickTarget = ref(null), lastPick = ref(null), pickUndoBusy = ref(false)
 const lotPickEnabled = computed(() => Boolean(view.value?.lot_pick_enabled && !invalid.value && !busy.value))
+let progressTimer, syncingPicks = false
+async function syncPicks() {
+  if (document.hidden || syncingPicks || !lotPickEnabled.value || pickTarget.value || pickUndoBusy.value) return
+  const current = view.value
+  const previous = current.lot_progress
+  syncingPicks = true
+  try {
+    const { data } = await stationApi.lotProgress(sessionId.value)
+    if (current !== view.value || previous !== current.lot_progress || busy.value || pickTarget.value || pickUndoBusy.value) return
+    current.lot_progress = data.lot_progress
+    current.lot_pick_enabled = !!data.lot_pick_enabled
+    if (!current.lot_pick_enabled) lastPick.value = null
+  } catch (cause) {
+    if (current === view.value && !busy.value && !pickTarget.value) {
+      const status = cause.response?.status
+      const code = cause.response?.data?.detail?.code
+      if ([401, 403].includes(status) || ['SESSION_ENDED', 'SESSION_EXPIRED', 'SESSION_NOT_FOUND', 'OPERATOR_INVALID'].includes(code)) await fail(cause)
+      else showQuickNotice('拣货进度暂未同步，请刷新核对')
+    }
+  } finally { syncingPicks = false }
+}
+onMounted(() => { progressTimer = setInterval(syncPicks, 5000) })
+onBeforeUnmount(() => clearInterval(progressTimer))
 const pickProgress = item => view.value?.lot_progress?.[item.invoice_item_id]
 function pickTone(item) {
   const count = pickProgress(item)

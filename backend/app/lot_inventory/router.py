@@ -14,18 +14,20 @@ from app.core.response import ok
 from app.inventory.models import Warehouse
 from app.invoice.native_authority import require_write
 from app.invoice.read_authority import current_user
-from app.lot_inventory import arrivals, cutover, service, voice_agent, voice_stream
-from app.lot_inventory.schemas import Cutover, LotOperation, OpeningFreeze, Undo
+from app.lot_inventory import arrivals, cutover, outbound, service, voice_agent, voice_stream
+from app.lot_inventory.schemas import (Cutover, LotOperation, OpeningFreeze, OutboundPick, OutboundPreview,
+                                       OutboundScan, OutboundUndo, Undo)
 from app.inventory.commands import commit_result
 from app.qr_inventory.service import list_places
 
 router = APIRouter()
 Database = Annotated[Session, Depends(get_db)]
 READ = ("inventory:read", "inventory:write", "inventory:admin", "inventory:print")
+PICK = ("inventory:write", "inventory:admin")
 
 
-def _read(db, user, callback):
-    current_user(db, user, *READ)
+def _read(db, user, callback, permissions=READ):
+    current_user(db, user, *permissions)
     try:
         return ok(callback())
     except ValueError as exc:
@@ -131,3 +133,25 @@ def balances(warehouse_id: int, db: Database, before: int | None = Query(None, g
 def pause_for_opening(body: OpeningFreeze, db: Database, user=Depends(require_permission("inventory:admin"))):
     require_write(db, user, "inventory:admin")
     return commit_result(db, lambda: cutover.freeze_for_count(db, body))
+
+
+@router.post("/outbound/view")
+def outbound_view(body: OutboundScan, db: Database, user=Depends(require_any_permission(*PICK))):
+    return _read(db, user, lambda: outbound.view(db, body, int(user["sub"])), PICK)
+
+
+@router.post("/outbound/preview")
+def outbound_preview(body: OutboundPreview, db: Database, user=Depends(require_any_permission(*PICK))):
+    return _read(db, user, lambda: outbound.preview(db, body), PICK)
+
+
+@router.post("/outbound/pick")
+def outbound_pick(body: OutboundPick, db: Database, user=Depends(require_any_permission(*PICK))):
+    actor = require_write(db, user, *PICK, any_permission=True)
+    return commit_result(db, lambda: outbound.confirm(db, body, int(actor["sub"])))
+
+
+@router.post("/outbound/undo")
+def outbound_undo(body: OutboundUndo, db: Database, user=Depends(require_any_permission(*PICK))):
+    actor = require_write(db, user, *PICK, any_permission=True)
+    return commit_result(db, lambda: outbound.undo(db, body, int(actor["sub"])))

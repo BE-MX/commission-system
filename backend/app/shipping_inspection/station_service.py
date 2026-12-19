@@ -238,14 +238,24 @@ def end(db, login_id, session_id):
 
 
 def _attach_lot_progress(db, session, payload):
-    from app.lot_inventory import picks
-    from app.shipping_inspection import local_outbound_service
     if payload.get("record", {}).get("transaction_mode") != "local":
         return
+    payload.update(_lot_counts(db, session))
+
+
+def _lot_counts(db, session):
+    from app.lot_inventory import picks
+    from app.shipping_inspection import local_outbound_service
     outbound = local_outbound_service.get(db, session.outbound_record_id)
-    if picks.enabled(db, outbound):
-        payload["lot_progress"] = picks.progress(db, outbound)
-        payload["lot_pick_enabled"] = outbound.status in picks.PICKABLE
+    if not picks.enabled(db, outbound):
+        return {}
+    return {"lot_progress": picks.progress(db, outbound), "lot_pick_enabled": outbound.status in picks.PICKABLE}
+
+
+def lot_progress(db, login_id, session_id):
+    """Read only the shared counters. Polling must not extend the operator session."""
+    session = session_for(db, login_id, session_id)
+    return _lot_counts(db, session)
 
 
 def _pick_context(db, login_id, session_id):
@@ -277,8 +287,7 @@ def confirm_lot_pick(db, login_id, session_id, body):
 def cancel_lot_pick(db, login_id, session_id, pick_id):
     from app.lot_inventory import picks
     session, outbound = _pick_context(db, login_id, session_id)
-    picks.release(db, outbound, session.operator_user_id, pick_id=pick_id)
-    result = {"progress": picks.progress(db, outbound, current=True)}
+    result = picks.undo_one(db, outbound, session.operator_user_id, session.id, pick_id)
     session.last_active_at = beijing_now()
     db.commit()
     return result

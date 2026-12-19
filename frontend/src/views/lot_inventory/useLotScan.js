@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 
-const label = /(?:ARK-LOT:[\w.:-]+|[ULSPD]-[\w-]{10})$/i
+const label = /(?:ARK-I:[\w.:-]+|ARK-LOT:[\w.:-]+|[ULSPD]-[\w-]{10})$/i
 
 export function useLotScan(onScan, enabled = () => true) {
   let buffer = ''
@@ -11,14 +11,15 @@ export function useLotScan(onScan, enabled = () => true) {
     if (!enabled() || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
     const target = event.target
     const numeric = target instanceof HTMLInputElement && ['numeric', 'decimal'].includes(target.inputMode)
-    const field = target instanceof HTMLElement && (target.matches('input,textarea,select') || target.isContentEditable)
+    const select = target instanceof HTMLElement && target.matches('select')
+    const field = target instanceof HTMLElement && (target.matches('input,textarea') || target.isContentEditable)
     const character = event.key.length === 1
     const now = performance.now()
     if (now - lastKeyAt > 230) {
       buffer = ''
       capturing = false
     }
-    if (numeric && character && /^[A-Za-z]$/.test(event.key) && !capturing) {
+    if (!capturing && character && ((numeric && /^[A-Za-z]$/.test(event.key)) || (select && /^a$/i.test(event.key)))) {
       buffer = ''
       capturing = true
     }
@@ -45,7 +46,7 @@ export function useLotScan(onScan, enabled = () => true) {
       event.stopImmediatePropagation()
     }
     if (character && (capturing || !field)) {
-      buffer = (buffer + event.key).slice(-102)
+      buffer = (buffer + event.key).slice(-200)
       lastKeyAt = now
     }
   }

@@ -4,7 +4,7 @@
       <router-link class="lot-brand" to="/stock/inventory"><img src="/shipping-app/icon-180.png" width="34" height="34" alt="" /><strong>扫码仓</strong></router-link>
       <div class="lot-settings">
         <button v-if="warehouse?.tracked" type="button" class="lot-history-button" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen; loadHistory()"><Clock />今日记录</button>
-        <select v-model="warehouseId" aria-label="仓库" :disabled="busy || !!sheet"><option v-for="row in warehouses" :key="row.id" :value="row.id">{{ row.name }}</option></select>
+        <select v-model="warehouseId" aria-label="仓库" :disabled="busy || !!sheet || pickLocked"><option v-for="row in warehouses" :key="row.id" :value="row.id">{{ row.name }}</option></select>
         <select v-model="theme" aria-label="页面主题"><option value="light">浅色</option><option value="contrast">高对比</option><option value="dark">深色</option></select>
         <button class="lot-icon" type="button" :aria-pressed="sound" :aria-label="sound ? '关闭声音和震动' : '开启声音和震动'" @click="sound = !sound"><Bell v-if="sound" /><MuteNotification v-else /></button>
       </div>
@@ -32,6 +32,13 @@
             <button type="button" :aria-pressed="arrivalMode" @click="arrivalMode = true"><Document />到货单入库</button>
             <button type="button" :aria-pressed="!arrivalMode" @click="arrivalMode = false"><EditPen />调整入库</button>
           </div>
+          <div v-if="mode === 'outbound_adjust'" class="lot-segment">
+            <button type="button" :aria-pressed="byOrder" :disabled="pickLocked || busy" @click="changeOutbound(true)"><Document />出库单出库</button>
+            <button type="button" :aria-pressed="!byOrder" :disabled="pickLocked || busy" @click="changeOutbound(false)"><EditPen />调整出库</button>
+          </div>
+          <LotOutbound v-if="picking" :key="warehouseId" :warehouse-id="warehouseId" :can-write="canWrite"
+            @locked="pickLocked = $event" @tone="signal" @changed="loadHistory()" />
+          <template v-else>
           <StationScanner v-if="camera" @decoded="scan" @cancel="camera = false" />
           <div v-else class="lot-scan" :aria-busy="busy">
             <img class="lot-parcel" src="/lot-icons/scan.svg" alt="" />
@@ -105,6 +112,7 @@
               <span>{{ row.received }}/{{ row.quantity }}</span>
             </button>
           </div>
+          </template>
         </section>
         <aside v-if="historyOpen || mode === 'print'" class="lot-records">
           <h2 v-if="mode === 'print'">打印任务</h2>
@@ -121,7 +129,7 @@
             </div>
           </div>
           <template v-if="historyOpen">
-          <p v-if="!records.length" class="lot-empty">{{ historyError || (allRecords ? '暂无批次流水' : '今天还没有记录') }} <button class="lot-link" type="button" @click="camera = true">摄像头扫码</button></p>
+          <p v-if="!records.length" class="lot-empty">{{ historyError || (allRecords ? '暂无批次流水' : '今天还没有记录') }} <button v-if="!picking" class="lot-link" type="button" @click="camera = true">摄像头扫码</button></p>
           <div v-for="row in records" :key="row.id" class="lot-record">
             <span><b>{{ recordNames[row.kind] || row.kind }}</b><small>{{ row.product_name }} · {{ row.batch_no }}</small></span>
             <span class="lot-record-amount">{{ signed(row.quantity || row.frozen_delta || row.picked_delta) }}<small>{{ row.created_at.slice(11, 16) }}</small></span>
@@ -134,7 +142,7 @@
       <div v-if="activeNote && !arriving && noteOpen" class="lot-arrival-tray">
         <span>{{ activeNote }} · {{ noteProgress }}</span><button class="lot-link" type="button" @click="switchMode('inbound_adjust'); arrivalMode = true">继续收货</button>
       </div>
-      <LotVoiceButton v-if="!sheet && !busy && !camera && !more && !chosenSku" ref="voice"
+      <LotVoiceButton v-if="!picking && !sheet && !busy && !camera && !more && !chosenSku" ref="voice"
         :enabled="voiceEnabled" :warehouse-id="warehouseId" @start="interrupt" @transcript="search" />
       <nav class="lot-mobile-nav" aria-label="库存操作">
         <button v-for="entry in mobileModes" :key="entry.key" type="button" :aria-pressed="mode === entry.key" @click="switchMode(entry.key)">{{ entry.label }}</button>
@@ -161,6 +169,7 @@ import { useAuthStore } from '@/stores/auth'
 import { newRequestKey } from '@/utils/requestKey'
 import StationScanner from '@/views/shipping/components/StationScanner.vue'
 import { playScanTone } from '@/views/qr_inventory/composables/useQrAudio'
+import LotOutbound from './LotOutbound.vue'
 import LotOpening from './LotOpening.vue'
 import LotQuantitySheet from './LotQuantitySheet.vue'
 import { useLotScan } from './useLotScan'
@@ -189,6 +198,8 @@ const theme = ref(localStorage.getItem('ark-lot-theme') || 'light'), sound = ref
 const warehouseId = ref(Number(localStorage.getItem('ark-lot-warehouse')) || null)
 const phase = ref(''), warehouses = ref([]), places = ref([]), feedback = ref(null), loading = ref(true), busy = ref(false)
 const camera = ref(false), more = ref(false), sheet = ref(null), sheetError = ref(''), form = ref({})
+const byOrder = ref(true), pickLocked = ref(false)
+const picking = computed(() => mode.value === 'outbound_adjust' && byOrder.value)
 const arrivalMode = ref(true), noteNo = ref(''), activeNote = ref(''), arrivals = ref([]), arrivalMessage = ref('')
 const historyOpen = ref(false), productInput = ref(null)
 const { query, products, chosenSku, newBatch, searched, searching, spokenResult, retained, results,
@@ -281,7 +292,22 @@ async function retry(job) {
   catch (error) { notify(errorMessage(error), true) }
   finally { retrying.value = null }
 }
-function switchMode(next) { if (busy.value) return; interrupt(); mode.value = next; more.value = false; camera.value = false; feedback.value = null }
+function changeOutbound(value) {
+  if (busy.value || pickLocked.value) return
+  clearSearch()
+  camera.value = false
+  feedback.value = null
+  byOrder.value = value
+}
+function switchMode(next) {
+  if (busy.value || pickLocked.value) return
+  if (next === 'outbound_adjust' && mode.value !== next) changeOutbound(true)
+  interrupt()
+  mode.value = next
+  more.value = false
+  camera.value = false
+  feedback.value = null
+}
 function editTerm(index) {
   const parts = spokenResult.value.replay_terms || spokenResult.value.terms
   query.value = parts.join(' ')
@@ -310,7 +336,12 @@ async function openArrival(row, instant = false) {
 async function scan(code) {
   interrupt()
   camera.value = false
-  if (busy.value || writeIntent.value) return
+  if (busy.value || writeIntent.value || picking.value) return
+  if (/^ARK-I:/i.test(code)) {
+    notify('请先切换到「出库 → 出库单出库」再扫单', true)
+    signal('err')
+    return
+  }
   if (code === previousScan.code && Date.now() - previousScan.time < 850) { signal('dup'); return }
   previousScan = { code, time: Date.now() }
   if (/^P-/i.test(code) && sheet.value && (form.value.action.startsWith('inbound_') || form.value.action === 'relocate')) {
@@ -419,7 +450,7 @@ watch(camera, open => { if (open) interrupt() })
 watch(mode, next => localStorage.setItem('ark-lot-mode', next))
 watch(theme, next => localStorage.setItem('ark-lot-theme', next))
 watch(sound, next => localStorage.setItem('ark-lot-sound', next ? 'on' : 'off'))
-useLotScan(scan, () => Boolean(warehouse.value?.tracked))
+useLotScan(scan, () => !picking.value && Boolean(warehouse.value?.tracked))
 onMounted(async () => {
   const arrivingNote = typeof route.query.arrival === 'string' && route.query.arrival
   if (Number(route.query.warehouse)) warehouseId.value = Number(route.query.warehouse)

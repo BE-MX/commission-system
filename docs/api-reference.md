@@ -11,12 +11,18 @@
 | `WS /voice/stream` | 同源安全连接，首帧 JSON 含当前登录的 `token` 和 `warehouse_id`，校验实时库存权限和仓库。后续为 16 kHz、单声道、16 位小端 PCM 二进制，建议每帧 100 ms，最长 15 秒。文本帧 `end` 收尾。返回 `text` 与 `final`，客户端只将最终转写送往查货接口，取消直接断开 |
 | `GET /search` | `warehouse_id` 指定仓库，`q` 按空格组合型号、尺寸、完整色号和克重（如 `Genius 18 #1 20g`，URL 中 `#` 编码为 `%23`），也支持 SKU 编码。按 SKU 返回所有匹配规格和批次，无 25 条上限。每行 `on_hand` 与 `available` 取本仓可售库存账，后者扣除预占、手动冻结和未被预占覆盖的拣货 |
 | `GET /resolve` | 解析 `ARK-LOT` 码，返回在库、冻结、已拣和版本 |
+| `POST /outbound/view` | 扫方舟纸质出库单，按仓库返回单号、产品规格、各行应出和已拣数。`my_picks` 仅返回本人在扫码仓登记的本单有效拣货，含批次、数量、行 ID 和登记 ID |
+| `POST /outbound/preview` | 传入批次标签 `code`，可用 `invoice_item_id` 指定同规格的某一行，默认按单内未拣齐的第一条同规格明细返回 `invoice_item_id`、待拣、批次可出与本次上限 |
+| `POST /outbound/pick` | `pick` 内含 `request_id`、`code`、`invoice_item_id`、正整数 `quantity`。加锁复核后登记，返回 `pick_id` 和最新 `progress`。超量直接拒绝 |
+| `POST /outbound/undo` | 传入 `pick_id`，仅允许撤销本人在扫码仓登记的本单拣货。重试不会重复释放 |
 | `GET /arrivals` | 按仓库、方舟单号或批次码列出到货行和应收、实收 |
 | `GET /history`、`GET /balances` | 批次流水和批次库存，支持 `before` 游标；流水可指定 `lot_id`、`kind` 或 `today` |
 | `POST /operations` | 调整入库、分次收货、调整出库、冻结、解冻、盘点、整批移仓位和标签打印；请求带 `request_key` |
 | `POST /undo` | 当前操作人撤销原单，按当前批次版本和库存约束生成反向流水 |
 | `POST /cutover/freeze`、`POST /cutover` | 管理员暂停或恢复期初盘点期间的实物过账，再用实盘明细对账和开通 |
 | `GET /reconcile` | 管理员核对库存、批次流水、订单占用和拣货记录 |
+
+上述四个按单拣货接口均要求当前用户具有 `inventory:write` 或 `inventory:admin` 权限，JSON 请求体均需 `warehouse_id` 与纸单签名码 `qr`。扫码仓和手机共享拣货记录。两端每 5 秒同步打开单据的进度，手机使用 `GET /api/shipping-inspection/station/sessions/{session_id}/lot-progress`，不延长质检会话。登记只占用批次，正式发货才扣减在库。调整出库仍走 `/operations`，与订单拣货分开。
 
 工厂到货的 `GET/POST /api/factory-inbound/notes/{note_id}/local-receipt` 用于读取、确认本地待收货，生成每行可打印的批次码。手机发货质检在原站点会话新增 `GET/POST /sessions/{session_id}/lot-pick` 与 `DELETE /sessions/{session_id}/lot-pick/{pick_id}`，依照现有操作人授权。正式发货仍走现有本地履约入口。
 

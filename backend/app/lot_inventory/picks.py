@@ -1,4 +1,4 @@
-"""Pick once on the shipping station and deduct once on formal shipment."""
+"""Share picks between warehouse and QC. Deduct once on formal shipment."""
 
 from collections import defaultdict
 
@@ -10,6 +10,7 @@ from app.invoice.settlement_models import ShipmentOutbound
 from app.lot_inventory.models import LotBalance, LotPick
 from app.lot_inventory.stock import item_for, lock_stock, lot_balance, lot_for, mutate, pick_exposure, warehouse_for
 from app.qr_inventory.idempotency import claim_qr_command
+from app.shipping_inspection.print_service import sort_outbound_print_items
 
 PICKABLE = {"local_pending", "local_ready"}
 
@@ -22,7 +23,9 @@ def enabled(db, outbound):
 
 
 def lines(outbound):
-    return {int(item["invoice_item_id"]): item for item in outbound.payload["items"]}
+    # Match the printed sheet and the QC station, including duplicate SKU rows.
+    items = [{**item, "spec": item.get("model")} for item in outbound.payload["items"]]
+    return {int(item["invoice_item_id"]): item for item in sort_outbound_print_items(items)}
 
 
 def progress(db, outbound, *, current=False):
@@ -98,7 +101,10 @@ def confirm(db, outbound, body, actor_id, session_id):
         payload = body.model_dump(mode="json") | {"outbound_id": outbound.id}
         command, fresh = claim_qr_command(db, idempotency_key=key, action="lot_pick", payload=payload, actor_id=actor_id)
         if not fresh:
-            return command.response_snapshot
+            prior = db.get(LotPick, command.response_snapshot["pick_id"], with_for_update=True, populate_existing=True)
+            if not prior or prior.status != "picked":
+                raise ValueError("原拣货登记已撤销或已发货，请刷新核对")
+            return {"pick_id": prior.id, "progress": progress(db, outbound, current=True)}
         warehouse, sku, _, _, row, item_id, _, maximum = _target(db, outbound, body.code, body.invoice_item_id)
         if body.quantity > maximum:
             raise ValueError(f"数量已变化，当前最多可出 {maximum}")
@@ -134,13 +140,26 @@ def ship_line(db, doc, bucket, outbound_id, item_id, quantity):
         raise ValueError("批次库存只能在本地出库单扫齐后正式发货")
     active = _live_picks(db, outbound_id, item_id)
     if sum(pick.quantity for pick in active) != quantity:
-        raise ValueError("出库明细还未拣齐，请在手机发货质检页扫码")
+        raise ValueError("出库明细还未拣齐，请在扫码仓或手机发货质检页扫码")
     for pick in active:
         if (pick.warehouse_id, pick.sku_id) != (bucket.warehouse_id, bucket.sku_id):
             raise ValueError("拣货的仓库或产品与当前出库明细不符")
         row = _lock_balance(db, pick.lot_balance_id)
         pick.status = "shipped"
         mutate(db, doc, row, "outbound_order", hand=-pick.quantity, picked=-pick.quantity)
+
+
+def undo_one(db, outbound, actor_id, session_id, pick_id):
+    """An operator may only undo their own registration from this station."""
+    if not enabled(db, outbound):
+        raise ValueError("此单未启用批次拣货")
+    _lock_warehouses(db, [outbound.payload["warehouse_id"]])
+    pick = db.scalar(select(LotPick).filter_by(id=pick_id, outbound_id=outbound.id, created_by=actor_id,
+        warehouse_id=outbound.payload["warehouse_id"]).with_for_update().execution_options(populate_existing=True))
+    if not pick or not pick.request_key.startswith(f"lot-pick:{session_id}:"):
+        raise ValueError("仅可撤销本人在扫码仓或本次质检中对应的拣货记录")
+    release(db, outbound, actor_id, pick_id=pick.id)
+    return {"progress": progress(db, outbound, current=True)}
 
 
 def release(db, outbound, actor_id, *, pick_id=None):

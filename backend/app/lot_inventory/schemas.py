@@ -96,3 +96,21 @@ class ConfirmArrival(Input):
     warehouse_id: Id
     version: int = Field(ge=1)
     lines: list[ArrivalLine] = Field(min_length=1, max_length=250)
+
+
+class OutboundScan(Input):
+    warehouse_id: Id
+    qr: str = Field(min_length=1, max_length=200)
+
+
+class OutboundPreview(OutboundScan):
+    invoice_item_id: Id | None = None
+    code: str = Field(min_length=1, max_length=102)
+
+
+class OutboundPick(OutboundScan):
+    pick: PickInput
+
+
+class OutboundUndo(OutboundScan):
+    pick_id: Id
