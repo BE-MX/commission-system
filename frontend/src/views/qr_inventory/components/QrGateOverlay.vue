@@ -1,3 +1,4 @@
+<!--
 <template>
   <section v-if="gate.open" class="qr-gate" :class="'state-' + gate.state" aria-label="门口核验屏">
     <div class="qr-gate-top">
@@ -22,9 +23,11 @@
     </div>
   </section>
 </template>
+-->
 
 <script setup>
-defineProps({
-  gate: { type: Object, required: true },
-})
+
+// defineProps({
+//   gate: { type: Object, required: true },
+// })
 </script>

@@ -117,3 +117,5 @@ export const clientDeskPublicClient = createApiClient({ baseURL: '/api/client-de
 export const crossBorderClient = createApiClient({ baseURL: '/api/cross-border', timeout: 120000 })
 
 export const devlogClient = createApiClient({ baseURL: '/api/devlog', timeout: 30000 })
+
+export const lotInventoryClient = createApiClient({ baseURL: "/api/lot-inventory" })

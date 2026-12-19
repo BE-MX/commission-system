@@ -276,6 +276,8 @@ def _confirm_batch(db, note_id, body, user):
 
     actor = presentation.actor_id(user)
     note = _owned_note(db, note_id, user, lock=True)
+    if note.local_warehouse_id is not None:
+        raise HTTPException(409, "此单已转方舟本地收货，不能同步小满")
     prices = _prices(body)
     existing = _state_with_key(db, note, body, actor, prices)
     if existing is not None:

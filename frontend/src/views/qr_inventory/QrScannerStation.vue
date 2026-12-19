@@ -1,6 +1,9 @@
+<!--
 <template>
   <div class="qr-app" :class="{ 'is-offline': s.offline.value }" :data-theme="s.theme.value">
-    <!-- Top Header -->
+
+-->
+<!-- Top Header --><!--
     <header class="qr-topbar">
       <div class="qr-brand-wrap">
         <button
@@ -79,14 +82,18 @@
       </div>
     </header>
 
-    <!-- Cutover Phase Notice (Only shown before cutover to local_only) -->
+
+-->
+<!-- Cutover Phase Notice (Only shown before cutover to local_only) --><!--
     <div class="qr-collapse" :class="{ open: !s.qrEnabled.value }">
       <div class="qr-collapse-inner">
         <div class="qr-banner is-warn">{{ s.statusMessage.value }}</div>
       </div>
     </div>
 
-    <!-- Offline / Recovery Banner -->
+
+-->
+<!-- Offline / Recovery Banner --><!--
     <div class="qr-collapse" :class="{ open: s.offline.value || s.netRecovered.value }">
       <div class="qr-collapse-inner">
         <div class="qr-banner" :class="{ 'is-ok': !s.offline.value }">
@@ -97,7 +104,9 @@
 
     <QrPrintBar :prints="s.prints" />
 
-    <!-- Expandable Manual Code Input -->
+
+-->
+<!-- Expandable Manual Code Input --><!--
     <div class="qr-collapse" :class="{ open: s.manualOpen.value }">
       <div class="qr-collapse-inner">
         <form class="qr-manual-bar" autocomplete="off" @submit.prevent="submitManual">
@@ -108,7 +117,9 @@
       </div>
     </div>
 
-    <!-- Hero Feedback Banner -->
+
+-->
+<!-- Hero Feedback Banner --><!--
     <div class="qr-hero-wrap">
       <div
         :key="s.hero.seq"
@@ -130,9 +141,13 @@
       </div>
     </div>
 
-    <!-- Main Stage -->
+
+-->
+<!-- Main Stage --><!--
     <main class="qr-stage">
-      <!-- OUTBOUND -->
+
+-->
+<!-- OUTBOUND --><!--
       <template v-if="s.mode.value === 'out'">
         <section class="qr-panel">
           <div class="qr-panel-head">
@@ -208,7 +223,9 @@
         </aside>
       </template>
 
-      <!-- INBOUND -->
+
+-->
+<!-- INBOUND --><!--
       <template v-else-if="s.mode.value === 'inb'">
         <section class="qr-panel">
           <div class="qr-panel-head">
@@ -269,7 +286,9 @@
         </aside>
       </template>
 
-      <!-- TRANSFER -->
+
+-->
+<!-- TRANSFER --><!--
       <template v-else-if="s.mode.value === 'tr'">
         <section class="qr-panel">
           <div class="qr-panel-head">
@@ -313,7 +332,9 @@
         </aside>
       </template>
 
-      <!-- BLIND COUNT -->
+
+-->
+<!-- BLIND COUNT --><!--
       <template v-else>
         <section class="qr-panel">
           <div class="qr-panel-head">
@@ -364,7 +385,9 @@
       </template>
     </main>
 
-    <!-- Undo Toast -->
+
+-->
+<!-- Undo Toast --><!--
     <div class="qr-toast-wrap" :class="{ show: s.toast.show }" role="status" aria-live="polite">
       <div class="qr-toast">
         <span>{{ s.toast.text }}</span>
@@ -390,80 +413,83 @@
     <QrGateOverlay :gate="s.gate" />
   </div>
 </template>
+-->
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { useQrScanner } from './composables/useQrScanner'
-import QrQtySheet from './components/QrQtySheet.vue'
-import QrAuxModals from './components/QrAuxModals.vue'
-import QrGateOverlay from './components/QrGateOverlay.vue'
-import QrPrintBar from './components/QrPrintBar.vue'
 
-const TABS = [
-  { key: 'out', label: '出库' },
-  { key: 'inb', label: '入库' },
-  { key: 'tr', label: '调库' },
-  { key: 'cnt', label: '盘点' },
-]
+// import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+// import { useRouter } from 'vue-router'
+// import { useQrScanner } from './composables/useQrScanner'
+// import QrQtySheet from './components/QrQtySheet.vue'
+// import QrAuxModals from './components/QrAuxModals.vue'
+// import QrGateOverlay from './components/QrGateOverlay.vue'
+// import QrPrintBar from './components/QrPrintBar.vue'
 
-const router = useRouter()
-const s = useQrScanner()
-const segRef = ref(null)
-const manualInputRef = ref(null)
-const indicatorStyle = ref({})
+// const TABS = [
+//   { key: 'out', label: '出库' },
+//   { key: 'inb', label: '入库' },
+//   { key: 'tr', label: '调库' },
+//   { key: 'cnt', label: '盘点' },
+// ]
 
-function syncIndicator() {
-  const seg = segRef.value
-  if (!seg) return
-  const active = seg.querySelector('.qr-seg-btn.on')
-  if (!active) return
-  indicatorStyle.value = {
-    transform: `translate3d(${active.offsetLeft}px, 0, 0) scaleX(${active.offsetWidth / 100})`,
-  }
-}
+// const router = useRouter()
+// const s = useQrScanner()
+// const segRef = ref(null)
+// const manualInputRef = ref(null)
+// const indicatorStyle = ref({})
 
-watch(() => s.mode.value, () => nextTick(syncIndicator))
-onMounted(() => {
-  nextTick(syncIndicator)
-  window.addEventListener('resize', syncIndicator)
-})
-onBeforeUnmount(() => window.removeEventListener('resize', syncIndicator))
+// function syncIndicator() {
+//   const seg = segRef.value
+//   if (!seg) return
+//   const active = seg.querySelector('.qr-seg-btn.on')
+//   if (!active) return
+//   indicatorStyle.value = {
+//     transform: `translate3d(${active.offsetLeft}px, 0, 0) scaleX(${active.offsetWidth / 100})`,
+//   }
+// }
 
-function toggleManual() {
-  s.manualOpen.value = !s.manualOpen.value
-  if (s.manualOpen.value) nextTick(() => manualInputRef.value?.focus())
-}
+// watch(() => s.mode.value, () => nextTick(syncIndicator))
+// onMounted(() => {
+//   nextTick(syncIndicator)
+//   window.addEventListener('resize', syncIndicator)
+// })
+// onBeforeUnmount(() => window.removeEventListener('resize', syncIndicator))
 
-function submitManual() {
-  const val = s.manualCode.value
-  s.manualCode.value = ''
-  s.handleScan(val)
-}
+// function toggleManual() {
+//   s.manualOpen.value = !s.manualOpen.value
+//   if (s.manualOpen.value) nextTick(() => manualInputRef.value?.focus())
+// }
 
-function explainPrinter() {
-  const info = s.prints.printerInfo.value
-  s.prints.refreshPrinter()
-  s.setHero(info.tone === 'ok' ? 'ok' : 'warn', info.short, info.detail, null)
-}
+// function submitManual() {
+//   const val = s.manualCode.value
+//   s.manualCode.value = ''
+//   s.handleScan(val)
+// }
 
-const transferFromText = computed(() => {
-  if (!s.trList.value.length) return '自动识别'
-  return [...new Set(s.trList.value.map(x => x.fromName))].join(' / ')
-})
+// function explainPrinter() {
+//   const info = s.prints.printerInfo.value
+//   s.prints.refreshPrinter()
+//   s.setHero(info.tone === 'ok' ? 'ok' : 'warn', info.short, info.detail, null)
+// }
 
-const countGroups = computed(() => {
-  const map = new Map()
-  for (const item of s.cntList.value) {
-    if (!map.has(item.skuId)) {
-      map.set(item.skuId, { skuId: item.skuId, skuName: item.skuName, unitLabel: item.unitLabel, total: 0, codes: [], latestId: item.id })
-    }
-    const g = map.get(item.skuId)
-    g.total += item.qty
-    g.codes.push(item.code)
-  }
-  return [...map.values()]
-})
+// const transferFromText = computed(() => {
+//   if (!s.trList.value.length) return '自动识别'
+//   return [...new Set(s.trList.value.map(x => x.fromName))].join(' / ')
+// })
+
+// const countGroups = computed(() => {
+//   const map = new Map()
+//   for (const item of s.cntList.value) {
+//     if (!map.has(item.skuId)) {
+//       map.set(item.skuId, { skuId: item.skuId, skuName: item.skuName, unitLabel: item.unitLabel, total: 0, codes: [], latestId: item.id })
+//     }
+//     const g = map.get(item.skuId)
+//     g.total += item.qty
+//     g.codes.push(item.code)
+//   }
+//   return [...map.values()]
+// })
 </script>
-
+<!--
 <style src="./styles/qr-scanner.css"></style>
+-->

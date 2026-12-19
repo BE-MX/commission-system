@@ -212,3 +212,52 @@ def test_receipt_reversal_rolls_back_if_stock_has_been_consumed(db, stock, buyer
     reverse_receipt(db, event.id, body, user)
     assert item.received_qty == 0 and item.completed_qty == 5
     assert db.scalar(select(StockBalance.on_hand)) == 0
+
+
+def test_linked_factory_arrival_and_undo_change_production_and_stock_together(db, stock, buyer):
+    from app.core.time import beijing_now
+    from app.factory_inbound.models import Line, Note
+    from app.lot_inventory import arrivals, cutover, service as station
+    from app.lot_inventory.schemas import ConfirmArrival, Cutover, LotOperation, OpeningFreeze, Undo
+    from app.qr_inventory.models import StockLabel
+
+    sku, (wh, _) = stock
+    customer, user = buyer
+    actor = int(user["sub"])
+    place = StockLabel(code="P-ARRIVAL", kind="place", status="active", place_name="A-01", warehouse_id=wh.id)
+    db.add(place)
+    db.flush()
+    cutover.freeze_for_count(db, OpeningFreeze(warehouse_id=wh.id, expected_version=wh.version, freeze=True))
+    cutover.cutover(db, Cutover(request_key="start-lot", warehouse_id=wh.id, expected_version=wh.version,
+        counted_date="2026-12-10", rows=[]), actor)
+    _, item = create(db, stock, buyer)
+    invoice = create_draft(db, draft(customer, user, sku, request_key="arrival-production-order", order_type="production",
+        items=[dict(local_sku_id=sku.id, quantity=3, price_per_piece=10)]), user)
+    confirm(db, invoice.id, action("confirm-arrival-target", 1), user)
+    supply = service.link_supply(db, item.id, SupplyCreate(request_key="link-arrival-target", expected_version=item.local_version,
+        invoice_item_id=invoice.items[0].id, quantity=3, reason="本地到货供货"), user)
+    service.complete(db, item.id, quantity("complete", item.local_version, 3), user)
+    note = Note(inbound_no="FI20261210-003", factory_code="test", delivery_no="123",
+                scan_path="fixture", recognition_status="done", recognition_attempt_id="fixture",
+                recognition_queued_at=beijing_now(), created_by=actor)
+    db.add(note)
+    db.flush()
+    line = Line(note_id=note.id, line_no=1, raw={}, values={}, match_status="matched",
+                match_data={}, selected=True, created_by=actor)
+    db.add(line)
+    db.flush()
+    arrivals.confirm(db, note.id, ConfirmArrival(warehouse_id=wh.id, version=note.version, lines=[
+        {"line_id": line.id, "sku_id": sku.id, "batch_no": "P-LOT", "quantity": 3, "production_item_id": item.id},
+    ]), {**user, "permissions": [*user.get("permissions", []), "factory_inbound:write"]})
+    body = LotOperation(warehouse_id=wh.id, request_key="arrival-with-production", action="inbound_arrival",
+                        arrival_line_id=line.id, quantity=3, place_id=place.id)
+    result = station.execute(db, body, actor, user)
+    assert item.received_qty == 3 == line.local_received_qty == supply.received_quantity
+    assert invoice.items[0].stock_reserved_quantity == 3 and invoice.items[0].production_pending_quantity == 0
+    assert note.status == "received" and cutover.reconcile(db, wh.id)["ok"]
+    request = Undo(warehouse_id=wh.id, document_id=result["document_id"], request_key="undo-arrival-production")
+    first = station.undo(db, request, actor, user)
+    assert station.undo(db, request, actor, user) == first
+    assert item.received_qty == 0 == line.local_received_qty == supply.received_quantity
+    assert invoice.items[0].stock_reserved_quantity == 0 and invoice.items[0].production_pending_quantity == 3
+    assert note.status == "pending_receipt" and cutover.reconcile(db, wh.id)["ok"]

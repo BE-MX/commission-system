@@ -3,11 +3,12 @@ from decimal import Decimal
 import re
 from sqlalchemy import func, or_, select
 from app.catalog.models import CatalogProduct, CatalogSku
+from app.inventory.availability import sellable_available
 from app.inventory.models import StockBalance, Warehouse
 
 
 def availability():
-    return (select(StockBalance.sku_id, func.sum(StockBalance.on_hand - StockBalance.reserved).label("available"))
+    return (select(StockBalance.sku_id, func.sum(sellable_available()).label("available"))
         .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
         .where(Warehouse.active.is_(True), StockBalance.quality == "sellable")
         .group_by(StockBalance.sku_id).subquery())

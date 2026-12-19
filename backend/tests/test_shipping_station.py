@@ -35,6 +35,30 @@ def photo(client, session, request_id='upload-one', **extra):
     return client.post(f'/api/shipping-inspection/station/sessions/{session}/photos', data={'edit_version': 0, 'request_id': request_id, **extra}, files={'file': ('test.jpg', b'jpeg', 'image/jpeg')})
 
 
+def test_okki_qc_keeps_existing_flow_and_rejects_lot_picks(db, storage, people):
+    from app.inventory.models import StockBalance, StockDocument
+    from app.lot_inventory.codes import make_code
+    from app.lot_inventory.models import LotPick, LotMovement
+
+    login, alice, _ = people
+    with _pc_client(db, login, []) as client:
+        data = scan(client, alice).json()['data']
+        assert 'lot_progress' not in data and 'lot_pick_enabled' not in data
+        sid = data['session_id']
+        url = f'/api/shipping-inspection/station/sessions/{sid}'
+        result = client.post(url + '/lot-pick', json={
+            'request_id': 'test-pick', 'code': make_code('SKU1', 'TEST'),
+            'invoice_item_id': 1, 'quantity': 1,
+        })
+        assert result.status_code == 400, result.text
+        assert '只支持方舟独立出库单' in result.json()['detail']['message']
+        assert photo(client, sid).status_code == 200
+        assert client.post(url + '/submit', json={'edit_version': 0, 'request_id': 'okki-submit'}).status_code == 200
+    assert db.query(ShippingInspection).one().submitted_by == alice.id
+    for table in (StockBalance, StockDocument, LotPick, LotMovement):
+        assert db.query(table).count() == 0
+
+
 def test_handoff_preserves_upload_author_and_submit_receipt(db, storage, people):
     login, alice, bob = people
     with _pc_client(db, login, []) as client:

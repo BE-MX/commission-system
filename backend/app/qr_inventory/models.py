@@ -27,6 +27,7 @@ ONE_OUTBOUND_SOURCE = "(outbound_id IS NULL) <> (document_id IS NULL)"
 class StockLabelPrintJob(Base):
     __tablename__ = "ark_stock_label_print_jobs"
     __table_args__ = (
+        UniqueConstraint("request_key", name="uq_stock_label_print_job_request"),
         Index("ix_ark_stock_label_print_jobs_wh_status", "warehouse_id", "status", "id"),
         {"comment": "二维码标签打印批次表，记录入库打标、补打换码、期初与库位打印审计及 TSPL/ZPL 负载"},
     )
@@ -36,6 +37,10 @@ class StockLabelPrintJob(Base):
         BigInteger, ForeignKey("ark_warehouses.id", ondelete="RESTRICT"), nullable=False, index=True, comment="所属仓库ID",
     )
     reason = Column(String(32), nullable=False, comment="打印原因：inbound/reprint/opening/place/sku_card")
+    lot_id = Column(BigInteger, ForeignKey("ark_stock_lots.id", name="fk_stock_label_print_job_lot", ondelete="RESTRICT"), comment="批次 ID")
+    delivered_count = Column(Integer, nullable=False, server_default="0", comment="已交给打印机的标签数")
+    copies = Column(Integer, comment="同码标签打印张数")
+    request_key = Column(String(128), comment="打印请求幂等键")
     label_count = Column(Integer, nullable=False, comment="本批次打印标签张数")
     printer_name = Column(String(128), nullable=True, comment="目标热转印打印机名称或IP")
     protocol = Column(String(16), nullable=False, default="TSPL", comment="打印指令协议 TSPL/ZPL")

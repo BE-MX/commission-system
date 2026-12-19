@@ -94,8 +94,9 @@ from app.commerce_shadow.router import router as commerce_shadow_router
 
 from app.catalog.router import router as catalog_router
 from app.inventory.router import router as inventory_router
+from app.lot_inventory.router import router as lot_inventory_router
 from app.qr_inventory.router import router as qr_inventory_router
-from app.qr_inventory.agent_router import router as qr_print_agent_router
+from app.invoice_shipping.print_hub_router import router as print_assistant_router
 from app.finance.router import router as finance_router
 from app.commission.router import router as local_commission_router
 from app.sales_return.router import router as sales_return_router
@@ -106,8 +107,9 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(catalog_router, prefix="/api/catalog", tags=["产品目录"])
     app.include_router(commerce_migration_router, prefix="/api/commerce-migration", tags=["交易历史承接"])
     app.include_router(inventory_router, prefix="/api/inventory", tags=["仓库与库存账"])
+    app.include_router(lot_inventory_router, prefix="/api/lot-inventory", tags=["批次扫码仓"])
     app.include_router(qr_inventory_router, prefix="/api/qr-inventory", tags=["二维码扫码仓"])
-    app.include_router(qr_print_agent_router, prefix="/api/qr-inventory/print-agent", tags=["二维码扫码仓"])
+    app.include_router(print_assistant_router, prefix="/api/print-assistant", tags=["方舟打印助手"])
     app.include_router(finance_router, prefix="/api/finance", tags=["本地收款与应收账"])
     app.include_router(local_commission_router, prefix="/api/commission/local", tags=["本地提成归属"])
     app.include_router(local_production_router, prefix="/api/production/local", tags=["本地生产与验收入库"])

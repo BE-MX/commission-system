@@ -1,0 +1,97 @@
+.lot-station { padding-bottom: calc(116px + env(safe-area-inset-bottom)); }
+.lot-grid.lot-expanded { grid-template-columns: minmax(0, 1fr); }
+.lot-station :is(.lot-operation,.lot-records,.lot-sheet,.lot-scan) { border-radius: 20px; }
+.lot-station :is(.lot-modes,.lot-segment) button, .lot-station .lot-history-button {
+  display: flex; justify-content: center; align-items: center; gap: 9px;
+  border-radius: 14px;
+}
+.lot-station .lot-modes button { font-size: 20px; padding: 9px; }
+.lot-station .lot-modes img { width: 46px; height: 46px; }
+.lot-station .lot-modes button[aria-pressed="true"] { border-color: var(--lot-gold); }
+.lot-station .lot-segment { background: var(--lot-page); border-radius: 16px; padding: 4px; }
+.lot-station .lot-segment button { background: transparent; border: 0; min-height: 48px; }
+.lot-station .lot-segment button[aria-pressed="true"] { background: var(--lot-surface); box-shadow: 0 1px 5px rgb(0 0 0 / 9%); }
+.lot-station .lot-scan {
+  display: flex; align-items: center; justify-content: center; gap: clamp(12px,3vw,44px);
+  min-height: 155px; padding: 6px 22px; border: none;
+  background: linear-gradient(108deg, var(--lot-selected), color-mix(in srgb, var(--lot-gold) 24%, var(--lot-surface)));
+}
+.lot-station .lot-parcel { width: min(26%,242px); }
+.lot-scan p { margin-top: 8px; }
+.lot-station .lot-scan .lot-primary { padding: 14px 20px; border-radius: 15px; }
+.lot-station .lot-lookup { gap: 10px; margin-top: 20px; scroll-margin-top: 15px; }
+.lot-lookup label { font-size: 18px; }
+.lot-station .lot-input { border-radius: 16px; align-items: center; padding: 0 14px; background: var(--lot-page); border: 1px solid var(--lot-line); }
+.lot-station .lot-input:focus-within { border-color: var(--lot-gold); box-shadow: 0 0 0 3px var(--lot-selected); }
+.lot-station .lot-input input { padding: 0; font-size: 20px; min-height: 57px; background: transparent; border: 0; outline: none; }
+.lot-results { max-height: 540px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.lot-station .lot-product .lot-result { border: none; border-bottom: 1px solid var(--lot-line); min-height: 105px; border-radius: 0; padding: 12px; }
+.lot-product .lot-result > span:first-child { flex: 1; }
+.lot-product .lot-result b { font-size: 21px; }
+.lot-product .lot-result small { font-size: 19px; font-weight: 600; color: var(--lot-selected-ink); }
+.lot-product .lot-result .lot-description { font-size: 14px; color: var(--lot-muted); font-weight: 400; }
+.lot-product .lot-available { font-size: 18px; white-space: nowrap; flex-shrink: 0; text-align: right; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.lot-station .lot-stock strong { font-size: 24px; }
+.lot-station .lot-stock > span { font-size: 19px; font-weight: 600; }
+.lot-station .lot-stock dt { font-size: 15px; }
+.lot-conditions { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+.lot-conditions div { flex-basis: 100%; }
+.lot-condition { display: inline-flex; border-radius: 24px; background: var(--lot-selected); }
+.lot-station .lot-condition button + button { font-size: 20px; min-width: 40px; padding-inline: 8px; }
+.lot-station .lot-conditions button { border-radius: 24px; background: var(--lot-selected); color: var(--lot-selected-ink); }
+.lot-station .lot-global-feedback {
+  position: fixed; z-index: 9; top: 16px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - 24px); border-radius: 18px; font-size: 18px;
+  font-weight: 650; box-shadow: 0 8px 28px rgb(0 0 0 / 13%);
+}
+.lot-global-feedback svg { width: 28px; height: 28px; }
+.lot-global-feedback .lot-link { color: inherit; white-space: nowrap; padding: 6px; }
+.lot-global-feedback [aria-label="关闭提示"] { order: 2; font-size: 22px; }
+.lot-voice { position: fixed; right: 26px; bottom: calc(38px + env(safe-area-inset-bottom)); z-index: 7; }
+.lot-station .lot-talk {
+  display: flex; align-items: center; justify-content: center; gap: 8px; border: none;
+  min-width: 64px; min-height: 64px; border-radius: 40px; padding: 0 22px; font-size: 18px;
+  color: var(--button-primary-ink); background: var(--lot-gold); box-shadow: 0 6px 22px rgb(0 0 0 / 18%);
+  touch-action: none; user-select: none; -webkit-touch-callout: none;
+}
+.lot-station .lot-talk svg { width: 28px; height: 28px; }
+.lot-station .lot-talk.listening { box-shadow: 0 0 0 8px var(--lot-selected), 0 8px 25px rgb(0 0 0 / 16%); }
+.lot-station .lot-talk.discard { background: var(--lot-muted); color: var(--lot-surface); }
+.lot-speech {
+  position: absolute; right: 0; bottom: calc(100% + 16px); width: min(360px, calc(100vw - 36px));
+  padding: 18px; border-radius: 20px; border: 1px solid var(--lot-line);
+  background: var(--lot-surface); box-shadow: 0 10px 36px rgb(0 0 0 / 15%); overflow-wrap: anywhere;
+}
+.lot-speech p { margin-top: 8px; color: var(--lot-muted); }
+.lot-speech form { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+.lot-speech :is(label,input) { grid-column: 1 / -1; min-width: 0; }
+@media (hover: hover) {
+  .lot-station .lot-product .lot-result:hover:not(:disabled) { background: var(--lot-selected); }
+}
+@media (min-width: 900px) and (max-width: 1460px) {
+  .lot-results { padding-right: 145px; }
+}
+@media (max-width: 899px) {
+  .lot-station { padding-bottom: calc(155px + env(safe-area-inset-bottom)); }
+  .lot-station .lot-voice { right: 14px; bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .lot-arrival-tray + .lot-voice { bottom: calc(130px + env(safe-area-inset-bottom)); }
+  .lot-station .lot-talk { padding: 0; }
+  .lot-talk span { display: none; }
+  .lot-station .lot-scan { flex-wrap: wrap; padding: 12px; gap: 8px; }
+  .lot-station .lot-scan p { font-size: 12px; }
+  .lot-station .lot-scan .lot-primary { min-height: 42px; padding: 9px 13px; }
+  .lot-station .lot-settings, .lot-station .lot-segment button { gap: 4px; }
+  .lot-station .lot-settings > *, .lot-station .lot-segment button { padding-inline: 6px; font-size: 14px; }
+  .lot-station .lot-settings select { max-width: 32vw; }
+  .lot-product .lot-result b { font-size: 17px; }
+  .lot-product .lot-result small, .lot-product .lot-available { font-size: 16px; }
+  .lot-station .lot-input input { font-size: 16px; }
+  .lot-station .lot-result { padding-inline: 4px; }
+  .lot-product .lot-result > span:first-child { flex: 1 1 auto; }
+  .lot-station .lot-results { padding-bottom: 76px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lot-station .lot-global-feedback, .lot-station .lot-speech { animation: lot-reveal 160ms ease-out; }
+  .lot-station .lot-talk, .lot-station .lot-modes button { transition: background-color 130ms ease-out, box-shadow 130ms ease-out; }
+}
+@keyframes lot-reveal { from { opacity: 0; translate: 0 5px; } }

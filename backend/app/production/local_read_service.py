@@ -29,7 +29,7 @@ def list_orders(db, keyword, status, page, page_size):
 def reference_data(db):
     warehouses = db.scalars(select(Warehouse).where(Warehouse.active.is_(True)).order_by(Warehouse.id)).all()
     routes = db.scalars(select(ProcessRoute).where(ProcessRoute.status == 1).order_by(ProcessRoute.name)).all()
-    return {'warehouses': [{'id': row.id, 'name': row.name} for row in warehouses],
+    return {'warehouses': [{'id': row.id, 'name': row.name, 'lot_activated': row.lot_activated} for row in warehouses],
             'process_routes': [{'id': row.id, 'name': row.name} for row in routes]}
 
 

@@ -16,6 +16,7 @@
       <p v-if="note.duplicate" class="warning">疑似重复 {{ note.duplicate.inbound_no }} · {{ note.duplicate.creator }}</p>
       <p v-if="note.recognition_error" role="alert">{{ note.recognition_error }}</p>
       <p v-if="delayed" role="status">识别仍在进行 <GlassButton variant="link" @click="open(id, { clear: false })">刷新</GlassButton></p>
+      <LocalArrivalReview v-if="note.local_warehouse_id" :note="note" />
       <InboundBatchStatus :note-id="note.id" />
       <section v-for="group in groups" :key="group.ref" class="detail-group">
         <h3>{{ group.ref }}</h3>
@@ -45,6 +46,7 @@ import GlassButton from '@/components/GlassButton.vue'
 import { formatBeijingDateTime } from '@/utils/datetime'
 import InboundPhoto from './InboundPhoto.vue'
 import InboundBatchStatus from './InboundBatchStatus.vue'
+import LocalArrivalReview from './LocalArrivalReview.vue'
 import InboundReviewLine from './InboundReviewLine.vue'
 import { deliveryDate, groupLines, noteStatus } from '../inboundLabels'
 import { useInboundRecognition } from '../composables/useInboundRecognition'

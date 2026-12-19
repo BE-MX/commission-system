@@ -311,3 +311,53 @@ def test_local_fulfillment_api_permission_and_native_print_contract(db, stock, f
     current["roles"], current["permissions"] = [], ["shipment:write"]
     denied = client.post(f"/local/shipments/{row['id']}/ship", json=dict(request_key="deny", expected_version=1, reason="test"))
     assert denied.status_code == 403
+
+
+def test_tracked_outbound_requires_picks_releases_recalled_and_cancelled_and_ships_once(db, stock, finance):
+    from app.lot_inventory import codes, cutover, picks
+    from app.lot_inventory.models import LotPick
+    from app.lot_inventory.schemas import Cutover, OpeningFreeze, PickInput
+    from app.qr_inventory.models import StockLabel
+
+    invoice, payment_row, user, warehouse = setup_order(db, stock, finance)
+    sku = stock[0]
+    actor = int(user["sub"])
+    place = StockLabel(code="P-LOT-SHIP", kind="place", status="active", place_name="A-01", warehouse_id=warehouse.id)
+    db.add(place)
+    db.flush()
+    cutover.freeze_for_count(db, OpeningFreeze(warehouse_id=warehouse.id, expected_version=warehouse.version, freeze=True))
+    cutover.cutover(db, Cutover(request_key="lot-open", warehouse_id=warehouse.id, expected_version=warehouse.version,
+        counted_date="2026-10-03", rows=[{"sku_id": sku.id, "batch_no": "FIRST", "place_id": place.id, "quantity": 10}]), actor)
+    targets = {target.kind: target for target in db.scalars(select(Receivable))}
+    allocate(db, invoice, payment_row, user, targets["goods"], 93, "goods")
+    allocate(db, invoice, payment_row, user, targets["freight"], 1, "freight")
+    first = create_batch(db, invoice, user, warehouse, 1, "first")
+    act(db, first, user, "ready-first", "ready")
+    outbound = db.scalar(select(ShipmentOutbound).filter_by(settlement_id=first.id))
+    inspection = inspect(db, first, user)
+    with pytest.raises(ValueError, match="还有 1 项没扫码"):
+        act(db, first, user, "miss-pick", "ship", inspection_version=inspection.edit_version)
+
+    def pick(target, request):
+        result = picks.confirm(db, target, PickInput(request_id=request, code=codes.make_code(sku.code, "FIRST"),
+            invoice_item_id=invoice.items[0].id, quantity=1), actor, "test-station")
+        return result["pick_id"]
+
+    recalled = pick(outbound, "recalled-pick")
+    inspection_service.recall(db, inspection.id, actor, inspection.edit_version)
+    assert db.get(LotPick, recalled).status == "cancelled"
+    inspection_service.submit(db, outbound_record_id=service.record_id(outbound), user_id=actor, edit_version=inspection.edit_version, commit=False)
+    shipped_pick = pick(outbound, "shipping-pick")
+    request = LocalShipmentAction(request_key="ship-once", expected_version=first.version, reason="确认发货",
+                                  business_date=date(2026, 10, 3), inspection_version=inspection.edit_version)
+    service.act(db, first.id, request, user, "ship")
+    service.act(db, first.id, request, user, "ship")
+    assert db.get(LotPick, shipped_pick).status == "shipped"
+    assert balance(db, warehouse, sku).on_hand == 9
+    second = create_batch(db, invoice, user, warehouse, 1, "second")
+    outbound2 = db.scalar(select(ShipmentOutbound).filter_by(settlement_id=second.id))
+    cancelled = pick(outbound2, "cancelled-pick")
+    act(db, second, user, "cancel-batch", "cancel")
+    assert db.get(LotPick, cancelled).status == "cancelled"
+    assert balance(db, warehouse, sku).on_hand == 9
+    assert cutover.reconcile(db, warehouse.id)["ok"]

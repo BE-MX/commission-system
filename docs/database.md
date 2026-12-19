@@ -1,5 +1,28 @@
 # 莱莎方舟 数据库表参考
 
+## 方舟打印助手与仓库标签（304_ark_label_queue）
+
+迁移汇合 `301_stock_lot_inventory` 和 `303_dynamic_print_channels` 两条历史。保留已有渠道、历史指令和面单任务，不自动重放旧任务。
+
+- `ark_invoice_print_channels.qr_warehouse_id` 为可空唯一仓库外键。仅新建的 QR 专用渠道绑定仓库。
+- `ark_invoice_shipment_print_jobs` 复用助手任务编号、渠道、设备、回执和状态。每次投递仅关联 `shipment_id` 或 `label_job_id` 之一。每份标签 PDF 最多 12 页，确认后追加下一份。已有仓库渠道或任务时阻止降级。
+- `ark_stock_label_print_jobs` 使用 `PDF` 标识和不可变的标签内容快照，`delivered_count` 只累计 Windows 队列已接收的页数。已确认送达不等于实体出纸。
+
+## 生产批次库存（301_stock_lot_inventory）
+
+| 表 | 批次库存变更 |
+|---|---|
+| `ark_stock_lots` | 全局批次，唯一键 `sku_id + batch_no`，保存首次生成的二维码 |
+| `ark_stock_lot_balances` | 一仓一批次一仓位，在库、冻结、已拣、更新版本 |
+| `ark_stock_lot_picks` | 本地出库单与订单明细的批次拣货，状态为已拣、已发或已撤销 |
+| `ark_stock_lot_movements` | 在库、冻结、已拣的变化前后数量和仓位，关联库存单据 |
+| `ark_stock_balances` | 增加 `frozen_manual`，约束在库不能低于订单占用与手动冻结之和 |
+| `ark_warehouses` | 增加 `lot_count_frozen` 和 `lot_activated`。暂停期初过账与完成切换分别记录，旧试点设置原样保留 |
+| `ark_stock_label_print_jobs` | 增加批次、复制张数和请求幂等键；历史打印任务保留 |
+| `ark_factory_inbound_notes/lines` | 本地收货仓库、应收到货批次、应收与累计实收 |
+
+可售库存写入沿用原有库存单据和库存流水。同一事务校验批次余额并写入批次流水。期初录入有库存的 SKU 必须逐一确认，零实盘也须录入。仓库期初对账完成后开启 `lot_activated` 并解除盘点暂停。`qr_tracked` 仅保留历史值。首批切换需先处理旧标签待放行箱、在途打印和有效库存责任。
+
 ## 二维码标签打印小程序（300_qr_print_agents，分支待合并）
 
 接 `299_invoice_delegate_receipt`。

@@ -1,7 +1,10 @@
+<!--
 <template>
   <div v-if="auxModal.type" class="qr-modal-backdrop" role="dialog" aria-modal="true" @click.self="close">
     <div class="qr-modal-sheet">
-      <!-- 查码 -->
+
+-->
+<!-- 查码 --><!--
       <template v-if="auxModal.type === 'query'">
         <h2 class="qr-modal-title">查码</h2>
         <p class="qr-modal-sub">直接用扫码枪扫任意标签查看详情，不会打断当前清单。</p>
@@ -28,7 +31,9 @@
         </div>
       </template>
 
-      <!-- 补打换码 -->
+
+-->
+<!-- 补打换码 --><!--
       <template v-else-if="auxModal.type === 'reprint'">
         <h2 class="qr-modal-title">补打标签（换新废旧）</h2>
         <p class="qr-modal-sub">旧标破损扫不出时，可直接点选在库标签换新码：</p>
@@ -73,7 +78,9 @@
         </div>
       </template>
 
-      <!-- 确认调库 -->
+
+-->
+<!-- 确认调库 --><!--
       <template v-else-if="auxModal.type === 'transfer'">
         <h2 class="qr-modal-title">确认调库到 {{ trTarget?.name }}？</h2>
         <p class="qr-modal-sub">共 {{ trCount }} 项。点击取消会保留全部已扫货品，可重新扫目标库位。</p>
@@ -86,7 +93,9 @@
         </div>
       </template>
 
-      <!-- 少货提前出库 -->
+
+-->
+<!-- 少货提前出库 --><!--
       <template v-else-if="auxModal.type === 'shortOut'">
         <h2 class="qr-modal-title">还有 {{ auxModal.payload?.length || 0 }} 项未扫齐</h2>
         <p class="qr-modal-sub">未扫够部分会保留在订单中，等待下次继续发货：</p>
@@ -102,7 +111,9 @@
         </div>
       </template>
 
-      <!-- 清空出库确认 -->
+
+-->
+<!-- 清空出库确认 --><!--
       <template v-else-if="auxModal.type === 'clearOut'">
         <h2 class="qr-modal-title">清空本次已扫的 {{ outCount }} 项？</h2>
         <p class="qr-modal-sub">清空后需重新扫码；不会影响已过账库存。</p>
@@ -112,7 +123,9 @@
         </div>
       </template>
 
-      <!-- 盲盘结果 -->
+
+-->
+<!-- 盲盘结果 --><!--
       <template v-else-if="auxModal.type === 'countResult'">
         <h2 class="qr-modal-title">盲盘结果 · {{ auxModal.payload?.place_name }}</h2>
         <p class="qr-modal-sub">
@@ -134,33 +147,35 @@
     </div>
   </div>
 </template>
+-->
 
 <script setup>
-const props = defineProps({
-  auxModal: { type: Object, required: true },
-  inStockList: { type: Array, default: () => [] },
-  trTarget: { type: Object, default: null },
-  trCount: { type: Number, default: 0 },
-  outCount: { type: Number, default: 0 },
-  busy: { type: Boolean, default: false },
-})
-defineEmits(['reprint', 'cancel-transfer', 'confirm-transfer', 'confirm-out', 'confirm-clear-out'])
 
-function close() {
-  props.auxModal.type = null
-}
+// const props = defineProps({
+//   auxModal: { type: Object, required: true },
+//   inStockList: { type: Array, default: () => [] },
+//   trTarget: { type: Object, default: null },
+//   trCount: { type: Number, default: 0 },
+//   outCount: { type: Number, default: 0 },
+//   busy: { type: Boolean, default: false },
+// })
+// defineEmits(['reprint', 'cancel-transfer', 'confirm-transfer', 'confirm-out', 'confirm-clear-out'])
 
-function statusLabel(st) {
-  return {
-    in_stock: '在库',
-    printed: '待上架',
-    shipped: '已出库',
-    consumed: '已用尽',
-    replaced: '已作废',
-    voided: '已核销',
-    active: '启用中',
-    pending_exit: '待出门',
-    exited: '已放行',
-  }[st] || st || '—'
-}
+// function close() {
+//   props.auxModal.type = null
+// }
+
+// function statusLabel(st) {
+//   return {
+//     in_stock: '在库',
+//     printed: '待上架',
+//     shipped: '已出库',
+//     consumed: '已用尽',
+//     replaced: '已作废',
+//     voided: '已核销',
+//     active: '启用中',
+//     pending_exit: '待出门',
+//     exited: '已放行',
+//   }[st] || st || '—'
+// }
 </script>

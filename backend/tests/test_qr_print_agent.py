@@ -48,11 +48,11 @@ def warehouse(db):
     return row
 
 
-def _job(db, warehouse, code="U-TEST0001-1"):
+def _job(db, warehouse, code="P-TEST0001-1"):
     return create_print_job(
         db,
         warehouse_id=warehouse.id,
-        reason="inbound",
+        reason="place",
         items=[{"code": code, "title": "Genius Weft 20g", "subtitle": "#62"}],
         printer_name=None,
         protocol="TSPL",
@@ -78,13 +78,13 @@ def _retry(db, job, status, attempt, confirm=False):
 
 
 def test_claim_hands_out_oldest_job_once_with_payload(db, warehouse, clock):
-    first = _job(db, warehouse, "U-FIRST001-1")
+    first = _job(db, warehouse, "P-FIRST001-1")
     clock(seconds=5)
-    _job(db, warehouse, "U-SECOND01-1")
+    _job(db, warehouse, "P-SECOND01-1")
 
     got = _claim(db, warehouse)
     assert got["id"] == first.id and len(got["claim_token"]) >= 16
-    assert "U-FIRST001-1" in got["payload_text"] and got["payload_text"].endswith("\r\n")
+    assert "P-FIRST001-1" in got["payload_text"] and got["payload_text"].endswith("\r\n")
     assert "\r\nCLS\r\n" in got["payload_text"]
     db.refresh(first)
     assert first.status == "printing" and first.claimed_by == "WH-DOOR" and first.attempt_count == 1
@@ -332,83 +332,116 @@ def _label(db, warehouse, job, code, status):
 
 
 def test_batch_with_replaced_code_is_never_replayed(db, warehouse, clock):
-    job = _job(db, warehouse, "U-REPLACE1-1")
+    job = _job(db, warehouse, "P-REPLACE1-1")
     got = _claim(db, warehouse)
     _report(db, warehouse, job.id, got["claim_token"], delivery="not_delivered", error="缺纸")
-    _label(db, warehouse, job, "U-REPLACE1-1", "replaced")
+    _label(db, warehouse, job, "P-REPLACE1-1", "replaced")
     with pytest.raises(ValueError, match="换码或作废"):
         _retry(db, job, "failed", 1)
 
 
 def test_queued_batch_whose_code_was_voided_fails_instead_of_printing(db, warehouse, clock):
-    job = _job(db, warehouse, "U-VOIDED01-1")
-    _label(db, warehouse, job, "U-VOIDED01-1", "voided")
+    job = _job(db, warehouse, "P-VOIDED01-1")
+    _label(db, warehouse, job, "P-VOIDED01-1", "voided")
     assert _claim(db, warehouse) is None
     status = agent.get_job_status(db, job.id)
     assert status["status"] == "failed" and "换码或作废" in status["last_error"]
     assert status["retryable"] is False
 
 
-def test_repeated_sku_card_request_reuses_the_pending_batch(db, warehouse, clock):
-    first = _job(db, warehouse, "S-CARD0001-1")
-    first.reason = "sku_card"
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("reason", ["inbound", "sku_card", "reprint", "opening", "transfer", "lot_label"])
+def test_retired_goods_cannot_be_claimed_or_requeued_even_before_cutover(db, warehouse, clock, active, reason):
+    warehouse.lot_activated = active
+    retired = StockLabelPrintJob(warehouse_id=warehouse.id, reason=reason, label_count=1,
+                                 status="generated", payload_text="historical goods")
+    db.add(retired)
     db.flush()
-    assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-CARD0001-1").id == first.id
-    got = _claim(db, warehouse)
-    _report(db, warehouse, first.id, got["claim_token"])
-    assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-CARD0001-1") is None
+    place = _job(db, warehouse)
+    assert _claim(db, warehouse)["id"] == place.id
+    assert _claim(db, warehouse) is None
+    assert retired.status == "generated"
+    assert agent.get_job_status(db, retired.id)["status"] == "retired"
+    retired.status = "failed"
+    db.flush()
+    assert not agent.get_job_status(db, retired.id)["retryable"]
+    with pytest.raises(ValueError, match="旧货品标签已停用"):
+        _retry(db, retired, "failed", 0)
+    assert retired.status == "failed"
 
 
-def test_repeat_guard_matches_zpl_and_old_batches(db, warehouse, clock):
-    from app.qr_inventory.print_service import create_print_job as make
-    target = make(db, warehouse_id=warehouse.id, reason="sku_card", items=[{"code": "S-ZPLCARD1-1", "title": "卡"}],
-                  printer_name=None, protocol="ZPL", actor_id=None)
-    for i in range(25):
-        make(db, warehouse_id=warehouse.id, reason="sku_card", items=[{"code": f"S-OTHER{i:03d}-1", "title": "卡"}],
-             printer_name=None, protocol="TSPL", actor_id=None)
-    assert agent.pending_job_for_code(db, warehouse.id, "sku_card", "S-ZPLCARD1-1").id == target.id
+def test_new_lot_label_cannot_be_claimed_by_old_agent(db, warehouse, clock):
+    from app.catalog.models import CatalogProduct, CatalogSku
+    from app.lot_inventory.codes import make_code
+    from app.lot_inventory.models import StockLot
+    from app.lot_inventory.stock import print_lot
+
+    product = CatalogProduct(code="HAIR", name="Hair", display_name="Hair", kind="hair")
+    db.add(product)
+    db.flush()
+    sku = CatalogSku(code="HAIR20", product_id=product.id, unit="piece")
+    db.add(sku)
+    db.flush()
+    lot = StockLot(sku_id=sku.id, batch_no="PROD-01", code=make_code(sku.code, "PROD-01"))
+    db.add(lot)
+    db.flush()
+    job = print_lot(db, warehouse.id, lot, sku, product, 2, "lot-print", None)
+    assert _claim(db, warehouse) is None
+    warehouse.lot_activated = True
+    db.flush()
+    assert _claim(db, warehouse) is None
+    assert job.protocol == "PDF" and job.status == "generated"
+    assert job.payload_text.count(lot.code) == 2
+
+
+@pytest.mark.parametrize("reason,code", [("sku_card", "S-OLD"), ("place", "U-OLD"), ("lot_label", "L-OLD")])
+def test_cannot_create_retired_label_jobs(db, warehouse, reason, code):
+    with pytest.raises(ValueError):
+        create_print_job(db, warehouse_id=warehouse.id, reason=reason, items=[{"code": code}],
+                         printer_name=None, protocol="TSPL", actor_id=None)
+    assert db.query(StockLabelPrintJob).count() == 0
 
 
 def test_label_text_cannot_break_command_lines():
     from app.qr_inventory.print_service import build_label_payload
     for proto in ("TSPL", "ZPL"):
-        payload = build_label_payload([{"code": "U-SAFE0001-1", "title": "A\rPRINT 9,9\nB", "subtitle": "x\ty"}], protocol=proto)
+        payload = build_label_payload([{"code": "P-SAFE0001-1", "lines": ["A\rPRINT 9,9\nB", "x\ty"]}], protocol=proto)
         lines = payload.split("\r\n")
         assert all("\r" not in line and "\n" not in line for line in lines)
         assert not any(line.startswith("PRINT 9") for line in lines)
 
 
 def _meta(model, **kw):
-    return {"model": model, "product_name": "P", "size": "22inch", "color": "#62", "is_lot": False,
+    return {"model": model, "product_name": "P", "size": "22inch", "color": "#62",
             "weight_grams": "20.000", "sku_code": "SKU-1", **kw}
 
 
 def test_label_layout_has_four_rows_and_qr_on_the_right():
     from app.qr_inventory.print_service import build_label_payload, product_label_item
-    payload = build_label_payload([product_label_item("U-LAYOUT01-1", _meta("SDD"), 1)], batch_no="261210-41")
+    payload = build_label_payload([product_label_item("ARK-LOT:S:TEST:ABCD", _meta("SDD"), batch_no="TEST")])
     lines = payload.split("\r\n")
     texts = [l for l in lines if l.startswith("TEXT ")]
-    assert [t.rsplit(",", 1)[1] for t in texts] == ['"SDD 20g"', '"22inch"', '"#62"', '"批次 261210-41"']
-    assert any(l.startswith('QRCODE 308,') for l in lines)
+    assert [t.rsplit(",", 1)[1] for t in texts] == ['"SDD 20g"', '"22inch"', '"#62"', '"TEST"']
+    assert any(l.startswith('QRCODE 313,') for l in lines)
     assert not any(l.startswith("REVERSE") for l in lines)
 
 
 def test_b3_models_print_reversed_in_both_protocols():
     from app.qr_inventory.print_service import build_label_payload, is_inverse_model, product_label_item
     assert is_inverse_model("Genius-B3") and is_inverse_model("b3 weft") and not is_inverse_model("SDD") and not is_inverse_model(None)
-    item = product_label_item("U-LAYOUTB3-1", _meta("SDD B3"), 1)
-    tspl = build_label_payload([item], batch_no="261210-41").split("\r\n")
-    rev = tspl.index("REVERSE 0,0,296,240")
+    item = product_label_item("ARK-LOT:S:TEST:ABCD", _meta("SDD B3"), batch_no="TEST")
+    tspl = build_label_payload([item]).split("\r\n")
+    rev = tspl.index("REVERSE 0,0,301,240")
     assert all(i < rev for i, l in enumerate(tspl) if l.startswith("TEXT "))  # reverse after text
     assert rev < next(i for i, l in enumerate(tspl) if l.startswith("QRCODE"))  # QR stays black on white
-    zpl = build_label_payload([item], protocol="ZPL", batch_no="261210-41")
-    assert "^GB296,240,240^FS" in zpl and "^FR^A0N" in zpl
+    zpl = build_label_payload([item], protocol="ZPL")
+    assert "^GB301,240,240^FS" in zpl and "^FR^A0N" in zpl
 
 
 def test_long_real_model_wraps_inside_its_row_and_keeps_the_unit():
     from app.qr_inventory.print_service import build_label_payload, product_label_item
     meta = _meta("B3天才发帘（帘宽12“）", weight_grams="20", size="22", color="#18BTP18B/1006")
-    texts = [l for l in build_label_payload([product_label_item("U-REALDATA-1", meta, 1)]).split("\r\n") if l.startswith("TEXT ")]
+    texts = [l for l in build_label_payload([product_label_item("ARK-LOT:S:TEST:ABCD", meta, batch_no="TEST")]).split("\r\n") if l.startswith("TEXT ")]
     first_row = [t for t in texts if int(t.split(",")[1]) < 64]
     assert len(first_row) == 2 and all(",1,1," in t for t in first_row)
     assert "".join(t.rsplit(",", 1)[1].strip('"') for t in first_row).replace(" ", "") == "B3天才发帘（帘宽12“）20g"
@@ -416,16 +449,16 @@ def test_long_real_model_wraps_inside_its_row_and_keeps_the_unit():
 
 def test_lot_label_prints_selling_unit_and_absurd_text_is_truncated():
     from app.qr_inventory.print_service import build_label_payload, product_label_item
-    item = product_label_item("L-LAYOUT01-1", _meta("B3平型接发", weight_grams="1", is_lot=True), 320)
+    item = product_label_item("ARK-LOT:S:TEST:ABCD", _meta("B3平型接发", weight_grams="1"), batch_no="TEST")
     assert item["lines"][0] == "B3平型接发 1g" and item["inverse"]
-    long = product_label_item("L-LAYOUT02-1", _meta("X" * 80, weight_grams=None, is_lot=True), 320)
+    long = product_label_item("ARK-LOT:S:TEST:ABCD", _meta("X" * 80, weight_grams=None, unit_label="1g"), batch_no="TEST")
     texts = [l for l in build_label_payload([long]).split("\r\n") if l.startswith("TEXT ")]
-    assert texts[1].endswith('.. 320g"')
+    assert texts[1].endswith('.. 1g"')
 
 
 def test_over_long_model_is_shortened_but_unit_stays():
     from app.qr_inventory.print_service import build_label_payload, product_label_item
-    item = product_label_item("U-LONGMOD1-1", _meta("B3三合片发帘（先花纹后齐边，帘宽90cm）加长加长", weight_grams="150"), 1)
+    item = product_label_item("ARK-LOT:S:TEST:ABCD", _meta("B3三合片发帘（先花纹后齐边，帘宽90cm）加长加长", weight_grams="150"), batch_no="TEST")
     assert item["lines"][0].endswith(".. 150g") and item["inverse"]
     texts = [l for l in build_label_payload([item]).split("\r\n") if l.startswith("TEXT ")]
     assert texts[1].endswith('150g"')

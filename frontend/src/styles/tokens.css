@@ -613,3 +613,17 @@
     color: var(--text-primary);
   }
 }
+
+/* 扫码仓沿用主站暖棕深色与手机发货质检金色。 */
+.lot-station {
+  --lot-white: #fff;
+}
+.lot-station[data-lot-theme="dark"] {
+  --lot-dark-page: #171411;
+  --lot-dark-surface: #1E1B18;
+  --lot-dark-line: #433B31;
+  --lot-dark-text: #F1EEE8;
+  --lot-dark-muted: #C4BBB0;
+  --lot-dark-gold: #F5CB5C;
+  --lot-dark-gold-wash: #332A15;
+}
